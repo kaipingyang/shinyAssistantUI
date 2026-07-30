@@ -4,7 +4,7 @@ suppressPackageStartupMessages({
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"
-port <- 9805L
+port <- 9809L
 failures <- character()
 unlink(c("/tmp/aui-da.out", "/tmp/aui-da.err"))
 
