@@ -1,7 +1,7 @@
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"
-port <- 9394L
+port <- 9710L
 unlink(c("/tmp/aui-tok.out", "/tmp/aui-tok.err"))
 failures <- character()
 chk <- function(name, cond, detail = "") {
