@@ -11,6 +11,7 @@ describe("observeFooterHeight", () => {
     vi.stubGlobal("ResizeObserver", class {
       constructor(cb: ResizeObserverCallback) { callback = cb; }
       observe() {}
+      unobserve() {}
       disconnect() { disconnect(); }
     });
     const viewport = document.createElement("div");
@@ -33,5 +34,21 @@ describe("observeFooterHeight", () => {
     const viewport = document.createElement("div");
     expect(() => observeFooterHeight(viewport)()).not.toThrow();
     expect(viewport.style.getPropertyValue(FOOTER_HEIGHT_VAR)).toBe("");
+  });
+
+  it("attaches to a footer that appears after mount", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const viewport = document.createElement("div");
+    document.body.appendChild(viewport);
+    const stop = observeFooterHeight(viewport);
+    expect(viewport.style.getPropertyValue(FOOTER_HEIGHT_VAR)).toBe("");
+    const footer = document.createElement("div");
+    footer.setAttribute("data-slot", "aui_thread-viewport-footer");
+    footer.getBoundingClientRect = () => ({ height: 150 } as DOMRect);
+    viewport.appendChild(footer);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(viewport.style.getPropertyValue(FOOTER_HEIGHT_VAR)).toBe("150px");
+    stop();
+    viewport.remove();
   });
 });
