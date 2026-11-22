@@ -16,9 +16,9 @@
     "packageJsonSha256": "9939a0d0359273b29b495dd44beba1a29e419fd173a0104d80379e8e9669c08f",
     "packageLockSha256": "74da7b4848beb7c481884b551de7e43b9039554948e5ce5721c50c5cf6baa49d",
     "bundleSha256": "672a86dab6033c1d3e3124e64aea77617c59b3101d9c3b09e41bf3bca769744f",
-    "stylesheetSha256": "07ff7199e75271fd0de60c2b3c60dbb5cc7d3437611c7bd83cf1e658658e3536",
+    "stylesheetSha256": "69f4e229b4264001b9196800c86265315a9f56157b09074fd266eb318c3772b2",
     "webAssetFiles": 23,
-    "webAssetTreeSha256": "c3724e6b2eb02677c15516fcbd23f4588b338bb26044f2dc3c10128db9e1d213"
+    "webAssetTreeSha256": "5abb83b1bb5412d0711e16e220e2887245ba0b88ebb12742a391aa873005a91b"
   },
   "dependencies": {
     "@assistant-ui/react": {

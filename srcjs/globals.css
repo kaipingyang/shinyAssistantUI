@@ -300,6 +300,10 @@
   border-radius: 0.5rem;
   padding: 0.75rem;
 }
+/* AskUserForm uses the full chat column, like the AskUserQuestion card. */
+[data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"] { max-width: none; }
+[data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"]
+  :is([data-aui="input"], [data-aui="datepicker"], [data-aui="select"]) { max-width: none; }
 /* A long AskUserForm keeps its button row visible at the bottom of the chat viewport. */
 [data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"] [data-aui="col"] > [data-aui="row"]:last-child:has(> [data-aui="button"]) {
   position: sticky;
