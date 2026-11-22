@@ -309,7 +309,8 @@
   position: sticky;
   /* Stop above the sticky composer footer (published by useFooterHeightVar). */
   bottom: var(--aui-thread-footer-height, 0px);
-  z-index: 1;
+  /* No z-index: the composer footer (later in the DOM) stays on top when the form
+     itself is still below the visible area. */
   background: var(--color-background);
   padding-block: 0.5rem;
   border-top: 1px solid var(--color-border);
