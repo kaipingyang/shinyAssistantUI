@@ -225,6 +225,10 @@ main <- function() {
   wait(sprintf("!!%s && (%s).innerText.includes('Analysis settings') && !!%s", surf, surf, button("Run analysis")))
   stopifnot(is.null(poll_rpc(mcp, id)))
   stopifnot(isTRUE(value(sprintf("(%s).value==='10'", control("n")))))
+  # Same width as AskUserQuestion: the assistant message content box (minus its padding).
+  widths <- value(sprintf("(()=>{const s=%s;const c=s.closest('[data-slot=aui_assistant-message-content]');const cs=getComputedStyle(c);const inner=c.getBoundingClientRect().width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);return {surface:s.getBoundingClientRect().width,inner,input:(%s).getBoundingClientRect().width}})()", surf, control("who")))
+  stopifnot(abs(widths$surface - widths$inner) < 2, widths$input > widths$inner * 0.8)
+  checks <- c(checks, "form_uses_full_chat_width")
   checks <- c(checks, "renders_all_field_types")
   shot("form-pending")
 

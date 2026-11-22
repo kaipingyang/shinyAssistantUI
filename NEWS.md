@@ -1,5 +1,6 @@
 # shinyAssistantUI 0.5.7.9018
 
+- **AskUserForm 宽度与 AskUserQuestion 一致**：表单不再限制为 40rem，和问题卡片一样占满聊天消息区，未分组字段的输入框也占满宽度（只作用于 AskUserForm 表面）。
 - **AskUserForm 表单定义文件**：新增 `form_file`（.json 文件，含 title/submit_label/fields，最大 64 KB；只读取项目或 `~/.claude` 目录内的普通文件，符号链接按真实位置判断）和 `defaults`（按字段名预填；字符串、数字或 true/false，数组只用于多选，null 保留文件里的默认值；用户原样提交的预填值会作为答案返回给 Claude）。skill 可以自带表单定义，Claude 只传预填值。未知字段名、文件缺失或格式错误会直接返回给 Claude，不弹表单。不再要求必须传 `title`/`fields`。
 - **AskUserForm 路径字段**：新增 `type: "path"`，可设 `kind`（any/file/dir）、`must_exist`（默认 true；为 false 时要求父目录存在）和 `extensions`。提交时由 R 只检查文件元数据（不读内容），要求以 `/`、`~` 或 `~/` 开头（不接受 `~user`），设了 `extensions` 时目标必须是文件，返回去掉末尾斜杠的规范路径。AskUserForm 很长时，按钮行固定在可视区域底部、聊天输入框上方（只作用于 AskUserForm 表面）。
 - **AskUserForm 分组布局**：字段可设 `section`（同名字段放进一张带标题的卡片，卡片出现在该组第一个字段的位置）和 `width: "half"`（同组相邻的两个半宽字段并排一行，窄视图下自动换行；落单的半宽字段仍占整行）。A2UI 表面里的 Card 现在有边框。
