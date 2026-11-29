@@ -63,7 +63,7 @@ function Message() {
     : <div data-testid={id}>{id}</div>;
 }
 
-function Harness({ items = messages }: { items?: ThreadMessageLike[] }) {
+function Harness({ items = messages, messageGap }: { items?: ThreadMessageLike[]; messageGap?: number }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(false);
   runtime = useExternalStoreRuntime({
@@ -76,7 +76,7 @@ function Harness({ items = messages }: { items?: ThreadMessageLike[] }) {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div ref={viewportRef} data-testid="viewport">
-        <VirtualizedMessages viewportRef={viewportRef} followingRef={followingRef}>
+        <VirtualizedMessages viewportRef={viewportRef} followingRef={followingRef} messageGap={messageGap}>
           {Message}
         </VirtualizedMessages>
       </div>
@@ -188,4 +188,15 @@ describe("virtualized messages use the real assistant-ui runtime", () => {
     expect(view.queryByTestId("m239")).toBeNull();
     expect(view.container.querySelectorAll('[data-slot="aui_message-slot"]')).toHaveLength(1);
   });
+});
+
+it("uses the given gap between messages and none after the last one", () => {
+  const view = render(<Harness messageGap={8} />);
+  const rows = [...view.container.querySelectorAll<HTMLElement>("[data-slot=aui_message-slot]")];
+  expect(rows.length).toBeGreaterThan(1);
+  expect(rows.slice(0, -1).every((row) => row.style.paddingBottom === "8px")).toBe(true);
+  expect(rows[rows.length - 1]?.style.paddingBottom).toBe("0px");
+  view.unmount();
+  const fallback = render(<Harness />);
+  expect(fallback.container.querySelector<HTMLElement>("[data-slot=aui_message-slot]")?.style.paddingBottom).toBe("24px");
 });

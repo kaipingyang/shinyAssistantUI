@@ -11,13 +11,21 @@
   autoStartCopilotApi = TRUE,
   defaultPermissionMode = "default",
   modeVisibility = list(showBypass = TRUE, showYolo = TRUE),
-  composerDensity = "comfortable",
-  assistantTextSize = "medium",
+  # 2026-11 feedback: new installs start with the densest layout.
+  composerDensity = "compact",
+  assistantTextSize = "small",
   runREnabled = TRUE,
   showClaudeEditsInRStudio = TRUE,
   diagnosticsEnabled = TRUE,
   showPerformanceOrb = TRUE
 )
+
+# Browser-sent density: only the two canonical values; anything else is the default.
+.addin_normalize_composer_density <- function(value) {
+  value <- if (length(value)) as.character(value)[[1L]] else NA_character_
+  if (!is.na(value) && value %in% c("comfortable", "compact")) value
+  else .addin_settings_defaults()$composerDensity
+}
 
 .addin_settings_path <- function(home = Sys.getenv("HOME", unset = "~")) {
   .claude_addin_path("addin_settings.json", home)
