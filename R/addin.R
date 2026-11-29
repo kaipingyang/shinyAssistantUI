@@ -652,13 +652,14 @@
       },
       composer_density = settings_state$v$composerDensity,
       on_set_composer_density = function(d) {
-        value <- if (identical(as.character(d), "compact")) "compact" else "comfortable"
+        value <- .addin_normalize_composer_density(d)
         enqueue_setting_write("composerDensity", value)
       },
       assistant_text_size = settings_state$v$assistantTextSize,
       on_set_assistant_text_size = function(value) {
         enqueue_setting_write(
-          "assistantTextSize", .normalize_assistant_text_size(value) %||% "medium"
+          "assistantTextSize",
+          .normalize_assistant_text_size(value) %||% .addin_settings_defaults()$assistantTextSize
         )
       },
       run_r_enabled = if (!is.null(run_r_server)) settings_state$v$runREnabled else NULL,

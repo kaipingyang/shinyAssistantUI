@@ -28,7 +28,8 @@ import {
   type MessageAnchor,
 } from "./message-window";
 
-const MESSAGE_GAP = 24;
+export const MESSAGE_GAP = 24;
+export const COMPACT_MESSAGE_GAP = 8;
 const SMALL_THREAD = 60;
 const TAIL_MOUNTED = 8;
 const noop = () => {};
@@ -38,6 +39,8 @@ type WindowProps = {
   viewportRef: RefObject<HTMLDivElement | null>;
   followingRef: RefObject<boolean>;
   onScrollCorrection?: () => void;
+  /** Vertical space between messages in px (default MESSAGE_GAP). */
+  messageGap?: number;
   onVisibleMessageChange?: (index: number) => void;
 };
 
@@ -75,11 +78,12 @@ export const scrollViewportInstant = (viewport: HTMLDivElement, top: number) => 
 };
 
 const MessageRow = memo(({
-  id, index, last, register,
+  id, index, last, gap, register,
 }: {
   id: string;
   index: number;
   last: boolean;
+  gap: number;
   register: (id: string, element: HTMLDivElement | null) => void;
 }) => {
   const ref = useCallback((element: HTMLDivElement | null) => register(id, element), [id, register]);
@@ -89,7 +93,7 @@ const MessageRow = memo(({
       data-slot="aui_message-slot"
       data-message-id={id}
       data-message-index={index}
-      style={{ display: "flow-root", paddingBottom: last ? 0 : MESSAGE_GAP }}
+      style={{ display: "flow-root", paddingBottom: last ? 0 : gap }}
     >
       <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
     </div>
@@ -99,7 +103,7 @@ MessageRow.displayName = "VirtualizedMessageRow";
 
 const MessageWindow = memo(({
   ids, children: Message, viewportRef, followingRef,
-  onScrollCorrection = noop, onVisibleMessageChange = noop,
+  onScrollCorrection = noop, onVisibleMessageChange = noop, messageGap = MESSAGE_GAP,
 }: WindowProps & { ids: readonly string[] }) => {
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef(new Map<string, HTMLDivElement>());
@@ -113,8 +117,8 @@ const MessageWindow = memo(({
   const [a2uiIds, setA2uiIds] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const layout = useMemo(
-    () => buildMessageLayout(ids, heightsRef.current, 120, MESSAGE_GAP),
-    [ids, heightRevision],
+    () => buildMessageLayout(ids, heightsRef.current, 120, messageGap),
+    [ids, heightRevision, messageGap],
   );
   const layoutRef = useRef(layout);
   const anchor = layout !== layoutRef.current ? anchorRef.current : null;
@@ -331,6 +335,7 @@ const MessageWindow = memo(({
             id={item.id}
             index={item.index}
             last={item.index === ids.length - 1}
+            gap={messageGap}
             register={register}
           />
         ))}
