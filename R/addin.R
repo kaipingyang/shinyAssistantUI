@@ -26,6 +26,28 @@
            error = function(e) FALSE)
 }
 
+# Run an RStudio dialog (folder/file picker) from the background Job and wait for
+# the user. rstudioapi's job-to-IDE call gives up after `rstudioapi.remote.timeout`
+# (10 s by default); a slower pick then failed silently and its answer, written
+# later, was read by the *next* call, so switching folders needed a second click.
+# Wait as long as a person may take, and drop a stale answer left by an earlier
+# timed-out call. Returns the single non-empty string chosen, or NULL.
+.addin_rstudio_dialog <- function(select, timeout = 600) {
+  stale <- Sys.getenv("RSTUDIOAPI_IPC_RESPONSE_FILE", unset = "")
+  if (nzchar(stale) && file.exists(stale)) unlink(stale)
+  old <- options(rstudioapi.remote.timeout = timeout)
+  on.exit(options(old), add = TRUE)
+  picked <- tryCatch(select(), error = function(e) NULL)
+  if (is.character(picked) && length(picked) == 1L && !is.na(picked) && nzchar(picked)) picked else NULL
+}
+
+.addin_select_directory <- function(path = NULL,
+                                    select = function() rstudioapi::selectDirectory(
+                                      caption = "Select working directory", path = path),
+                                    timeout = 600) {
+  .addin_rstudio_dialog(select, timeout = timeout)
+}
+
 # 延迟一拍再导航 Files 面板：修复"selectDirectory 模态返回后紧跟 filesPaneNavigate 被吞"
 # (background job 里两个子进程 rstudioapi 调用相邻时,第二个不被主会话处理)。用 later 在
 # 下一个事件循环 tick 执行,让模态的 RPC 上下文完全退出;收藏/手输路径(无模态)也照常工作。
@@ -443,10 +465,8 @@
       isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
     on_pick_wd <- function() {
       if (!native_picker) return(invisible(NULL))
-      d <- tryCatch(rstudioapi::selectDirectory(caption = "Select working directory",
-                                                path = cur_dir()),
-                    error = function(e) NULL)
-      if (!is.null(d) && nzchar(d)) apply_working_dir(d)
+      d <- .addin_select_directory(path = cur_dir())
+      if (!is.null(d)) apply_working_dir(d)
     }
     on_set_wd <- function(path) apply_working_dir(path)
 
