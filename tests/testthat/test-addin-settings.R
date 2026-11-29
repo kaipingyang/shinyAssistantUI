@@ -43,7 +43,7 @@ test_that(".read_addin_settings defaults copilot auto-start on missing / bad / p
   part <- tempfile(fileext = ".json"); writeLines('{"composerDensity":"compact"}', part); on.exit(unlink(part), add = TRUE)
   r <- shinyAssistantUI:::.read_addin_settings(part)
   expect_identical(r$composerDensity, "compact")        # 有的用
-  expect_identical(r$assistantTextSize, "medium")         # 新字段缺失补默认
+  expect_identical(r$assistantTextSize, "small")          # 新字段缺失补默认（2026-11 起默认 Small）
   expect_identical(r$defaultPermissionMode, "default")  # 缺的补默认
   expect_true(r$modeVisibility$showBypass)
   expect_true(r$runREnabled)
@@ -92,7 +92,7 @@ test_that("assistant text size normalizes persisted and legacy values", {
   expect_identical(shinyAssistantUI:::.read_addin_settings(path)$assistantTextSize, "medium")
 
   writeLines('{"assistantTextSize":"tiny"}', path)
-  expect_identical(shinyAssistantUI:::.read_addin_settings(path)$assistantTextSize, "medium")
+  expect_identical(shinyAssistantUI:::.read_addin_settings(path)$assistantTextSize, "small")
 })
 
 test_that("assistant text size normalizer preserves canonical values and migrates Large", {
@@ -246,4 +246,25 @@ test_that("diagnostics preference transaction commits only after CAS read-back",
   )
   expect_identical(stale$category, "stale_revision")
   expect_true(stale$value)
+})
+
+
+test_that("new installs default to Small text and a compact composer; saved choices are kept", {
+  defaults <- shinyAssistantUI:::.addin_settings_defaults()
+  expect_identical(defaults$assistantTextSize, "small")
+  expect_identical(defaults$composerDensity, "compact")
+  path <- tempfile(fileext = ".json"); on.exit(unlink(path), add = TRUE)
+  writeLines('{"assistantTextSize":"medium","composerDensity":"comfortable"}', path)
+  saved <- shinyAssistantUI:::.read_addin_settings(path)
+  expect_identical(saved$assistantTextSize, "medium")
+  expect_identical(saved$composerDensity, "comfortable")
+})
+
+test_that("browser-sent composer density is validated against the addin default", {
+  norm <- shinyAssistantUI:::.addin_normalize_composer_density
+  expect_identical(norm("comfortable"), "comfortable")
+  expect_identical(norm("compact"), "compact")
+  expect_identical(norm("roomy"), "compact")
+  expect_identical(norm(NULL), "compact")
+  expect_identical(norm(NA), "compact")
 })

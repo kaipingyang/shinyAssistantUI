@@ -19,7 +19,7 @@ import {
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
-import { VirtualizedMessages, scrollViewportInstant } from "@/components/assistant-ui/virtualized-messages";
+import { COMPACT_MESSAGE_GAP, MESSAGE_GAP, VirtualizedMessages, scrollViewportInstant } from "@/components/assistant-ui/virtualized-messages";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
 import { renderDataPart } from "@/generative/data-ui";
@@ -438,6 +438,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
               followingRef={followingRef}
               onScrollCorrection={updateCorrectedMetrics}
               onVisibleMessageChange={updateActiveQuestion}
+              messageGap={composerDensity === "compact" ? COMPACT_MESSAGE_GAP : MESSAGE_GAP}
             >
               {ThreadMessage}
             </VirtualizedMessages>
