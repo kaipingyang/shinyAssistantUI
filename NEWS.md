@@ -1,7 +1,10 @@
-# shinyAssistantUI 0.5.7.9018
+# shinyAssistantUI 0.5.7.9019
 
 - **切换文件夹一次生效**：插件从后台 Job 打开 RStudio 目录选择框时，rstudioapi 默认只等 10 秒；选得慢就超时、不切换，而晚到的结果会被下一次点击读到，所以要点两次。现在目录选择框和“导出支持包”文件框都等待最长 10 分钟，并在打开前清掉上次遗留的结果。
 - **插件默认更紧凑**：新安装的 addin 默认文字为 Small、输入框为 Compact（已保存的设置不变；无效值回落到新默认）。Compact 时消息之间的间距从 24px 缩到 8px。普通 widget 的默认值不变。
+
+# shinyAssistantUI 0.5.7.9018
+
 - **AskUserForm 宽度与 AskUserQuestion 一致**：表单不再限制为 40rem，和问题卡片一样占满聊天消息区，未分组字段的输入框也占满宽度（只作用于 AskUserForm 表面）。
 - **长表单按钮不再盖住输入框**：按钮行粘在聊天输入框上方，表单还在可视区域下方时不再浮在输入框之上；输入框高度变化（或输入框稍后才出现）时位置同步更新。
 - **AskUserForm 表单定义文件**：新增 `form_file`（.json 文件，含 title/submit_label/fields，最大 64 KB；只读取项目或 `~/.claude` 目录内的普通文件，符号链接按真实位置判断）和 `defaults`（按字段名预填；字符串、数字或 true/false，数组只用于多选，null 保留文件里的默认值；用户原样提交的预填值会作为答案返回给 Claude）。skill 可以自带表单定义，Claude 只传预填值。未知字段名、文件缺失或格式错误会直接返回给 Claude，不弹表单。不再要求必须传 `title`/`fields`。
