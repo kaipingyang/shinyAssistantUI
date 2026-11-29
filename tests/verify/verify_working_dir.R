@@ -54,6 +54,14 @@ chk("dir-B sessions replace dir-A", wait_for("document.body.innerText.includes('
 
 # ── 收藏夹：保存当前(dir-B) → Favorites 出现 → 切到 dir-A → 点收藏跳回 dir-B → 删除 ──
 click_sel("[data-slot=aui_working_dir_save]")
+# Favorites start collapsed; expand the list before checking it.
+open_favorites <- function() {
+  if (!isTRUE(value("document.querySelector('[data-slot=aui_projects_toggle]')?.getAttribute('aria-expanded')==='true'"))) {
+    wait_for("!!document.querySelector('[data-slot=aui_projects_toggle]')", 6)
+    click_sel("[data-slot=aui_projects_toggle]")
+  }
+}
+open_favorites()
 chk("favorite saved (dir-B appears in Favorites)", wait_for("!!document.querySelector('[data-slot=aui_project_item][data-project*=dir-B]')", 6))
 # 切到 dir-A
 click_sel("[data-slot=aui_working_dir_change]")
@@ -62,9 +70,11 @@ value("(function(){const i=document.querySelector('[data-slot=aui_working_dir_in
 key_enter()
 chk("switched to dir-A via input", wait_for("(document.querySelector('[data-slot=aui_working_dir]')?.getAttribute('data-working-dir')||'').includes('dir-A')", 8))
 # 点收藏的 dir-B → 跳回
+open_favorites()
 click_sel("[data-slot=aui_project_item][data-project*=dir-B] [data-slot=aui_project_jump]")
 chk("clicking a favorite jumps to that folder (dir-B)", wait_for("(document.querySelector('[data-slot=aui_working_dir]')?.getAttribute('data-working-dir')||'').includes('dir-B') && document.body.innerText.includes('B session')", 8))
 # 删除收藏
+open_favorites()
 click_sel("[data-slot=aui_project_item][data-project*=dir-B] [data-slot=aui_project_remove]")
 chk("removing a favorite drops it from the list", wait_for("!document.querySelector('[data-slot=aui_project_item][data-project*=dir-B]')", 6))
 
