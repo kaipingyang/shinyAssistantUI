@@ -238,9 +238,9 @@
 
 .new_support_bundle_controller <- function(
     diagnostics_root,
-    picker = function() rstudioapi::selectFile(
+    picker = function() .addin_rstudio_dialog(function() rstudioapi::selectFile(
       caption = "Export support bundle", label = "Export", existing = FALSE
-    ),
+    )),
     start_worker = .start_diagnostics_export_worker) {
   state <- new.env(parent = emptyenv()); state$workers <- list(); state$closed <- FALSE
   pick <- function() {
