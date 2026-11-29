@@ -29,3 +29,16 @@ src/*.o
 src/*.so
 src/**/*.o
 src/**/*.so
+
+# Local feedback material, review drafts and investigation reports (not part of the package)
+/image/
+/CODE_REVIEW_*.md
+/documents/ASSISTANT-UI-UPGRADE-A2UI-INVESTIGATION.md
+/documents/BROWSER-SCRIPT-EVENTS-INVESTIGATION-20260922.md
+/documents/STREAMING-FOLLOW-INVESTIGATION-20260922.md
+/documents/*.html
+
+# Stray run artefacts
+*.log
+*.pid
+**/.claude_session_map*.rds
