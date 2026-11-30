@@ -105,9 +105,16 @@
   paste0(.history_base36(first), .history_base36(second))
 }
 
+# Digest for sampled transcript bytes: native SHA-256 when the compiled helper is
+# available (fast), otherwise the portable FNV-style hash above.
+.history_digest_raw <- function(bytes) {
+  digest <- tryCatch(.native_sha256(bytes), error = function(error) NULL)
+  if (is.null(digest)) .history_hash_raw(bytes) else digest
+}
+
 .history_source_sample_hash <- function(path, complete_end) {
   complete_end <- as.numeric(complete_end)
-  if (!is.finite(complete_end) || complete_end <= 0) return(.history_hash_raw(raw()))
+  if (!is.finite(complete_end) || complete_end <= 0) return(.history_digest_raw(raw()))
   width <- min(64 * 1024, complete_end)
   connection <- file(path, open = "rb")
   on.exit(close(connection), add = TRUE)
@@ -117,7 +124,26 @@
     seek(connection, where = max(0, complete_end - width), origin = "start")
     suffix <- readBin(connection, what = "raw", n = width)
   }
-  .history_hash_raw(c(prefix, as.raw(0L), suffix))
+  .history_digest_raw(c(prefix, as.raw(0L), suffix))
+}
+
+# Sixteen evenly spaced 4 KiB windows over [0, complete_end). Together with the
+# head/tail sample this detects rewrites (compact, truncation, edits that shift
+# bytes) of the already indexed prefix at O(1) cost in the file size.
+.history_prefix_probe <- function(path, complete_end, windows = 16L, width = 4096) {
+  complete_end <- as.numeric(complete_end)
+  if (!is.finite(complete_end) || complete_end <= 0) return(.history_digest_raw(raw()))
+  width <- min(width, complete_end)
+  starts <- unique(floor(seq(0, complete_end - width, length.out = windows)))
+  connection <- file(path, open = "rb")
+  on.exit(close(connection), add = TRUE)
+  chunks <- lapply(starts, function(start) {
+    seek(connection, where = start, origin = "start")
+    readBin(connection, what = "raw", n = width)
+  })
+  .history_digest_raw(c(
+    charToRaw(format(complete_end, scientific = FALSE)), as.raw(0L), unlist(chunks)
+  ))
 }
 
 .claude_history_source <- function(path) {
@@ -130,17 +156,19 @@
     size = as.numeric(info$size),
     mtime = as.numeric(info$mtime),
     complete_end = complete_end,
-    sample_hash = .history_source_sample_hash(path, complete_end)
+    sample_hash = .history_source_sample_hash(path, complete_end),
+    prefix_probe = .history_prefix_probe(path, complete_end)
   )
 }
 
 .claude_history_revision <- function(source, sdk_version) {
   .history_hash_text(c(
-    "history-index-v2", sdk_version, source$path,
+    "history-index-v3", sdk_version, source$path,
     format(source$size, scientific = FALSE),
     format(source$mtime, digits = 17, scientific = FALSE),
     format(source$complete_end, scientific = FALSE),
-    source$sample_hash
+    source$sample_hash,
+    source$prefix_probe %||% ""
   ))
 }
 
@@ -193,53 +221,170 @@
   )
 }
 
-.build_claude_history_index <- function(path, sdk_version = NULL) {
+# Parse one complete JSONL record (without its line terminator) into index
+# metadata. Returns NULL for records the history never renders or links.
+.history_parse_index_line <- function(line, start, end) {
+  entry <- tryCatch(
+    jsonlite::fromJSON(line, simplifyVector = FALSE),
+    error = function(error) NULL
+  )
+  if (is.null(entry) || !is.list(entry) || is.null(names(entry)) ||
+      !(identical(entry[["type"]], "user") || identical(entry[["type"]], "assistant") ||
+        identical(entry[["type"]], "progress") || identical(entry[["type"]], "system") ||
+        identical(entry[["type"]], "attachment")) ||
+      !is.character(entry[["uuid"]]) || length(entry[["uuid"]]) != 1L ||
+      is.na(entry[["uuid"]]) || !nzchar(entry[["uuid"]])) return(NULL)
+  content <- .history_content_metadata(entry)
+  parent <- entry[["parentUuid"]]
+  if (!is.character(parent) || length(parent) != 1L || is.na(parent)) parent <- NULL
+  list(
+    uuid = entry[["uuid"]],
+    parent = parent,
+    type = entry[["type"]],
+    is_sidechain = isTRUE(entry[["isSidechain"]]),
+    is_meta = isTRUE(entry[["isMeta"]]),
+    has_team = !is.null(entry[["teamName"]]),
+    compact = content$compact,
+    renderable = content$renderable,
+    tool_uses = content$tool_uses,
+    tool_results = content$tool_results,
+    start = start,
+    end = end
+  )
+}
+
+# Parse the complete lines in the byte range [from, to). `to` must be a line
+# boundary (the byte after an LF). Bytes are read in bounded chunks; offsets are
+# exact byte offsets, so UTF-8 sequences (which never contain 0x0A) and CRLF
+# terminators cannot shift record boundaries.
+.history_parse_index_range <- function(path, from, to,
+                                       chunk_bytes = getOption(
+                                         "shinyAssistantUI.history_index_chunk_bytes",
+                                         32 * 1024^2
+                                       )) {
+  from <- as.numeric(from)
+  to <- as.numeric(to)
+  if (!is.finite(from) || !is.finite(to) || to <= from) return(list())
+  chunk_bytes <- max(64 * 1024, as.numeric(chunk_bytes))
+  connection <- file(path, open = "rb")
+  on.exit(close(connection), add = TRUE)
+  seek(connection, where = from, origin = "start")
+  entries <- vector("list", 1024L)
+  count <- 0L
+  carry <- raw()
+  position <- from
+  while (position < to) {
+    wanted <- min(chunk_bytes, to - position)
+    bytes <- readBin(connection, what = "raw", n = wanted)
+    if (!length(bytes)) break
+    position <- position + length(bytes)
+    buffer <- if (length(carry)) c(carry, bytes) else bytes
+    buffer_start <- position - length(buffer)
+    breaks <- which(buffer == as.raw(10L))
+    if (!length(breaks)) {
+      carry <- buffer
+      next
+    }
+    line_starts <- c(1L, utils::head(breaks, -1L) + 1L)
+    for (index in seq_along(breaks)) {
+      first <- line_starts[[index]]
+      last <- breaks[[index]] - 1L
+      if (last >= first && buffer[[last]] == as.raw(13L)) last <- last - 1L
+      if (last < first) next
+      line <- rawToChar(buffer[first:last])
+      Encoding(line) <- "UTF-8"
+      parsed <- .history_parse_index_line(
+        line, buffer_start + first - 1, buffer_start + breaks[[index]]
+      )
+      if (is.null(parsed)) next
+      count <- count + 1L
+      if (count > length(entries)) length(entries) <- length(entries) * 2L
+      entries[[count]] <- parsed
+    }
+    last_break <- breaks[[length(breaks)]]
+    carry <- if (last_break < length(buffer)) buffer[(last_break + 1L):length(buffer)] else raw()
+  }
+  entries[seq_len(count)]
+}
+
+# Column vectors over index entries, kept alongside `entries` so chain/unit
+# selection is vectorized instead of walking 10^4-10^5 entry lists per read.
+.history_index_columns <- function(entries) {
+  list(
+    uuid = vapply(entries, function(entry) entry$uuid, character(1)),
+    parent = vapply(entries, function(entry) {
+      parent <- entry$parent
+      if (is.character(parent) && length(parent) == 1L && !is.na(parent)) parent else NA_character_
+    }, character(1)),
+    type = vapply(entries, function(entry) entry$type %||% "", character(1)),
+    main = vapply(entries, function(entry) {
+      !isTRUE(entry$is_sidechain) && !isTRUE(entry$is_meta) && !isTRUE(entry$has_team)
+    }, logical(1)),
+    renderable = vapply(entries, function(entry) isTRUE(entry$renderable), logical(1)),
+    compact = vapply(entries, function(entry) isTRUE(entry$compact), logical(1)),
+    start = vapply(entries, function(entry) as.numeric(entry$start), numeric(1)),
+    end = vapply(entries, function(entry) as.numeric(entry$end), numeric(1)),
+    results = vapply(entries, function(entry) length(entry$tool_results), integer(1))
+  )
+}
+
+.history_index_columns_for <- function(index) {
+  columns <- index$columns
+  if (is.list(columns) && length(columns$uuid) == length(index$entries) &&
+      all(c("uuid", "parent", "type", "main", "renderable", "compact", "start", "end",
+            "results") %in% names(columns))) {
+    return(columns)
+  }
+  .history_index_columns(index$entries)
+}
+
+.history_bind_columns <- function(left, right) {
+  stats::setNames(lapply(names(left), function(name) c(left[[name]], right[[name]])), names(left))
+}
+
+.build_claude_history_index <- function(path, sdk_version = NULL, source = NULL) {
   sdk_version <- as.character(sdk_version %||% tryCatch(
     utils::packageVersion("ClaudeAgentSDK"), error = function(error) "unknown"
   ))
-  source <- .claude_history_source(path)
-  entries <- list()
-  if (source$complete_end > 0) {
-    connection <- file(source$path, open = "rb", encoding = "UTF-8")
-    on.exit(close(connection), add = TRUE)
-    repeat {
-      start <- as.numeric(seek(connection, where = NA, origin = "start"))
-      if (start >= source$complete_end) break
-      line <- readLines(connection, n = 1L, warn = FALSE, encoding = "UTF-8")
-      if (!length(line)) break
-      end <- as.numeric(seek(connection, where = NA, origin = "start"))
-      if (end > source$complete_end) break
-      entry <- tryCatch(
-        jsonlite::fromJSON(line, simplifyVector = FALSE),
-        error = function(error) NULL
-      )
-      if (is.null(entry) || !is.list(entry) ||
-          !(entry[["type"]] %in% c("user", "assistant", "progress", "system", "attachment")) ||
-          !is.character(entry[["uuid"]]) || length(entry[["uuid"]]) != 1L ||
-          is.na(entry[["uuid"]]) || !nzchar(entry[["uuid"]])) next
-      content <- .history_content_metadata(entry)
-      entries[[length(entries) + 1L]] <- list(
-        uuid = entry[["uuid"]],
-        parent = entry[["parentUuid"]] %||% NULL,
-        type = entry[["type"]],
-        is_sidechain = isTRUE(entry[["isSidechain"]]),
-        is_meta = isTRUE(entry[["isMeta"]]),
-        has_team = !is.null(entry[["teamName"]]),
-        compact = content$compact,
-        renderable = content$renderable,
-        tool_uses = content$tool_uses,
-        tool_results = content$tool_results,
-        start = start,
-        end = end
-      )
-    }
-  }
+  source <- source %||% .claude_history_source(path)
+  entries <- .history_parse_index_range(source$path, 0, source$complete_end)
   list(
-    schema = 2L,
+    schema = 3L,
     sdk_version = sdk_version,
     source = source,
     revision = .claude_history_revision(source, sdk_version),
-    entries = entries
+    entries = entries,
+    columns = .history_index_columns(entries)
+  )
+}
+
+# Extend a schema-3 index whose indexed prefix is unchanged. Returns NULL when
+# the cached index cannot be extended (other path/SDK/schema, shrink, rewrite).
+.extend_claude_history_index <- function(cached, source, sdk_version) {
+  if (!is.list(cached) || !identical(cached$schema, 3L) ||
+      !identical(cached$sdk_version, as.character(sdk_version)) ||
+      !is.list(cached$entries) || !is.list(cached$source) ||
+      !identical(cached$source$path, source$path)) return(NULL)
+  previous_end <- suppressWarnings(as.numeric(cached$source$complete_end))
+  if (length(previous_end) != 1L || !is.finite(previous_end) || previous_end < 0 ||
+      source$complete_end < previous_end || source$size < previous_end) return(NULL)
+  if (!is.character(cached$source$sample_hash) || !is.character(cached$source$prefix_probe)) {
+    return(NULL)
+  }
+  if (!identical(.history_source_sample_hash(source$path, previous_end),
+                 cached$source$sample_hash) ||
+      !identical(.history_prefix_probe(source$path, previous_end),
+                 cached$source$prefix_probe)) return(NULL)
+  appended <- .history_parse_index_range(source$path, previous_end, source$complete_end)
+  list(
+    schema = 3L,
+    sdk_version = as.character(sdk_version),
+    source = source,
+    revision = .claude_history_revision(source, sdk_version),
+    entries = c(cached$entries, appended),
+    columns = .history_bind_columns(
+      .history_index_columns_for(cached), .history_index_columns(appended)
+    )
   )
 }
 
@@ -310,7 +455,7 @@
 }
 
 .history_index_valid <- function(index, source, sdk_version) {
-  is.list(index) && identical(index$schema, 2L) &&
+  is.list(index) && identical(index$schema, 3L) &&
     identical(index$sdk_version, as.character(sdk_version)) &&
     is.list(index$entries) && is.list(index$source) &&
     identical(index$source$path, source$path) &&
@@ -318,6 +463,7 @@
     identical(index$source$mtime, source$mtime) &&
     identical(index$source$complete_end, source$complete_end) &&
     identical(index$source$sample_hash, source$sample_hash) &&
+    identical(index$source$prefix_probe, source$prefix_probe) &&
     identical(index$revision, .claude_history_revision(source, sdk_version))
 }
 
@@ -327,88 +473,230 @@
   Sys.chmod(directory, mode = "0700", use_umask = FALSE)
   temporary <- tempfile("history-index-", tmpdir = directory)
   on.exit(if (file.exists(temporary)) unlink(temporary, force = TRUE), add = TRUE)
-  saveRDS(index, temporary, version = 3)
+  saveRDS(index, temporary, version = 3, compress = FALSE)
   Sys.chmod(temporary, mode = "0600", use_umask = FALSE)
   if (!file.rename(temporary, path)) stop("Could not atomically replace history index")
   Sys.chmod(path, mode = "0600", use_umask = FALSE)
   invisible(path)
 }
 
+.read_history_sidecar <- function(sidecar) {
+  if (!file.exists(sidecar)) return(NULL)
+  tryCatch(readRDS(sidecar), error = function(error) NULL)
+}
+
+# Returns the index for the current transcript: the cached sidecar when it is
+# still valid, the cached index extended by the appended complete lines when its
+# prefix is unchanged, otherwise a full rebuild. `source`/`cached` let callers
+# that already computed them avoid a second read.
 .load_claude_history_index <- function(
-    path, cache_root = .claude_history_cache_root(), sdk_version = NULL) {
+    path, cache_root = .claude_history_cache_root(), sdk_version = NULL,
+    source = NULL, cached = NULL) {
   sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
-  source <- .claude_history_source(path)
+  source <- source %||% .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
-  cached <- if (file.exists(sidecar)) tryCatch(readRDS(sidecar), error = function(error) NULL) else NULL
+  cached <- cached %||% .read_history_sidecar(sidecar)
   if (.history_index_valid(cached, source, sdk_version)) {
     try(Sys.setFileTime(sidecar, Sys.time()), silent = TRUE)
     .prune_history_sidecars(cache_root, keep = sidecar)
     cached$sidecar_path <- sidecar
     return(cached)
   }
-  rebuilt <- .build_claude_history_index(source$path, sdk_version = sdk_version)
+  cached$sidecar_path <- NULL
+  rebuilt <- .extend_claude_history_index(cached, source, sdk_version) %||%
+    .build_claude_history_index(source$path, sdk_version = sdk_version, source = source)
   .write_history_sidecar(rebuilt, sidecar)
   .prune_history_sidecars(cache_root, keep = sidecar)
   rebuilt$sidecar_path <- sidecar
   rebuilt
 }
 
-.claude_index_chain <- function(entries) {
-  if (!length(entries)) return(list())
-  uuids <- vapply(entries, `[[`, character(1), "uuid")
-  by_uuid <- stats::setNames(entries, uuids)
-  positions <- stats::setNames(seq_along(entries), uuids)
-  parents <- vapply(entries, function(entry) entry$parent %||% NA_character_, character(1))
-  parent_uuids <- stats::na.omit(parents)
-  terminals <- Filter(function(entry) !(entry$uuid %in% parent_uuids), entries)
-  leaves <- list()
-  for (terminal in terminals) {
-    current <- terminal
-    seen <- character()
-    while (!is.null(current)) {
-      if (current$uuid %in% seen) break
-      seen <- c(seen, current$uuid)
-      if (current$type %in% c("user", "assistant")) {
-        leaves[[length(leaves) + 1L]] <- current
-        break
+# Background first builds ------------------------------------------------------
+
+.history_index_jobs <- new.env(parent = emptyenv())
+
+.history_index_job_count <- function() length(ls(.history_index_jobs, all.names = TRUE))
+
+.history_background_available <- function() {
+  requireNamespace("callr", quietly = TRUE)
+}
+
+.history_index_schedule <- function(callback, delay) {
+  later::later(callback, delay = delay)
+}
+
+.history_worker_dev_path <- function() {
+  if (!requireNamespace("pkgload", quietly = TRUE)) return(NULL)
+  dev <- tryCatch(pkgload::is_dev_package("shinyAssistantUI"), error = function(error) FALSE)
+  if (!isTRUE(dev)) return(NULL)
+  path <- tryCatch(getNamespaceInfo("shinyAssistantUI", "path"), error = function(error) NULL)
+  if (is.null(path) || !file.exists(file.path(path, "DESCRIPTION"))) return(NULL)
+  path
+}
+
+.start_history_index_worker <- function(path, cache_root, sdk_version) {
+  limits <- .history_sidecar_limits()
+  callr::r_bg(
+    function(path, cache_root, sdk_version, dev_path, entries, bytes) {
+      options(
+        shinyAssistantUI.history_index_entries = entries,
+        shinyAssistantUI.history_index_bytes = bytes
+      )
+      if (!is.null(dev_path)) {
+        pkgload::load_all(dev_path, quiet = TRUE, helpers = FALSE, attach_testthat = FALSE)
       }
-      current <- if (!is.null(current$parent)) by_uuid[[current$parent]] else NULL
+      namespace <- asNamespace("shinyAssistantUI")
+      index <- namespace$.load_claude_history_index(
+        path, cache_root = cache_root, sdk_version = sdk_version
+      )
+      list(entries = length(index$entries), revision = index$revision)
+    },
+    args = list(
+      path = path, cache_root = cache_root, sdk_version = sdk_version,
+      dev_path = .history_worker_dev_path(),
+      entries = limits$entries, bytes = limits$bytes
+    ),
+    stdout = NULL, stderr = NULL, supervise = TRUE, package = FALSE
+  )
+}
+
+# Non-blocking index request. Returns list(state = "ready", index = ...) or
+# list(state = "pending") while a background worker builds a large index.
+# Work below `shinyAssistantUI.history_index_background_bytes` (default 16 MiB
+# of unparsed bytes), or any work when callr is unavailable, stays synchronous.
+.request_claude_history_index <- function(
+    path, cache_root = .claude_history_cache_root(), sdk_version = NULL,
+    background = TRUE, cached = NULL) {
+  sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
+  source <- .claude_history_source(path)
+  sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  job <- get0(sidecar, envir = .history_index_jobs, inherits = FALSE)
+  worker_failed <- FALSE
+  if (!is.null(job)) {
+    alive <- tryCatch(job$process$is_alive(), error = function(error) FALSE)
+    if (alive) return(list(state = "pending", sidecar = sidecar, started = job$started))
+    rm(list = sidecar, envir = .history_index_jobs)
+    outcome <- tryCatch(job$process$get_result(), error = function(error) error)
+    worker_failed <- inherits(outcome, "error")
+  }
+  # An in-memory index from the caller is only a base to extend: it is
+  # validated against the transcript exactly like the sidecar copy.
+  if (!is.list(cached) || !identical(cached$source$path, source$path)) {
+    cached <- .read_history_sidecar(sidecar)
+  }
+  pending_bytes <- 0
+  if (!.history_index_valid(cached, source, sdk_version)) {
+    previous_end <- suppressWarnings(as.numeric(cached$source$complete_end %||% 0))
+    if (!length(previous_end) || !is.finite(previous_end)) previous_end <- 0
+    appendable <- is.list(cached) && identical(cached$schema, 3L) &&
+      identical(cached$sdk_version, sdk_version) &&
+      previous_end <= source$complete_end
+    pending_bytes <- source$complete_end - if (appendable) previous_end else 0
+  }
+  threshold <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
+  ))[[1L]])
+  if (is.na(threshold) || threshold < 0) threshold <- 16 * 1024^2
+  if (isTRUE(background) && !worker_failed && pending_bytes > threshold &&
+      isTRUE(.history_background_available())) {
+    process <- tryCatch(
+      .start_history_index_worker(source$path, cache_root, sdk_version),
+      error = function(error) NULL
+    )
+    if (!is.null(process)) {
+      assign(sidecar, list(process = process, started = Sys.time()),
+             envir = .history_index_jobs)
+      return(list(state = "pending", sidecar = sidecar, started = Sys.time()))
     }
   }
-  if (!length(leaves)) return(list())
-  main <- Filter(function(entry) {
-    !entry$is_sidechain && !entry$is_meta && !entry$has_team
-  }, leaves)
-  pool <- if (length(main)) main else leaves
-  leaf_positions <- vapply(pool, function(entry) positions[[entry$uuid]] %||% -1L, integer(1))
-  current <- pool[[which.max(leaf_positions)]]
-  chain <- list()
-  seen <- character()
-  while (!is.null(current)) {
-    if (current$uuid %in% seen) break
-    seen <- c(seen, current$uuid)
-    chain[[length(chain) + 1L]] <- current
-    current <- if (!is.null(current$parent)) by_uuid[[current$parent]] else NULL
+  list(
+    state = "ready",
+    index = .load_claude_history_index(
+      source$path, cache_root = cache_root, sdk_version = sdk_version,
+      source = source, cached = cached
+    )
+  )
+}
+
+
+# Linear-time chain selection over integer parent indices. Same rules as the
+# original list walk: every terminal record walks up to its nearest user or
+# assistant ancestor (a leaf); the latest main-branch leaf (not sidechain, meta
+# or team) wins, otherwise the latest leaf; the chain is its ancestor path.
+# Parent lookups resolve to the first record with that uuid; cycles stop.
+.claude_index_chain_positions <- function(columns) {
+  count <- length(columns$uuid)
+  if (!count) return(integer())
+  uuids <- columns$uuid
+  parents <- columns$parent
+  first_index <- match(uuids, uuids)
+  parent_index <- match(parents, uuids)
+  conversational <- columns$type == "user" | columns$type == "assistant"
+  terminals <- which(!(uuids %in% parents[!is.na(parents)]))
+  # Walk all terminals upward together until each reaches a conversational
+  # record or the root; at most `count` steps bounds parent cycles.
+  current <- terminals
+  leaf <- rep(NA_integer_, length(terminals))
+  active <- rep(TRUE, length(terminals))
+  steps <- 0L
+  while (any(active) && steps <= count) {
+    open <- which(active)
+    at <- current[open]
+    hit <- conversational[at]
+    leaf[open[hit]] <- at[hit]
+    active[open[hit]] <- FALSE
+    moving <- open[!hit]
+    current[moving] <- parent_index[current[moving]]
+    active[moving[is.na(current[moving])]] <- FALSE
+    steps <- steps + 1L
   }
-  rev(chain)
+  leaves <- leaf[!is.na(leaf)]
+  if (!length(leaves)) return(integer())
+  main <- leaves[columns$main[leaves]]
+  pool <- if (length(main)) main else leaves
+  current <- pool[[which.max(first_index[pool])]]
+  visited <- logical(count)
+  path <- integer(count)
+  length_path <- 0L
+  while (!is.na(current)) {
+    key <- first_index[[current]]
+    if (visited[[key]]) break
+    visited[[key]] <- TRUE
+    length_path <- length_path + 1L
+    path[[length_path]] <- current
+    current <- parent_index[[current]]
+  }
+  rev(path[seq_len(length_path)])
+}
+
+.claude_index_chain <- function(entries) {
+  if (!length(entries)) return(list())
+  entries[.claude_index_chain_positions(.history_index_columns(entries))]
 }
 
 .claude_index_units <- function(index) {
-  chain <- .claude_index_chain(index$entries)
-  visible <- Filter(function(entry) {
-    entry$type %in% c("user", "assistant") && !entry$is_meta &&
-      !entry$is_sidechain && !entry$has_team && isTRUE(entry$renderable)
-  }, chain)
-  units <- list()
-  for (entry in visible) {
-    role <- if (identical(entry$type, "user") && !isTRUE(entry$compact)) "user" else "assistant"
-    if (identical(role, "user") || !length(units)) {
-      units[[length(units) + 1L]] <- list(entry)
-    } else {
-      units[[length(units)]][[length(units[[length(units)]]) + 1L]] <- entry
-    }
-  }
-  list(chain = chain, units = units)
+  columns <- .history_index_columns_for(index)
+  positions <- .claude_index_chain_positions(columns)
+  chain <- index$entries[positions]
+  carrier_positions <- positions[columns$results[positions] > 0L]
+  empty <- list(chain = chain, units = list(), unit_positions = list(),
+                chain_ids = columns$uuid[positions], columns = columns,
+                carriers = index$entries[carrier_positions],
+                carrier_positions = carrier_positions)
+  if (!length(positions)) return(empty)
+  type <- columns$type[positions]
+  keep <- (type == "user" | type == "assistant") & columns$main[positions] &
+    columns$renderable[positions]
+  visible <- positions[keep]
+  if (!length(visible)) return(empty)
+  # A non-compact user record opens a unit; the first visible record always does.
+  opens <- columns$type[visible] == "user" & !columns$compact[visible]
+  opens[[1L]] <- TRUE
+  group <- factor(cumsum(opens))
+  unit_positions <- unname(split(visible, group))
+  empty$units <- lapply(unit_positions, function(at) index$entries[at])
+  empty$unit_positions <- unit_positions
+  empty
 }
 
 .encode_history_cursor <- function(traversal_id, revision, upper) {
@@ -433,9 +721,13 @@
   }, error = function(error) NULL)
 }
 
-.read_claude_index_entries <- function(index, selected_ids, dependencies) {
+.read_claude_index_entries <- function(index, selected_ids, dependencies, chain = NULL,
+                                       chain_ids = NULL) {
   required <- unique(c(as.character(selected_ids), as.character(dependencies)))
-  metadata <- Filter(function(entry) entry$uuid %in% required, .claude_index_chain(index$entries))
+  chain <- chain %||% .claude_index_chain(index$entries)
+  if (!length(chain)) return(list())
+  chain_ids <- chain_ids %||% vapply(chain, `[[`, character(1), "uuid")
+  metadata <- chain[chain_ids %in% required]
   if (!length(metadata)) return(list())
   connection <- file(index$source$path, open = "rb")
   on.exit(close(connection), add = TRUE)
@@ -453,6 +745,143 @@
     )
   })
 }
+
+# Uuids of chain records carrying a tool_result for any of `tool_ids`.
+.claude_index_dependency_ids <- function(chain, tool_ids) {
+  if (!length(tool_ids) || !length(chain)) return(character())
+  carriers <- Filter(function(entry) length(entry$tool_results) > 0L, chain)
+  if (!length(carriers)) return(character())
+  hits <- vapply(carriers, function(entry) any(entry$tool_results %in% tool_ids), logical(1))
+  vapply(carriers[hits], `[[`, character(1), "uuid")
+}
+
+# Convert units [lower, upper] (or `unit_indices`) of a `.claude_index_units()` result.
+.claude_index_convert_units <- function(index, indexed, lower, upper,
+                                        decisions = list(), metadata = list(),
+                                        unit_indices = NULL) {
+  if (is.null(unit_indices)) {
+    if (upper < lower || lower < 1L) return(list())
+    unit_indices <- seq.int(lower, upper)
+  }
+  if (!length(unit_indices)) return(list())
+  selected <- unlist(indexed$units[unit_indices], recursive = FALSE)
+  selected_ids <- vapply(selected, `[[`, character(1), "uuid")
+  tool_ids <- unique(unlist(lapply(selected, `[[`, "tool_uses"), use.names = FALSE))
+  dependency_ids <- .claude_index_dependency_ids(indexed$carriers %||% indexed$chain, tool_ids)
+  raw_messages <- .read_claude_index_entries(
+    index, selected_ids, dependency_ids, chain = indexed$chain, chain_ids = indexed$chain_ids
+  )
+  converted <- .claude_msgs_to_thread(raw_messages, decisions = decisions, metadata = metadata)
+  Filter(function(message) sub("^h-", "", message$id) %in% selected_ids, converted)
+}
+
+.history_reconcile_limits <- function() {
+  bytes <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_reconcile_bytes", 16 * 1024^2
+  ))[[1L]])
+  units <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_reconcile_units", 200L
+  ))[[1L]])
+  if (is.na(bytes) || bytes < 0) bytes <- 16 * 1024^2
+  if (is.na(units) || units < 1) units <- 200
+  list(bytes = bytes, units = units)
+}
+
+# Newest complete units whose raw bytes (records plus the tool results they
+# depend on) fit `max_bytes`, at most `max_units`; always at least the newest
+# unit. Small sessions convert their whole history, huge ones a bounded tail.
+# `cache` (an environment owned by the caller) keeps each unit's converted
+# messages keyed by the unit's records and tool-result dependencies, so a new
+# turn converts only new or changed units. Callers must drop the cache when
+# decisions/metadata change.
+.claude_index_tail_messages <- function(
+    index, decisions = list(), metadata = list(),
+    max_bytes = .history_reconcile_limits()$bytes,
+    cache = NULL,
+    max_units = .history_reconcile_limits()$units) {
+  max_bytes <- suppressWarnings(as.numeric(max_bytes)[[1L]])
+  if (is.na(max_bytes) || max_bytes < 0) max_bytes <- 16 * 1024^2
+  max_units <- suppressWarnings(as.numeric(max_units)[[1L]])
+  if (is.na(max_units) || max_units < 1) max_units <- 200
+  indexed <- .claude_index_units(index)
+  units <- indexed$units
+  if (!length(units)) return(list())
+  columns <- indexed$columns
+  carriers <- indexed$carriers
+  per_carrier <- lengths(lapply(carriers, `[[`, "tool_results"))
+  result_ids <- unlist(lapply(carriers, `[[`, "tool_results"), use.names = FALSE)
+  at <- indexed$carrier_positions
+  result_sizes <- rep(columns$end[at] - columns$start[at], per_carrier)
+  result_keys <- rep(paste0(columns$uuid[at], "@", sprintf("%.0f", columns$start[at])),
+                     per_carrier)
+  tools_of <- function(position) {
+    unique(unlist(lapply(units[[position]], `[[`, "tool_uses"), use.names = FALSE))
+  }
+  bytes_of <- function(position) {
+    rows <- indexed$unit_positions[[position]]
+    own <- sum(columns$end[rows] - columns$start[rows])
+    tools <- tools_of(position)
+    own + if (length(tools) && length(result_ids)) {
+      sum(result_sizes[!is.na(match(result_ids, tools))])
+    } else 0
+  }
+  upper <- length(units)
+  lower <- upper
+  total <- bytes_of(upper)
+  while (lower > 1L && (upper - lower + 1L) < max_units) {
+    candidate <- bytes_of(lower - 1L)
+    if (total + candidate > max_bytes) break
+    lower <- lower - 1L
+    total <- total + candidate
+  }
+  if (!is.environment(cache)) {
+    return(.claude_index_convert_units(index, indexed, lower, upper, decisions, metadata))
+  }
+  positions <- seq.int(lower, upper)
+  selected_tools <- lapply(positions, tools_of)
+  wanted <- unique(unlist(selected_tools, use.names = FALSE))
+  hit <- if (length(wanted) && length(result_ids)) {
+    !is.na(match(result_ids, wanted))
+  } else logical(length(result_ids))
+  hit_ids <- result_ids[hit]
+  hit_keys <- result_keys[hit]
+  keys <- vapply(seq_along(positions), function(offset) {
+    rows <- indexed$unit_positions[[positions[[offset]]]]
+    tools <- selected_tools[[offset]]
+    text <- paste(c(
+      index$source$path,
+      paste0(columns$uuid[rows], "@", sprintf("%.0f", columns$start[rows])),
+      "|", if (length(tools)) sort(unique(hit_keys[hit_ids %in% tools])) else character()
+    ), collapse = "\034")
+    .history_digest_raw(charToRaw(enc2utf8(text)))
+  }, character(1))
+  missing <- !vapply(keys, exists, logical(1), envir = cache, inherits = FALSE,
+                     USE.NAMES = FALSE)
+  if (any(missing)) {
+    converted <- .claude_index_convert_units(
+      index, indexed, decisions = decisions, metadata = metadata,
+      unit_indices = positions[missing]
+    )
+    owner_offsets <- which(missing)
+    owner <- unlist(lapply(owner_offsets, function(offset) {
+      rep(offset, length(indexed$unit_positions[[positions[[offset]]]]))
+    }), use.names = FALSE)
+    names(owner) <- unlist(lapply(owner_offsets, function(offset) {
+      columns$uuid[indexed$unit_positions[[positions[[offset]]]]]
+    }), use.names = FALSE)
+    message_owner <- owner[sub("^h-", "", vapply(converted, function(message) {
+      as.character(message$id %||% "")
+    }, character(1)))]
+    for (offset in owner_offsets) {
+      assign(keys[[offset]], converted[!is.na(message_owner) & message_owner == offset],
+             envir = cache)
+    }
+  }
+  stale <- setdiff(ls(cache, all.names = TRUE), keys)
+  if (length(stale)) rm(list = stale, envir = cache)
+  unlist(lapply(keys, get, envir = cache, inherits = FALSE), recursive = FALSE) %||% list()
+}
+
 
 .history_stale_page <- function(revision = NULL) {
   structure(list(
@@ -511,15 +940,9 @@
   }
   bounds <- .history_unit_bounds(units, upper, limit)
   lower <- bounds$lower
-  selected <- unlist(units[seq.int(lower, upper)], recursive = FALSE)
-  selected_ids <- vapply(selected, `[[`, character(1), "uuid")
-  tool_ids <- unique(unlist(lapply(selected, `[[`, "tool_uses"), use.names = FALSE))
-  dependency_ids <- if (length(tool_ids)) vapply(Filter(function(entry) {
-    length(intersect(entry$tool_results, tool_ids)) > 0L
-  }, indexed$chain), `[[`, character(1), "uuid") else character()
-  raw_messages <- .read_claude_index_entries(index, selected_ids, dependency_ids)
-  converted <- .claude_msgs_to_thread(raw_messages, decisions = decisions, metadata = metadata)
-  converted <- Filter(function(message) sub("^h-", "", message$id) %in% selected_ids, converted)
+  converted <- .claude_index_convert_units(
+    index, indexed, lower, upper, decisions = decisions, metadata = metadata
+  )
   next_upper <- bounds$next_upper
   structure(list(
     messages = converted,
@@ -574,4 +997,100 @@
     revision = revision,
     stale = FALSE
   ), class = c("shinyAssistantUI_history_page", "list"))
+}
+
+# Per-turn reconciler snapshots ---------------------------------------------------
+
+.history_file_stamps <- function(paths) {
+  paths <- as.character(paths %||% character())
+  if (!length(paths)) return(character())
+  info <- suppressWarnings(file.info(paths, extra_cols = FALSE))
+  paste(paths, format(as.numeric(info$size), scientific = FALSE),
+        format(as.numeric(info$mtime), digits = 17, scientific = FALSE), sep = "\034")
+}
+
+.claude_history_index_pending_error <- function() {
+  structure(
+    simpleError("Indexing large conversation history..."),
+    class = c("claude_history_index_pending", "simpleError", "error", "condition")
+  )
+}
+
+# Snapshot reader for `.new_claude_transcript_reconciler()`. For supported SDKs
+# it reads through the incremental sidecar index: an unchanged transcript (size,
+# mtime, complete end, head/tail and prefix samples) plus unchanged decision and
+# metadata files returns the previous snapshot object without parsing; a grown
+# transcript parses only the appended lines and converts the bounded newest
+# units. A large first build in the background worker surfaces as a retryable
+# `claude_history_index_pending` error. Without the index (unsupported SDK, no
+# transcript path, index failure) it uses `fallback`, the SDK full parse.
+.new_claude_history_snapshot_reader <- function(
+    capability = .claude_history_index_capability,
+    cache_root = .claude_history_cache_root(),
+    decisions = function() list(),
+    metadata = function() list(),
+    stamp_paths = function() character(),
+    fallback) {
+  memo <- new.env(parent = emptyenv())
+  memo_order <- character()
+  memo_limit <- 4L
+  function(thread_id, session_id, project) {
+    directory <- project
+    if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
+        !nzchar(as.character(directory[[1L]]))) {
+      directory <- NULL
+    } else {
+      directory <- as.character(directory[[1L]])
+    }
+    supported <- tryCatch(capability(), error = function(error) list(ok = FALSE))
+    path <- if (isTRUE(supported$ok)) tryCatch(
+      supported$finder(session_id, directory),
+      error = function(error) NULL
+    ) else NULL
+    if (is.null(path) || !is.character(path) || length(path) != 1L || is.na(path) ||
+        !file.exists(path)) {
+      return(fallback(thread_id, session_id, project))
+    }
+    key <- paste(directory %||% "", session_id %||% "", thread_id %||% "", sep = "\034")
+    stamps <- .history_file_stamps(stamp_paths())
+    source <- tryCatch(.claude_history_source(path), error = function(error) NULL)
+    if (is.null(source)) return(fallback(thread_id, session_id, project))
+    identity_of <- function(source) list(
+      version = supported$version, path = source$path, size = source$size,
+      mtime = source$mtime, complete_end = source$complete_end,
+      sample_hash = source$sample_hash, prefix_probe = source$prefix_probe,
+      stamps = stamps
+    )
+    cached <- get0(key, envir = memo, inherits = FALSE)
+    unit_cache <- if (!is.null(cached) && identical(cached$stamps, stamps) &&
+                      is.environment(cached$units)) cached$units else new.env(parent = emptyenv())
+    if (!is.null(cached) && identical(cached$identity, identity_of(source))) {
+      return(cached$snapshot)
+    }
+    result <- tryCatch(
+      .request_claude_history_index(
+        path, cache_root = cache_root, sdk_version = supported$version, background = TRUE,
+        cached = cached$index
+      ),
+      error = function(error) NULL
+    )
+    if (is.null(result)) return(fallback(thread_id, session_id, project))
+    if (identical(result$state, "pending")) stop(.claude_history_index_pending_error())
+    snapshot <- .claude_index_tail_messages(
+      result$index, decisions = decisions(), metadata = metadata(), cache = unit_cache
+    )
+    index <- result$index
+    index$sidecar_path <- NULL
+    assign(key, list(
+      identity = identity_of(index$source), snapshot = snapshot,
+      index = index, units = unit_cache, stamps = stamps
+    ), envir = memo)
+    # Bound retained indexes/snapshots to the most recently reconciled threads.
+    memo_order <<- c(setdiff(memo_order, key), key)
+    while (length(memo_order) > memo_limit) {
+      rm(list = memo_order[[1L]], envir = memo)
+      memo_order <<- memo_order[-1L]
+    }
+    snapshot
+  }
 }
