@@ -1,11 +1,12 @@
-// Addin-only: notice that the user's claude-kiro launcher is out of date, with a
-// button that opens the installer app. Generic widgets never create this bridge.
+// Addin-only: notice that the user's claude-kiro launcher is missing or out of
+// date, with a button that opens the installer app. Generic widgets never create this bridge.
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
   addCustomMessageHandler: (type: string, handler: (data: unknown) => void) => void;
 };
 
-export type ClaudeKiroStatus = "hidden" | "outdated" | "opening" | "installer" | "failed";
+export type ClaudeKiroStatus =
+  | "hidden" | "missing" | "outdated" | "opening" | "installer" | "failed";
 
 export type ClaudeKiroState = {
   status: ClaudeKiroStatus;
@@ -16,7 +17,9 @@ export type ClaudeKiroState = {
 
 export type ClaudeKiroAction = "ready" | "upgrade" | "dismiss" | "recheck";
 
-const STATUSES: readonly ClaudeKiroStatus[] = ["hidden", "outdated", "opening", "installer", "failed"];
+const STATUSES: readonly ClaudeKiroStatus[] = [
+  "hidden", "missing", "outdated", "opening", "installer", "failed",
+];
 
 export function parseClaudeKiroState(value: unknown): ClaudeKiroState | undefined {
   if (!value || typeof value !== "object") return undefined;

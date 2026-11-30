@@ -43,6 +43,20 @@ describe("claude-kiro addon parsing", () => {
 });
 
 describe("ClaudeKiroNotice", () => {
+  it("offers Install when claude-kiro is not installed", () => {
+    const act = vi.fn();
+    const win = { closed: false, location: { href: "" }, close: vi.fn() } as unknown as Window;
+    const { container } = render(
+      <ClaudeKiroNotice state={{ status: "missing" }} act={act} openWindow={() => win} />,
+    );
+    expect(container.textContent).toContain("claude-kiro is not installed");
+    const button = container.querySelector("[data-slot=aui_claude_kiro_upgrade]")!;
+    expect(button.textContent).toBe("Install");
+    fireEvent.click(button);
+    expect(act.mock.calls[0][0]).toBe("upgrade");
+    expect(parseClaudeKiroState({ status: "missing" })).toEqual({ status: "missing" });
+  });
+
   it("renders nothing when hidden or without a bridge", () => {
     const { container, rerender } = render(<ClaudeKiroNotice state={{ status: "hidden" }} act={() => {}} />);
     expect(container.innerHTML).toBe("");
