@@ -12,13 +12,23 @@
 #' @param approval Whether Kiro permission requests should wait for widget
 #'   approval. When `FALSE`, requests select Kiro's `allow_once` option.
 #' @param client_factory ACP client constructor. This is injectable for tests.
+#' @param mcp_servers MCP servers passed to ACP `session/new` and
+#'   `session/load`, already in ACP shape (`list(name, command, args,
+#'   env = list(list(name, value)))` for stdio). Either a list, or a
+#'   `function(thread_id)` returning one (per-thread environment, e.g. a thread
+#'   id for routing). Defaults to none.
 #'
 #' @return A coroutine handler suitable for [assistantUIServer()]. Its
-#'   `teardown` attribute closes the ACP child process.
+#'   `teardown` attribute closes the ACP child process. Further attributes:
+#'   `load_session(session_id, thread_id, cwd)` (ACP `session/load`; resolves to
+#'   the replayed `session/update` payloads and binds the thread to that
+#'   session), `commands()` (latest `_kiro.dev/commands/available` command
+#'   list) and `set_permission_mode(mode)` (`"ask"` or `"trust_all"`).
 #' @export
 make_kiro_handler <- function(command = "kiro-cli", args = "acp",
                               cwd = getwd(), env = NULL, approval = TRUE,
-                              client_factory = .acp_client) {
+                              client_factory = .acp_client,
+                              mcp_servers = NULL) {
   if (!is.character(command) || length(command) != 1L || !nzchar(command)) {
     stop("make_kiro_handler(): `command` must be one non-empty string.", call. = FALSE)
   }
@@ -28,19 +38,27 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   if (!is.logical(approval) || length(approval) != 1L || is.na(approval)) {
     stop("make_kiro_handler(): `approval` must be TRUE or FALSE.", call. = FALSE)
   }
+  if (!is.null(mcp_servers) && !is.list(mcp_servers) && !is.function(mcp_servers)) {
+    stop("make_kiro_handler(): `mcp_servers` must be NULL, a list or a function.",
+         call. = FALSE)
+  }
 
   state <- new.env(parent = emptyenv())
   state$client <- NULL
   state$initialize <- NULL
   state$sessions <- list()
   state$active <- list()
+  state$replays <- list()   # session id -> env collecting session/load replay
+  state$commands <- list()
+  state$approval <- approval
+  cwd_default <- cwd
   state$closed <- FALSE
 
-  scalar_text <- function(value, default = "") {
-    if (is.character(value) && length(value) && !is.na(value[[1L]])) {
-      return(value[[1L]])
-    }
-    default
+  scalar_text <- .kiro_scalar_text
+
+  servers_for <- function(thread_id) {
+    servers <- if (is.function(mcp_servers)) mcp_servers(thread_id) else mcp_servers
+    if (is.null(servers)) list() else unname(servers)
   }
 
   option_id <- function(options, kind) {
@@ -58,21 +76,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     list(outcome = list(outcome = "selected", optionId = id))
   }
 
-  result_text <- function(update) {
-    values <- character()
-    for (part in update$content %||% list()) {
-      content <- part$content %||% part
-      if (identical(content$type, "text")) {
-        text <- scalar_text(content$text)
-        if (nzchar(text)) values <- c(values, text)
-      }
-    }
-    if (length(values)) return(paste(values, collapse = "\n"))
-    raw <- update$rawOutput
-    if (is.null(raw)) return("")
-    if (is.character(raw)) return(paste(raw, collapse = "\n"))
-    .acp_json(raw)
-  }
+  result_text <- .kiro_tool_result_text
 
   # Tool cards. A card is announced once per toolCallId and then updated in
   # place (same id, idempotent re-emit) when a later snapshot adds arguments the
@@ -105,7 +109,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   }
 
   show_tool <- function(turn, tool, requires_approval =
-                        isTRUE(approval) && identical(tool$status, "pending")) {
+                        isTRUE(state$approval) && identical(tool$status, "pending")) {
     id <- scalar_text(tool$toolCallId)
     if (!nzchar(id)) return(invisible(FALSE))
     card <- turn$tools[[id]]
@@ -165,10 +169,20 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   }
 
   on_notification <- function(method, params) {
+    if (identical(method, "_kiro.dev/commands/available")) {
+      if (is.list(params$commands)) state$commands <- params$commands
+      return(invisible(NULL))
+    }
     if (!identical(method, "session/update")) return(invisible(NULL))
     session_id <- scalar_text(params$sessionId)
     turn <- state$active[[session_id]]
-    if (is.null(turn)) return(invisible(NULL))
+    if (is.null(turn)) {
+      replay <- state$replays[[session_id]]
+      if (!is.null(replay) && is.list(params$update)) {
+        replay$updates[[length(replay$updates) + 1L]] <- params$update
+      }
+      return(invisible(NULL))
+    }
     update <- params$update
     kind <- scalar_text(update$sessionUpdate)
 
@@ -206,10 +220,10 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
 
     tool <- params$toolCall %||% list()
     tool_id <- scalar_text(tool$toolCallId)
-    show_tool(turn, tool, requires_approval = isTRUE(approval))
+    show_tool(turn, tool, requires_approval = isTRUE(state$approval))
     options <- params$options %||% list()
 
-    if (!isTRUE(approval)) return(selected_outcome(options, TRUE))
+    if (!isTRUE(state$approval)) return(selected_outcome(options, TRUE))
     if (!is.function(turn$wait_for_approval)) return(selected_outcome(options, FALSE))
 
     decision <- tryCatch(turn$wait_for_approval(tool_id), error = function(error) error)
@@ -286,7 +300,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
 
     client <- ensure_client()
     pending <- promises::then(state$initialize, function(value) {
-      client$request("session/new", list(cwd = cwd, mcpServers = list()))
+      client$request("session/new", list(cwd = cwd, mcpServers = servers_for(thread_id)))
     })
     pending <- promises::then(
       pending,
@@ -375,6 +389,58 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
 
   attr(handler, ".coroutine_source") <- .coro_source(handler)
   attr(handler, "supports_concurrent_threads") <- TRUE
+  # History (spec addin-backend-decoupling R2.2): ACP `session/load` replays the
+  # whole conversation as `session/update` notifications before it answers.
+  # They are collected (not rendered live) and the thread is bound to the
+  # loaded session, so the next prompt on that thread continues it (R2.3).
+  attr(handler, "load_session") <- function(session_id, thread_id, cwd = NULL) {
+    session_id <- scalar_text(session_id)
+    thread_id <- scalar_text(thread_id)
+    if (!nzchar(session_id) || !nzchar(thread_id)) {
+      return(promises::promise_reject(simpleError(
+        "Kiro load_session(): `session_id` and `thread_id` are required.")))
+    }
+    if (!is.null(state$active[[session_id]])) {
+      return(promises::promise_reject(simpleError(
+        "Kiro session is running a turn; load it after the turn ends.")))
+    }
+    target_cwd <- scalar_text(cwd, cwd_default)
+    client <- tryCatch(ensure_client(), error = function(error) error)
+    if (inherits(client, "error")) return(promises::promise_reject(client))
+    promises::then(state$initialize, function(value) {
+      replay <- new.env(parent = emptyenv())
+      replay$updates <- list()
+      state$replays[[session_id]] <- replay
+      stop_collecting <- function(...) {
+        if (identical(state$replays[[session_id]], replay)) state$replays[[session_id]] <- NULL
+        invisible(NULL)
+      }
+      promises::then(
+        client$request(
+          "session/load",
+          list(sessionId = session_id, cwd = target_cwd, mcpServers = servers_for(thread_id)),
+          on_response = stop_collecting
+        ),
+        function(response) {
+          state$sessions[[thread_id]] <- session_id
+          replay$updates
+        },
+        function(error) {
+          stop_collecting()
+          stop(error)
+        }
+      )
+    })
+  }
+  attr(handler, "commands") <- function() state$commands
+  attr(handler, "set_permission_mode") <- function(mode) {
+    mode <- scalar_text(mode)
+    if (!mode %in% c("ask", "trust_all")) {
+      stop("Kiro permission mode must be \"ask\" or \"trust_all\".", call. = FALSE)
+    }
+    state$approval <- identical(mode, "ask")
+    invisible(mode)
+  }
   attr(handler, "teardown") <- function() {
     if (isTRUE(state$closed)) return(invisible(FALSE))
     state$closed <- TRUE
@@ -385,9 +451,35 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     state$client <- NULL
     state$initialize <- NULL
     state$sessions <- list()
+    state$replays <- list()
     if (!is.null(client)) tryCatch(client$close(), error = function(error) NULL)
     invisible(TRUE)
   }
 
   handler
+}
+
+.kiro_scalar_text <- function(value, default = "") {
+  if (is.character(value) && length(value) && !is.na(value[[1L]])) {
+    return(value[[1L]])
+  }
+  default
+}
+
+# Text of a Kiro tool_call_update: text content blocks, else rawOutput (live
+# updates carry `content`; session/load replays carry only `rawOutput`).
+.kiro_tool_result_text <- function(update) {
+  values <- character()
+  for (part in update$content %||% list()) {
+    content <- part$content %||% part
+    if (identical(content$type, "text")) {
+      text <- .kiro_scalar_text(content$text)
+      if (nzchar(text)) values <- c(values, text)
+    }
+  }
+  if (length(values)) return(paste(values, collapse = "\n"))
+  raw <- update$rawOutput
+  if (is.null(raw)) return("")
+  if (is.character(raw)) return(paste(raw, collapse = "\n"))
+  .acp_json(raw)
 }
