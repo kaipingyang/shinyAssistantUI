@@ -1,0 +1,209 @@
+# Fake Kiro ACP agent for handler tests. JSON-RPC 2.0, one message per line.
+con_in <- file("stdin", open = "r", blocking = FALSE)
+`%||%` <- function(x, y) if (is.null(x)) y else x
+send <- function(x) {
+  cat(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null"), "\n", sep = "")
+  flush(stdout())
+}
+response <- function(id, result) send(list(jsonrpc = "2.0", id = id, result = result))
+notify <- function(method, params) send(list(jsonrpc = "2.0", method = method, params = params))
+update <- function(session_id, value) notify("session/update", list(sessionId = session_id, update = value))
+
+pending_lines <- character()
+try_msg <- function() {
+  if (!length(pending_lines)) pending_lines <<- readLines(con_in, warn = FALSE)
+  if (!length(pending_lines)) return(NULL)
+  line <- pending_lines[[1L]]
+  pending_lines <<- pending_lines[-1L]
+  jsonlite::fromJSON(line, simplifyVector = FALSE)
+}
+
+sessions <- 0L
+next_request_id <- 1000L
+turns <- list()
+permissions <- list()
+now <- function() as.numeric(Sys.time())
+
+finish_turn <- function(key, stop_reason = "end_turn") {
+  turn <- turns[[key]]
+  if (is.null(turn)) return(invisible(NULL))
+  response(turn$request_id, list(stopReason = stop_reason))
+  turns[[key]] <<- NULL
+  invisible(NULL)
+}
+
+start_permission <- function(key, show_tool = TRUE) {
+  turn <- turns[[key]]
+  tool_id <- paste0("tool-", turn$session_id)
+  if (isTRUE(show_tool)) update(turn$session_id, list(
+    sessionUpdate = "tool_call", toolCallId = tool_id,
+    title = "Run command", kind = "execute", status = "pending",
+    rawInput = list(command = "printf fixture")
+  ))
+  request_id <- next_request_id
+  next_request_id <<- next_request_id + 1L
+  send(list(
+    jsonrpc = "2.0", id = request_id, method = "session/request_permission",
+    params = list(
+      sessionId = turn$session_id,
+      toolCall = list(
+        toolCallId = tool_id, title = "Run command", kind = "execute",
+        rawInput = list(command = "printf fixture")
+      ),
+      options = list(
+        list(optionId = "allow-once", name = "Allow once", kind = "allow_once"),
+        list(optionId = "allow-always", name = "Always allow", kind = "allow_always"),
+        list(optionId = "reject-once", name = "Reject once", kind = "reject_once")
+      )
+    )
+  ))
+  permissions[[as.character(request_id)]] <<- key
+  turn$permission_started <- TRUE
+  turns[[key]] <<- turn
+}
+
+handle_message <- function(m) {
+  method <- m$method %||% ""
+  if (identical(method, "initialize")) {
+    response(m$id, list(
+      protocolVersion = 1L,
+      agentCapabilities = list(),
+      agentInfo = list(name = "fake-kiro", version = "3.1.0")
+    ))
+    return(invisible(NULL))
+  }
+  if (identical(method, "session/new")) {
+    sessions <<- sessions + 1L
+    response(m$id, list(sessionId = paste0("session-", sessions)))
+    return(invisible(NULL))
+  }
+  if (identical(method, "session/prompt")) {
+    text <- m$params$prompt[[1L]]$text %||% ""
+    if (identical(text, "exit")) quit(save = "no", status = 17L)
+    key <- m$params$sessionId
+    turns[[key]] <<- list(
+      request_id = m$id, session_id = key, mode = text,
+      next_at = now(), index = 0L, permission_started = FALSE
+    )
+    return(invisible(NULL))
+  }
+  if (identical(method, "session/cancel")) {
+    key <- m$params$sessionId
+    if (!is.null(turns[[key]])) finish_turn(key, "cancelled")
+    return(invisible(NULL))
+  }
+  if (!is.null(m$id) && !is.null(permissions[[as.character(m$id)]])) {
+    key <- permissions[[as.character(m$id)]]
+    permissions[[as.character(m$id)]] <<- NULL
+    turn <- turns[[key]]
+    if (is.null(turn)) return(invisible(NULL))
+    outcome <- m$result$outcome$outcome %||% "cancelled"
+    option <- m$result$outcome$optionId %||% "cancelled"
+    failed <- identical(outcome, "cancelled") || startsWith(option, "reject")
+    update(key, list(
+      sessionUpdate = "tool_call_update",
+      toolCallId = paste0("tool-", key),
+      status = if (failed) "failed" else "completed",
+      content = list(list(
+        type = "content",
+        content = list(type = "text", text = paste0("permission:", option))
+      ))
+    ))
+    finish_turn(key, if (identical(outcome, "cancelled")) "cancelled" else "end_turn")
+  }
+  invisible(NULL)
+}
+
+advance_turn <- function(key) {
+  turn <- turns[[key]]
+  if (is.null(turn) || now() < turn$next_at) return(invisible(NULL))
+  mode <- turn$mode
+  if (mode %in% c("approve", "deny", "permission-stop", "permission-only",
+                  "auto-allow", "missing-approval")) {
+    if (!turn$permission_started) {
+      start_permission(key, show_tool = !identical(mode, "permission-only"))
+    }
+    return(invisible(NULL))
+  }
+  if (identical(mode, "tool")) {
+    update(key, list(
+      sessionUpdate = "tool_call", toolCallId = paste0("tool-", key),
+      title = "Read file", kind = "read", status = "in_progress",
+      rawInput = list(path = "fixture.txt")
+    ))
+    update(key, list(
+      sessionUpdate = "tool_call_update", toolCallId = paste0("tool-", key),
+      status = "completed",
+      content = list(list(type = "content", content = list(type = "text", text = "fixture output")))
+    ))
+    finish_turn(key)
+    return(invisible(NULL))
+  }
+  if (identical(mode, "ignore")) {
+    for (method in c("_kiro.dev/commands/available", "_kiro.dev/mcp/server_initialized",
+                     "_kiro.dev/metadata", "_kiro.dev/subagent/list_update")) {
+      notify(method, list(sessionId = key, value = method))
+    }
+    update(key, list(
+      sessionUpdate = "agent_message_chunk",
+      content = list(type = "text", text = "extensions ignored")
+    ))
+    finish_turn(key)
+    return(invisible(NULL))
+  }
+  if (identical(mode, "session-id")) {
+    update(key, list(
+      sessionUpdate = "agent_message_chunk",
+      content = list(type = "text", text = key)
+    ))
+    finish_turn(key)
+    return(invisible(NULL))
+  }
+  if (identical(mode, "stream") && turn$index == 0L) {
+    update(key, list(
+      sessionUpdate = "agent_thought_chunk",
+      content = list(type = "text", text = "thinking now")
+    ))
+  }
+  turn$index <- turn$index + 1L
+  text <- if (identical(mode, "stream")) {
+    sprintf("[c%02d@%.3f]", turn$index, now())
+  } else {
+    paste0(mode, "-", turn$index)
+  }
+  update(key, list(
+    sessionUpdate = "agent_message_chunk",
+    content = list(type = "text", text = text)
+  ))
+  limit <- if (identical(mode, "long")) 100L else if (identical(mode, "stream")) 5L else 3L
+  if (turn$index >= limit) {
+    if (identical(mode, "stream")) {
+      turn$next_at <- now() + 0.2
+      turn$mode <- "stream-finish"
+      turns[[key]] <<- turn
+    } else {
+      finish_turn(key)
+    }
+    return(invisible(NULL))
+  }
+  turn$next_at <- now() + if (identical(mode, "stream")) 0.2 else 0.05
+  turns[[key]] <<- turn
+  invisible(NULL)
+}
+
+repeat {
+  repeat {
+    message <- try_msg()
+    if (is.null(message)) break
+    handle_message(message)
+  }
+  for (key in names(turns)) {
+    turn <- turns[[key]]
+    if (!is.null(turn) && identical(turn$mode, "stream-finish") && now() >= turn$next_at) {
+      finish_turn(key)
+    } else {
+      advance_turn(key)
+    }
+  }
+  Sys.sleep(0.005)
+}
