@@ -39,6 +39,7 @@ Suggests:
     prettycode,
     codeagent,
     callr,
+    processx,
     readxl,
     writexl,
     pkgload,
