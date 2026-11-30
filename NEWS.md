@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.7.9020
+
+- **Claude addin 默认使用 Kiro 模型**：通过 `claude-kiro --ensure-proxy` 非阻塞启动本地 kiro.rs 代理；Settings → Model backend 可切回即将停用的 copilot-api。未安装或版本过旧时，提示可打开包内附带的安装器完成安装或升级。
+- **Kiro ACP handler**：新增 `make_kiro_handler()`，通过 `kiro-cli acp` 为 `assistantUIServer()` 提供 Agent Client Protocol 后端。
+- **coro 开发版兼容**：适配异步关闭顺序及测试中的 coroutine source，保持当前 coro 开发版可用。
+
 # shinyAssistantUI 0.5.7.9019
 
 - **切换文件夹一次生效**：插件从后台 Job 打开 RStudio 目录选择框时，rstudioapi 默认只等 10 秒；选得慢就超时、不切换，而晚到的结果会被下一次点击读到，所以要点两次。现在目录选择框和“导出支持包”文件框都等待最长 10 分钟，并在打开前清掉上次遗留的结果。
