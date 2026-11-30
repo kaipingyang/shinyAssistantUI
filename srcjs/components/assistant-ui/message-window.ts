@@ -45,14 +45,16 @@ export const buildMessageLayout = (
   ids: readonly string[],
   heights: ReadonlyMap<string, number>,
   estimate = 120,
-  gap = 24,
+  /** One gap for every row, or the gap below each row by index (Plan 172). */
+  gap: number | readonly number[] = 24,
 ): MessageLayout => {
   const offsets = [0];
   const indexById = new Map<string, number>();
   ids.forEach((id, index) => {
     indexById.set(id, index);
+    const below = typeof gap === "number" ? gap : gap[index] ?? 0;
     offsets.push(offsets[index]! + (heights.get(id) ?? estimate) +
-      (index < ids.length - 1 ? gap : 0));
+      (index < ids.length - 1 ? below : 0));
   });
   return { ids, offsets, indexById };
 };

@@ -42,3 +42,4 @@
 ## 更新记录
 - 2026-11-30 建立清单（取代临时的 plan 171 草案）。
 - 2026-11-30 迁入 documents/（git 跟踪）；OPT-001 补充审批结果行规则，同步到 UI-BEHAVIOR-CONTRACT.md。
+- 2026-11-30 plan 172：`verify_message_spacing.R` 按 OPT-001 重写（本地夹具 text→tool→tool→审批 tool→tool→text + 纯工具第二轮；逐对间距、审批行、仅末轮 footer、hover 展开/收回不跳 scrollTop、流式中 hover 不破跟随、历史重载路径、comfortable/compact、0 console/window 错误）。

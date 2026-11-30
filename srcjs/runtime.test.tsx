@@ -2337,6 +2337,40 @@ describe("useShinyRuntime — live IDE context capability", () => {
     expect(reload?.value.quote).toEqual({ text: "ORIGINAL_QUOTE", messageId: "source-1" });
   });
 
+  it("reload from a later row of a multi-row turn replays the turn's user message", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-reload-turn-end";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Reload turn end" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        { id: "turn-user", role: "user", content: [{ type: "text", text: "run adpc" }] },
+        {
+          id: "turn-text", role: "assistant", status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "running" }],
+        },
+        {
+          id: "turn-tool", role: "assistant", status: { type: "complete", reason: "stop" },
+          content: [{
+            type: "tool-call", toolCallId: "tc-end", toolName: "Bash",
+            args: { command: "ls" }, argsText: "{\"command\":\"ls\"}", result: "ok",
+          }],
+        },
+      ],
+    });
+
+    await act(async () => {
+      result.current.runtime.thread.getMessageById("turn-tool").reload();
+    });
+    const reload = inputs.find((item) => item.id === "test" && item.value.type === "reload");
+    expect(reload?.value.text).toBe("run adpc");
+    expect(result.current.runtime.thread.getState().messages.map((m) => m.id).slice(0, 1))
+      .toEqual(["turn-user"]);
+    expect(result.current.runtime.thread.getState().messages.some((m) => m.id === "turn-tool"))
+      .toBe(false);
+  });
+
   it("reload fails closed when server-loaded binary attachment data was stripped", async () => {
     const { result } = setup({ persistence: "server" });
     const threadId = "session-reload-stripped";

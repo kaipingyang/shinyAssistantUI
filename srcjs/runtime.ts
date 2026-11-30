@@ -3329,9 +3329,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           const sourceIndex = sourceId
             ? previousMessages.findIndex((message) => message.id === sourceId)
             : -1;
-          const parentIndex = parentId
+          let parentIndex = parentId
             ? previousMessages.findIndex((message) => message.id === parentId)
             : -1;
+          // A turn spans several assistant rows (text, one row per tool call). Reload from
+          // any row of it, e.g. a tool-only turn end (Plan 172), replays the turn's user message.
+          while (parentIndex > 0 && previousMessages[parentIndex]?.role === "assistant") {
+            parentIndex -= 1;
+          }
           const sourceMessage = sourceIndex >= 0 ? previousMessages[sourceIndex] : undefined;
           const parentMessage = parentIndex >= 0 ? previousMessages[parentIndex] : undefined;
           if (
