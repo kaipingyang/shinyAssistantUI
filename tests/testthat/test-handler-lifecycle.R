@@ -138,6 +138,6 @@ test_that("codeagent adapter coroutine only orchestrates the turn", {
     stream_fn = function(...) promises::promise_resolve(list(text = "Complete"))
   )
   on.exit(attr(handler, "teardown")(), add = TRUE)
-  fn <- get("fn", environment(handler), inherits = FALSE)
+  fn <- attr(handler, ".coroutine_source")
   expect_lte(length(deparse(body(fn))), 100L)
 })
