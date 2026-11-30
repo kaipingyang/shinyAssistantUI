@@ -1,0 +1,205 @@
+#!/usr/bin/env Rscript
+# Spec addin-backend-decoupling 3.1 — browser gate for the "Kiro Chat" shell.
+#
+# Launches the real addin shell (`.claude_chat_app(backend = "kiro")`, the same
+# app that kiro_addin() runs in its Background Job) from the INSTALLED package,
+# with a fake `kiro-cli` on PATH (tests/testthat/fixtures/fake_kiro_peer.R, a
+# local ACP peer — no network, no model, no credentials), an isolated HOME and an
+# isolated Kiro sessions directory. Checks in headless Chromium:
+#   1. page mounts (composer present)
+#   2. sidebar lists the fake project's Kiro sessions (and not other projects')
+#   3. opening one replays its history (ACP session/load)
+#   4. sending a message streams a reply
+#   5. Kiro's slash commands reach the menu after the first session
+#   6. a tool approval card appears; approving completes the tool
+#   7. Stop ends a long-running reply
+#   8. 0 console errors / exceptions / window errors
+#
+# Run from the repo root after `npm run build && R CMD INSTALL .`:
+#   Rscript tests/verify/verify_kiro_addin.R
+suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+
+repo <- normalizePath(".", mustWork = TRUE)
+peer <- file.path(repo, "tests", "testthat", "fixtures", "fake_kiro_peer.R")
+if (!file.exists(peer)) stop("Run from the repository root (fake_kiro_peer.R not found).")
+source(file.path(repo, "tests", "verify", "window_error_capture.R"))
+port <- as.integer(Sys.getenv("AUI_KIRO_ADDIN_PORT", "9583"))
+
+root <- tempfile("aui-kiro-addin-")
+home <- file.path(root, "home"); bin <- file.path(root, "bin")
+sessions <- file.path(root, "kiro-sessions"); project <- file.path(root, "proj-kiro")
+other <- file.path(root, "proj-other")
+for (d in c(home, bin, sessions, project, other)) dir.create(d, recursive = TRUE)
+project <- normalizePath(project); other <- normalizePath(other)
+on.exit(unlink(root, recursive = TRUE, force = TRUE), add = TRUE)
+
+# Fake kiro-cli: ignores its `acp` argument and speaks ACP over stdio.
+rscript <- file.path(R.home("bin"), "Rscript")
+writeLines(c(
+  "#!/bin/sh",
+  sprintf("R_LIBS=%s; export R_LIBS", shQuote(paste(.libPaths(), collapse = ":"))),
+  sprintf("exec %s --vanilla %s", shQuote(rscript), shQuote(peer))
+), file.path(bin, "kiro-cli"))
+Sys.chmod(file.path(bin, "kiro-cli"), "0755")
+
+header <- function(id, cwd, updated, title) {
+  writeLines(toJSON(list(
+    session_id = id, cwd = cwd, created_at = updated, updated_at = updated,
+    title = title, session_created_reason = "subagent",
+    session_state = list(version = "v1")
+  ), auto_unbox = TRUE, pretty = TRUE), file.path(sessions, paste0(id, ".json")))
+}
+header("kiro-gate-a", project, "2026-11-20T10:00:00Z", "Gate history alpha")
+header("kiro-gate-b", project, "2026-11-21T10:00:00Z", "Gate history beta")
+header("kiro-gate-x", other, "2026-11-22T10:00:00Z", "Other project session")
+
+out <- file.path(root, "app.out"); err <- file.path(root, "app.err")
+app <- callr::r_bg(function(project, port, home, bin, sessions) {
+  Sys.setenv(HOME = home, PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
+             SHINYASSISTANTUI_KIRO_SESSIONS_DIR = sessions)
+  suppressPackageStartupMessages({ library(shiny); library(shinyAssistantUI) })
+  app <- shinyAssistantUI:::.claude_chat_app(project, prewarm = FALSE, backend = "kiro")
+  shiny::runApp(app, host = "127.0.0.1", port = port, launch.browser = FALSE)
+}, args = list(project = project, port = port, home = home, bin = bin, sessions = sessions),
+stdout = out, stderr = err)
+on.exit(try(app$kill_tree(), silent = TRUE), add = TRUE)
+for (i in 1:160) {
+  if (!app$is_alive()) break
+  if (file.exists(err) && any(grepl("Listening on", readLines(err, warn = FALSE)))) break
+  Sys.sleep(0.25)
+}
+if (!app$is_alive()) {
+  cat(tail(readLines(err, warn = FALSE), 30), sep = "\n")
+  stop("Kiro shell app failed to boot")
+}
+
+fail <- character()
+chk <- function(name, ok, detail = "") {
+  ok <- isTRUE(ok)
+  cat(sprintf("[%s] %-58s %s\n", if (ok) "PASS" else "FAIL", name, detail))
+  if (!ok) fail <<- c(fail, name)
+}
+
+chromote::set_chrome_args(unique(c(chromote::default_chrome_args(),
+                                   "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu")))
+b <- ChromoteSession$new(width = 1100, height = 900)
+on.exit({
+  try(b$close(), silent = TRUE)
+  try(b$parent$get_browser()$get_process()$kill(), silent = TRUE)
+}, add = TRUE)
+console_errors <- character()
+b$Runtime$enable()
+b$Runtime$consoleAPICalled(callback_ = function(m) {
+  if (identical(m$type, "error")) console_errors <<- c(console_errors, "console.error")
+})
+b$Runtime$exceptionThrown(callback_ = function(m) console_errors <<- c(console_errors, "exception"))
+window_errors <- capture_browser_window_errors(b, stage = function() "kiro-addin")
+
+val <- function(js) {
+  r <- b$Runtime$evaluate(js, returnByValue = TRUE)
+  if (!is.null(r$exceptionDetails)) stop(r$exceptionDetails$text)
+  r$result$value
+}
+waitf <- function(js, timeout = 30, interval = 0.15) {
+  deadline <- Sys.time() + timeout
+  repeat {
+    if (isTRUE(tryCatch(val(js), error = function(e) FALSE))) return(TRUE)
+    if (Sys.time() >= deadline) return(FALSE)
+    Sys.sleep(interval)
+  }
+}
+click_sel <- function(sel, index = 0L) {
+  js <- sprintf(paste0(
+    "(function(){const e=document.querySelectorAll(%s)[%d];if(!e)return null;",
+    "e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();",
+    "return JSON.stringify({x:r.left+Math.min(20,r.width/2),y:r.top+r.height/2})})()"),
+    toJSON(sel, auto_unbox = TRUE), as.integer(index))
+  p <- val(js)
+  if (is.null(p)) return(FALSE)
+  p <- fromJSON(p)
+  b$Input$dispatchMouseEvent(type = "mousePressed", x = p$x, y = p$y, button = "left", clickCount = 1L)
+  b$Input$dispatchMouseEvent(type = "mouseReleased", x = p$x, y = p$y, button = "left", clickCount = 1L)
+  TRUE
+}
+composer <- ".aui-lexical-input[contenteditable='true']"
+key <- function(k, code = k, vk = 13L) {
+  b$Input$dispatchKeyEvent(type = "keyDown", key = k, code = code, windowsVirtualKeyCode = vk)
+  b$Input$dispatchKeyEvent(type = "keyUp", key = k, code = code, windowsVirtualKeyCode = vk)
+}
+send <- function(text) {
+  click_sel(composer); Sys.sleep(0.3)
+  b$Input$insertText(text = text); Sys.sleep(0.3)
+  key("Enter")
+}
+body_has <- function(text) sprintf("document.body.innerText.includes(%s)", toJSON(text, auto_unbox = TRUE))
+running_js <- "!!document.querySelector('[aria-label=\"Stop generating\"]')"
+
+b$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
+b$Page$loadEventFired()
+
+# 1. mount
+chk("page mounts (composer present)", waitf(sprintf("!!document.querySelector(%s)",
+                                                     toJSON(composer, auto_unbox = TRUE)), 40))
+
+# 2. sidebar lists this project's Kiro sessions only
+chk("sidebar lists both project sessions",
+    waitf(paste(body_has("Gate history alpha"), "&&", body_has("Gate history beta")), 30))
+chk("sidebar excludes other project's session", !isTRUE(val(body_has("Other project session"))))
+
+# 3. open a history session -> ACP session/load replay
+idx <- val(paste0("Array.from(document.querySelectorAll('[data-slot=aui_thread-list-item]'))",
+                  ".findIndex(e=>e.innerText.includes('Gate history beta'))"))
+chk("history item found", is.numeric(idx) && idx >= 0, sprintf("index=%s", idx))
+if (is.numeric(idx) && idx >= 0) click_sel("[data-slot=aui_thread-list-item]", idx)
+chk("history replays user + assistant text",
+    waitf(paste(body_has("Hello Kiro"), "&&", body_has("Second answer")), 30))
+chk("history replays tool cards", waitf(body_has("Read a.txt"), 10))
+
+# 4. new conversation, streaming reply
+new_thread <- click_sel("[data-slot=aui_thread-list-new]")
+chk("new thread button", isTRUE(new_thread))
+Sys.sleep(0.8)
+send("stream")
+chk("streaming reply arrives", waitf(body_has("[c05@"), 30))
+chk("run finishes", waitf(paste0("!", running_js), 20))
+
+# 5. Kiro slash commands after the first session
+click_sel(composer); Sys.sleep(0.2)
+b$Input$insertText(text = "/comp"); Sys.sleep(0.8)
+chk("Kiro /compact command in slash menu", waitf(body_has("Compact the conversation"), 10))
+key("Escape", "Escape", 27L)
+for (i in 1:6) key("Backspace", "Backspace", 8L)
+Sys.sleep(0.3)
+
+# 6. approval card
+send("approve")
+chk("approval card appears", waitf("!!document.querySelector('.aui-shiny-approval button')", 30))
+approved <- val(paste0("(function(){const bs=Array.from(document.querySelectorAll('.aui-shiny-approval button'));",
+                       "const y=bs.find(x=>!/deny|reject|no\\b|tell/i.test(x.textContent));",
+                       "if(!y)return false;y.click();return true})()"))
+chk("clicked approve", isTRUE(approved))
+chk("approval recorded", waitf("!!document.querySelector('[data-approval-result=\"approved\"]')", 15))
+chk("tool result shown (allow-once)", waitf(body_has("permission:allow-once"), 20))
+chk("approval run finishes", waitf(paste0("!", running_js), 20))
+
+# 7. Stop
+send("long")
+chk("long reply starts", waitf(body_has("long-3"), 20))
+chk("stop button present", isTRUE(val(running_js)))
+click_sel("[aria-label=\"Stop generating\"]")
+chk("Stop ends the run", waitf(paste0("!", running_js), 15))
+Sys.sleep(1.5)
+chk("reply did not run to the end after Stop", !isTRUE(val(body_has("long-100"))))
+
+# 8. errors
+Sys.sleep(0.5)
+chk("0 console errors / exceptions", length(console_errors) == 0L,
+    paste(unique(console_errors), collapse = ","))
+chk("0 window errors", length(window_errors()) == 0L, as.character(length(window_errors())))
+chk("app still alive", app$is_alive())
+
+if (length(fail)) {
+  cat(tail(readLines(err, warn = FALSE), 30), sep = "\n")
+  stop("FAILED: ", paste(fail, collapse = ", "))
+}
+cat("KIRO_ADDIN_VERIFY_DONE\n")

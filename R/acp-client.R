@@ -120,7 +120,7 @@
       err <- if (is.list(message$error)) message$error else list(message = as.character(message$error)[1L])
       code <- if (is.numeric(err$code) && length(err$code) == 1L) as.integer(err$code) else NA_integer_
       text <- if (is.character(err$message) && length(err$message) == 1L) err$message else "unknown"
-      entry$reject(.acp_condition("acp_error", paste0("ACP error ", code, ": ", text), code = code, data = err$data))
+      entry$reject(.acp_condition("acp_error", paste0("ACP error ", code, ": ", .acp_error_with_detail(text, err$data)), code = code, data = err$data))
     } else {
       entry$resolve(message$result)
     }
@@ -252,4 +252,16 @@
     is_alive = function() !state$closed && proc$is_alive(),
     pid = function() proc$get_pid()
   )
+}
+
+# JSON-RPC errors may carry the useful text in `data` (Kiro reports account
+# quota as `Internal error` + data "You have reached the limit ..."). Append a
+# short scalar detail so it reaches the widget through on_error (spec 3.1).
+.acp_error_with_detail <- function(text, data) {
+  detail <- if (is.character(data) && length(data) == 1L) data
+            else if (is.list(data) && is.character(data$message) && length(data$message) == 1L) data$message
+            else NULL
+  if (is.null(detail) || is.na(detail) || !nzchar(trimws(detail))) return(text)
+  detail <- substr(trimws(detail), 1L, 300L)
+  if (grepl(detail, text, fixed = TRUE)) text else paste0(text, ": ", detail)
 }

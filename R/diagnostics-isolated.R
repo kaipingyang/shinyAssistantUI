@@ -41,7 +41,9 @@
   while (length(queue)) {
     current <- queue[[1L]]; queue <- queue[-1L]
     path <- file.path("/proc", current, "task", current, "children")
-    text <- tryCatch(readLines(path, n = 1L, warn = FALSE), error = function(error) "")
+    # The process may exit between the check and the read (benign race).
+    text <- tryCatch(suppressWarnings(readLines(path, n = 1L, warn = FALSE)),
+                     error = function(error) "")
     trimmed <- if (length(text)) trimws(text[[1L]]) else ""
     children <- if (!nzchar(trimmed)) integer() else
       suppressWarnings(as.integer(strsplit(trimmed, "[[:space:]]+")[[1L]]))

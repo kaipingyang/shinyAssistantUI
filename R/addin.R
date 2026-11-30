@@ -129,6 +129,9 @@
     adapter <- .addin_as_adapter(handler)
     if (adapter_supports(adapter, "cleanup")) {
       .run_handler_cleanup(function() .addin_adapter_call(adapter, "cleanup"))
+    } else if (!identical(adapter$id, "claude") && adapter_supports(adapter, "teardown")) {
+      # Kiro (spec 3.1): no `cleanup`; `teardown` closes every ACP process.
+      .run_handler_cleanup(function() .addin_adapter_call(adapter, "teardown"))
     }
     invisible(TRUE)
   }
@@ -221,11 +224,23 @@
                               memory_guard_config = NULL,
                               memory_sampler = NULL,
                               diagnostics = NULL,
-                              launch_contract = NULL) {
-  if (!requireNamespace("ClaudeAgentSDK", quietly = TRUE))
+                              launch_contract = NULL,
+                              backend = "claude") {
+  # Spec addin-backend-decoupling 3.1: the same shell serves Claude (default,
+  # unchanged) and Kiro. Claude-only construction stays in the Claude branch.
+  backend <- match.arg(backend, c("claude", "kiro"))
+  is_claude <- identical(backend, "claude")
+  if (is_claude && !requireNamespace("ClaudeAgentSDK", quietly = TRUE))
     stop("The Claude Code addin needs the 'ClaudeAgentSDK' package. Install it first.",
          call. = FALSE)
-  if (is.null(options)) {
+  if (!is_claude) {
+    # Kiro process options (command / args / env); `mcp_servers` (shell format)
+    # are user servers merged with the shell's run_r / ui servers below.
+    options <- if (is.list(options)) options else list()
+    kiro_command <- .kiro_addin_command(options)
+    kiro_cli_available <- function() .kiro_cli_available(kiro_command)
+    if (!isTRUE(kiro_cli_available())) message(.kiro_cli_missing_message(kiro_command))
+  } else if (is.null(options)) {
     options <- ClaudeAgentSDK::ClaudeAgentOptions(
       cwd                         = project,
       system_prompt               = ClaudeAgentSDK::SystemPromptPreset(
@@ -297,7 +312,9 @@
       apply_confirmed_setting(field, value)
     }
   )
-  options$permission_mode <- settings_state$v$defaultPermissionMode  # handler initial + new-thread default
+  if (is_claude) {
+    options$permission_mode <- settings_state$v$defaultPermissionMode  # handler initial + new-thread default
+  }
   # session_map stored in user home to survive project switches
   session_map_path <- .claude_addin_path("session_map.rds")
   # 归档软隐藏存储（per-project，存于 home 以跨会话保留）
@@ -338,7 +355,9 @@
   # Spec addin-backend-decoupling 1.4: shell MCP servers (run_r, ui) are converted
   # by the backend. The handler (and so the adapter) does not exist yet because it
   # captures these options, so the handler-independent Claude part is used here.
-  backend_static <- .claude_backend_static()
+  # Kiro keeps the shell format here; its adapter converts per thread (ACP).
+  backend_static <- if (is_claude) .claude_backend_static() else
+    list(id = "kiro", mcp_config = function(servers) servers)
   # Plan 163: run_r output is reviewed in the browser before it reaches Claude.
   # The URL is always passed: if the endpoint cannot start, requests fail and the
   # subprocess declines to share the output (fail closed).
@@ -378,13 +397,17 @@
       options$mcp_servers <- .addin_merge_mcp_servers(
         options$mcp_servers, list(ui = ask_form_config), backend_static$mcp_config
       )
-      options$allowed_tools <- .addin_form_allowed_tools(options$allowed_tools)
+      # Kiro approves MCP tools through ACP permission requests instead.
+      if (is_claude) options$allowed_tools <- .addin_form_allowed_tools(options$allowed_tools)
     }
   }
   # Plan 167: prefer UI cards whenever Claude needs the user's input.
-  options$system_prompt <- .addin_append_system_prompt(
-    options$system_prompt, .addin_ui_first_guidance(form_available = !is.null(ask_form_service))
-  )
+  # (Claude only: ACP `session/new` has no system-prompt field.)
+  if (is_claude) {
+    options$system_prompt <- .addin_append_system_prompt(
+      options$system_prompt, .addin_ui_first_guidance(form_available = !is.null(ask_form_service))
+    )
+  }
   effective_memory_guard_config <- .normalize_memory_guard_config(
     memory_guard_config %||% list(enabled = FALSE)
   )
@@ -407,6 +430,7 @@
     }
     .claude_kiro_backend(backend_rt$overlay)
   }
+  if (is_claude) {
   handler <- .call_compatible_callback(make_claude_handler, list(
     options          = options,
     backend_provider = backend_provider,
@@ -425,6 +449,23 @@
   # through the adapter; member failures are recorded, then degrade as before.
   adapter <- claude_adapter(handler, session_map_path = session_map_path,
                             archived_path = archived_path)
+  } else {
+    # Kiro: one ACP process per project, created by the adapter on first use.
+    # Shell MCP servers (run_r, ui) are filtered per thread at session creation
+    # (run_r toggle applies to new sessions) and converted to ACP by the adapter.
+    shell_mcp_servers <- options$mcp_servers
+    kiro_options <- options
+    kiro_options$mcp_servers <- function(thread_id) {
+      .filter_run_r_mcp(shell_mcp_servers, isTRUE(settings_state$v$runREnabled), thread_id)
+    }
+    kiro_options$permission_mode <- if (identical(permission_mode, "trust_all")) "trust_all" else "ask"
+    adapter <- kiro_adapter(options = kiro_options)
+    handler <- .kiro_shell_handler(
+      adapter, project_for,
+      cli_available = kiro_cli_available, command = kiro_command,
+      permission_mode = kiro_options$permission_mode
+    )
+  }
   backend_call <- function(member, ...) {
     .addin_adapter_call(adapter, member, ...,
                         diagnostics_service = diagnostics_service)
@@ -544,6 +585,16 @@
           release_form_emitter()
         }
       }
+      if (!is_claude) {
+        # Kiro announces its slash commands per ACP session: refresh the menu
+        # once a turn on this project has created one.
+        target <- project_for(args$thread_id, args$project)
+        if (inherits(result, "promise")) {
+          return(promises::finally(result, function() refresh_kiro_commands(target)))
+        }
+        refresh_kiro_commands(target)
+        return(result)
+      }
       if (!identical(args$message, "/reload-skills")) return(result)
       refresh_local <- function(value = NULL) {
         ctrl$send_commands(backend_call(
@@ -556,6 +607,11 @@
     }
     for (attribute_name in names(attributes(handler)))
       attr(server_handler, attribute_name) <- attr(handler, attribute_name)
+    if (!is_claude) {
+      caps <- attr(server_handler, "ui_capabilities")
+      caps$permission_mode$value <- attr(handler, "permission_mode")()
+      attr(server_handler, "ui_capabilities") <- caps
+    }
     base_action_handler <- attr(server_handler, "action_handler")
     if (!is.null(support_bundle_controller)) {
       attr(server_handler, "action_handler") <- function(id, ...) {
@@ -587,6 +643,26 @@
       TRUE
     }
 
+    # Kiro slash menu: send the adapter's commands for the current project when
+    # they first appear (or change); other projects wait for their own switch.
+    kiro_menu <- new.env(parent = emptyenv())
+    kiro_menu$sent <- NULL
+    refresh_kiro_commands <- function(project) {
+      if (is_claude || !identical(project, cur_dir())) return(invisible(NULL))
+      cmds <- backend_call("commands", project, default = NULL)
+      if (!is.list(cmds) || !length(cmds) || identical(cmds, kiro_menu$sent)) {
+        return(invisible(NULL))
+      }
+      kiro_menu$sent <- cmds
+      tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
+      invisible(NULL)
+    }
+
+    # The copilot-api / claude-kiro proxy services belong to the Claude CLI
+    # (spec 3.1: Claude-only construction stays in the Claude branch).
+    claude_kiro_plugin <- NULL
+    copilot_plugin <- NULL
+    if (is_claude) {
     # Notice when ~/.local/bin/claude-kiro is an earlier release than the
     # installer copy shipped with this package (see R/addin-claude-kiro.R).
     retry_backend_services <- function() {
@@ -645,6 +721,7 @@
       }
       invisible(NULL)
     })
+    }
     settings_binding <- settings_coordinator$bind(session, "chat_input")
     memory_binding <- if (!is.null(memory_monitor_plugin)) {
       memory_monitor_plugin$bind(session, "chat_input")
@@ -653,8 +730,10 @@
       attr(server_handler, "diagnostics_service") <- diagnostics_service
     }
     ui_addons <- attr(server_handler, "ui_addons") %||% list()
-    ui_addons$copilotService <- copilot_plugin$config()
-    ui_addons$claudeKiro <- claude_kiro_plugin$config()
+    if (is_claude) {
+      ui_addons$copilotService <- copilot_plugin$config()
+      ui_addons$claudeKiro <- claude_kiro_plugin$config()
+    }
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }
@@ -693,7 +772,14 @@
     base_session_loader <- if (adapter_supports(adapter, "new_session_loader")) {
       adapter$new_session_loader()
     } else NULL
-    session_loader <- if (isTRUE(workspace)) {
+    session_loader <- if (!is_claude) {
+      # Kiro: ACP session/load through the adapter, routed to the thread's
+      # project; Kiro announces commands per session, so refresh the menu after.
+      .kiro_shell_session_loader(
+        adapter, project_for, cli_available = kiro_cli_available,
+        command = kiro_command, on_loaded = refresh_kiro_commands
+      )
+    } else if (isTRUE(workspace)) {
       function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
                project = NULL) {
         target <- project_for(thread_id, project)
@@ -721,7 +807,7 @@
       show_thread_list = TRUE,
       persistence      = "server",
       latex            = TRUE,   # Claude Code 常输出数学公式 → 默认启用 KaTeX 渲染
-      show_usage       = TRUE,   # 组合框下方环形显示上下文用量
+      show_usage       = is_claude,   # 组合框下方环形显示上下文用量(Kiro 无 usage 事件)
       context_window   = 200000L, # Claude 默认上下文窗口
       usage_style      = "ring",
       workspace_mode    = isTRUE(workspace),
@@ -737,14 +823,15 @@
       on_save_project   = on_save_project,
       on_remove_project = on_remove_project,
       # Plan 45:Settings 偏好 —— 新会话默认权限模式 + 危险模式可见性。
-      default_permission_mode = settings_state$v$defaultPermissionMode,
-      on_set_default_permission_mode = function(m) {
+      # Claude permission modes only; Kiro (ask / trust_all) switches in the composer.
+      default_permission_mode = if (is_claude) settings_state$v$defaultPermissionMode,
+      on_set_default_permission_mode = if (is_claude) function(m) {
         enqueue_setting_write(
           "defaultPermissionMode", as.character(m)[[1L]]
         )
       },
-      mode_visibility = settings_state$v$modeVisibility,
-      on_set_mode_visibility = function(v) {
+      mode_visibility = if (is_claude) settings_state$v$modeVisibility,
+      on_set_mode_visibility = if (is_claude) function(v) {
         enqueue_setting_write("modeVisibility", list(
           showBypass = isTRUE(v$showBypass), showYolo = isTRUE(v$showYolo)
         ))
@@ -767,9 +854,9 @@
           "runREnabled", isTRUE(v)
         )
       } else NULL,
-      show_claude_edits_in_rstudio = if (native_picker)
+      show_claude_edits_in_rstudio = if (native_picker && is_claude)
         settings_state$v$showClaudeEditsInRStudio else NULL,
-      on_toggle_claude_edits_in_rstudio = if (native_picker) function(v) {
+      on_toggle_claude_edits_in_rstudio = if (native_picker && is_claude) function(v) {
         enqueue_setting_write("showClaudeEditsInRStudio", isTRUE(v))
       } else NULL,
       files_pane_follow = if (native_picker) follow_pref$on else NULL,
@@ -781,15 +868,16 @@
         if (isTRUE(v)) .addin_files_pane_navigate_soon(cur_dir())
       },
       # 角度 B:自动批准 run_r 开关(仅当 run_r 已注册才暴露;初始关)。
-      auto_run = if (!is.null(run_r_server)) FALSE else NULL,
-      on_toggle_auto_run = if (!is.null(run_r_server)) function(v) {
+      # Kiro has no autorun member; "Trust all" covers auto-approval.
+      auto_run = if (!is.null(run_r_server) && is_claude) FALSE else NULL,
+      on_toggle_auto_run = if (!is.null(run_r_server) && is_claude) function(v) {
         backend_call("set_autorun", isTRUE(v))
       } else NULL,
       on_session_load  = session_loader,
       commands         = skills,
-      action_items     = .claude_action_items(
+      action_items     = if (is_claude) .claude_action_items(
         include_export = !is.null(support_bundle_controller)
-      ),
+      ) else .kiro_action_items(include_export = !is.null(support_bundle_controller)),
       on_open_file     = if (native_picker) {
         function(path, line = NULL, thread_id = NULL, project = NULL, focus = TRUE) {
           target <- project_for(thread_id, project)
@@ -851,7 +939,7 @@
         .addin_editor_context(project_for(thread_id, project))
       },
       workspace_search_provider = workspace_search,
-      warming_label    = "Starting Claude Code\u2026",
+      warming_label    = if (is_claude) "Starting Claude Code\u2026" else "Starting Kiro\u2026",
       prewarm          = prewarm,
       max_concurrent_runs = if (isTRUE(workspace)) 4L else 2L,
       diagnostics      = if (is.null(diagnostics_service)) FALSE else NULL
@@ -859,8 +947,10 @@
 
     # Binding is session-local. The plugin starts its independent service only
     # after the frontend addon channel reports that its status handler is ready.
-    copilot_plugin$bind(session, "chat_input")
-    claude_kiro_plugin$bind(session, "chat_input")
+    if (is_claude) {
+      copilot_plugin$bind(session, "chat_input")
+      claude_kiro_plugin$bind(session, "chat_input")
+    }
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。
@@ -925,6 +1015,7 @@
     send_backend_commands <- function(project) {
       cmds <- backend_call("commands", project, default = no_commands)
       if (inherits(cmds, "aui_no_backend_commands")) return(invisible(NULL))
+      if (!is_claude) kiro_menu$sent <- cmds
       tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
     }
 
@@ -1596,7 +1687,11 @@
     prefix <- .claude_bg_spec_prefix(spec)
     nonce <- nonce %||% spec[[paste0(prefix, "nonce")]]
     mode <- mode %||% spec[[paste0(prefix, "mode")]] %||% .claude_bg_mode(spec)
-    app <- .call_compatible_callback(.claude_chat_app, list(
+    # Spec 3.1: the record's backend id picks the shell backend. Claude (and
+    # legacy records without an id) keep the historical argument list.
+    backend_id <- spec[[paste0(prefix, "backend")]] %||% "claude"
+    backend_args <- if (identical(backend_id, "claude")) list() else list(backend = backend_id)
+    app <- .call_compatible_callback(.claude_chat_app, c(list(
       project = spec$project,
       options = spec$options,
       permission_mode = spec$permission_mode %||% "default",
@@ -1610,7 +1705,7 @@
       memory_guard_config = .memory_guard_default_config(),
       diagnostics = diagnostics_value,
       launch_contract = launch_contract
-    ))
+    ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
@@ -2029,7 +2124,14 @@ claude_workspace_addin <- function(
 
 .launch_claude_addin <- function(project, viewer, permission_mode, prewarm,
                                  models, options, background, workspace = FALSE,
-                                 projects = NULL) {
+                                 projects = NULL, backend = "claude") {
+  backend <- match.arg(backend, c("claude", "kiro"))
+  is_claude <- identical(backend, "claude")
+  title <- if (is_claude) {
+    if (isTRUE(workspace)) "Claude Workspace" else "Claude Code"
+  } else {
+    if (isTRUE(workspace)) "Kiro Workspace" else "Kiro Chat"
+  }
   project <- project %||% .addin_project()
   in_rstudio <- requireNamespace("rstudioapi", quietly = TRUE) &&
     isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
@@ -2057,12 +2159,16 @@ claude_workspace_addin <- function(
       workspace = isTRUE(workspace),
       workspace_projects = projects,
       launch_contract = launch_contract,
-      job_name = if (isTRUE(workspace)) "Claude Workspace" else "Claude Code Chat"
+      job_name = if (!is_claude) title else if (isTRUE(workspace)) "Claude Workspace" else "Claude Code Chat"
     )
+    if (!is_claude) {
+      # Backend-aware Job record (`.kiro_bg_*`, key `kiro::mode::project`).
+      return(invisible(.run_claude_bg_job(spec, backend = .kiro_backend_static())))
+    }
     return(invisible(.run_claude_bg_job(spec)))
   }
 
-  app <- .claude_chat_app(
+  app_args <- list(
     project,
     options = options,
     permission_mode = permission_mode,
@@ -2072,6 +2178,8 @@ claude_workspace_addin <- function(
     workspace_projects = projects,
     launch_contract = launch_contract
   )
+  if (!is_claude) app_args$backend <- backend
+  app <- do.call(.claude_chat_app, app_args)
   viewer_function <- if (!in_rstudio) {
     shiny::browserViewer()
   } else {
@@ -2079,7 +2187,7 @@ claude_workspace_addin <- function(
       viewer,
       pane = shiny::paneViewer(minHeight = 600),
       dialog = shiny::dialogViewer(
-        if (isTRUE(workspace)) "Claude Workspace" else "Claude Code",
+        title,
         width = 1000,
         height = 800
       ),

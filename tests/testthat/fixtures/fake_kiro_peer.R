@@ -119,6 +119,12 @@ handle_message <- function(m) {
   if (identical(method, "session/prompt")) {
     text <- m$params$prompt[[1L]]$text %||% ""
     if (identical(text, "exit")) quit(save = "no", status = 17L)
+    if (identical(text, "quota")) {
+      # Same error shape as a real Kiro account-quota rejection (plan 175 spike).
+      send(list(jsonrpc = "2.0", id = m$id, error = list(code = -32603L,
+        message = "Internal error", data = "You have reached the limit for overages")))
+      return(invisible(NULL))
+    }
     key <- m$params$sessionId
     turns[[key]] <<- list(
       request_id = m$id, session_id = key, mode = text,

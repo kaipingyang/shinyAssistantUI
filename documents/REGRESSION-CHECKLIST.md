@@ -43,3 +43,8 @@
 - 2026-11-30 建立清单（取代临时的 plan 171 草案）。
 - 2026-11-30 迁入 documents/（git 跟踪）；OPT-001 补充审批结果行规则，同步到 UI-BEHAVIOR-CONTRACT.md。
 - 2026-11-30 plan 172：`verify_message_spacing.R` 按 OPT-001 重写（本地夹具 text→tool→tool→审批 tool→tool→text + 纯工具第二轮；逐对间距、审批行、仅末轮 footer、hover 展开/收回不跳 scrollTop、流式中 hover 不破跟随、历史重载路径、comfortable/compact、0 console/window 错误）。
+- 2026-11-30 解耦基线（ead4043，日志 `~/pwb_runs/gate-logs-ead4043/`）：Tier 1/2 本地门禁通过。原本就失败、与解耦无关（4544385 同样失败）：
+  `verify_long_task_lifecycle`（smoke：background approval after done 超时；controls：compact 不应挡 AI Stop）、
+  `verify_addin_session_independence`（fake CLI 未被调用——疑因 OPT-011 `cli_path` 被丢弃）。
+  `claude_workspace` / `slash_submit` / `rename` / `background_job_lifecycle` 断言全过但退出时遗留浏览器子进程（runner 判 LEAK）。
+  `verify_session_load` 需真 AI，未跑。
