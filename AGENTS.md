@@ -158,6 +158,16 @@ pkill -9 -f headless_shell    # ONLY safe if "headless_shell" is NOT in your com
 try(b$parent$get_browser()$get_process()$kill(), silent = TRUE)   # from chromote
 ```
 
+## 🔴 Rule #4 — Packaged claude-kiro installer must match the team folder
+
+`inst/claude-kiro/setup-claude-kiro` is a copy of
+`/mnt/usrfiles/bgcrh/build/zzz_tools/Rspace/setup-claude-kiro` (repo `teal/Rspace`), shipped so
+users without access to the team folder can upgrade claude-kiro. `SOURCE.json` records the
+source commit and file hashes. `tests/testthat/test-claude-kiro-copy.R` fails whenever the team
+folder changes, and the local `.git/hooks/pre-commit` blocks commits. Then run
+`bash tools/sync-claude-kiro.sh sync`, review the diff, and tell the user what changed upstream.
+Never edit the copy by hand; change the team folder first.
+
 ## Verify in a real browser
 
 Use `chromote` (real headless Chromium) — see the `shiny-browser-verify` skill and
