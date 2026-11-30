@@ -36,3 +36,9 @@ Manual mode displays approval only when Claude Code requests it; it is not an as
 3. During an idle/proactive turn triggered by background-task completion, each authoritative transcript snapshot is published once stable; already-written assistant/tool content must not be held until the terminal `ResultMessage`. Final reconciliation remains authoritative and revision ordered.
 4. A tool-only assistant message renders its tool cards without the text-message footer, Copy/Reload/Export controls, or reserved footer spacing.
 5. Assistant messages with non-whitespace text—including mixed text plus tools—retain the existing BranchPicker, Copy, Reload, Export, and timestamp footer behavior.
+
+## Message spacing (target of OPT-001 in `OPTIMIZATION-BACKLOG.md`; not yet implemented)
+
+1. Consecutive tool cards sit (almost) flush: 0–2px between them.
+2. Gaps remain around user messages. In approval mode the Approved/Denied result keeps its own line, as today; tool cards without an approval record reserve no such line.
+3. The Copy/Reload footer is shown by default only at the end of the last turn (including a tool-only last turn). Earlier turns reserve no footer space; hovering an earlier turn temporarily opens the gap and shows that turn's footer, without scroll jumps or breaking follow mode.

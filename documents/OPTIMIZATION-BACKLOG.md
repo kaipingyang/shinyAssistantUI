@@ -1,0 +1,71 @@
+# 插件功能优化清单（持久、增量维护）
+
+与 `documents/REGRESSION-CHECKLIST.md` 配套：那边记"不能再坏的"，这里记"要改进的"。
+维护规则：每项一个稳定编号 OPT-NNN，不复用；状态只追加不删除
+（`待定 → 已定 → 进行中 → 完成(提交) / 放弃(原因)`）；完成后若产生新门禁，回填到回归清单。
+
+来源：2026-11-30 两份只读调研 + 用户决定。
+
+## 进行中 / 已定
+
+### OPT-001 消息间距规则 + 间距门禁重写　【已定，P0】
+用户规则（2026-11-30）：
+- 工具卡与工具卡之间几乎不留空（0–2px）。
+- 只在用户消息、审批记录处保留间隙。
+- 审批模式下，Approved / Denied 等审批结果提示**仍单独占一行**（现状如此，保持不变）；
+  没有审批记录的工具卡不预留这一行。
+- 复制/重试栏默认只在**最后一轮末尾**显示；最后一轮如果是纯工具回合，也挂在回合末尾。
+- 查看历史时，鼠标移到上一轮对话，**临时展开间隙**显示该轮的复制/重试栏，移开收回。
+现状差距：每条消息统一 `paddingBottom` 24px（compact 8px，`srcjs/virtualized-messages.tsx:31-32,96`）；
+每个工具是独立消息，连续工具卡间 24px；非最后文本消息预留 30px action-bar（文本→工具实测 54px，
+`thread.tsx:1220-1222,1373-1381`）；最后一条是工具卡时没有 action bar。
+审批结果行（卡内 `mt-1`，`tool-card-frame.tsx:471,497`）现状正确，门禁需断言它保留。
+现门禁 `verify_message_spacing.R` 断言"统一 24px"，把违规固化成通过条件。
+做法：行间距按相邻消息角色计算；footer 不预留高度，最后一轮常显、其他轮 hover 展开（注意展开不能
+引起虚拟列表跳动和跟随滚动误判）。门禁改用"文本→工具→工具→审批工具→工具→文本"夹具逐对断言，
+并断言 hover 前后只有目标轮出现 action bar。
+
+### OPT-002 大会话历史不阻塞（Plan 169）　【已定，P0】
+现状：sidecar 索引在文件任何变化时整文件重建（`R/history-pager.R:312-354`）；每轮结束 reconciler
+仍走 SDK 全量解析（`R/handlers.R:4033-4047`，30s 超时，同步阻塞 Shiny 事件循环）；300 MB 会话
+必然超时 → "History synchronization is still unavailable"。
+做法（核心是**全量 → 增量**，工作量与新增内容成正比，而非与文件总大小成正比）：
+1. 索引记录已解析到的字节偏移 `complete_end` 和前缀哈希；文件变长且前缀未变 → 只解析新增行
+   追加到索引；前缀变了（被重写、compact）才整体重建。
+2. 每轮结束的 reconciler 改为：size+mtime 未变直接判稳定；变了只读增量部分 + 索引最近 N 单元，
+   不再调 SDK 全量解析。
+3. 首次为大文件建索引（无法避免全量）放 callr worker，前端显示 "Indexing…"，不阻塞事件循环。门禁：合成 300 MB JSONL，追加一轮后 reconcile < 5s，
+heartbeat 无停顿。
+
+### OPT-003 后端无关的契约测试骨架　【已定，P0，随解耦 spec 步骤 1】
+把回合终态（清单 #1）、审批/Stop（#6）、AskUserForm 参数（#10）写成只依赖 handler 契约的测试，
+用 fake peer 驱动；Claude 先跑通，Kiro 适配器直接复用。
+
+## 待定
+
+### OPT-004 Write/Edit 卡展开后的渐进渲染　【待定，P1；不好做就保持现状】
+用户决定 Write/Edit 卡**保持默认展开**。可选改进：展开但内容渐进——大 diff/大文件只先渲染前
+~200 行，滚入视口再补；离开视口的卡用固定高度占位。前提是不破坏 Write 卡滚动位置保留与真实行号
+（清单 #4）。评估成本后再定。
+
+### OPT-005 工具参数与 html/table 结果的懒加载　【待定，P1】
+参数（Write/Edit 全文、`input_json_delta`）无截断；html/table/image 结果最多 1 MiB 内联
+（`R/server.R:542,982`）。超过阈值存 descriptor，用到时再取。与 OPT-004 一起评估。
+
+### OPT-006 HTML 结果视口懒挂载　【待定，P1】
+会话 ≤60 条时全部挂载，`defaultOpen` 的 HTML 卡会同时挂多个 iframe。IntersectionObserver 离屏卸载
++ 高度占位，iframe 加 `loading="lazy"`。门禁：50 个默认展开 HTML 结果，视口外 iframe 为 0。
+
+### OPT-007 CPU / 事件循环卡顿监控与限流　【待定，P1】
+目前完全没有 CPU 控制。读 cgroup `cpu.stat`、`cpu.pressure`；`later` 调度偏差探针（>1s 记诊断、
+Orb 显示）；高压时经现有 `allows()` 暂停 warmup/proactive/索引重建。
+
+### OPT-008 跳转到历史某条消息　【待定，P2】
+现在侧栏搜索只能打开整个会话。搜索命中 → 滚到该消息 → 临时间隙高亮（与 OPT-001 hover 机制共用）。
+
+### OPT-009 补门禁：模型切换 ACK、白屏断言　【待定，P2】
+`model_switch_ack_app.R` 只有 app 无 verify；白屏只有探针。
+
+## 放弃
+- OPT-000 浏览器 240 条窗口改为可无限上翻 —— 放弃（2026-11-30 用户：240 条以前没人关心）。
+  保留现状 `BROWSER_MESSAGE_WINDOW = 240`。
