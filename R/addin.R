@@ -553,6 +553,11 @@
       TRUE
     }
 
+    # Notice when ~/.local/bin/claude-kiro is an earlier release than the
+    # installer copy shipped with this package (see R/addin-claude-kiro.R).
+    claude_kiro_plugin <- .new_claude_kiro_addin_plugin()
+    session$onSessionEnded(function() claude_kiro_plugin$dispose())
+
     copilot_plugin <- .new_copilot_addin_plugin(
       auto_start = settings_state$v$autoStartCopilotApi,
       persist_auto_start = function(value, on_confirmed) {
@@ -577,6 +582,7 @@
     }
     ui_addons <- attr(server_handler, "ui_addons") %||% list()
     ui_addons$copilotService <- copilot_plugin$config()
+    ui_addons$claudeKiro <- claude_kiro_plugin$config()
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }
@@ -778,6 +784,7 @@
     # Binding is session-local. The plugin starts its independent service only
     # after the frontend addon channel reports that its status handler is ready.
     copilot_plugin$bind(session, "chat_input")
+    claude_kiro_plugin$bind(session, "chat_input")
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。

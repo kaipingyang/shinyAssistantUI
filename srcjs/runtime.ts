@@ -36,6 +36,12 @@ import type {
   CopilotServiceState,
 } from "./copilot-service-addon";
 import {
+  createClaudeKiroBridge,
+  parseClaudeKiroAddon,
+  type ClaudeKiroBridge,
+  type ClaudeKiroState,
+} from "./claude-kiro-addon";
+import {
   createMemoryMonitorBridge,
   parseMemoryMonitorAddon,
   type MemoryGuardState,
@@ -377,6 +383,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   useEffect(() => () => fileOpenClient.current.clear(), []);
   const copilotServiceConfig = useMemo(() => parseCopilotServiceAddon(config), [config]);
   const copilotBridge = useRef<CopilotServiceBridge | null>(null);
+  const claudeKiroInitial = useMemo(() => parseClaudeKiroAddon(config), [config]);
+  const claudeKiroBridge = useRef<ClaudeKiroBridge | null>(null);
+  if (claudeKiroInitial && !claudeKiroBridge.current) {
+    claudeKiroBridge.current = createClaudeKiroBridge(inputId);
+  }
+  const [claudeKiroState, setClaudeKiroState] = useState<ClaudeKiroState | undefined>(
+    () => claudeKiroInitial,
+  );
   if (copilotServiceConfig && !copilotBridge.current) {
     copilotBridge.current = createCopilotServiceBridge(inputId);
   }
@@ -1904,6 +1918,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         [tid]: normalizeSuggestions(d.suggestions as unknown[]),
       }));
     });
+    if (claudeKiroBridge.current) {
+      claudeKiroBridge.current.onStatus(setClaudeKiroState);
+      claudeKiroBridge.current.act("ready");
+    }
     if (copilotBridge.current) {
       copilotBridge.current.onStatus((next) => {
         serviceStateRef.current = next;
@@ -3986,6 +4004,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       copilotBridge.current?.setAutoStart(value);
     },
     serviceState,
+    claudeKiro: claudeKiroBridge.current ? {
+      state: claudeKiroState,
+      act: claudeKiroBridge.current.act,
+    } : undefined,
     pendingServiceSubmissions,
     retryService: copilotBridge.current ? () => copilotBridge.current?.retry() : undefined,
     cancelPendingSubmissions,

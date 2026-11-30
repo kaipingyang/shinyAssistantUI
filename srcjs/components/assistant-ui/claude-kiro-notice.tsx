@@ -1,0 +1,122 @@
+import { useEffect, useRef, type FC } from "react";
+import type { ClaudeKiroAction, ClaudeKiroState } from "../../claude-kiro-addon";
+
+export type ClaudeKiroNoticeProps = {
+  state?: ClaudeKiroState;
+  act?: (action: ClaudeKiroAction, extra?: Record<string, unknown>) => void;
+  openWindow?: () => Window | null;
+};
+
+let requestCounter = 0;
+
+// The installer URL arrives after a round trip to R, too late for the click's
+// user activation, so the tab is opened at click time and pointed at the
+// installer when the URL comes back.
+export const ClaudeKiroNotice: FC<ClaudeKiroNoticeProps> = ({
+  state, act, openWindow = () => window.open("", "_blank"),
+}) => {
+  const pending = useRef<{ id: string; win: Window | null } | null>(null);
+
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || !state || state.requestId !== p.id) return;
+    if (state.status === "installer" && state.url) {
+      if (p.win && !p.win.closed) p.win.location.href = state.url;
+      pending.current = null;
+    } else if (state.status === "failed" || state.status === "hidden") {
+      if (p.win && !p.win.closed) p.win.close();
+      pending.current = null;
+    }
+  }, [state]);
+
+  if (!state || state.status === "hidden" || !act) return null;
+  const upgrade = () => {
+    requestCounter += 1;
+    const id = `kiro-${Date.now()}-${requestCounter}`;
+    // A tab from an earlier click that has not been pointed anywhere yet is reused.
+    let win: Window | null = pending.current?.win && !pending.current.win.closed
+      ? pending.current.win : null;
+    if (!win) { try { win = openWindow(); } catch { win = null; } }
+    // Keep the handle but cut the link back to this page (like rel="noopener").
+    if (win) { try { win.opener = null; } catch { /* cross-origin */ } }
+    pending.current = { id, win };
+    act("upgrade", { requestId: id });
+  };
+  const busy = state.status === "opening";
+  return (
+    <div
+      data-slot="aui_claude_kiro_notice"
+      data-status={state.status}
+      role="status"
+      aria-live="polite"
+      className="aui-claude-kiro-notice flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
+    >
+      <span aria-hidden="true">{state.status === "failed" ? "⚠" : "↑"}</span>
+      <span className="min-w-0 flex-1">
+        {state.status === "outdated" && (
+          <>
+            <span className="font-medium">claude-kiro has an update.</span>
+            <span className="text-muted-foreground ms-2">
+              Open the installer and click Install / repair / upgrade.
+            </span>
+          </>
+        )}
+        {busy && <span className="font-medium">Starting the claude-kiro installer…</span>}
+        {state.status === "installer" && (
+          <>
+            <span className="font-medium">The claude-kiro installer is open.</span>
+            {state.url ? (
+              <a
+                data-slot="aui_claude_kiro_link"
+                href={state.url}
+                target="_blank"
+                rel="noreferrer"
+                className="ms-2 underline"
+              >
+                Open it again
+              </a>
+            ) : null}
+          </>
+        )}
+        {state.status === "failed" && (
+          <>
+            <span className="font-medium">Could not open the claude-kiro installer.</span>
+            {state.message ? (
+              <span className="text-muted-foreground ms-2">{state.message}</span>
+            ) : null}
+          </>
+        )}
+      </span>
+      {(state.status === "outdated" || state.status === "failed") && (
+        <button
+          type="button"
+          data-slot="aui_claude_kiro_upgrade"
+          onClick={upgrade}
+          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
+        >
+          {state.status === "failed" ? "Try again" : "Upgrade"}
+        </button>
+      )}
+      {state.status === "installer" && (
+        <button
+          type="button"
+          data-slot="aui_claude_kiro_recheck"
+          onClick={() => act("recheck")}
+          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
+        >
+          Check again
+        </button>
+      )}
+      {!busy && (
+        <button
+          type="button"
+          data-slot="aui_claude_kiro_dismiss"
+          onClick={() => act("dismiss")}
+          className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+        >
+          Later
+        </button>
+      )}
+    </div>
+  );
+};

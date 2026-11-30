@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
+import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
 import type { RunRReviewBridge } from "./run-r-review-addon";
 import type {
   MemoryGuardState,
@@ -121,6 +122,11 @@ export interface ShinyConfigCtx {
   rateLimit?: { status?: string; resetsAt?: string; utilization?: number; type?: string } | null;
   statusText?: string | null;
   serviceState?: CopilotServiceState;
+  /** Addin only: claude-kiro launcher update notice. */
+  claudeKiro?: {
+    state?: ClaudeKiroState;
+    act: (action: ClaudeKiroAction, extra?: Record<string, unknown>) => void;
+  };
   /** Plan 163: pending R output reviews (addin only). */
   runROutputReview?: RunRReviewBridge;
   memoryMonitor?: {
