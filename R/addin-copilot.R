@@ -326,6 +326,11 @@
       if (state$disposed) return(invisible(FALSE))
       service$set_auto_start(isTRUE(value))
       invisible(TRUE)
+    },
+    retry = function() {
+      if (state$disposed || !state$started) return(invisible(FALSE))
+      service$retry()
+      invisible(TRUE)
     }
   )
 }

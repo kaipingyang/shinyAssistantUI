@@ -126,7 +126,15 @@
       .claude_kiro_launch_installer(on_ready, on_error)
     },
     schedule = function(fn, delay) later::later(fn, delay),
-    recheck_interval = 5) {
+    recheck_interval = 5,
+    backend = function() "kiro",
+    set_backend = NULL,
+    on_launcher_current = NULL,
+    registry = NULL) {
+  # Open sessions of one addin app share `registry`, so a backend switch in one
+  # session is shown in all of them.
+  if (is.null(registry)) registry <- new.env(parent = emptyenv())
+  key <- paste0("kiro-", .diagnostics_hex_token() %||% as.character(stats::runif(1)))
   state <- new.env(parent = emptyenv())
   state$dismissed <- FALSE
   state$installer <- NULL
@@ -140,7 +148,9 @@
     value <- tryCatch(status()$status, error = function(e) "unknown")
     if (is.character(value) && length(value) == 1L) value else "unknown"
   }
+  current_backend <- function() tryCatch(as.character(backend())[[1L]], error = function(e) "kiro")
   view <- function(launcher = safe_status()) {
+    if (!identical(current_backend(), "kiro") && is.null(state$installer)) return(list(status = "hidden"))
     if (state$dismissed && is.null(state$installer)) return(list(status = "hidden"))
     if (identical(launcher, "current")) return(list(status = "hidden"))
     if (identical(launcher, "missing")) return(list(status = "missing"))
@@ -150,10 +160,12 @@
     list(status = "outdated")
   }
   state$latest <- view()
+  state$latest$backend <- current_backend()
 
   publish <- function(value) {
     if (state$disposed) return(invisible(NULL))
     if (!is.null(state$request_id)) value$requestId <- state$request_id
+    value$backend <- current_backend()
     state$latest <- value
     if (!is.null(state$session)) {
       state$session$sendCustomMessage(paste0(state$input_id, ":claude-kiro-status"), value)
@@ -170,7 +182,10 @@
   watch <- function() {
     if (state$disposed || is.null(state$installer)) return(invisible(NULL))
     if (identical(safe_status(), "current")) {
+      state$installer <- NULL
+      state$installer_url <- NULL
       publish(list(status = "hidden"))
+      if (is.function(on_launcher_current)) tryCatch(on_launcher_current(), error = function(e) NULL)
       return(invisible(NULL))
     }
     if (!installer_running()) {
@@ -239,6 +254,16 @@
           publish(list(status = "hidden"))
         },
         upgrade = upgrade(request_id),
+        set_backend = {
+          value <- if (is.list(msg)) msg$value else NULL
+          if (is.function(set_backend) && is.character(value) && length(value) == 1L &&
+              value %in% .addin_backend_choices()) {
+            tryCatch(set_backend(value), error = function(e) NULL)
+          }
+          for (other in mget(ls(registry, all.names = TRUE), envir = registry)) {
+            tryCatch(other$refresh(), error = function(e) NULL)
+          }
+        },
         NULL
       )
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
@@ -249,14 +274,23 @@
     invisible(TRUE)
   }
 
-  list(
+  plugin <- list(
     config = function() list(version = 1L, state = state$latest),
     bind = bind,
+    refresh = function() {
+      if (state$disposed) return(invisible(NULL))
+      publish(if (installer_running() && !is.null(state$installer_url)) {
+        list(status = "installer", url = state$installer_url)
+      } else view())
+    },
     dispose = function() {
+      if (exists(key, envir = registry, inherits = FALSE)) rm(list = key, envir = registry)
       state$disposed <- TRUE
       if (!is.null(state$installer)) state$installer$kill()
       state$installer <- NULL
       invisible(NULL)
     }
   )
+  assign(key, plugin, envir = registry)
+  plugin
 }

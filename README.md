@@ -187,6 +187,14 @@ shinyAssistantUI::claude_addin(viewer = "pane") # dock in the Viewer pane
 - **Long-task regression gate**: [`verify_long_task_lifecycle.R`](tests/verify/verify_long_task_lifecycle.R) uses the installed SDK and widget with real isolated JSONL history. One Chromium instance exercises a 125-second background task, foreground/background approvals held for 125 seconds, Stop rejection/retry, parented-only completion, delayed error replies, EOF recovery, history paging during a live approval, and new approvals arriving after a full browser reload without another foreground prompt. Run with the bounded verifier's `browser --timeout 240`; `AUI_LONG_TASK_OUT` preserves evidence. `AUI_LONG_TASK_MODE=smoke` is a short fixture check, not evidence of the long-duration gate.
 - **Long-history rendering**: threads with more than 60 retained messages use a measured virtual window, keeping nearby messages, the latest tail, and active editors/focused controls mounted. History paging and streaming retain their scroll anchors without keeping every message component subscribed while you type. The existing history-retention limit is unchanged. Browser Find (Ctrl+F) and cross-message text selection cover only currently mounted content; scroll to older messages to render them.
 - **Independent session startup**: foreground turns use the SDK's asynchronous initialization handshake, so connecting a second history session does not freeze the first session's stream or Shiny inputs. Stop during initialization cancels only that connection, before sending a prompt; cancellation never falls back to a fresh conversation. The normal addin admits two concurrent histories (four in Workspace), while each history remains FIFO. `verify_addin_session_independence.R` checks delayed cold startup, warm streams, approval, cancellation, queued admission, and reload through the installed addin.
+- **Model backend**: by default the addin runs Claude Code on Kiro models through
+  [claude-kiro](https://internal.example.invalid/teal/Rspace)'s local kiro.rs proxy. It runs
+  `claude-kiro --ensure-proxy` without blocking (the proxy keeps running afterwards; stop it with
+  `claude-kiro --stop-proxy`) and passes the proxy settings in the single `--settings` value,
+  together with Strict mode. The Kiro API key stays in the proxy and is cleared from Claude Code's
+  environment. When claude-kiro is missing or outdated, a notice offers to open the bundled
+  installer app. **Settings → Model backend** switches to copilot-api (being retired); the choice
+  is stored in `~/.claude_addin/backend.json` and connected sessions reconnect on their next turn.
 - Requires [`ClaudeAgentSDK`](https://github.com/kaipingyang/ClaudeAgentSDK) `>= 0.2.5.9001`
   and a working `claude` CLI. Update both packages and restart the existing addin Background
   Job: an already-running R process does not reload either package automatically.

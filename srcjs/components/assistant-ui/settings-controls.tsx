@@ -305,9 +305,33 @@ function ShowClaudeEditsInRStudioToggle() {
   );
 }
 
-function CopilotAutoStartToggle() {
-  const { autoStartCopilotApi, setAutoStartCopilotApi } = useShinyConfig();
+// Addin only: which service runs the Claude models.
+export function BackendSelect() {
+  const { claudeKiro } = useShinyConfig();
+  const backend = claudeKiro?.state?.backend;
+  if (!claudeKiro || !backend) return null;
+  return (
+    <label
+      className="aui-backend-select mt-3 flex items-center justify-between gap-2 text-xs"
+      data-slot="aui_backend_select"
+    >
+      <span className="text-foreground font-medium">Model backend</span>
+      <select
+        value={backend}
+        onChange={(event) => claudeKiro.act("set_backend", { value: event.target.value })}
+        className="rounded border bg-background px-1 py-0.5 text-xs"
+      >
+        <option value="kiro">Kiro (claude-kiro)</option>
+        <option value="copilot">copilot-api</option>
+      </select>
+    </label>
+  );
+}
+
+export function CopilotAutoStartToggle() {
+  const { autoStartCopilotApi, setAutoStartCopilotApi, claudeKiro } = useShinyConfig();
   if (autoStartCopilotApi === undefined || !setAutoStartCopilotApi) return null;
+  if (claudeKiro?.state?.backend === "kiro") return null;
   return (
     <label
       className="aui-copilot-auto-start mt-3 flex cursor-pointer items-center gap-2 text-xs"
@@ -497,6 +521,7 @@ export function SidebarSettings() {
           <RunRToggle />
           <RunROutputReviewToggle />
           <ShowClaudeEditsInRStudioToggle />
+          <BackendSelect />
           <CopilotAutoStartToggle />
           <DiagnosticsControls />
           <MemoryMonitorControl />
