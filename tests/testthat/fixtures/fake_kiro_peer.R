@@ -22,6 +22,7 @@ sessions <- 0L
 next_request_id <- 1000L
 turns <- list()
 permissions <- list()
+session_servers <- list()
 now <- function() as.numeric(Sys.time())
 
 finish_turn <- function(key, stop_reason = "end_turn") {
@@ -74,7 +75,45 @@ handle_message <- function(m) {
   }
   if (identical(method, "session/new")) {
     sessions <<- sessions + 1L
-    response(m$id, list(sessionId = paste0("session-", sessions)))
+    sid <- paste0("session-", sessions)
+    session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),
+                                      function(s) s$name %||% "?", character(1))
+    response(m$id, list(sessionId = sid))
+    notify("_kiro.dev/commands/available", list(sessionId = sid, commands = list(
+      list(name = "/compact", description = "Compact the conversation"),
+      list(name = "/context", description = "Show context usage")
+    )))
+    return(invisible(NULL))
+  }
+  if (identical(method, "session/load")) {
+    sid <- m$params$sessionId %||% ""
+    if (identical(sid, "missing")) {
+      send(list(jsonrpc = "2.0", id = m$id,
+                error = list(code = -32002L, message = "session not found")))
+      return(invisible(NULL))
+    }
+    session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),
+                                      function(s) s$name %||% "?", character(1))
+    chunk <- function(kind, text) update(sid, list(sessionUpdate = kind,
+      content = list(type = "text", text = text), `_meta` = list(kiro = list())))
+    chunk("user_message_chunk", "Hello ")
+    chunk("user_message_chunk", "Kiro")
+    chunk("agent_thought_chunk", "thinking...")
+    chunk("agent_message_chunk", "Hi! ")
+    chunk("agent_message_chunk", "Reading.")
+    update(sid, list(sessionUpdate = "tool_call", toolCallId = "t1", title = "Read a.txt",
+                     kind = "read", rawInput = list(path = "a.txt")))
+    update(sid, list(sessionUpdate = "tool_call_update", toolCallId = "t1",
+                     status = "completed", rawOutput = list(items = list("body"))))
+    update(sid, list(sessionUpdate = "tool_call", toolCallId = "t2", title = "Run cmd",
+                     kind = "execute", rawInput = list(command = "false")))
+    update(sid, list(sessionUpdate = "tool_call_update", toolCallId = "t2",
+                     status = "failed", rawOutput = "exit 1"))
+    chunk("agent_message_chunk", "Done. cwd=")
+    chunk("agent_message_chunk", m$params$cwd %||% "")
+    chunk("user_message_chunk", "Second question")
+    chunk("agent_message_chunk", "Second answer")
+    response(m$id, list(modes = list()))
     return(invisible(NULL))
   }
   if (identical(method, "session/prompt")) {
@@ -148,6 +187,12 @@ advance_turn <- function(key) {
       sessionUpdate = "agent_message_chunk",
       content = list(type = "text", text = "extensions ignored")
     ))
+    finish_turn(key)
+    return(invisible(NULL))
+  }
+  if (identical(mode, "mcp-servers")) {
+    update(key, list(sessionUpdate = "agent_message_chunk",
+      content = list(type = "text", text = paste(session_servers[[key]], collapse = ","))))
     finish_turn(key)
     return(invisible(NULL))
   }
