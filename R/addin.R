@@ -126,8 +126,10 @@
   function() {
     if (cleaned) return(invisible(FALSE))
     cleaned <<- TRUE
-    handler_cleanup <- attr(handler, "cleanup")
-    if (is.function(handler_cleanup)) .run_handler_cleanup(handler_cleanup)
+    adapter <- .addin_as_adapter(handler)
+    if (adapter_supports(adapter, "cleanup")) {
+      .run_handler_cleanup(function() .addin_adapter_call(adapter, "cleanup"))
+    }
     invisible(TRUE)
   }
 }
@@ -137,7 +139,7 @@
 # the CAS coordinator; diagnostics deliberately remains restart-bound.
 .apply_addin_setting_side_effect <- function(
     field, value, handler = NULL, copilot_plugins = list(),
-    run_r_available = TRUE) {
+    run_r_available = TRUE, adapter = NULL, diagnostics_service = NULL) {
   normalized <- .addin_setting_value(field, value, invalid_default = FALSE)
   if (is.null(normalized)) return(FALSE)
   invoke <- function(callback, ...) {
@@ -158,9 +160,13 @@
       invoke(setter, isTRUE(normalized))
     }
   } else if (identical(field, "defaultPermissionMode")) {
-    invoke(attr(handler, "set_default_permission_mode"), normalized)
+    .addin_adapter_call(adapter %||% .addin_as_adapter(handler),
+                        "set_permission_mode", normalized,
+                        diagnostics_service = diagnostics_service)
   } else if (identical(field, "runREnabled") && isTRUE(run_r_available)) {
-    invoke(attr(handler, "set_run_r_enabled"), isTRUE(normalized))
+    .addin_adapter_call(adapter %||% .addin_as_adapter(handler),
+                        "set_run_r_enabled", isTRUE(normalized),
+                        diagnostics_service = diagnostics_service)
   }
   TRUE
 }
@@ -266,13 +272,15 @@
   support_bundle_controller <- if (isTRUE(export_capability$available))
     .new_support_bundle_controller(export_root) else NULL
   handler <- NULL
+  adapter <- NULL
   run_r_server <- NULL
   copilot_plugins <- new.env(hash = TRUE, parent = emptyenv())
   copilot_plugin_serial <- 0L
   apply_confirmed_setting <- function(field, value) {
     .apply_addin_setting_side_effect(
       field, value, handler = handler, copilot_plugins = copilot_plugins,
-      run_r_available = !is.null(run_r_server)
+      run_r_available = !is.null(run_r_server), adapter = adapter,
+      diagnostics_service = diagnostics_service
     )
   }
   settings_coordinator <- .new_addin_settings_coordinator(
@@ -409,9 +417,17 @@
       memory_monitor_plugin$observe
     }
   ))
+  # Spec addin-backend-decoupling 1.3: the shell reaches backend controls only
+  # through the adapter; member failures are recorded, then degrade as before.
+  adapter <- claude_adapter(handler, session_map_path = session_map_path,
+                            archived_path = archived_path)
+  backend_call <- function(member, ...) {
+    .addin_adapter_call(adapter, member, ...,
+                        diagnostics_service = diagnostics_service)
+  }
   # 应用持久化的 run_r 开关(仅当 run_r 可用;首次连接前设置,reset_clients 无 client 时无副作用)。
   if (!is.null(run_r_server))
-    tryCatch(attr(handler, "set_run_r_enabled")(settings_state$v$runREnabled), error = function(e) NULL)
+    backend_call("set_run_r_enabled", settings_state$v$runREnabled)
   skills <- tryCatch(load_claude_skills(project_dir = cur_dir()), error = function(e) list())
   if (isTRUE(workspace)) {
     workspace_searchers <- new.env(parent = emptyenv())
@@ -585,7 +601,7 @@
         backend_rt$overlay <- NULL
         retry_backend_services()
         # Connected CLIs keep their old backend; reconnect (resuming) on the next turn.
-        tryCatch(attr(handler, "reset_clients")(), error = function(e) NULL)
+        backend_call("reset")
         TRUE
       },
       on_launcher_current = function() {
@@ -763,7 +779,7 @@
       # 角度 B:自动批准 run_r 开关(仅当 run_r 已注册才暴露;初始关)。
       auto_run = if (!is.null(run_r_server)) FALSE else NULL,
       on_toggle_auto_run = if (!is.null(run_r_server)) function(v) {
-        tryCatch(attr(handler, "set_autorun")(isTRUE(v)), error = function(e) NULL)
+        backend_call("set_autorun", isTRUE(v))
       } else NULL,
       on_session_load  = session_loader,
       commands         = skills,
@@ -817,9 +833,10 @@
       on_delete_session = function(session_id, project = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
         .claude_delete_session(
-          session_id, project = project_for(session_id, project), handler = handler,
+          session_id, project = project_for(session_id, project), handler = adapter,
           archived_path = archived_path, session_map_path = session_map_path,
-          on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL)
+          on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
+          diagnostics_service = diagnostics_service
         )
       },
       ide_context_provider = function(thread_id = NULL, project = NULL) {
@@ -921,7 +938,7 @@
       }
       if (identical(nd, dir_state$cwd)) return(invisible(nd))   # cwd 未变 → 跳过重连/收藏/推送
       dir_state$cwd <- nd
-      tryCatch(attr(handler, "reset_clients")(), error = function(e) NULL)
+      backend_call("reset")
       # 切目录后重载新项目的 skills/commands 并热更新 slash 菜单(之前只在启动读一次 →
       # 切过去看不到新项目 .claude 的 skills)。
       tryCatch(
@@ -935,7 +952,7 @@
       invisible(nd)
     }
   }
-  handler_cleanup <- .claude_once_handler_cleanup(handler)
+  handler_cleanup <- .claude_once_handler_cleanup(adapter)
   app_cleaned <- FALSE
   app_cleanup <- function() {
     if (app_cleaned) return(invisible(FALSE))
@@ -978,10 +995,13 @@
 # 删除一个会话：先断开仍连着它的 client（否则 CLI 会把 transcript 写回 → 删了又出现），
 # 再真删磁盘 transcript。删除失败**不静默**：warning + on_reappear（重推列表，让该会话重新出现，
 # 诚实反馈而非假装删了）。成功才清归档/映射。返回 TRUE/FALSE。
+# `handler` may be the backend adapter (addin shell) or a bare Claude handler.
 .claude_delete_session <- function(session_id, project, handler,
                                    archived_path, session_map_path,
-                                   on_reappear = function() invisible(NULL)) {
-  tryCatch(attr(handler, "release_session")(session_id), error = function(e) NULL)
+                                   on_reappear = function() invisible(NULL),
+                                   diagnostics_service = NULL) {
+  .addin_adapter_call(.addin_as_adapter(handler), "release", session_id,
+                      diagnostics_service = diagnostics_service)
   # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
   tool_ids <- tryCatch(
     .session_tool_use_ids(session_id, directory = project),

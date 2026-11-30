@@ -217,6 +217,10 @@
     diagnostics_start = list(event = "storage_outcome", metrics = list(
       operation = "startup", outcome = "ok", count = 1, bytes = 0)),
     cleanup_start = NULL,
+    # Addin shell -> backend adapter member failed (R/addin-backend-adapter.R).
+    # Reuses the canonical generic error row; schema v1 unchanged.
+    backend_adapter_call_error = list(event = "window_error_category",
+                                      metrics = list(category = "unknown")),
     cleanup_end = list(event = "storage_outcome", metrics = list(
       operation = "close", outcome = "ok", count = 1, bytes = 0)),
     turn_admitted = list(event = "run_state", metrics = list(phase = "queued")),
