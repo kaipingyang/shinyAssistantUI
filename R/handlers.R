@@ -953,9 +953,20 @@
     }
     advance()
   })
-  promises::finally(completion, function() {
-    if ("close" %in% names(formals(iterator))) iterator(close = TRUE)
-  })
+  # Close the iterator and only then settle, passing the original outcome on.
+  # promises::finally() alone did not reliably hold coro::await() until an
+  # asynchronous close finished (seen once coro cached async instances).
+  close_iterator <- function() {
+    if (!"close" %in% names(formals(iterator))) return(promises::promise_resolve(NULL))
+    closing <- tryCatch(iterator(close = TRUE), error = function(e) NULL)
+    if (promises::is.promising(closing)) promises::catch(closing, function(e) NULL)
+    else promises::promise_resolve(NULL)
+  }
+  promises::then(
+    completion,
+    onFulfilled = function(value) promises::then(close_iterator(), function(...) value),
+    onRejected = function(error) promises::then(close_iterator(), function(...) stop(error))
+  )
 }
 
 #' Create an ellmer streaming handler for assistantUIServer
@@ -3499,6 +3510,18 @@ make_ellmer_session_loader <- function(store) {
 #' }
 #'
 
+
+# Original function given to coro::async(): coro 1.1.0 keeps it as `fn` in the wrapper
+# environment; later versions capture it in the closure body instead.
+.coro_source <- function(async_fn) {
+  fn <- get0("fn", envir = environment(async_fn), inherits = FALSE)
+  if (is.function(fn)) return(fn)
+  # coro > 1.1.0: `_static <- <environment>` is the first statement of the wrapper.
+  first <- tryCatch(body(async_fn)[[2L]], error = function(e) NULL)
+  static <- if (is.call(first) && length(first) == 3L) first[[3L]] else NULL
+  fn <- if (is.environment(static)) get0("fn", envir = static, inherits = FALSE)
+  if (is.function(fn)) fn else NULL
+}
 
 #' @export
 make_claude_handler <- function(options       = NULL,
@@ -6641,6 +6664,9 @@ make_claude_handler <- function(options       = NULL,
       threads = threads
     )
   }
+  # The plain function behind coro::async, for structural tests; coro's own wrapper
+  # internals differ between coro releases.
+  attr(handler_fn, ".coroutine_source") <- .coro_source(handler_fn)
   attr(handler_fn, "cleanup") <- cleanup
   attr(handler_fn, "attach_ui_owner") <- attach_ui_owner
   attr(handler_fn, "detach_ui_owner") <- detach_ui_owner

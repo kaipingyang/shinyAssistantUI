@@ -2,7 +2,7 @@ test_that("the foreground coroutine contains orchestration rather than message p
   skip_if_not_installed("ClaudeAgentSDK")
   handler <- make_claude_handler(session_map_path = tempfile(fileext = ".rds"))
   on.exit(attr(handler, "cleanup")(), add = TRUE)
-  coroutine <- get("fn", envir = environment(handler), inherits = FALSE)
+  coroutine <- attr(handler, ".coroutine_source")
   expect_lte(length(deparse(body(coroutine))), 160L)
 })
 
