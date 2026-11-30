@@ -25,7 +25,24 @@
 引起虚拟列表跳动和跟随滚动误判）。门禁改用"文本→工具→工具→审批工具→工具→文本"夹具逐对断言，
 并断言 hover 前后只有目标轮出现 action bar。
 
-### OPT-002 大会话历史不阻塞（Plan 169）　【已定，P0】
+### OPT-002 大会话历史不阻塞（Plan 169）　【完成（待安装验证），P0；Plan 173】
+实现（2026-11-30，Plan 173，`R/history-pager.R` + `R/handlers.R` + `R/server.R`）：
+- sidecar schema 3：记录 `complete_end` + 头尾样本哈希 + 16 窗前缀探针；文件变长且前缀不变 →
+  只解析 `[旧 complete_end, 新 complete_end)` 的完整行并追加；缩短/重写/compact/旧格式 → 整体重建一次。
+  解析改为按字节块读取（精确偏移，UTF-8/CRLF 安全，残行不消费）；sidecar 不压缩（写 0.13 s）。
+- `.claude_index_chain` 改为整数父索引的线性实现；`.claude_index_units` 向量化。
+- reconciler 的 `read_snapshot` 改用 `.new_claude_history_snapshot_reader()`：源文件身份 + 决策/元数据
+  文件戳未变 → 直接返回上次快照（不解析）；变了 → 增量索引 + 按 16 MiB 字节预算取最新单元
+  （小会话等于全量），单元转换按内容键缓存。索引不可用时仍回退 SDK 全量解析。
+  后台建索引中的读取抛 `claude_history_index_pending`，每次给新的 30 s 窗口（上限 600 s）。
+- 首次大文件（未解析字节 > 16 MiB）用 `callr::r_bg` worker 建索引；loader 经新可选参数 `on_status`
+  发 `history-indexing` "Indexing large conversation history…"，最多等 12 s（低于前端 15 s 超时）后送页；
+  更晚完成则提示 "Reopen the conversation"。无 callr 时同步建（旧行为）。
+- 实测（pod，104 MB 合成）：首次建 9 s（worker 中）；追加一轮 + 快照 1.18 s；未变重读 0.01 s；首页 0.49 s。
+- 待做：安装后跑 `tests/verify/verify_large_history_sync.R`（300 MB）；前端后续可把 "Indexing…" 放进
+  历史占位并接受 pending 请求的迟到回包（本批 srcjs 冻结）。巨型会话发布的是有界尾部，
+  浏览器在下次重开前看不到更早页（proactive replace 会清 hasMore）。
+原始分析：
 现状：sidecar 索引在文件任何变化时整文件重建（`R/history-pager.R:312-354`）；每轮结束 reconciler
 仍走 SDK 全量解析（`R/handlers.R:4033-4047`，30s 超时，同步阻塞 Shiny 事件循环）；300 MB 会话
 必然超时 → "History synchronization is still unavailable"。
@@ -78,3 +95,7 @@ Orb 显示）；高压时经现有 `allows()` 暂停 warmup/proactive/索引重�
 
 ### OPT-010 修复契约测试发现的 Kiro 问题　【已定，P0，spec 阶段 2 前】
 KIRO-STOP-CARD、KIRO-PERM-ARGS、KIRO-LATE-UPDATE（详见 OPT-003 状态行）。修复后对应 skip 自动转为断言。
+状态：完成（待提交）。Plan 174（`.claude/plans/174-kiro-contract-fixes.md`）：`.acp_client()$request()` 新增可选
+`on_response` 同步钩子（响应行分派时、promise settle 前执行），handler 借此在 prompt 响应处同步关闭 turn（LATE-UPDATE）；
+Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只结算本 turn 挂起权限并过期其审批（STOP-CARD）；
+卡片按同 id 幂等更新，权限快照只补缺失参数键（PERM-ARGS）。契约 Kiro 三项不再 skip；`test-contract-terminal.R` 10 轮全绿。

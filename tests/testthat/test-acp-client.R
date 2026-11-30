@@ -208,3 +208,48 @@ test_that("an oversized message closes the client, terminated or not", {
   out <- settle(partial$request("session/prompt", list(sessionId = "s1", prompt = list())))
   expect_s3_class(out$error, "acp_protocol")   # the chunk line arrives in two reads
 })
+
+test_that("on_response runs synchronously before later lines of the same read batch (Plan 174)", {
+  # In-memory process: one read returns the prompt response followed by an update.
+  fake <- new.env()
+  fake$out <- character()
+  fake$written <- character()
+  fake_process <- function(...) list(
+    is_alive = function() TRUE,
+    write_input = function(text) { fake$written <- c(fake$written, text); invisible(NULL) },
+    read_output = function() { out <- paste(fake$out, collapse = ""); fake$out <- character(); out },
+    read_error = function() "",
+    kill_tree = function() invisible(NULL),
+    wait = function(...) invisible(NULL),
+    get_exit_status = function() 0L,
+    get_pid = function() 0L
+  )
+  order <- character()
+  client <- shinyAssistantUI:::.acp_client(
+    command = "fake", process_factory = fake_process,
+    on_notification = function(method, params) order <<- c(order, "notification")
+  )
+  withr::defer(client$close())
+  prompt <- client$request("session/prompt", list(sessionId = "s1"),
+                           on_response = function(message) {
+                             order <<- c(order, paste0("response:", message$result$stopReason))
+                           })
+  promises::then(prompt, function(value) order <<- c(order, "resolved"))
+  fake$out <- paste0(
+    '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}\n',
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1"}}\n'
+  )
+  expect_true(pump_until(function() "resolved" %in% order, secs = 5))
+  expect_identical(order, c("response:end_turn", "notification", "resolved"))
+
+  # A failing hook never blocks settlement; error responses also reach the hook.
+  seen <- NULL
+  failing <- client$request("x", NULL, on_response = function(message) stop("boom"))
+  errored <- client$request("y", NULL, on_response = function(message) seen <<- message$error$code)
+  promises::catch(errored, function(e) NULL)  # handled before the pump
+  fake$out <- paste0('{"jsonrpc":"2.0","id":2,"result":{}}\n',
+                     '{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"nope"}}\n')
+  expect_false(is.null(settle(failing)$value))
+  expect_s3_class(settle(errored)$error, "acp_error")
+  expect_identical(seen, -32000L)
+})

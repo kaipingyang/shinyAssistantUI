@@ -256,3 +256,162 @@ test_that("teardown closes the single child process", {
     !isTRUE(tryCatch(tools::pskill(pid, 0L), error = function(e) FALSE))
   }, 5))
 })
+
+# ---- Plan 174: deterministic in-memory ACP client (no child process) --------
+
+kiro_memory_client <- function() {
+  peer <- new.env(parent = emptyenv())
+  peer$prompts <- list()
+  peer$notified <- list()
+  factory <- function(on_notification, on_request, ...) {
+    peer$notify_update <- function(session_id, update) {
+      on_notification("session/update", list(sessionId = session_id, update = update))
+    }
+    peer$ask <- function(session_id, tool_call) {
+      on_request("session/request_permission", list(
+        sessionId = session_id, toolCall = tool_call,
+        options = list(list(optionId = "allow-once", kind = "allow_once"),
+                       list(optionId = "reject-once", kind = "reject_once"))
+      ))
+    }
+    sessions <- 0L
+    list(
+      request = function(method, params = NULL, on_response = NULL) {
+        if (identical(method, "initialize")) return(promises::promise_resolve(list()))
+        if (identical(method, "session/new")) {
+          sessions <<- sessions + 1L
+          return(promises::promise_resolve(list(sessionId = paste0("mem-", sessions))))
+        }
+        promises::promise(function(resolve, reject) {
+          peer$prompts[[params$sessionId]] <- function(stop_reason = "end_turn") {
+            message <- list(id = 1L, result = list(stopReason = stop_reason))
+            if (is.function(on_response)) on_response(message)
+            resolve(message$result)
+          }
+        })
+      },
+      notify = function(method, params = NULL) {
+        peer$notified[[length(peer$notified) + 1L]] <- list(method = method, params = params)
+        invisible(TRUE)
+      },
+      close = function() invisible(TRUE)
+    )
+  }
+  list(peer = peer, factory = factory)
+}
+
+kiro_memory_turn <- function(mem, message = "hi", thread_id = "t1",
+                             wait_for_approval = function(id) promises::promise_resolve(list(approved = TRUE)),
+                             envir = parent.frame()) {
+  handler <- make_kiro_handler(command = "unused", client_factory = mem$factory)
+  withr::defer(attr(handler, "teardown")(), envir = envir)
+  state <- start_kiro_turn(handler, message, thread_id, wait_for_approval = wait_for_approval)
+  expect_true(kiro_pump_until(function() length(mem$peer$prompts) >= 1L, 5))
+  state
+}
+
+test_that("updates after the prompt response never reach the finished turn (KIRO-LATE-UPDATE)", {
+  mem <- kiro_memory_client()
+  state <- kiro_memory_turn(mem)
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "agent_message_chunk",
+                                       content = list(type = "text", text = "answer")))
+  # Response and a late update in the same synchronous dispatch sequence.
+  mem$peer$prompts[["mem-1"]]()
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "agent_message_chunk",
+                                       content = list(type = "text", text = "late")))
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = "late-tool",
+                                       title = "Late", status = "in_progress"))
+  wait_kiro_turn(state, 5)
+  expect_identical(state$chunks, "answer")
+  expect_length(state$tool_calls, 0L)
+  expect_true(state$done)
+})
+
+test_that("Stop gives every open tool card one Interrupted result before done (KIRO-STOP-CARD)", {
+  mem <- kiro_memory_client()
+  state <- kiro_memory_turn(mem, "long")
+  for (id in c("run-a", "run-b", "run-c")) {
+    mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = id,
+                                         title = id, status = "in_progress"))
+  }
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call_update", toolCallId = "run-b",
+                                       status = "completed",
+                                       content = list(list(content = list(type = "text", text = "ok")))))
+  state$cancel()
+  expect_identical(mem$peer$notified[[1L]]$method, "session/cancel")
+  mem$peer$prompts[["mem-1"]]("cancelled")
+  wait_kiro_turn(state, 5)
+  results <- state$tool_results
+  ids <- vapply(results, `[[`, "", "id")
+  expect_identical(sort(ids), c("run-a", "run-b", "run-c"))
+  interrupted <- Filter(function(r) identical(r$result, "Interrupted"), results)
+  expect_identical(sort(vapply(interrupted, `[[`, "", "id")), c("run-a", "run-c"))
+  expect_true(all(vapply(interrupted, `[[`, TRUE, "is_error")))
+  expect_true(state$done)
+})
+
+test_that("a normal end_turn does not invent results for cards", {
+  mem <- kiro_memory_client()
+  state <- kiro_memory_turn(mem)
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = "bg",
+                                       title = "Background", status = "in_progress"))
+  mem$peer$prompts[["mem-1"]]()
+  wait_kiro_turn(state, 5)
+  expect_length(state$tool_results, 0L)
+})
+
+test_that("Stop settles only this turn's pending permission and expires its approval", {
+  mem <- kiro_memory_client()
+  expired <- character()
+  never <- function(id) {
+    p <- promises::promise(function(resolve, reject) NULL)
+    attr(p, "cancel") <- function() { expired <<- c(expired, id); invisible(TRUE) }
+    p
+  }
+  handler <- make_kiro_handler(command = "unused", client_factory = mem$factory)
+  withr::defer(attr(handler, "teardown")())
+  stopped <- start_kiro_turn(handler, "a", "thread-a", wait_for_approval = never)
+  other <- start_kiro_turn(handler, "b", "thread-b", wait_for_approval = never)
+  expect_true(kiro_pump_until(function() length(mem$peer$prompts) == 2L, 5))
+  answers <- list()
+  for (sid in c("mem-1", "mem-2")) local({
+    s <- sid
+    promises::then(mem$peer$ask(s, list(toolCallId = paste0("perm-", s), title = "Run",
+                                         rawInput = list(command = "x"))),
+                   function(value) answers[[s]] <<- value$outcome$outcome)
+  })
+  stopped$cancel()
+  expect_true(kiro_pump_until(function() length(answers) >= 1L, 5))
+  expect_length(answers, 1L)
+  expect_identical(answers[[1L]], "cancelled")
+  stopped_sid <- names(answers)[[1L]]
+  expect_identical(expired, paste0("perm-", stopped_sid))
+  mem$peer$prompts[[stopped_sid]]("cancelled")
+  wait_kiro_turn(stopped, 5)
+  expect_identical(vapply(stopped$tool_results, `[[`, "", "result"), "Interrupted")
+  expect_false(other$settled)
+  expect_length(other$tool_results, 0L)
+})
+
+test_that("permission args update the same card without overwriting known keys (KIRO-PERM-ARGS)", {
+  mem <- kiro_memory_client()
+  state <- kiro_memory_turn(mem)
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = "late-args",
+                                       title = "Run command", status = "pending"))
+  expect_length(state$tool_calls, 1L)
+  expect_length(state$tool_calls[[1L]]$args, 0L)
+  mem$peer$ask("mem-1", list(toolCallId = "late-args",
+                             rawInput = list(command = "printf full", cwd = "/tmp")))
+  expect_length(state$tool_calls, 2L)
+  card <- state$tool_calls[[2L]]
+  expect_identical(card$id, "late-args")
+  expect_identical(card$name, "Run command")
+  expect_identical(card$args, list(command = "printf full", cwd = "/tmp"))
+  expect_true(isTRUE(card$annotations$requiresApproval))
+
+  # A later partial snapshot neither overwrites nor re-emits.
+  mem$peer$ask("mem-1", list(toolCallId = "late-args", rawInput = list(command = "partial")))
+  expect_length(state$tool_calls, 2L)
+  mem$peer$prompts[["mem-1"]]()
+  wait_kiro_turn(state, 5)
+})
