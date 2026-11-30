@@ -326,6 +326,12 @@ list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
   items
 }
 
+# Handler-independent parts of the Kiro backend (spec 3.1): the main-session
+# Background Job manager needs the id and record prefix before any handler.
+.kiro_backend_static <- function() {
+  list(id = "kiro", job_record_prefix = ".kiro_bg_", mcp_config = .kiro_mcp_config)
+}
+
 #' Build the Kiro backend adapter (internal)
 #'
 #' @param options Default handler options merged under the `options` passed to
@@ -485,6 +491,9 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
       }
       invisible(TRUE)
     },
-    job_record_prefix = NULL
+    # Spec 3.1: the addin shell routes each turn to the project's handler
+    # (created on first use, shared with load_session/commands).
+    handler_for = function(project) handler_for(project, create = TRUE),
+    job_record_prefix = .kiro_backend_static()$job_record_prefix
   )
 }

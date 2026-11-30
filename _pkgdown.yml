@@ -52,6 +52,7 @@ reference:
   contents:
   - assistant-handler-contract
   - make_claude_handler
+  - make_kiro_handler
   - make_ellmer_handler
   - make_codeagent_handler
   - make_codeagent_remote_handler
@@ -63,10 +64,12 @@ reference:
   - make_ellmer_session_loader
   - ellmer_session_store
 - title: RStudio addins
-  desc: Run Claude chat and workspace surfaces inside RStudio.
+  desc: Run Claude or Kiro chat and workspace surfaces inside RStudio.
   contents:
   - claude_addin
   - claude_workspace_addin
+  - kiro_addin
+  - kiro_workspace_addin
   - load_claude_skills
 - title: Themes and rich output
   desc: Customize appearance and render tool or plot output.
