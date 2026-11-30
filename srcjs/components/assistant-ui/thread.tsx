@@ -21,7 +21,8 @@ import {
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
-import { COMPACT_MESSAGE_GAP, MESSAGE_GAP, VirtualizedMessages, scrollViewportInstant } from "@/components/assistant-ui/virtualized-messages";
+import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
+import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
 import { renderDataPart } from "@/generative/data-ui";
@@ -440,7 +441,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
               followingRef={followingRef}
               onScrollCorrection={updateCorrectedMetrics}
               onVisibleMessageChange={updateActiveQuestion}
-              messageGap={composerDensity === "compact" ? COMPACT_MESSAGE_GAP : MESSAGE_GAP}
+              spacing={composerDensity === "compact" ? COMPACT_MESSAGE_SPACING : COMFORTABLE_MESSAGE_SPACING}
             >
               {ThreadMessage}
             </VirtualizedMessages>
@@ -1213,6 +1214,10 @@ const AssistantMessage: FC = () => {
       (part) => part.type === "text" && part.text.trim().length > 0,
     ),
   );
+  // Plan 172: inside the message list only a turn's last row owns the footer, open on the
+  // last turn and on hover/focus of an earlier turn. Outside the list keep the text-only footer.
+  const footerState = useMessageFooterState();
+  const showFooter = footerState === null ? hasActionableText : footerState === "open";
 
   // reserves space for action bar and compensates with `-mb` for consistent msg spacing
   // keeps hovered action bar from shifting layout (autohide doesn't support absolute positioning well)
@@ -1258,7 +1263,7 @@ const AssistantMessage: FC = () => {
       data-role="assistant"
       className={cn(
         "fade-in slide-in-from-bottom-1 animate-in relative duration-150",
-        hasActionableText && "-mb-7.5 pb-7.5",
+        showFooter && "-mb-7.5 pb-7.5",
       )}
     >
       <div
@@ -1370,28 +1375,35 @@ const AssistantMessage: FC = () => {
         <MessageError />
       </div>
 
-      {hasActionableText && (
+      {showFooter && (
         <div
           data-slot="aui_assistant-message-footer"
           className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
         >
           <BranchPicker />
-          <AssistantActionBar />
-          <ShinyTimestamp />
+          <AssistantActionBar
+            copy={hasActionableText}
+            autohide={footerState === null ? "not-last" : "never"}
+          />
+          {hasActionableText && <ShinyTimestamp />}
         </div>
       )}
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC = () => {
+const AssistantActionBar: FC<{
+  /** A tool-only turn end has nothing to copy or export (Plan 172). */
+  copy?: boolean;
+  autohide?: "not-last" | "never";
+}> = ({ copy = true, autohide = "not-last" }) => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      autohide={autohide}
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 duration-200"
     >
-      <ActionBarPrimitive.Copy asChild>
+      {copy && <ActionBarPrimitive.Copy asChild>
         <TooltipIconButton tooltip="Copy">
           <AuiIf condition={(s) => s.message.isCopied}>
             <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
@@ -1400,7 +1412,7 @@ const AssistantActionBar: FC = () => {
             <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
           </AuiIf>
         </TooltipIconButton>
-      </ActionBarPrimitive.Copy>
+      </ActionBarPrimitive.Copy>}
       <ActionBarPrimitive.Reload asChild>
         <TooltipIconButton tooltip="Refresh">
           <RefreshCwIcon />
@@ -1426,7 +1438,7 @@ const AssistantActionBar: FC = () => {
           </TooltipIconButton>
         </ActionBarPrimitive.FeedbackNegative>
       </AuiIf>
-      <ActionBarMorePrimitive.Root>
+      {copy && <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton
             tooltip="More"
@@ -1448,7 +1460,7 @@ const AssistantActionBar: FC = () => {
             </ActionBarMorePrimitive.Item>
           </ActionBarPrimitive.ExportMarkdown>
         </ActionBarMorePrimitive.Content>
-      </ActionBarMorePrimitive.Root>
+      </ActionBarMorePrimitive.Root>}
     </ActionBarPrimitive.Root>
   );
 };

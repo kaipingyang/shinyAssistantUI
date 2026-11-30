@@ -215,6 +215,16 @@
   line-height: var(--aui-assistant-line-height);
 }
 
+/* Plan 172: message rows own the vertical spacing; outer Markdown block margins must not
+   leak through the row and widen text<->tool or turn gaps. !important: a bslib host
+   ships Bootstrap `.my-3 { margin: 1rem !important }`, which beats the Tailwind utilities. */
+[data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] .aui-md > :first-child {
+  margin-top: 0 !important;
+}
+[data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] .aui-md > :last-child {
+  margin-bottom: 0 !important;
+}
+
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] :is(pre, code),
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] .aui-code-header-root {
   font-size: var(--aui-assistant-code-size) !important;
