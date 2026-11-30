@@ -8,14 +8,17 @@ declare const Shiny: {
 export type ClaudeKiroStatus =
   | "hidden" | "missing" | "outdated" | "opening" | "installer" | "failed";
 
+export type ModelBackend = "kiro" | "copilot";
+
 export type ClaudeKiroState = {
   status: ClaudeKiroStatus;
+  backend?: ModelBackend;
   message?: string;
   url?: string;
   requestId?: string;
 };
 
-export type ClaudeKiroAction = "ready" | "upgrade" | "dismiss" | "recheck";
+export type ClaudeKiroAction = "ready" | "upgrade" | "dismiss" | "recheck" | "set_backend";
 
 const STATUSES: readonly ClaudeKiroStatus[] = [
   "hidden", "missing", "outdated", "opening", "installer", "failed",
@@ -29,6 +32,7 @@ export function parseClaudeKiroState(value: unknown): ClaudeKiroState | undefine
   if (typeof raw.message === "string") state.message = raw.message;
   if (typeof raw.url === "string" && /^https?:\/\//.test(raw.url)) state.url = raw.url;
   if (typeof raw.requestId === "string") state.requestId = raw.requestId;
+  if (raw.backend === "kiro" || raw.backend === "copilot") state.backend = raw.backend;
   return state;
 }
 

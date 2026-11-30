@@ -381,8 +381,23 @@
   } else {
     NULL
   }
+  # Model backend: "kiro" (claude-kiro's local kiro.rs proxy, default) or
+  # "copilot" (copilot-api). The Kiro overlay path is known once the session's
+  # backend service has run `claude-kiro --ensure-proxy`.
+  backend_rt <- new.env(parent = emptyenv())
+  backend_rt$value <- .read_addin_backend()
+  backend_rt$overlay <- NULL
+  claude_kiro_plugins <- new.env(parent = emptyenv())
+  backend_provider <- function(thread_id) {
+    if (!identical(backend_rt$value, "kiro")) return(NULL)
+    if (is.null(backend_rt$overlay)) {
+      stop("The Kiro proxy is not ready yet. Wait for it to start, or click Retry.", call. = FALSE)
+    }
+    .claude_kiro_backend(backend_rt$overlay)
+  }
   handler <- .call_compatible_callback(make_claude_handler, list(
     options          = options,
+    backend_provider = backend_provider,
     cwd_provider     = if (isTRUE(workspace)) project_for else cur_dir,
     models           = models,
     session_map_path = session_map_path,
@@ -555,13 +570,51 @@
 
     # Notice when ~/.local/bin/claude-kiro is an earlier release than the
     # installer copy shipped with this package (see R/addin-claude-kiro.R).
-    claude_kiro_plugin <- .new_claude_kiro_addin_plugin()
+    retry_backend_services <- function() {
+      for (key in ls(copilot_plugins, all.names = TRUE)) {
+        plugin <- get0(key, envir = copilot_plugins, inherits = FALSE)
+        if (is.list(plugin) && is.function(plugin$retry)) tryCatch(plugin$retry(), error = function(e) NULL)
+      }
+      invisible(NULL)
+    }
+    claude_kiro_plugin <- .new_claude_kiro_addin_plugin(
+      backend = function() backend_rt$value,
+      set_backend = function(value) {
+        if (identical(value, backend_rt$value) || !.write_addin_backend(value)) return(FALSE)
+        backend_rt$value <- value
+        backend_rt$overlay <- NULL
+        retry_backend_services()
+        # Connected CLIs keep their old backend; reconnect (resuming) on the next turn.
+        tryCatch(attr(handler, "reset_clients")(), error = function(e) NULL)
+        TRUE
+      },
+      on_launcher_current = function() {
+        if (identical(backend_rt$value, "kiro")) retry_backend_services()
+      },
+      registry = claude_kiro_plugins
+    )
     session$onSessionEnded(function() claude_kiro_plugin$dispose())
 
+    # The status banner and send gating follow the chosen backend: copilot-api
+    # (auto-start setting applies) or the Kiro proxy (always ensured).
     copilot_plugin <- .new_copilot_addin_plugin(
-      auto_start = settings_state$v$autoStartCopilotApi,
+      auto_start = identical(backend_rt$value, "kiro") || isTRUE(settings_state$v$autoStartCopilotApi),
       persist_auto_start = function(value, on_confirmed) {
         enqueue_setting_write("autoStartCopilotApi", isTRUE(value))
+      },
+      service_factory = function(auto_start, publish) {
+        svc <- NULL
+        svc <- .new_backend_service(
+          auto_start = settings_state$v$autoStartCopilotApi,
+          publish = function(value) {
+            if (identical(value$status, "ready") && identical(backend_rt$value, "kiro")) {
+              backend_rt$overlay <- svc$overlay()
+            }
+            publish(value)
+          },
+          backend = function() backend_rt$value
+        )
+        svc
       }
     )
     copilot_plugin_serial <- copilot_plugin_serial + 1L

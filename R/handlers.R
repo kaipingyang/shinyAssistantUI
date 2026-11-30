@@ -3486,6 +3486,11 @@ make_ellmer_session_loader <- function(store) {
 #'   sampled observation and state transition.
 #' @param memory_sampler Optional internal sampler injection used by deterministic
 #'   verification; production callers should leave it `NULL`.
+#' @param backend_provider Optional `function(thread_id)` returning the model
+#'   backend for a new connection: `list(settings_env = <named list>, env =
+#'   <named list>)` or `NULL` for the CLI's own configuration. `settings_env` is
+#'   merged into the single `--settings` value (including Strict mode), and `env`
+#'   is added to the CLI process environment. The RStudio addin uses it for Kiro.
 #'
 #' @return A `coro::async` handler function compatible with [assistantUIServer()].
 #'   The returned handler declares `supports_concurrent_threads = TRUE`: each
@@ -3531,7 +3536,8 @@ make_claude_handler <- function(options       = NULL,
                                 session_map_path = ".claude_session_map.rds",
                                 memory_guard_config = NULL,
                                 on_memory_observation = NULL,
-                                memory_sampler = NULL) {
+                                memory_sampler = NULL,
+                                backend_provider = NULL) {
   if (is.null(options)) {
     options <- .new_claude_options(
       permission_mode             = "default",
@@ -4139,6 +4145,9 @@ make_claude_handler <- function(options       = NULL,
     .pm      <- permission_mode_for(thread_id)
     .ask_all <- identical(.pm, "askAll")
     .yolo    <- identical(.pm, "yolo")
+    # Model backend (e.g. Kiro): merged into the same --settings, since claude
+    # keeps only the last one. Errors here fail this connection attempt.
+    .backend <- if (is.function(backend_provider)) backend_provider(thread_id) else NULL
     .new_claude_options(
       permission_mode             = if (.ask_all) "default" else if (.yolo) "bypassPermissions" else .pm,
       permission_prompt_tool_name = if (.yolo) NULL else (options$permission_prompt_tool_name %||% "stdio"),
@@ -4149,7 +4158,8 @@ make_claude_handler <- function(options       = NULL,
       system_prompt               = options$system_prompt,
       thinking                    = internal_thinking() %||% (if (is.function(thinking_provider)) thinking_provider() else NULL) %||% options$thinking,
       model                       = internal_model(thread_id) %||% options$model,
-      settings                    = if (.ask_all) '{"permissions":{"ask":["*"]}}' else options$settings,
+      settings                    = .claude_connection_settings(options$settings, .ask_all, .backend),
+      env                         = .claude_connection_env(options$env, .backend) %||% list(),
       mcp_servers                 = .filter_run_r_mcp(options$mcp_servers, run_r_state$enabled,
                                                       thread_id = thread_id),
       allowed_tools               = .addin_run_r_allowed_tools(
