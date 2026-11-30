@@ -2594,6 +2594,7 @@ make_ellmer_session_loader <- function(store) {
     quiet_delay = 0.1,
     deadline = 2,
     retry_timeout = 30,
+    index_timeout = 600,
     on_deferred = NULL,
     on_summary = NULL) {
   states <- new.env(parent = emptyenv())
@@ -2662,6 +2663,7 @@ make_ellmer_session_loader <- function(store) {
     retry_delay <- quiet_delay
     attempt_count <- 0
     read_error_count <- 0
+    index_grace_until <- 0
     stable_read_count <- 0
     last_stable <- FALSE
     last_observed <- is.null(observed_message_id)
@@ -2752,7 +2754,10 @@ make_ellmer_session_loader <- function(store) {
         finish(FALSE, simpleError("Transcript reconciliation is stale"))
         return(invisible(NULL))
       }
-      if (elapsed(started) >= retry_timeout) {
+      # A large first index build in the background worker is progress, not a
+      # failed read: each index-pending read opens a fresh `retry_timeout`
+      # window (capped by `index_timeout`); other reads keep the 30 s budget.
+      if (elapsed(started) >= max(retry_timeout, index_grace_until)) {
         if (synchronized) {
           finish(TRUE, notify_deferred = FALSE)
           return(invisible(NULL))
@@ -2778,6 +2783,9 @@ make_ellmer_session_loader <- function(store) {
       )
       if (inherits(snapshot, "error")) {
         read_error_count <<- read_error_count + 1
+        if (inherits(snapshot, "claude_history_index_pending")) {
+          index_grace_until <<- min(index_timeout, elapsed(started) + retry_timeout)
+        }
         last_stable <<- FALSE
         candidate_fingerprint <<- NULL
         if (!notified) {
@@ -4031,21 +4039,30 @@ make_claude_handler <- function(options       = NULL,
     existing <- transcript_reconcilers[[thread_id]]
     if (!is.null(existing)) return(existing)
     reconciler <- .new_claude_transcript_reconciler(
-      read_snapshot = function(thread_id, session_id, project) {
-        directory <- project
-        if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
-            !nzchar(as.character(directory[[1L]]))) {
-          directory <- NULL
-        } else {
-          directory <- as.character(directory[[1L]])
+      # Plan 173: read through the incremental sidecar index; the SDK full
+      # parse remains the fallback when the index path is unavailable.
+      read_snapshot = .new_claude_history_snapshot_reader(
+        decisions = function() .read_tool_decisions(decisions_path),
+        metadata = function() .read_tool_metadata(.claude_tool_metadata_path(session_map_path)),
+        stamp_paths = function() c(
+          decisions_path, .claude_tool_metadata_path(session_map_path)
+        ),
+        fallback = function(thread_id, session_id, project) {
+          directory <- project
+          if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
+              !nzchar(as.character(directory[[1L]]))) {
+            directory <- NULL
+          } else {
+            directory <- as.character(directory[[1L]])
+          }
+          messages <- .get_claude_session_messages(session_id, directory = directory)
+          .claude_msgs_to_thread(
+            messages,
+            decisions = .read_tool_decisions(decisions_path),
+            metadata = .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
+          )
         }
-        messages <- .get_claude_session_messages(session_id, directory = directory)
-        .claude_msgs_to_thread(
-          messages,
-          decisions = .read_tool_decisions(decisions_path),
-          metadata = .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
-        )
-      },
+      ),
       publish = publish_persistent_messages,
       schedule = function(callback, delay) later::later(callback, delay = delay),
       now = Sys.time,
@@ -6833,9 +6850,10 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
 #'   passed to [make_claude_handler()]).
 #'
 #' @return A function with signature
-#'   `function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L, project = NULL)`.
+#'   `function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L, project = NULL, on_status = NULL)`.
 #'   `project` is the owning Workspace directory; when omitted, the legacy global
-#'   Claude session lookup remains in effect.
+#'   Claude session lookup remains in effect. `on_status(status, text)` optionally
+#'   reports a background index build of a large transcript ("history-indexing").
 #'
 #' @export
 make_claude_session_loader <- function(session_map_path = ".claude_session_map.rds") {
@@ -6865,7 +6883,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   }
 
   function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
-           project = NULL) {
+           project = NULL, on_status = NULL) {
     if (is.null(cursor) && !is.null(session_id) && nzchar(session_id %||% "")) {
       tryCatch(
         .update_claude_session_map(session_map_path, thread_id, session_id),
@@ -6901,13 +6919,14 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       }
       if (identical(state$backend, "index")) {
         capability <- .claude_history_index_capability()
-        index <- if (isTRUE(capability$ok) && file.exists(state$path)) tryCatch(
-          .load_claude_history_index(
-            state$path,
-            sdk_version = capability$version
+        requested <- if (isTRUE(capability$ok) && file.exists(state$path)) tryCatch(
+          .request_claude_history_index(
+            state$path, cache_root = .claude_history_cache_root(),
+            sdk_version = capability$version, background = TRUE
           ),
           error = function(error) NULL
         ) else NULL
+        index <- if (identical(requested$state, "ready")) requested$index else NULL
         if (is.null(index) || !identical(index$revision, state$revision)) {
           release_traversal(session_key, active_id)
           return(finish_page(
@@ -6944,25 +6963,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       .history_hash_text(c(session_key, format(Sys.time(), digits = 17)))
     )
 
-    capability <- .claude_history_index_capability()
-    indexed <- NULL
-    if (isTRUE(capability$ok)) {
-      transcript_path <- tryCatch(
-        capability$finder(session_id, directory),
-        error = function(error) NULL
-      )
-      if (!is.null(transcript_path) && file.exists(transcript_path)) {
-        indexed <- tryCatch(
-          .load_claude_history_index(
-            transcript_path,
-            sdk_version = capability$version
-          ),
-          error = function(error) NULL
-        )
-      }
-    }
-
-    if (!is.null(indexed)) {
+    serve_indexed <- function(indexed) {
       page <- .claude_index_page(
         indexed, limit = limit, traversal_id = traversal_id,
         decisions = decisions, metadata = metadata
@@ -6979,50 +6980,128 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         page$has_more <- FALSE
         page$cursor <- NULL
       }
-      return(finish_page(page, session_key, traversal_id, send_thread))
+      finish_page(page, session_key, traversal_id, send_thread)
     }
 
-    # Compatibility fallback: exactly one public SDK full parse for this new
-    # traversal, then retain only a capped converted tail in the byte-bounded LRU.
-    loaded <- tryCatch(
-      list(ok = TRUE, messages = .get_claude_session_messages(
-        session_id, directory = directory
-      )),
-      error = function(error) list(ok = FALSE)
-    )
-    messages <- if (isTRUE(loaded$ok)) {
-      converted <- .claude_msgs_to_thread(
-        loaded$messages, decisions = decisions, metadata = metadata
+    serve_fallback <- function() {
+      # Compatibility fallback: exactly one public SDK full parse for this new
+      # traversal, then retain only a capped converted tail in the byte-bounded LRU.
+      loaded <- tryCatch(
+        list(ok = TRUE, messages = .get_claude_session_messages(
+          session_id, directory = directory
+        )),
+        error = function(error) list(ok = FALSE)
       )
-      fallback_limit <- suppressWarnings(as.integer(
-        getOption("shinyAssistantUI.history_fallback_messages", 200L)
+      messages <- if (isTRUE(loaded$ok)) {
+        converted <- .claude_msgs_to_thread(
+          loaded$messages, decisions = decisions, metadata = metadata
+        )
+        fallback_limit <- suppressWarnings(as.integer(
+          getOption("shinyAssistantUI.history_fallback_messages", 200L)
+        )[[1L]])
+        if (is.na(fallback_limit) || fallback_limit < 1L) fallback_limit <- 200L
+        fallback_limit <- min(fallback_limit, 1000L)
+        utils::tail(converted, fallback_limit)
+      } else if (identical(previous_state$backend, "fallback")) {
+        previous_state$messages
+      } else {
+        list()
+      }
+      revision <- .history_hash_text(c(
+        "fallback", traversal_id, length(messages),
+        if (length(messages)) messages[[length(messages)]]$id %||% "" else ""
+      ))
+      page <- .fallback_history_page(
+        messages, limit = limit, traversal_id = traversal_id, revision = revision
+      )
+      state <- list(backend = "fallback", revision = revision, messages = messages)
+      traversals$set(last_success_key, state)
+      stored <- !isTRUE(page$has_more) || traversals$set(traversal_id, state)
+      if (!is.null(previous_id)) release_traversal(session_key, previous_id)
+      if (isTRUE(page$has_more) && isTRUE(stored)) {
+        assign(session_key, traversal_id, envir = active_traversals)
+      } else if (isTRUE(page$has_more)) {
+        page$has_more <- FALSE
+        page$cursor <- NULL
+      }
+      finish_page(page, session_key, traversal_id, send_thread)
+    }
+
+    report_status <- function(status, text = NULL) {
+      if (is.function(on_status)) tryCatch(on_status(status, text), error = function(error) NULL)
+      invisible(NULL)
+    }
+
+    # Plan 173: a large first index build runs in a background worker. Keep the
+    # request open (the browser shows "Loading history...") for at most
+    # `history_index_wait` seconds, below the browser's 15 s request timeout;
+    # a later completion can only ask the user to reopen the conversation.
+    wait_for_index <- function(transcript_path, sdk_version) {
+      report_status("history-indexing", "Indexing large conversation history…")
+      started <- Sys.time()
+      wait_budget <- suppressWarnings(as.numeric(
+        getOption("shinyAssistantUI.history_index_wait", 12)
       )[[1L]])
-      if (is.na(fallback_limit) || fallback_limit < 1L) fallback_limit <- 200L
-      fallback_limit <- min(fallback_limit, 1000L)
-      utils::tail(converted, fallback_limit)
-    } else if (identical(previous_state$backend, "fallback")) {
-      previous_state$messages
-    } else {
-      list()
+      if (!is.finite(wait_budget) || wait_budget < 0) wait_budget <- 12
+      max_wait <- suppressWarnings(as.numeric(
+        getOption("shinyAssistantUI.history_index_max_wait", 600)
+      )[[1L]])
+      if (!is.finite(max_wait) || max_wait < wait_budget) max_wait <- max(600, wait_budget)
+      poll <- function() {
+        waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+        requested <- tryCatch(
+          .request_claude_history_index(
+            transcript_path, cache_root = .claude_history_cache_root(),
+            sdk_version = sdk_version, background = TRUE
+          ),
+          error = function(error) NULL
+        )
+        if (identical(requested$state, "pending")) {
+          if (waited < max_wait) {
+            .history_index_schedule(poll, if (waited < wait_budget) 0.25 else 1)
+          } else {
+            report_status("idle")
+          }
+          return(invisible(NULL))
+        }
+        if (waited <= wait_budget) {
+          if (identical(requested$state, "ready")) serve_indexed(requested$index)
+          else serve_fallback()
+          report_status("idle")
+        } else {
+          report_status(
+            "history-indexed",
+            "Conversation history indexed. Reopen the conversation to view it."
+          )
+          .history_index_schedule(function() report_status("idle"), 30)
+        }
+        invisible(NULL)
+      }
+      .history_index_schedule(poll, 0.25)
+      invisible(NULL)
     }
-    revision <- .history_hash_text(c(
-      "fallback", traversal_id, length(messages),
-      if (length(messages)) messages[[length(messages)]]$id %||% "" else ""
-    ))
-    page <- .fallback_history_page(
-      messages, limit = limit, traversal_id = traversal_id, revision = revision
-    )
-    state <- list(backend = "fallback", revision = revision, messages = messages)
-    traversals$set(last_success_key, state)
-    stored <- !isTRUE(page$has_more) || traversals$set(traversal_id, state)
-    if (!is.null(previous_id)) release_traversal(session_key, previous_id)
-    if (isTRUE(page$has_more) && isTRUE(stored)) {
-      assign(session_key, traversal_id, envir = active_traversals)
-    } else if (isTRUE(page$has_more)) {
-      page$has_more <- FALSE
-      page$cursor <- NULL
+
+    capability <- .claude_history_index_capability()
+    if (isTRUE(capability$ok)) {
+      transcript_path <- tryCatch(
+        capability$finder(session_id, directory),
+        error = function(error) NULL
+      )
+      if (!is.null(transcript_path) && file.exists(transcript_path)) {
+        requested <- tryCatch(
+          .request_claude_history_index(
+            transcript_path, cache_root = .claude_history_cache_root(),
+            sdk_version = capability$version, background = TRUE
+          ),
+          error = function(error) NULL
+        )
+        if (identical(requested$state, "ready")) return(serve_indexed(requested$index))
+        if (identical(requested$state, "pending")) {
+          return(wait_for_index(transcript_path, capability$version))
+        }
+      }
     }
-    finish_page(page, session_key, traversal_id, send_thread)
+    serve_fallback()
   }
 }
 
