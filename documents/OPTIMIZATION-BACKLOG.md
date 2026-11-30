@@ -100,3 +100,8 @@ KIRO-STOP-CARD、KIRO-PERM-ARGS、KIRO-LATE-UPDATE（详见 OPT-003 状态行）
 `on_response` 同步钩子（响应行分派时、promise settle 前执行），handler 借此在 prompt 响应处同步关闭 turn（LATE-UPDATE）；
 Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只结算本 turn 挂起权限并过期其审批（STOP-CARD）；
 卡片按同 id 幂等更新，权限快照只补缺失参数键（PERM-ARGS）。契约 Kiro 三项不再 skip；`test-contract-terminal.R` 10 轮全绿。
+
+### OPT-011 make_claude_handler 丢弃传入的 cli_path　【已定，P0】
+0.4 门禁发现：`make_opts()`（`R/handlers.R` ~4159）每次连接重建 `ClaudeAgentOptions` 时丢掉调用方的
+`cli_path`，SDK 改按 PATH 找 `claude`。门禁因此曾误连真实 CLI（只读 Bash，审批卡未批准，已清理）。
+修复后补单测：传入 `cli_path` 必须用于每次（重）连接。
