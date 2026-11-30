@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Gate: outdated claude-kiro notice -> Upgrade opens the shipped installer app in a
+# Gate (AUI_KIRO_STATUS=outdated|missing): claude-kiro notice -> Upgrade/Install opens the shipped installer app in a
 # new tab (opened at click time, then navigated) -> Later hides the notice.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
@@ -10,10 +10,12 @@ main <- function() {
   app <- browser <- NULL
   cleanup <- make_verification_cleanup(function() browser, function() app, character())
   on.exit(cleanup(), add = TRUE)
-  app <- callr::r_bg(function(root, port) {
-    setwd(root)
+  status <- Sys.getenv("AUI_KIRO_STATUS", "outdated")
+  stopifnot(status %in% c("outdated", "missing"))
+  app <- callr::r_bg(function(root, port, status) {
+    setwd(root); Sys.setenv(AUI_KIRO_STATUS = status)
     shiny::runApp("tests/verify/claude_kiro_notice_app.R", host = "127.0.0.1", port = port, launch.browser = FALSE)
-  }, args = list(root = root, port = port), supervise = TRUE)
+  }, args = list(root = root, port = port, status = status), supervise = TRUE)
   for (i in 1:300) { if (!app$is_alive() || tryCatch({ readLines(sprintf("http://127.0.0.1:%d/", port), warn = FALSE); TRUE }, error = function(e) FALSE)) break; Sys.sleep(0.1) }
   browser <- ChromoteSession$new(width = 1000, height = 760)
   errors <- list()
@@ -32,8 +34,11 @@ main <- function() {
   record <- function(name, ok) { check[[name]] <<- isTRUE(ok); cat(sprintf("[%s] %s\n", if (isTRUE(ok)) "PASS" else "FAIL", name)) }
 
   browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); browser$Page$loadEventFired()
-  record("notice shows for an outdated launcher",
-         wait_for("document.querySelector('[data-slot=aui_claude_kiro_notice]')?.dataset.status==='outdated'", 20))
+  record(paste("notice shows for a", status, "launcher"),
+         wait_for(sprintf("document.querySelector('[data-slot=aui_claude_kiro_notice]')?.dataset.status==='%s'", status), 20))
+  record("button label matches", identical(
+    value("document.querySelector('[data-slot=aui_claude_kiro_upgrade]')?.textContent"),
+    if (status == "missing") "Install" else "Upgrade"))
   before <- vapply(browser$parent$Target$getTargets()$targetInfos, function(t) t$targetId, "")
   click("[data-slot=aui_claude_kiro_upgrade]")
   record("installer state reaches the page",

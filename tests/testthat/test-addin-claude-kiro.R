@@ -95,8 +95,28 @@ test_that("outdated launcher is offered once and upgrade opens the installer", {
   })
 })
 
+test_that("a missing launcher offers to install it", {
+  k <- new_kiro_plugin(list("missing", "missing"))
+  expect_identical(k$plugin$config()$state$status, "missing")
+  shiny::testServer(function(input, output, session) {
+    k$plugin$bind(session, "chat_input")
+  }, {
+    session$sendCustomMessage <- function(type, message) {
+      k$calls$sent[[length(k$calls$sent) + 1L]] <- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_claude_kiro_action = list(action = "ready", ts = 1))
+    session$flushReact()
+    expect_identical(tail(k$calls$sent, 1L)[[1L]]$message$status, "missing")
+    session$setInputs(chat_input_claude_kiro_action = list(action = "upgrade", requestId = "i", ts = 2))
+    session$flushReact()
+    expect_identical(k$calls$launch, 1L)
+    expect_identical(tail(k$calls$sent, 1L)[[1L]]$message$status, "installer")
+  })
+})
+
 test_that("current, unknown and unavailable launchers show nothing; dismiss hides for the session", {
-  for (st in c("current", "unknown", "unavailable", "missing")) {
+  for (st in c("current", "unknown", "unavailable")) {
     k <- new_kiro_plugin(list(st))
     expect_identical(k$plugin$config()$state$status, "hidden")
   }

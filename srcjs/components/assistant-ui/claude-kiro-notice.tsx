@@ -53,6 +53,14 @@ export const ClaudeKiroNotice: FC<ClaudeKiroNoticeProps> = ({
     >
       <span aria-hidden="true">{state.status === "failed" ? "⚠" : "↑"}</span>
       <span className="min-w-0 flex-1">
+        {state.status === "missing" && (
+          <>
+            <span className="font-medium">claude-kiro is not installed.</span>
+            <span className="text-muted-foreground ms-2">
+              It runs Claude Code on Kiro models. Open the installer to set it up.
+            </span>
+          </>
+        )}
         {state.status === "outdated" && (
           <>
             <span className="font-medium">claude-kiro has an update.</span>
@@ -87,14 +95,14 @@ export const ClaudeKiroNotice: FC<ClaudeKiroNoticeProps> = ({
           </>
         )}
       </span>
-      {(state.status === "outdated" || state.status === "failed") && (
+      {(state.status === "missing" || state.status === "outdated" || state.status === "failed") && (
         <button
           type="button"
           data-slot="aui_claude_kiro_upgrade"
           onClick={upgrade}
           className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
         >
-          {state.status === "failed" ? "Try again" : "Upgrade"}
+          {state.status === "failed" ? "Try again" : state.status === "missing" ? "Install" : "Upgrade"}
         </button>
       )}
       {state.status === "installer" && (
