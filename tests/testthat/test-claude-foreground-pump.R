@@ -58,7 +58,7 @@ test_that("the production coroutine awaits one foreground completion pump", {
   skip_if_not_installed("ClaudeAgentSDK")
   handler <- make_claude_handler(session_map_path = tempfile(fileext = ".rds"))
   on.exit(attr(handler, "cleanup")(), add = TRUE)
-  coroutine <- get("fn", envir = environment(handler), inherits = FALSE)
+  coroutine <- attr(handler, ".coroutine_source")
   code <- deparse(body(coroutine))
   expect_equal(sum(grepl("coro::await(.claude_foreground_pump(turn))", code,
                         fixed = TRUE)), 1L)

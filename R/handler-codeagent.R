@@ -469,6 +469,7 @@ make_codeagent_handler <- function(client_factory,
     turn$complete(result)
   })
 
+  attr(coro_handler, ".coroutine_source") <- .coro_source(coro_handler)
   attr(coro_handler, "warmup") <- function(thread_id) {
     get_client(thread_id)
     invisible(NULL)
