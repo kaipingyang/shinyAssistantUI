@@ -113,6 +113,9 @@
     entry <- if (is.null(key)) NULL else state$pending[[key]]
     if (is.null(entry)) return(invisible(NULL))
     state$pending[[key]] <- NULL
+    # Synchronous hook, run before the promise settles: promise callbacks are
+    # deferred, while later lines of the same read batch are dispatched now.
+    if (is.function(entry$on_response)) tryCatch(entry$on_response(message), error = function(e) NULL)
     if (!is.null(message$error)) {
       err <- if (is.list(message$error)) message$error else list(message = as.character(message$error)[1L])
       code <- if (is.numeric(err$code) && length(err$code) == 1L) as.integer(err$code) else NA_integer_
@@ -203,7 +206,10 @@
     invisible(NULL)
   }
 
-  request <- function(method, params = NULL) {
+  # `on_response(message)` (optional) runs synchronously when the response line is
+  # dispatched, before any later line, so callers can close per-request state in
+  # stream order. The returned promise settles afterwards, as usual.
+  request <- function(method, params = NULL, on_response = NULL) {
     promises::promise(function(resolve, reject) {
       if (state$closed || !proc$is_alive()) {
         reject(.acp_condition("acp_closed", "ACP agent is not running"))
@@ -212,7 +218,7 @@
       state$next_id <- state$next_id + 1L
       id <- state$next_id
       key <- .acp_id_key(id)
-      state$pending[[key]] <- list(resolve = resolve, reject = reject)
+      state$pending[[key]] <- list(resolve = resolve, reject = reject, on_response = on_response)
       message <- list(jsonrpc = "2.0", id = id, method = method)
       if (!is.null(params)) message$params <- params
       if (!write_message(message)) {

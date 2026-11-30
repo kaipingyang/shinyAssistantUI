@@ -74,26 +74,94 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     .acp_json(raw)
   }
 
-  show_tool <- function(turn, tool, requires_approval =
-                        isTRUE(approval) && identical(tool$status, "pending")) {
-    id <- scalar_text(tool$toolCallId)
-    if (!nzchar(id) || id %in% turn$shown_tools) return(invisible(FALSE))
-    turn$shown_tools <- c(turn$shown_tools, id)
-    name <- scalar_text(tool$title)
-    if (!nzchar(name)) name <- scalar_text(tool$kind, "Kiro tool")
+  # Tool cards. A card is announced once per toolCallId and then updated in
+  # place (same id, idempotent re-emit) when a later snapshot adds arguments the
+  # card does not have yet, or when the call starts to need approval. Keys that
+  # the card already has are never overwritten by a later, partial snapshot.
+  merge_args <- function(known, incoming) {
+    if (!is.list(incoming) || !length(incoming) || is.null(names(incoming))) return(known)
+    if (!length(known)) return(incoming)
+    for (key in names(incoming)) {
+      if (nzchar(key) && is.null(known[[key]])) known[key] <- list(incoming[[key]])
+    }
+    known
+  }
+
+  emit_tool <- function(turn, id) {
+    card <- turn$tools[[id]]
     if (is.function(turn$on_tool_call)) {
       turn$on_tool_call(
         tool_call_id = id,
-        tool_name = name,
-        args = tool$rawInput %||% list(),
+        tool_name = card$name,
+        args = card$args,
         annotations = list(
-          requiresApproval = isTRUE(requires_approval),
-          kind = tool$kind,
-          status = tool$status
+          requiresApproval = isTRUE(card$requires_approval),
+          kind = card$kind,
+          status = card$status
         )
       )
     }
     invisible(TRUE)
+  }
+
+  show_tool <- function(turn, tool, requires_approval =
+                        isTRUE(approval) && identical(tool$status, "pending")) {
+    id <- scalar_text(tool$toolCallId)
+    if (!nzchar(id)) return(invisible(FALSE))
+    card <- turn$tools[[id]]
+    if (is.null(card)) {
+      name <- scalar_text(tool$title)
+      if (!nzchar(name)) name <- scalar_text(tool$kind, "Kiro tool")
+      turn$tools[[id]] <- list(
+        name = name, args = merge_args(list(), tool$rawInput),
+        requires_approval = isTRUE(requires_approval),
+        kind = tool$kind, status = tool$status
+      )
+      turn$open_tools <- c(turn$open_tools, id)
+      return(emit_tool(turn, id))
+    }
+    args <- merge_args(card$args, tool$rawInput)
+    needs <- isTRUE(card$requires_approval) || isTRUE(requires_approval)
+    if (identical(args, card$args) && identical(needs, isTRUE(card$requires_approval))) {
+      return(invisible(FALSE))
+    }
+    card$args <- args
+    card$requires_approval <- needs
+    turn$tools[[id]] <- card
+    emit_tool(turn, id)
+  }
+
+  # Every card of a turn that ended abnormally (Stop, error) gets one terminal
+  # result, like interrupt_tool_blocks() in the Claude handler: the ACP agent
+  # answers `cancelled` without a final tool_call_update.
+  interrupt_open_tools <- function(turn) {
+    open <- turn$open_tools
+    turn$open_tools <- character()
+    if (!is.function(turn$on_tool_result)) return(invisible(NULL))
+    for (id in open) {
+      tryCatch(turn$on_tool_result(tool_call_id = id, result = "Interrupted", is_error = TRUE),
+               error = function(error) NULL)
+    }
+    invisible(NULL)
+  }
+
+  settle_permissions <- function(turn) {
+    pending <- turn$pending_permissions
+    turn$pending_permissions <- list()
+    for (cancel_permission in pending) {
+      if (is.function(cancel_permission)) {
+        tryCatch(cancel_permission(), error = function(error) NULL)
+      }
+    }
+    invisible(NULL)
+  }
+
+  # Runs synchronously when the session/prompt response line is dispatched, so
+  # updates that follow it in the same read batch no longer reach this turn.
+  close_turn <- function(session_id, turn) {
+    turn$closed <- TRUE
+    if (identical(state$active[[session_id]], turn)) state$active[[session_id]] <- NULL
+    invisible(NULL)
   }
 
   on_notification <- function(method, params) {
@@ -114,13 +182,18 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       show_tool(turn, update)
     } else if (identical(kind, "tool_call_update") &&
                scalar_text(update$status) %in% c("completed", "failed")) {
+      id <- scalar_text(update$toolCallId)
+      turn$open_tools <- setdiff(turn$open_tools, id)
       if (is.function(turn$on_tool_result)) {
         turn$on_tool_result(
-          tool_call_id = scalar_text(update$toolCallId),
+          tool_call_id = id,
           result = result_text(update),
           is_error = identical(update$status, "failed")
         )
       }
+    } else if (identical(kind, "tool_call_update") && !is.null(update$rawInput) &&
+               !is.null(turn$tools[[scalar_text(update$toolCallId)]])) {
+      show_tool(turn, update, requires_approval = FALSE)
     }
     invisible(NULL)
   }
@@ -158,6 +231,10 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       }
       turn$pending_permissions[[tool_id]] <- function() {
         finish(list(outcome = list(outcome = "cancelled")))
+        # Also retire this turn's own approval request (only this tool id).
+        expire <- attr(decision, "cancel", exact = TRUE)
+        if (is.function(expire)) tryCatch(expire(), error = function(error) NULL)
+        invisible(TRUE)
       }
       promises::then(
         decision,
@@ -228,53 +305,69 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     pending
   }
 
+  # Synchronous turn setup, kept out of the coroutine body (CLAUDE.md: small,
+  # pure-orchestration async). Registers the turn, the Stop hook and sends the
+  # prompt; the turn is closed in stream order by the response hook.
+  open_turn <- function(client, session_id, message, callbacks, register_cancel) {
+    turn <- new.env(parent = emptyenv())
+    for (name in names(callbacks)) assign(name, callbacks[[name]], envir = turn)
+    turn$tools <- list()
+    turn$open_tools <- character()
+    turn$pending_permissions <- list()
+    turn$cancelled <- FALSE
+    turn$closed <- FALSE
+    state$active[[session_id]] <- turn
+
+    if (is.function(register_cancel)) register_cancel(function() {
+      if (isTRUE(turn$cancelled)) return(invisible(NULL))
+      turn$cancelled <- TRUE
+      if (!isTRUE(turn$closed)) client$notify("session/cancel", list(sessionId = session_id))
+      settle_permissions(turn)
+      invisible(NULL)
+    })
+
+    turn$prompt <- client$request(
+      "session/prompt",
+      list(sessionId = session_id, prompt = list(list(type = "text", text = message %||% ""))),
+      on_response = function(response) close_turn(session_id, turn)
+    )
+    turn
+  }
+
+  # Terminal bookkeeping before on_done/on_error (all synchronous).
+  end_turn <- function(session_id, turn, response = NULL, failed = FALSE) {
+    if (is.null(turn)) return(invisible(NULL))
+    close_turn(session_id, turn)
+    settle_permissions(turn)
+    stop_reason <- scalar_text(response$stopReason)
+    if (isTRUE(failed) || isTRUE(turn$cancelled) || identical(stop_reason, "cancelled")) {
+      interrupt_open_tools(turn)
+    }
+    invisible(NULL)
+  }
+
   handler <- coro::async(function(
     message, thread_id, attachments,
     on_chunk, on_done, on_error,
     on_tool_call, on_tool_result, on_thinking = NULL,
     is_cancelled, wait_for_approval = NULL, register_cancel
   ) {
-    client <- NULL
     session_id <- NULL
     turn <- NULL
     tryCatch({
       client <- ensure_client()
       session_id <- coro::await(ensure_session(thread_id))
-      turn <- new.env(parent = emptyenv())
-      turn$on_chunk <- on_chunk
-      turn$on_tool_call <- on_tool_call
-      turn$on_tool_result <- on_tool_result
-      turn$on_thinking <- on_thinking
-      turn$wait_for_approval <- wait_for_approval
-      turn$shown_tools <- character()
-      turn$pending_permissions <- list()
-      state$active[[session_id]] <- turn
-      on.exit({
-        if (identical(state$active[[session_id]], turn)) state$active[[session_id]] <- NULL
-      }, add = TRUE)
-
-      cancelled <- FALSE
-      register_cancel(function() {
-        if (cancelled) return(invisible(NULL))
-        cancelled <<- TRUE
-        client$notify("session/cancel", list(sessionId = session_id))
-        pending <- turn$pending_permissions
-        turn$pending_permissions <- list()
-        for (cancel_permission in pending) {
-          if (is.function(cancel_permission)) {
-            tryCatch(cancel_permission(), error = function(error) NULL)
-          }
-        }
-        invisible(NULL)
-      })
-
-      response <- coro::await(client$request("session/prompt", list(
-        sessionId = session_id,
-        prompt = list(list(type = "text", text = message %||% ""))
-      )))
+      turn <- open_turn(client, session_id, message, list(
+        on_chunk = on_chunk, on_tool_call = on_tool_call,
+        on_tool_result = on_tool_result, on_thinking = on_thinking,
+        wait_for_approval = wait_for_approval
+      ), register_cancel)
+      response <- coro::await(turn$prompt)
+      end_turn(session_id, turn, response)
       if (is.function(on_done)) on_done()
       invisible(response)
     }, error = function(error) {
+      end_turn(session_id, turn, failed = TRUE)
       if (is.function(on_error)) on_error(conditionMessage(error))
       invisible(NULL)
     })
@@ -287,14 +380,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     state$closed <- TRUE
     active <- state$active
     state$active <- list()
-    for (turn in active) {
-      pending <- turn$pending_permissions %||% list()
-      for (cancel_permission in pending) {
-        if (is.function(cancel_permission)) {
-          tryCatch(cancel_permission(), error = function(error) NULL)
-        }
-      }
-    }
+    for (turn in active) settle_permissions(turn)
     client <- state$client
     state$client <- NULL
     state$initialize <- NULL
