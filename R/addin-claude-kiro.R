@@ -1,0 +1,260 @@
+# claude-kiro launcher check for the addin.
+#
+# The package ships a copy of the team's setup-claude-kiro installer
+# (inst/claude-kiro, kept in sync by tools/sync-claude-kiro.sh). The addin
+# compares the user's ~/.local/bin/claude-kiro with it. Only a launcher that is
+# one of the earlier released versions counts as outdated; a launcher this
+# package does not know (edited by hand, or newer than the package) is left
+# alone, so the addin never offers a downgrade. On request it starts the
+# installer Shiny app from the shipped copy; the user upgrades there.
+
+.claude_kiro_copy_dir <- function() {
+  system.file("claude-kiro", "setup-claude-kiro", package = "shinyAssistantUI")
+}
+
+.claude_kiro_user_launcher <- function(home = Sys.getenv("HOME", unset = "~")) {
+  file.path(home, ".local", "bin", "claude-kiro")
+}
+
+.claude_kiro_sha256 <- function(path) {
+  if (requireNamespace("digest", quietly = TRUE)) {
+    return(digest::digest(file = path, algo = "sha256"))
+  }
+  out <- tryCatch(system2("sha256sum", shQuote(path), stdout = TRUE, stderr = FALSE),
+                  error = function(e) character())
+  if (!length(out)) return(NA_character_)
+  sub(" .*$", "", out[[1L]])
+}
+
+# Returns list(status = "current" | "outdated" | "missing" | "unknown" | "unavailable").
+.claude_kiro_status <- function(user_launcher = .claude_kiro_user_launcher(),
+                                copy_dir = .claude_kiro_copy_dir()) {
+  shipped <- file.path(copy_dir, "bin", "claude-kiro")
+  meta_path <- file.path(dirname(copy_dir), "SOURCE.json")
+  if (!nzchar(copy_dir) || !file.exists(shipped) || !file.exists(meta_path)) {
+    return(list(status = "unavailable"))
+  }
+  if (!file.exists(user_launcher)) return(list(status = "missing"))
+  meta <- tryCatch(jsonlite::fromJSON(meta_path, simplifyVector = TRUE),
+                   error = function(e) NULL)
+  if (is.null(meta)) return(list(status = "unavailable"))
+  user_hash <- .claude_kiro_sha256(user_launcher)
+  if (is.na(user_hash)) return(list(status = "unknown"))
+  if (identical(user_hash, .claude_kiro_sha256(shipped))) return(list(status = "current"))
+  if (user_hash %in% as.character(meta$previous_launchers)) return(list(status = "outdated"))
+  list(status = "unknown")
+}
+
+.claude_kiro_rserver_url <- function(port) {
+  bin <- "/usr/lib/rstudio-server/bin/rserver-url"
+  if (!file.exists(bin)) return(NULL)
+  out <- tryCatch(
+    suppressWarnings(system2(bin, c("-l", as.character(port)), stdout = TRUE, stderr = FALSE)),
+    error = function(e) character()
+  )
+  out <- trimws(out)
+  out <- out[grepl("^https?://", out)]
+  if (length(out)) out[[1L]] else NULL
+}
+
+# Address the browser can open: Workbench proxy URL, else RStudio's translated
+# URL, else plain localhost (desktop or a forwarded port).
+.claude_kiro_public_url <- function(port,
+                                    rserver_url = .claude_kiro_rserver_url,
+                                    translate = function(u) {
+                                      rstudioapi::translateLocalUrl(u, absolute = TRUE)
+                                    }) {
+  local <- paste0("http://127.0.0.1:", as.integer(port), "/")
+  url <- tryCatch(rserver_url(port), error = function(e) NULL)
+  if (is.character(url) && length(url) == 1L && nzchar(url)) return(url)
+  url <- tryCatch(translate(local), error = function(e) NULL)
+  if (is.character(url) && length(url) == 1L && grepl("^https?://", url)) return(url)
+  local
+}
+
+# Starts the shipped installer app in its own R process and calls on_ready(url)
+# once it answers, or on_error(message). Never blocks the addin's event loop.
+.claude_kiro_launch_installer <- function(on_ready, on_error,
+                                          copy_dir = .claude_kiro_copy_dir(),
+                                          port = .claude_random_port(),
+                                          timeout = 60,
+                                          libpath = .libPaths(),
+                                          public_url = .claude_kiro_public_url) {
+  if (!nzchar(copy_dir) || !file.exists(file.path(copy_dir, "app.R"))) {
+    on_error("The claude-kiro installer is not included in this shinyAssistantUI build.")
+    return(NULL)
+  }
+  needed <- c("callr", "shiny", "bslib", "processx", "later")
+  missing <- needed[!vapply(needed, requireNamespace, logical(1), quietly = TRUE)]
+  if (length(missing)) {
+    on_error(paste0("The installer needs these R packages: ", paste(missing, collapse = ", ")))
+    return(NULL)
+  }
+  proc <- callr::r_bg(
+    function(dir, port) {
+      shiny::runApp(dir, port = port, host = "127.0.0.1", launch.browser = FALSE)
+    },
+    args = list(dir = copy_dir, port = as.integer(port)),
+    libpath = libpath, supervise = TRUE, stdout = NULL, stderr = NULL
+  )
+  deadline <- Sys.time() + timeout
+  poll <- function() {
+    if (!proc$is_alive()) {
+      on_error("The installer app stopped while starting.")
+      return(invisible(NULL))
+    }
+    if (isTRUE(.copilot_api_port_open(host = "127.0.0.1", port = port))) {
+      on_ready(public_url(port))
+      return(invisible(NULL))
+    }
+    if (Sys.time() > deadline) {
+      try(proc$kill(), silent = TRUE)
+      on_error(sprintf("The installer app did not start within %d seconds.", as.integer(timeout)))
+      return(invisible(NULL))
+    }
+    later::later(poll, 0.25)
+  }
+  later::later(poll, 0.25)
+  list(alive = function() proc$is_alive(), kill = function() try(proc$kill(), silent = TRUE))
+}
+
+# Addin-only binding. UI states: hidden | outdated | opening | installer | failed.
+.new_claude_kiro_addin_plugin <- function(
+    status = function() .claude_kiro_status(),
+    launch_installer = function(on_ready, on_error) {
+      .claude_kiro_launch_installer(on_ready, on_error)
+    },
+    schedule = function(fn, delay) later::later(fn, delay),
+    recheck_interval = 5) {
+  state <- new.env(parent = emptyenv())
+  state$dismissed <- FALSE
+  state$installer <- NULL
+  state$installer_url <- NULL
+  state$request_id <- NULL
+  state$session <- NULL
+  state$input_id <- NULL
+  state$disposed <- FALSE
+
+  safe_status <- function() {
+    value <- tryCatch(status()$status, error = function(e) "unknown")
+    if (is.character(value) && length(value) == 1L) value else "unknown"
+  }
+  view <- function(launcher = safe_status()) {
+    if (state$dismissed && is.null(state$installer)) return(list(status = "hidden"))
+    if (identical(launcher, "current")) return(list(status = "hidden"))
+    if (!identical(launcher, "outdated") && is.null(state$installer)) {
+      return(list(status = "hidden"))
+    }
+    list(status = "outdated")
+  }
+  state$latest <- view()
+
+  publish <- function(value) {
+    if (state$disposed) return(invisible(NULL))
+    if (!is.null(state$request_id)) value$requestId <- state$request_id
+    state$latest <- value
+    if (!is.null(state$session)) {
+      state$session$sendCustomMessage(paste0(state$input_id, ":claude-kiro-status"), value)
+    }
+    invisible(value)
+  }
+
+  installer_running <- function() {
+    !is.null(state$installer) && isTRUE(tryCatch(state$installer$alive(), error = function(e) FALSE))
+  }
+
+  # While the installer is open, look again every few seconds so the notice
+  # disappears by itself once the upgrade is done.
+  watch <- function() {
+    if (state$disposed || is.null(state$installer)) return(invisible(NULL))
+    if (identical(safe_status(), "current")) {
+      publish(list(status = "hidden"))
+      return(invisible(NULL))
+    }
+    if (!installer_running()) {
+      state$installer <- NULL
+      state$installer_url <- NULL
+      publish(view())
+      return(invisible(NULL))
+    }
+    schedule(watch, recheck_interval)
+  }
+
+  upgrade <- function(request_id) {
+    state$request_id <- request_id
+    if (installer_running()) {
+      # Reuse it: ready, or still starting (its on_ready will publish the URL).
+      publish(if (!is.null(state$installer_url)) {
+        list(status = "installer", url = state$installer_url)
+      } else list(status = "opening"))
+      return(invisible(NULL))
+    }
+    publish(list(status = "opening"))
+    started <- FALSE
+    handle <- tryCatch(launch_installer(
+      on_ready = function(url) {
+        if (state$disposed) return(invisible(NULL))
+        state$installer_url <- url
+        publish(list(status = "installer", url = url))
+        if (!started) { started <<- TRUE; schedule(watch, recheck_interval) }
+      },
+      on_error = function(message) {
+        if (state$disposed) return(invisible(NULL))
+        state$installer <- NULL
+        state$installer_url <- NULL
+        publish(list(status = "failed", message = as.character(message)))
+      }
+    ), error = function(e) {
+      publish(list(status = "failed", message = conditionMessage(e)))
+      NULL
+    })
+    if (!is.null(handle) && identical(state$latest$status, "failed")) handle <- NULL
+    if (!is.null(handle)) state$installer <- handle
+    invisible(NULL)
+  }
+
+  bind <- function(session, input_id) {
+    state$session <- session
+    state$input_id <- as.character(input_id)[[1L]]
+    input_name <- paste0(state$input_id, "_claude_kiro_action")
+    shiny::observeEvent(session$input[[input_name]], {
+      msg <- session$input[[input_name]]
+      action <- if (is.list(msg)) msg$action else msg
+      request_id <- if (is.list(msg) && is.character(msg$requestId)) msg$requestId else NULL
+      if (!is.character(action) || length(action) != 1L) return()
+      switch(action,
+        ready = publish(if (state$latest$status %in% c("opening", "installer", "failed"))
+          state$latest else view()),
+        recheck = {
+          launcher <- safe_status()
+          publish(if (!identical(launcher, "current") && installer_running() &&
+                        !is.null(state$installer_url)) {
+            list(status = "installer", url = state$installer_url)
+          } else view(launcher))
+        },
+        dismiss = {
+          state$dismissed <- TRUE
+          publish(list(status = "hidden"))
+        },
+        upgrade = upgrade(request_id),
+        NULL
+      )
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+    session$onSessionEnded(function() {
+      state$session <- NULL
+      invisible(NULL)
+    })
+    invisible(TRUE)
+  }
+
+  list(
+    config = function() list(version = 1L, state = state$latest),
+    bind = bind,
+    dispose = function() {
+      state$disposed <- TRUE
+      if (!is.null(state$installer)) state$installer$kill()
+      state$installer <- NULL
+      invisible(NULL)
+    }
+  )
+}

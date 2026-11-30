@@ -1,0 +1,583 @@
+#!/usr/bin/env bash
+# claude-kiro: run Claude Code against Kiro models through a local kiro.rs proxy.
+#
+# Starts kiro.rs (127.0.0.1 only) with the Kiro API key (see find_kiro_key:
+# ~/.bashrc, then ~/.Renviron, then $KIRO_API_KEY),
+# then runs `claude --settings <overlay>`. The overlay only replaces the
+# ANTHROPIC_* values for this run; ~/.claude/settings.json is never touched,
+# and hooks, plugins and permissions from it still apply. Plain `claude` keeps
+# using its usual backend. Several claude-kiro sessions share one proxy; the
+# last one to exit stops it. All arguments are passed on to claude.
+#
+# Each Workbench session is its own container: processes, pids and 127.0.0.1
+# are private to it, only $HOME is shared. So the proxy's run state, data and
+# log live in hosts/<hostname>/, one per container; the program, the port and
+# client key (data/config.json) and the Claude overlay are shared.
+set -euo pipefail
+
+prog=${0##*/}
+home=${KIRO_RS_HOME:-$HOME/.local/opt/kiro-rs}
+host=$(hostname -s 2>/dev/null || hostname)
+config=$home/data/config.json
+overlay=$home/claude-settings.json
+hdir=$home/hosts/$host
+data=$hdir/data
+run=$hdir/run
+log=$hdir/kiro-rs.log
+
+# Default models, written into the overlay on first run (the installer's
+# Settings dialog reads them with --default-models; change them only here).
+default_main=claude-opus-5.5
+default_opus=claude-opus-5.5
+default_sonnet=claude-sonnet-5.5
+default_haiku=claude-haiku-4.5
+
+die() { echo "$prog: $*" >&2; exit 1; }
+
+repo=https://github.com/ZyphrZero/kiro.rs
+
+installed_version() {
+  [[ -x $home/kiro-rs ]] && "$home/kiro-rs" --version 2>/dev/null | awk '{print $NF}'
+}
+
+latest_version() {
+  local url
+  url=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "$repo/releases/latest") ||
+    die "cannot reach $repo"
+  echo "${url##*/}"
+}
+
+# Install or upgrade kiro.rs from its official release, checked against the
+# release's SHA256SUMS.txt. Each version is kept as its own file kiro-rs-<ver>
+# and kiro-rs is a symlink to the current one (kiro-rs.prev to the one
+# before), so a proxy still running in another Workbench session keeps its
+# program file; the new version is used from the next proxy start.
+install_kiro_rs() {
+  local tag=${1:-} arch asset tmp ver cur pid f
+  command -v curl >/dev/null 2>&1 || die "curl is required"
+  [[ -n $tag ]] || tag=$(latest_version)
+  [[ $tag == v* ]] || tag=v$tag
+  ver=${tag#v}
+  case $(uname -m) in
+    x86_64) arch=x64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) die "unsupported CPU: $(uname -m)" ;;
+  esac
+  cur=$(installed_version || true)
+  if [[ $cur == "$ver" ]]; then
+    echo "$prog: kiro.rs $ver is already installed"
+    return 0
+  fi
+  umask 077
+  mkdir -p "$home"
+  chmod 700 "$home"
+  exec 8> "$home/install.lock"
+  flock 8
+  # An install from before versioned files: turn the plain file into one.
+  if [[ -f $home/kiro-rs && ! -L $home/kiro-rs && -n $cur ]]; then
+    mv -f "$home/kiro-rs" "$home/kiro-rs-$cur"
+    ln -sfn "kiro-rs-$cur" "$home/kiro-rs"
+  fi
+  # Already downloaded (e.g. after a --rollback): never rewrite that file, a
+  # proxy elsewhere may run it.
+  if [[ $("$home/kiro-rs-$ver" --version 2>/dev/null | awk '{print $NF}') != "$ver" ]]; then
+    asset=kiro-rs-$ver-Linux-$arch.tar.gz
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    echo "$prog: downloading kiro.rs $ver ($asset)"
+    curl -fsSL -o "$tmp/$asset" "$repo/releases/download/$tag/$asset" ||
+      die "download failed: $repo/releases/download/$tag/$asset"
+    curl -fsSL -o "$tmp/SHA256SUMS.txt" "$repo/releases/download/$tag/SHA256SUMS.txt" ||
+      die "download failed: SHA256SUMS.txt for $tag"
+    (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | sha256sum -c --quiet -) ||
+      die "checksum mismatch for $asset; nothing installed"
+    tar -xzf "$tmp/$asset" -C "$tmp"
+    [[ -x $tmp/kiro-rs-$ver-Linux-$arch/kiro-rs ]] || die "unexpected archive layout in $asset"
+    install -m 700 "$tmp/kiro-rs-$ver-Linux-$arch/kiro-rs" "$home/kiro-rs-$ver.new"
+    mv -f "$home/kiro-rs-$ver.new" "$home/kiro-rs-$ver"
+  fi
+  if [[ -n $cur && -e $home/kiro-rs-$cur ]]; then
+    rm -f "$home/kiro-rs.prev"
+    ln -s "kiro-rs-$cur" "$home/kiro-rs.prev"
+  fi
+  ln -sfn "kiro-rs-$ver" "$home/kiro-rs.tmp"
+  mv -Tf "$home/kiro-rs.tmp" "$home/kiro-rs"
+  prune_versions
+  echo "$prog: installed kiro.rs $(installed_version) at $home/kiro-rs-$ver"
+  pid=$(cat "$run/kiro-rs.pid" 2>/dev/null || true)
+  if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+    echo "$prog: the proxy already running here keeps kiro.rs $cur until all claude-kiro sessions in this Workbench session exit" >&2
+  fi
+  for f in "$home"/hosts/*/run/kiro-rs.pid; do
+    [[ -e $f && $f != "$run/kiro-rs.pid" ]] || continue
+    echo "$prog: claude-kiro may still run in other Workbench sessions; they switch to $ver when their proxy restarts" >&2
+    break
+  done
+}
+
+# Finds the Kiro API key, in this order:
+#   1. ~/.bashrc  — the `export KIRO_API_KEY=...` line, read as text (the file
+#      is not run, so this works from R, scripts and anything not started in
+#      an interactive terminal; the last such line wins, as in bash)
+#   2. ~/.Renviron — the KIRO_API_KEY= line (where older claude-kiro kept it)
+#   3. $KIRO_API_KEY in the environment
+# Only literal values count: a value built from $(...) or ${...} is skipped.
+#   find_kiro_key value   -> "<source><TAB><key>" (for the caller to capture;
+#                            never print it), or nothing
+#   find_kiro_key status  -> lines without any key material:
+#                            KEY|used|<source>   KEY|none
+#                            KEY|other|<source>|same|different
+#                            KEY|unreadable|bashrc
+find_kiro_key() {
+  python3 - "$1" "$HOME/.bashrc" "$HOME/.Renviron" <<'PY'
+import hashlib, os, re, sys
+mode, bashrc, renviron = sys.argv[1:4]
+
+def literal(raw):
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        q = raw[0]
+        end = raw.find(q, 1)
+        if end < 0:
+            return None
+        val = raw[1:end]
+        if q == '"' and ("$" in val or "`" in val):
+            return None
+        return val
+    parts = raw.split()
+    val = parts[0] if parts else ""
+    if "$" in val or "`" in val:
+        return None
+    return val
+
+def last_match(path, pattern):
+    hit = None
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                m = re.match(pattern, line)
+                if m:
+                    hit = m.group(1)
+    except OSError:
+        return None
+    return hit
+
+found, unreadable = [], False
+raw = last_match(bashrc, r"\s*(?:export\s+)?KIRO_API_KEY=(.*)$")
+if raw is not None:
+    val = literal(raw)
+    if val:
+        found.append(("bashrc", val))
+    else:
+        unreadable = True
+raw = last_match(renviron, r"\s*KIRO_API_KEY\s*=\s*(.*)$")
+if raw is not None:
+    val = literal(raw)
+    if val:
+        found.append(("renviron", val))
+if os.environ.get("KIRO_API_KEY"):
+    found.append(("env", os.environ["KIRO_API_KEY"]))
+
+if mode == "value":
+    if found:
+        print("%s\t%s" % found[0])
+    sys.exit()
+
+digest = lambda v: hashlib.sha256(v.encode()).hexdigest()
+if unreadable:
+    print("KEY|unreadable|bashrc")
+if not found:
+    print("KEY|none")
+    sys.exit()
+print("KEY|used|" + found[0][0])
+for src, val in found[1:]:
+    print("KEY|other|%s|%s" % (src, "same" if digest(val) == digest(found[0][1]) else "different"))
+PY
+}
+
+# Keep only the versions kiro-rs and kiro-rs.prev point to.
+prune_versions() {
+  local keep1 keep2 f
+  keep1=$(readlink "$home/kiro-rs" 2>/dev/null || true)
+  keep2=$(readlink "$home/kiro-rs.prev" 2>/dev/null || true)
+  for f in "$home"/kiro-rs-[0-9]*; do
+    [[ -e $f ]] || continue
+    [[ ${f##*/} == "$keep1" || ${f##*/} == "$keep2" ]] && continue
+    rm -f "$f"
+  done
+}
+
+# On an interactive start, look for a newer kiro.rs release (at most once a
+# day, cached in $home/update-check) and offer to install it. Answering s
+# stops asking about that version. CLAUDE_KIRO_NO_UPDATE_CHECK=1 turns it off.
+maybe_offer_update() {
+  [[ -z ${CLAUDE_KIRO_NO_UPDATE_CHECK:-} && -t 0 && -t 1 ]] || return 0
+  local a
+  for a in "$@"; do
+    case $a in -p|--print) return 0 ;; esac
+  done
+  local state=$home/update-check now checked=0 latest="" skipped="" url cur ver ans f
+  now=$(date +%s)
+  [[ -r $state ]] && { read -r checked latest skipped < "$state" || true; }
+  [[ $checked =~ ^[0-9]+$ ]] || checked=0
+  if (( now - checked > 86400 )) || [[ -z $latest ]]; then
+    url=$(curl -fsSIL -m 3 -o /dev/null -w '%{url_effective}' "$repo/releases/latest" 2>/dev/null) || url=""
+    [[ ${url##*/} == v* ]] && latest=${url##*/}
+    checked=$now
+    printf '%s %s %s\n' "$checked" "$latest" "$skipped" > "$state"
+  fi
+  cur=$(installed_version || true)
+  ver=${latest#v}
+  [[ -n $cur && -n $ver && $ver != "$cur" && $ver != "$skipped" ]] || return 0
+  [[ $(printf '%s\n%s\n' "$cur" "$ver" | sort -V | tail -n 1) == "$ver" ]] || return 0
+  echo "$prog: kiro.rs $ver is available (installed $cur): $repo/releases/tag/$latest" >&2
+  read -r -p "$prog: upgrade now? [y/N, s = skip this version] " ans < /dev/tty || ans=""
+  case $ans in
+    y|Y|yes|YES)
+      ( install_kiro_rs "$latest" ) || echo "$prog: upgrade failed; continuing with kiro.rs $cur" >&2
+      ;;
+    s|S)
+      printf '%s %s %s\n' "$checked" "$latest" "$ver" > "$state"
+      echo "$prog: will not ask about kiro.rs $ver again" >&2
+      ;;
+  esac
+}
+
+service=
+case "${1:-}" in
+  --ensure-proxy) service=ensure ;;
+  --stop-proxy)   service=stop ;;
+  --overlay-path) service=overlay ;;
+  -h|--help)
+    cat <<EOF
+Usage: $prog [CLAUDE_ARGS...]
+       $prog update                upgrade kiro.rs to the latest release
+       $prog --install [VERSION]   install or upgrade kiro.rs (default: latest release)
+       $prog --rollback            go back to the kiro.rs before the last upgrade
+       $prog --status              installed and latest kiro.rs versions
+       $prog --probe MODEL         check that MODEL answers (one tiny request, no Claude Code)
+       $prog --ensure-proxy        start the proxy on its own if needed and keep it running;
+                                   prints PROXY|<port>|<overlay> (for tools such as the
+                                   RStudio addin that run claude themselves)
+       $prog --stop-proxy          stop a proxy kept by --ensure-proxy (once no claude-kiro
+                                   session uses it); prints PROXY|stopped or PROXY|in-use|<n>
+       $prog --overlay-path        print the Claude settings overlay file
+
+Run Claude Code on Kiro models through a local kiro.rs proxy.
+Needs a Kiro API key: the  export KIRO_API_KEY=...  line of ~/.bashrc
+(else KIRO_API_KEY in ~/.Renviron, else in the environment).
+
+Examples:
+  $prog                              # default model: see --default-models
+  $prog --model claude-sonnet-5.5
+  $prog --resume
+  $prog --yolo                       # = --dangerously-skip-permissions
+  $prog --install                    # upgrade kiro.rs to the latest release
+  $prog --install v0.9.1             # or to a given release
+
+On an interactive start it checks (once a day) for a newer kiro.rs release
+and asks before upgrading; set CLAUDE_KIRO_NO_UPDATE_CHECK=1 to skip that.
+
+Plain \`claude\` is unaffected. Proxy files: $home (log: $log)
+EOF
+    exit 0
+    ;;
+  update|--update)
+    install_kiro_rs ""
+    exit 0
+    ;;
+  --install)
+    install_kiro_rs "${2:-}"
+    exit 0
+    ;;
+  --rollback)
+    [[ -e $home/kiro-rs.prev ]] || die "no previous kiro.rs to roll back to"
+    if [[ -L $home/kiro-rs.prev ]]; then
+      # swap the two symlinks, so a second --rollback undoes the first
+      prev=$(readlink "$home/kiro-rs.prev")
+      cur=$(readlink "$home/kiro-rs" 2>/dev/null || true)
+      ln -sfn "$prev" "$home/kiro-rs.tmp"
+      mv -Tf "$home/kiro-rs.tmp" "$home/kiro-rs"
+      [[ -n $cur ]] && ln -sfn "$cur" "$home/kiro-rs.prev"
+    else
+      mv -f "$home/kiro-rs.prev" "$home/kiro-rs"
+    fi
+    echo "$prog: rolled back to kiro.rs $(installed_version)"
+    exit 0
+    ;;
+  --status)
+    echo "installed: $(installed_version || true)"
+    echo "latest:    $(latest_version | sed 's/^v//')"
+    exit 0
+    ;;
+  --probe)
+    probe=${2:-}
+    [[ $probe =~ ^claude-[a-z0-9.-]+$ ]] || die "usage: $prog --probe <claude model id>, e.g. claude-opus-5.5"
+    ;;
+  --default-models)
+    # the defaults above, for the installer's Settings dialog
+    printf 'DEFAULT|%s|%s\n' main "$default_main" opus "$default_opus" \
+      sonnet "$default_sonnet" haiku "$default_haiku"
+    exit 0
+    ;;
+  --key-status)
+    # where the key comes from; prints no key material (used by the installer)
+    find_kiro_key status
+    exit 0
+    ;;
+  --with-key)
+    # run a command with the key in its environment, e.g. kiro-cli, which
+    # only reads $KIRO_API_KEY (used by the installer to list models)
+    shift
+    [[ $# -gt 0 ]] || die "usage: $prog --with-key COMMAND [ARGS...]"
+    kv=$(find_kiro_key value)
+    [[ -n $kv ]] || die "no Kiro API key found"
+    KIRO_API_KEY=${kv#*$'\t'}
+    unset kv
+    export KIRO_API_KEY
+    exec "$@"
+    ;;
+esac
+
+kv=$(find_kiro_key value)
+[[ -n $kv ]] || die "no Kiro API key found: create one at https://app.kiro.dev/settings/api-keys, then add the line  export KIRO_API_KEY=ksk_...  to ~/.bashrc"
+KIRO_API_KEY=${kv#*$'\t'}
+unset kv
+export KIRO_API_KEY
+[[ -x $home/kiro-rs ]] || die "kiro.rs is not installed: run \`$prog --install\`"
+# The Claude Code installer puts claude in ~/.local/bin, which is not on the
+# PATH of processes started from R/RStudio; --probe does not need claude.
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+[[ -n ${probe:-} || -n $service ]] || command -v claude >/dev/null 2>&1 || die "claude was not found on PATH"
+command -v python3 >/dev/null 2>&1 || die "python3 is required"
+command -v curl >/dev/null 2>&1 || die "curl is required"
+
+[[ -n ${probe:-} || -n $service ]] || maybe_offer_update "$@"
+
+umask 077
+mkdir -p "$home/data" "$data"
+chmod 700 "$home" "$home/data" "$home/hosts" "$hdir" "$data"
+
+# First run: a private config (127.0.0.1, a free port of this user's own, a
+# random client key) and the Claude settings overlay pointing at it.
+if [[ ! -f $config || ! -f $overlay ]]; then
+  python3 - "$config" "$overlay" "$default_main" "$default_opus" "$default_sonnet" "$default_haiku" <<'PY'
+import json, os, random, secrets, socket, sys
+config, overlay, main, opus, sonnet, haiku = sys.argv[1:7]
+if os.path.exists(config):
+    cfg = json.load(open(config))
+else:
+    for port in random.sample(range(20000, 30000), 200):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                break
+    cfg = {"host": "127.0.0.1", "port": port, "region": "us-east-1",
+           "apiKey": "sk-" + secrets.token_urlsafe(32)}
+    json.dump(cfg, open(config, "w"), indent=2)
+env = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{cfg['port']}",
+       "ANTHROPIC_AUTH_TOKEN": cfg["apiKey"],
+       "ANTHROPIC_MODEL": main,
+       "ANTHROPIC_DEFAULT_OPUS_MODEL": opus,
+       "ANTHROPIC_DEFAULT_SONNET_MODEL": sonnet,
+       "ANTHROPIC_DEFAULT_HAIKU_MODEL": haiku,
+       "ANTHROPIC_SMALL_FAST_MODEL": haiku}
+json.dump({"env": env}, open(overlay, "w"), indent=2)
+PY
+  echo "$prog: created $config and $overlay" >&2
+fi
+# Overlays written before 2026-11-16 name claude-haiku-5.5, which Kiro does not
+# offer (requests come back empty); switch them to claude-haiku-4.5.
+if grep -q '"claude-haiku-5\.5"' "$overlay"; then
+  sed -i 's/"claude-haiku-5\.5"/"claude-haiku-4.5"/g' "$overlay"
+  echo "$prog: haiku model in $overlay changed to claude-haiku-4.5" >&2
+fi
+
+# This container's copy of the shared config; kiro.rs reads it from its data dir.
+install -m 600 "$config" "$data/config.json"
+
+# Remove the directories of Workbench sessions that are long gone: nothing in
+# them (log, data, run state) changed for 30 days.
+for d in "$home"/hosts/*/; do
+  d=${d%/}
+  [[ -d $d && ${d##*/} != "$host" ]] || continue
+  [[ -n $(find "$d" -maxdepth 2 -mtime -30 -print -quit 2>/dev/null) ]] && continue
+  rm -rf "$d"
+done
+
+# Key copies left behind by other Workbench sessions (a container that was
+# destroyed never ran its cleanup) and by the pre-hosts/ layout. Emptying is
+# safe even if that proxy still runs: it keeps the key in memory.
+for f in "$home"/hosts/*/data/credentials.json "$home/data/credentials.json"; do
+  [[ -f $f && $f != "$data/credentials.json" ]] || continue
+  [[ $(tr -d '[:space:]' < "$f") == "[]" ]] || printf '[]\n' > "$f"
+done
+
+port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$config")
+mkdir -p "$run/sessions"
+
+if [[ $service == overlay ]]; then
+  echo "$overlay"
+  exit 0
+fi
+
+proxy_up() {
+  curl -s -m 2 -o /dev/null "http://127.0.0.1:$port/v1/models" 2>/dev/null
+}
+
+# 0 when PID is a kiro.rs process of ours. A pid file can outlive its
+# process (kill -9, a container that is gone) and the number can by then
+# belong to something else, which must never be killed.
+is_kiro_rs() {
+  [[ -n ${1:-} ]] && kill -0 "$1" 2>/dev/null &&
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q 'kiro-rs.*--credentials'
+}
+
+proxy_pid() {
+  local pid
+  pid=$(cat "$run/kiro-rs.pid" 2>/dev/null) || return 1
+  is_kiro_rs "$pid" && echo "$pid"
+}
+
+# kiro.rs reads the key from $KIRO_API_KEY at start-up, writes it into
+# credentials.json and from then on keeps it in memory only (checked: requests
+# still work after the file is emptied, and it is not written again). So the
+# file is emptied as soon as the proxy answers: the key sits on disk for a
+# second or two, whatever later happens to the proxy or the container.
+# With "detach" (--ensure-proxy) the proxy gets its own session, so stopping
+# the program that asked for it (and its process group) leaves it running.
+start_proxy() {
+  printf '[]\n' > "$data/credentials.json"
+  if [[ ${1:-} == detach ]]; then
+    (cd "$data" && exec setsid "$home/kiro-rs" --config config.json --credentials credentials.json) \
+      >> "$log" 2>&1 < /dev/null 9>&- &
+  else
+    (cd "$data" && exec "$home/kiro-rs" --config config.json --credentials credentials.json) \
+      >> "$log" 2>&1 < /dev/null &
+  fi
+  echo $! > "$run/kiro-rs.pid"
+  for _ in $(seq 50); do
+    if proxy_up; then
+      printf '[]\n' > "$data/credentials.json"
+      return 0
+    fi
+    kill -0 "$(cat "$run/kiro-rs.pid")" 2>/dev/null || break
+    sleep 0.2
+  done
+  printf '[]\n' > "$data/credentials.json"
+  die "kiro.rs did not start on 127.0.0.1:$port; see $log"
+}
+
+# Emptied again here in case a later kiro.rs writes the file back.
+stop_proxy() {
+  local pid
+  if pid=$(proxy_pid); then
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 25); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  fi
+  rm -f "$run/kiro-rs.pid"
+  printf '[]\n' > "$data/credentials.json"
+}
+
+live_sessions() {
+  local f n=0
+  for f in "$run/sessions"/*; do
+    [[ -e $f ]] || continue
+    if kill -0 "${f##*/}" 2>/dev/null; then n=$((n + 1)); else rm -f "$f"; fi
+  done
+  echo "$n"
+}
+
+exec 9> "$run/lock"
+flock 9
+# --stop-proxy: forget the --ensure-proxy request; stop now only if no
+# claude-kiro session uses the proxy (otherwise the last one stops it).
+if [[ $service == stop ]]; then
+  rm -f "$run/keep"
+  n=$(live_sessions)
+  if [[ $n -eq 0 ]]; then
+    stop_proxy
+    echo "PROXY|stopped"
+  else
+    echo "PROXY|in-use|$n"
+  fi
+  exit 0
+fi
+if ! proxy_pid >/dev/null || ! proxy_up; then
+  if proxy_up; then
+    old=$(cat "$home/run/kiro-rs.pid" 2>/dev/null || true)
+    is_kiro_rs "$old" &&
+      die "a proxy from the previous claude-kiro (pid $old) still holds port $port; exit the claude-kiro sessions started before the update, then retry"
+    die "port $port is used by another program; change \"port\" in $config and $overlay"
+  fi
+  stop_proxy
+  start_proxy ${service:+detach}
+fi
+# --ensure-proxy: the "keep" file stops the last claude-kiro session from
+# stopping the proxy when it exits; --stop-proxy removes it.
+if [[ $service == ensure ]]; then
+  touch "$run/keep"
+  echo "PROXY|$port|$overlay"
+  exit 0
+fi
+touch "$run/sessions/$$"
+flock -u 9
+
+cleanup() {
+  flock 9
+  rm -f "$run/sessions/$$"
+  [[ $(live_sessions) -eq 0 && ! -e $run/keep ]] && stop_proxy
+  flock -u 9
+}
+trap cleanup EXIT
+# Ctrl+C belongs to claude; a no-op handler (not '') lets the child keep the
+# default action while this shell waits to clean up after it.
+trap ':' INT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+
+# --probe MODEL: one tiny request straight to the proxy (no Claude Code), so a
+# model can be checked in a second or two. Passes only when the reply has
+# text: Kiro may answer an unknown model with an error or with nothing.
+# Prints PROBE|<model>|OK|<ms> or PROBE|<model>|FAIL|<reason>; the EXIT trap
+# then stops the proxy unless a claude-kiro session is using it.
+if [[ -n ${probe:-} ]]; then
+  ckey=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["apiKey"])' "$config")
+  t0=$(date +%s%N)
+  resp=$(curl -s -m 90 --header @<(printf 'x-api-key: %s\n' "$ckey") \
+    -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
+    -d "{\"model\":\"$probe\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: OK\"}]}" \
+    "http://127.0.0.1:$port/v1/messages" || true)
+  unset ckey
+  ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+  result=$(printf '%s' "$resp" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("FAIL|no response from the proxy"); sys.exit()
+if "error" in d:
+    print("FAIL|" + str(d["error"].get("message", "error")).replace("|", "/")[:120]); sys.exit()
+text = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text").strip()
+print("OK" if text else "FAIL|empty reply")
+')
+  if [[ $result == OK ]]; then
+    echo "PROBE|$probe|OK|${ms}ms"
+    exit 0
+  fi
+  echo "PROBE|$probe|$result"
+  exit 1
+fi
+
+echo "$prog: Claude Code via kiro.rs on 127.0.0.1:$port" >&2
+# Values inherited from a parent Claude session would compete with the overlay.
+for v in $(compgen -e | grep -E '^ANTHROPIC_'); do unset "$v"; done
+# The proxy already has the Kiro key; keep it out of Claude Code's environment
+# so its tools (and anything they run) cannot read it.
+unset KIRO_API_KEY
+# --yolo is shorthand for claude's --dangerously-skip-permissions.
+args=()
+for a in "$@"; do
+  [[ $a == --yolo ]] && a=--dangerously-skip-permissions
+  args+=("$a")
+done
+claude --settings "$overlay" ${args[@]+"${args[@]}"}

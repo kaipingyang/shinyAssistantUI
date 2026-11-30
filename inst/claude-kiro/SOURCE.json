@@ -1,0 +1,22 @@
+{
+  "source": "/mnt/usrfiles/bgcrh/build/zzz_tools/Rspace/setup-claude-kiro",
+  "commit": "9ee0adb341c08d723fff660f844fb170670dde8c",
+  "dirty": false,
+  "files": {
+    "MANUAL_zh.md": "69e1a3ff87ca0b7ac63a0d8004f1296e277d9ec211e6f330cb86655aab80d455",
+    "QUICKSTART_zh.md": "4eceb363c050efe220cf8d8930ef30b5ebd0c719c6a04109225d5606589505e4",
+    "README.md": "11c5861afac85aefa33de6fc71ea490c0f31c4b76812fcb7e28abe28e2b17571",
+    "app.R": "b5757fc02e69635c3a82e08af31daf82baf4ecaa78cba29d7aaa08538f69bc93",
+    "bin/claude-kiro": "88872d1000e7118471c3ce8f89d30cab505c8252d0ebe4f2d4e9033b2dc9940d",
+    "lib/steps.sh": "62319748a72a1fd8ca7baa9e823e6587da58154a2f606e9e08dfa15eaec55a9c",
+    "setup.sh": "bd52f860fba8dc2c0e38c0a8b218358b3e9d2f49b015466606d12c33807c8d58"
+  },
+  "previous_launchers": [
+    "0027cc565306cb3076e6b1e11f145759326b9077427e6f3cd7ab22360e4553f2",
+    "214af11eb570e589c0efa64279bbbcbfbcfd1bd18f146fa6258cdb1b8d99f604",
+    "24c434ddcda260e923d77702f56f273e2c78165e7366e7016faed80eb4b945bd",
+    "2b4be3684b30fc8647aca0b42da0c617698cc74ca9d1889ef7059a5fc23f0d1e",
+    "6603bbf6780f3f24c98d8cbb4c22a56518499bb30cbd06ee9d4c9c3d28248a14",
+    "d23c9fbf7e111eae354d5e80fa588bea736846183e6e6b97ad0100edc5225551"
+  ]
+}

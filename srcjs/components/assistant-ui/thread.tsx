@@ -1,6 +1,7 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
+import { ClaudeKiroNotice } from "./claude-kiro-notice";
 import { formatMessageTime } from "@/helpers";
 
 import {
@@ -456,6 +457,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <ThreadScrollToBottom visible={awayFromBottom} onClick={followSubmittedTurn} />
             <ShinyStatusPanels />
             <ShinyServiceStatus />
+            <ShinyClaudeKiroNotice />
             <ShinyChecklistPanel />
             <RunROutputReviewPanel />
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}
@@ -705,6 +707,12 @@ const ShinyWarmingIndicator: FC = () => {
       )}
     </div>
   );
+};
+
+const ShinyClaudeKiroNotice: FC = () => {
+  const { claudeKiro } = useShinyConfig();
+  if (!claudeKiro) return null;
+  return <ClaudeKiroNotice state={claudeKiro.state} act={claudeKiro.act} />;
 };
 
 const ShinyServiceStatus: FC = () => {
