@@ -34,11 +34,15 @@ Manual mode displays approval only when Claude Code requests it; it is not an as
 1. `Thinking…`/`thinking_tokens` and `requesting` are transient foreground-run statuses. Done, error, and cancellation clear them, and a late event cannot restore them after the run ends. This includes wrapped CLI status messages shaped as `status="status", text="requesting"` (or `thinking_tokens`).
 2. Other explicit backend statuses may remain visible outside a foreground run; do not globally suppress idle/proactive status reporting.
 3. During an idle/proactive turn triggered by background-task completion, each authoritative transcript snapshot is published once stable; already-written assistant/tool content must not be held until the terminal `ResultMessage`. Final reconciliation remains authoritative and revision ordered.
-4. A tool-only assistant message renders its tool cards without the text-message footer, Copy/Reload/Export controls, or reserved footer spacing.
-5. Assistant messages with non-whitespace text—including mixed text plus tools—retain the existing BranchPicker, Copy, Reload, Export, and timestamp footer behavior.
+4. The message footer belongs to the end of a turn (see "Message spacing"), not to every message. A tool-only assistant message that does not end the last turn (or a hovered/focused earlier turn) renders its tool cards without a footer or reserved footer spacing. When a tool-only message ends such a turn, its footer shows Reload only (no Copy/Export/timestamp); Reload from any row of a turn regenerates the whole turn from its user message.
+5. When an assistant message with non-whitespace text—including mixed text plus tools—ends the last turn, or ends an earlier turn that is hovered or focused, its footer keeps the existing BranchPicker, Copy, Reload, Export, and timestamp behavior. Controls stay hidden while a run is active.
 
-## Message spacing (target of OPT-001 in `OPTIMIZATION-BACKLOG.md`; not yet implemented)
+## Message spacing (OPT-001, Plan 172; gate `tests/verify/verify_message_spacing.R`)
 
-1. Consecutive tool cards sit (almost) flush: 0–2px between them.
-2. Gaps remain around user messages. In approval mode the Approved/Denied result keeps its own line, as today; tool cards without an approval record reserve no such line.
-3. The Copy/Reload footer is shown by default only at the end of the last turn (including a tool-only last turn). Earlier turns reserve no footer space; hovering an earlier turn temporarily opens the gap and shows that turn's footer, without scroll jumps or breaking follow mode.
+A turn is a maximal run of non-user rows; live turns are split into one row per streamed text block and per tool call.
+
+1. Row gaps depend on the adjacent pair: before and after a user message 24px (compact 8px); tool card ↔ tool card 2px; any other pair inside a turn (text ↔ tool, text ↔ text) 8px (compact 4px). Outer Markdown block margins do not add to these gaps.
+2. In approval mode the Approved/Denied result keeps its own line inside the tool card, as before; tool cards without an approval record reserve no such line.
+3. The Copy/Reload footer is shown by default only at the end of the last turn, including a tool-only last turn (Reload only). Earlier turns reserve no footer space.
+4. Hovering (about 120ms intent delay; about 200ms to collapse) or focusing an earlier turn opens the gap at that turn's end and shows its footer; leaving collapses it. While it is open the viewport keeps its reading anchor: scrollTop does not move and the hovered turn stays under the pointer.
+5. While a run is active no earlier footer opens, so hover cannot interrupt streaming follow mode.

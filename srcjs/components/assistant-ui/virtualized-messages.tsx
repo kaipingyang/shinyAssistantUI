@@ -20,6 +20,16 @@ import {
   useAuiState,
 } from "@assistant-ui/react";
 import {
+  COMFORTABLE_MESSAGE_SPACING,
+  hoverableTurnEnd,
+  messageFooterStates,
+  messageRowGaps,
+  messageRowKindSignature,
+  parseMessageRowKinds,
+  type MessageFooterState,
+  type MessageSpacing,
+} from "./message-spacing";
+import {
   buildMessageLayout,
   captureMessageAnchor,
   findMessageIndex,
@@ -28,8 +38,10 @@ import {
   type MessageAnchor,
 } from "./message-window";
 
-export const MESSAGE_GAP = 24;
-export const COMPACT_MESSAGE_GAP = 8;
+export const MESSAGE_GAP = COMFORTABLE_MESSAGE_SPACING.turn;
+// Plan 172: hover intent avoids footer flicker while the pointer crosses rows.
+const FOOTER_OPEN_DELAY = 120;
+const FOOTER_CLOSE_DELAY = 200;
 const SMALL_THREAD = 60;
 const TAIL_MOUNTED = 8;
 const noop = () => {};
@@ -39,8 +51,8 @@ type WindowProps = {
   viewportRef: RefObject<HTMLDivElement | null>;
   followingRef: RefObject<boolean>;
   onScrollCorrection?: () => void;
-  /** Vertical space between messages in px (default MESSAGE_GAP). */
-  messageGap?: number;
+  /** Row gaps by adjacent row kinds (default COMFORTABLE_MESSAGE_SPACING). */
+  spacing?: MessageSpacing;
   onVisibleMessageChange?: (index: number) => void;
 };
 
@@ -49,6 +61,13 @@ const MessageContext = createContext<{
   pinEditing: (id: string, editing: boolean) => void;
   pinA2ui: (id: string, pinned: boolean) => void;
 } | null>(null);
+
+const MessageFooterContext = createContext<MessageFooterState | null>(null);
+/**
+ * Footer state of the current message row inside the virtualized list (Plan 172):
+ * `open` shows the Copy/Reload footer, `closed`/`none` reserve no space. Null outside the list.
+ */
+export const useMessageFooterState = () => useContext(MessageFooterContext);
 
 const WindowMessage = () => {
   const context = useContext(MessageContext);
@@ -78,12 +97,12 @@ export const scrollViewportInstant = (viewport: HTMLDivElement, top: number) => 
 };
 
 const MessageRow = memo(({
-  id, index, last, gap, register,
+  id, index, gap, footer, register,
 }: {
   id: string;
   index: number;
-  last: boolean;
   gap: number;
+  footer: MessageFooterState;
   register: (id: string, element: HTMLDivElement | null) => void;
 }) => {
   const ref = useCallback((element: HTMLDivElement | null) => register(id, element), [id, register]);
@@ -93,18 +112,21 @@ const MessageRow = memo(({
       data-slot="aui_message-slot"
       data-message-id={id}
       data-message-index={index}
-      style={{ display: "flow-root", paddingBottom: last ? 0 : gap }}
+      data-footer={footer}
+      style={{ display: "flow-root", paddingBottom: gap }}
     >
-      <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+      <MessageFooterContext.Provider value={footer}>
+        <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+      </MessageFooterContext.Provider>
     </div>
   );
 });
 MessageRow.displayName = "VirtualizedMessageRow";
 
 const MessageWindow = memo(({
-  ids, children: Message, viewportRef, followingRef,
-  onScrollCorrection = noop, onVisibleMessageChange = noop, messageGap = MESSAGE_GAP,
-}: WindowProps & { ids: readonly string[] }) => {
+  ids, kindSignature, running, children: Message, viewportRef, followingRef,
+  onScrollCorrection = noop, onVisibleMessageChange = noop, spacing = COMFORTABLE_MESSAGE_SPACING,
+}: WindowProps & { ids: readonly string[]; kindSignature: string; running: boolean }) => {
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef(new Map<string, HTMLDivElement>());
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -116,10 +138,54 @@ const MessageWindow = memo(({
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [a2uiIds, setA2uiIds] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [hoveredEndId, setHoveredEndId] = useState<string | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const pendingHoverRef = useRef<string | null>(null);
+  const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
+  const gaps = useMemo(() => messageRowGaps(kinds, spacing), [kinds, spacing]);
   const layout = useMemo(
-    () => buildMessageLayout(ids, heightsRef.current, 120, messageGap),
-    [ids, heightRevision, messageGap],
+    () => buildMessageLayout(ids, heightsRef.current, 120, gaps),
+    [ids, heightRevision, gaps],
   );
+  // An earlier turn's footer opens on hover/focus, never while a run streams.
+  const openEnd = useMemo(() => {
+    if (running) return null;
+    const endOf = (id: string | null) => {
+      const index = id === null ? undefined : layout.indexById.get(id);
+      return index === undefined ? null : hoverableTurnEnd(kinds, index);
+    };
+    const hovered = hoveredEndId === null ? undefined : layout.indexById.get(hoveredEndId);
+    return hovered !== undefined && hoverableTurnEnd(kinds, hovered) === hovered
+      ? hovered : endOf(focusedId);
+  }, [running, hoveredEndId, focusedId, layout, kinds]);
+  const footers = useMemo(() => messageFooterStates(kinds, openEnd), [kinds, openEnd]);
+  // While an earlier footer is open, its growth keeps the reading anchor instead of
+  // re-pinning the bottom, so the hovered turn does not move under the pointer.
+  const footerHoldRef = useRef(false);
+  footerHoldRef.current = openEnd !== null;
+  const hoverStateRef = useRef({ kinds, layout, hoveredEndId });
+  hoverStateRef.current = { kinds, layout, hoveredEndId };
+  const scheduleHover = useCallback((endId: string | null) => {
+    if (pendingHoverRef.current === endId && hoverTimerRef.current !== null) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    pendingHoverRef.current = endId;
+    if (endId === hoverStateRef.current.hoveredEndId) return;
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoveredEndId(endId);
+    }, endId === null ? FOOTER_CLOSE_DELAY : FOOTER_OPEN_DELAY);
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    pendingHoverRef.current = null;
+    setHoveredEndId(null);
+  }, [running]);
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+  }, []);
   const layoutRef = useRef(layout);
   const anchor = layout !== layoutRef.current ? anchorRef.current : null;
   const windowTop = restoreMessageAnchor(layout, anchor) ?? view.top;
@@ -191,7 +257,7 @@ const MessageWindow = memo(({
     const listTop = list.getBoundingClientRect().top -
       viewport.getBoundingClientRect().top + viewport.scrollTop;
     const restored = restoreMessageAnchor(layoutRef.current, anchorRef.current);
-    const target = followingRef.current
+    const target = followingRef.current && !footerHoldRef.current
       ? viewport.scrollHeight - viewport.clientHeight
       : restored === null ? viewport.scrollTop : listTop + restored;
     if (Math.abs(viewport.scrollTop - Math.max(0, target)) > 0.5) {
@@ -317,6 +383,15 @@ const MessageWindow = memo(({
           if (!(event.target instanceof HTMLElement)) return;
           setFocusedId(event.target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null);
         }}
+        onPointerOver={(event) => {
+          if (!(event.target instanceof Element)) return;
+          const id = event.target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+          const { kinds: rowKinds, layout: rowLayout } = hoverStateRef.current;
+          const index = id === undefined ? undefined : rowLayout.indexById.get(id);
+          const end = index === undefined ? null : hoverableTurnEnd(rowKinds, index);
+          scheduleHover(end === null ? null : rowLayout.ids[end] ?? null);
+        }}
+        onPointerLeave={() => scheduleHover(null)}
         onBlurCapture={(event) => {
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
           setFocusedId(null);
@@ -334,8 +409,8 @@ const MessageWindow = memo(({
             key={item.id}
             id={item.id}
             index={item.index}
-            last={item.index === ids.length - 1}
-            gap={messageGap}
+            gap={gaps[item.index] ?? 0}
+            footer={footers[item.index] ?? "none"}
             register={register}
           />
         ))}
@@ -349,7 +424,18 @@ MessageWindow.displayName = "MessageWindow";
 export const VirtualizedMessages = memo((props: WindowProps) => {
   const ids = unstable_useThreadMessageIds();
   const threadId = useAuiState((s) => s.threads.mainThreadId);
+  // A primitive string: streaming tokens do not rerender the window unless a row changes kind.
+  const kindSignature = useAuiState((s) => messageRowKindSignature(s.thread.messages));
+  const running = useAuiState((s) => s.thread.isRunning);
   if (ids.length === 0) return null;
-  return <MessageWindow key={threadId} {...props} ids={ids} />;
+  return (
+    <MessageWindow
+      key={threadId}
+      {...props}
+      ids={ids}
+      kindSignature={kindSignature}
+      running={running}
+    />
+  );
 });
 VirtualizedMessages.displayName = "VirtualizedMessages";

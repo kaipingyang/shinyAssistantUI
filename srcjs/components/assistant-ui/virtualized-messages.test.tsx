@@ -11,7 +11,8 @@ import {
   type AssistantRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { VirtualizedMessages } from "./virtualized-messages";
+import { VirtualizedMessages, useMessageFooterState } from "./virtualized-messages";
+import { COMFORTABLE_MESSAGE_SPACING, type MessageSpacing } from "./message-spacing";
 
 const renders = vi.fn();
 const observed = vi.fn();
@@ -57,26 +58,29 @@ class TestResizeObserver implements ResizeObserver {
 function Message() {
   const id = useAuiState((s) => s.message.id);
   const editing = useAuiState((s) => s.message.composer.isEditing);
+  const footer = useMessageFooterState();
   renders(id);
   return editing
     ? <ComposerPrimitive.Input data-testid={`edit-${id}`} />
-    : <div data-testid={id}>{id}</div>;
+    : <div data-testid={id} data-footer-state={footer ?? ""}>{id}</div>;
 }
 
-function Harness({ items = messages, messageGap }: { items?: ThreadMessageLike[]; messageGap?: number }) {
+function Harness({ items = messages, spacing, running = false }: {
+  items?: ThreadMessageLike[]; spacing?: MessageSpacing; running?: boolean;
+}) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(false);
   runtime = useExternalStoreRuntime({
     messages: items,
     convertMessage: (message) => message,
-    isRunning: false,
+    isRunning: running,
     onNew: async () => {},
     onEdit: async () => {},
   });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div ref={viewportRef} data-testid="viewport">
-        <VirtualizedMessages viewportRef={viewportRef} followingRef={followingRef} messageGap={messageGap}>
+        <VirtualizedMessages viewportRef={viewportRef} followingRef={followingRef} spacing={spacing}>
           {Message}
         </VirtualizedMessages>
       </div>
@@ -191,7 +195,7 @@ describe("virtualized messages use the real assistant-ui runtime", () => {
 });
 
 it("uses the given gap between messages and none after the last one", () => {
-  const view = render(<Harness messageGap={8} />);
+  const view = render(<Harness spacing={{ turn: 8, text: 4, tool: 2 }} />);
   const rows = [...view.container.querySelectorAll<HTMLElement>("[data-slot=aui_message-slot]")];
   expect(rows.length).toBeGreaterThan(1);
   expect(rows.slice(0, -1).every((row) => row.style.paddingBottom === "8px")).toBe(true);
@@ -199,4 +203,61 @@ it("uses the given gap between messages and none after the last one", () => {
   view.unmount();
   const fallback = render(<Harness />);
   expect(fallback.container.querySelector<HTMLElement>("[data-slot=aui_message-slot]")?.style.paddingBottom).toBe("24px");
+});
+
+const turnMessages: ThreadMessageLike[] = [
+  { id: "u1", role: "user", content: [{ type: "text", text: "turn one" }] },
+  { id: "a1", role: "assistant", content: [{ type: "text", text: "intro" }] },
+  ...["t1", "t2", "t3"].map((id): ThreadMessageLike => ({
+    id, role: "assistant",
+    content: [{ type: "tool-call", toolCallId: id, toolName: "Bash", args: {}, result: "ok" }],
+  })),
+  { id: "a2", role: "assistant", content: [{ type: "text", text: "final" }] },
+  { id: "u2", role: "user", content: [{ type: "text", text: "turn two" }] },
+  { id: "t4", role: "assistant",
+    content: [{ type: "tool-call", toolCallId: "t4", toolName: "Bash", args: {}, result: "ok" }] },
+];
+const rowOf = (view: ReturnType<typeof render>, id: string) =>
+  view.container.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+
+describe("Plan 172 message spacing and turn footers", () => {
+  it("derives row gaps from adjacent row kinds", () => {
+    const view = render(<Harness items={turnMessages} spacing={COMFORTABLE_MESSAGE_SPACING} />);
+    const pads = turnMessages.map((m) => rowOf(view, m.id!).style.paddingBottom);
+    expect(pads).toEqual(["24px", "8px", "2px", "2px", "8px", "24px", "24px", "0px"]);
+  });
+
+  it("opens only the last turn footer, and an earlier turn's footer on hover", () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<Harness items={turnMessages} />);
+      const state = (id: string) => view.getByTestId(id).dataset.footerState;
+      expect(turnMessages.map((m) => state(m.id!)))
+        .toEqual(["none", "none", "none", "none", "none", "closed", "none", "open"]);
+      fireEvent.pointerOver(view.getByTestId("t2"));
+      expect(state("a2")).toBe("closed");
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(state("a2")).toBe("open");
+      fireEvent.pointerLeave(view.container.querySelector("[data-slot=aui_virtualized-messages]")!);
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(state("a2")).toBe("open");
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(state("a2")).toBe("closed");
+      expect(state("t4")).toBe("open");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not open earlier footers while a run is active", () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<Harness items={turnMessages} running />);
+      fireEvent.pointerOver(view.getByTestId("t2"));
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(view.getByTestId("a2").dataset.footerState).toBe("closed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
