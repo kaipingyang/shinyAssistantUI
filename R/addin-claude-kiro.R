@@ -118,7 +118,8 @@
   list(alive = function() proc$is_alive(), kill = function() try(proc$kill(), silent = TRUE))
 }
 
-# Addin-only binding. UI states: hidden | outdated | opening | installer | failed.
+# Addin-only binding. UI states: hidden | missing | outdated | opening | installer | failed.
+# "missing" (no ~/.local/bin/claude-kiro) offers the same installer to install it.
 .new_claude_kiro_addin_plugin <- function(
     status = function() .claude_kiro_status(),
     launch_installer = function(on_ready, on_error) {
@@ -142,6 +143,7 @@
   view <- function(launcher = safe_status()) {
     if (state$dismissed && is.null(state$installer)) return(list(status = "hidden"))
     if (identical(launcher, "current")) return(list(status = "hidden"))
+    if (identical(launcher, "missing")) return(list(status = "missing"))
     if (!identical(launcher, "outdated") && is.null(state$installer)) {
       return(list(status = "hidden"))
     }
