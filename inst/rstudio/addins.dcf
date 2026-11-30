@@ -7,3 +7,13 @@ Name: Claude Workspace
 Description: Open one Claude Code workspace across multiple saved projects, with project-routed sessions and up to four concurrent threads.
 Binding: claude_workspace_addin
 Interactive: true
+
+Name: Kiro Chat
+Description: Open a project-rooted Kiro chat (kiro-cli ACP) in the RStudio Viewer, with the same sidebar history, settings, run_r and approval cards as Claude Code Chat.
+Binding: kiro_addin
+Interactive: true
+
+Name: Kiro Workspace
+Description: Open one Kiro workspace across multiple saved projects, with project-routed sessions and up to four concurrent threads.
+Binding: kiro_workspace_addin
+Interactive: true
