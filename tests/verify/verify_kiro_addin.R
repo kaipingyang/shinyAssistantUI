@@ -14,6 +14,9 @@
 #   6. a tool approval card appears; approving completes the tool
 #   7. Stop ends a long-running reply
 #   8. 0 console errors / exceptions / window errors
+# Also: subagent sessions are not listed, Deny works, Stop during a pending
+# approval settles the tool card, Claude-only controls are hidden, and every
+# child process (app, fake kiro-cli, Chromium) is reaped at the end.
 #
 # Run from the repo root after `npm run build && R CMD INSTALL .`:
 #   Rscript tests/verify/verify_kiro_addin.R
@@ -23,6 +26,10 @@ repo <- normalizePath(".", mustWork = TRUE)
 peer <- file.path(repo, "tests", "testthat", "fixtures", "fake_kiro_peer.R")
 if (!file.exists(peer)) stop("Run from the repository root (fake_kiro_peer.R not found).")
 source(file.path(repo, "tests", "verify", "window_error_capture.R"))
+source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
+# Top-level on.exit() is a no-op under Rscript; this reaps runner-owned
+# descendants on any exit (including stop()).
+register_owned_process_cleanup()
 port <- as.integer(Sys.getenv("AUI_KIRO_ADDIN_PORT", "9583"))
 
 root <- tempfile("aui-kiro-addin-")
@@ -31,7 +38,6 @@ sessions <- file.path(root, "kiro-sessions"); project <- file.path(root, "proj-k
 other <- file.path(root, "proj-other")
 for (d in c(home, bin, sessions, project, other)) dir.create(d, recursive = TRUE)
 project <- normalizePath(project); other <- normalizePath(other)
-on.exit(unlink(root, recursive = TRUE, force = TRUE), add = TRUE)
 
 # Fake kiro-cli: ignores its `acp` argument and speaks ACP over stdio.
 rscript <- file.path(R.home("bin"), "Rscript")
@@ -42,16 +48,22 @@ writeLines(c(
 ), file.path(bin, "kiro-cli"))
 Sys.chmod(file.path(bin, "kiro-cli"), "0755")
 
-header <- function(id, cwd, updated, title) {
-  writeLines(toJSON(list(
+header <- function(id, cwd, updated, title, parent = NULL) {
+  fields <- list(
     session_id = id, cwd = cwd, created_at = updated, updated_at = updated,
     title = title, session_created_reason = "subagent",
     session_state = list(version = "v1")
-  ), auto_unbox = TRUE, pretty = TRUE), file.path(sessions, paste0(id, ".json")))
+  )
+  if (!is.null(parent)) fields$parent_session_id <- parent
+  writeLines(toJSON(fields, auto_unbox = TRUE, pretty = TRUE),
+             file.path(sessions, paste0(id, ".json")))
 }
 header("kiro-gate-a", project, "2026-11-20T10:00:00Z", "Gate history alpha")
 header("kiro-gate-b", project, "2026-11-21T10:00:00Z", "Gate history beta")
 header("kiro-gate-x", other, "2026-11-22T10:00:00Z", "Other project session")
+# Same project, but a subagent child (parent_session_id set): must not be listed.
+header("kiro-gate-sub", project, "2026-11-23T10:00:00Z", "Subagent child session",
+       parent = "kiro-gate-a")
 
 out <- file.path(root, "app.out"); err <- file.path(root, "app.err")
 app <- callr::r_bg(function(project, port, home, bin, sessions) {
@@ -62,7 +74,8 @@ app <- callr::r_bg(function(project, port, home, bin, sessions) {
   shiny::runApp(app, host = "127.0.0.1", port = port, launch.browser = FALSE)
 }, args = list(project = project, port = port, home = home, bin = bin, sessions = sessions),
 stdout = out, stderr = err)
-on.exit(try(app$kill_tree(), silent = TRUE), add = TRUE)
+b <- NULL
+cleanup <- make_verification_cleanup(function() b, function() app)
 for (i in 1:160) {
   if (!app$is_alive()) break
   if (file.exists(err) && any(grepl("Listening on", readLines(err, warn = FALSE)))) break
@@ -83,10 +96,6 @@ chk <- function(name, ok, detail = "") {
 chromote::set_chrome_args(unique(c(chromote::default_chrome_args(),
                                    "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu")))
 b <- ChromoteSession$new(width = 1100, height = 900)
-on.exit({
-  try(b$close(), silent = TRUE)
-  try(b$parent$get_browser()$get_process()$kill(), silent = TRUE)
-}, add = TRUE)
 console_errors <- character()
 b$Runtime$enable()
 b$Runtime$consoleAPICalled(callback_ = function(m) {
@@ -145,6 +154,18 @@ chk("page mounts (composer present)", waitf(sprintf("!!document.querySelector(%s
 chk("sidebar lists both project sessions",
     waitf(paste(body_has("Gate history alpha"), "&&", body_has("Gate history beta")), 30))
 chk("sidebar excludes other project's session", !isTRUE(val(body_has("Other project session"))))
+chk("sidebar excludes subagent session", !isTRUE(val(body_has("Subagent child session"))))
+
+# Claude-only controls are not rendered for the Kiro backend.
+claude_only <- c(
+  "[data-slot=model-selector-trigger]", "[data-slot=aui_model_control]",
+  "[data-slot=context-display-trigger]", "[data-slot=aui_usage_footer]",
+  "[data-slot=aui_session_raw_usage]"
+)
+present <- vapply(claude_only, function(sel) isTRUE(val(sprintf(
+  "!!document.querySelector(%s)", toJSON(sel, auto_unbox = TRUE)))), logical(1))
+chk("Claude-only controls hidden (model / usage / context)", !any(present),
+    paste(claude_only[present], collapse = ","))
 
 # 3. open a history session -> ACP session/load replay
 idx <- val(paste0("Array.from(document.querySelectorAll('[data-slot=aui_thread-list-item]'))",
@@ -163,12 +184,16 @@ send("stream")
 chk("streaming reply arrives", waitf(body_has("[c05@"), 30))
 chk("run finishes", waitf(paste0("!", running_js), 20))
 
-# 5. Kiro slash commands after the first session
+# 5. Kiro slash commands after the first session; Claude client actions absent
 click_sel(composer); Sys.sleep(0.2)
-b$Input$insertText(text = "/comp"); Sys.sleep(0.8)
-chk("Kiro /compact command in slash menu", waitf(body_has("Compact the conversation"), 10))
+b$Input$insertText(text = "/"); Sys.sleep(0.8)
+chk("Kiro /compact + /context in slash menu",
+    waitf(paste(body_has("Compact the conversation"), "&&", body_has("Show context usage")), 10))
+chk("Claude client actions absent from slash menu",
+    !isTRUE(val(paste(body_has("Compact conversation"), "||", body_has("Switch model"), "||",
+                      body_has("Context usage"), "||", body_has("MCP status")))))
 key("Escape", "Escape", 27L)
-for (i in 1:6) key("Backspace", "Backspace", 8L)
+for (i in 1:3) key("Backspace", "Backspace", 8L)
 Sys.sleep(0.3)
 
 # 6. approval card
@@ -182,7 +207,36 @@ chk("approval recorded", waitf("!!document.querySelector('[data-approval-result=
 chk("tool result shown (allow-once)", waitf(body_has("permission:allow-once"), 20))
 chk("approval run finishes", waitf(paste0("!", running_js), 20))
 
-# 7. Stop
+# 6b. Deny (fresh thread: the fake peer reuses one tool id per session)
+click_sel("[data-slot=aui_thread-list-new]"); Sys.sleep(0.8)
+send("deny")
+chk("deny: approval card appears", waitf("!!document.querySelector('.aui-shiny-approval button')", 30))
+denied <- val(paste0("(function(){const bs=Array.from(document.querySelectorAll('.aui-shiny-approval button'));",
+                     "const n=bs.find(x=>/deny|reject/i.test(x.textContent));",
+                     "if(!n)return false;n.click();return true})()"))
+chk("clicked deny", isTRUE(denied))
+chk("denial recorded", waitf("!!document.querySelector('[data-approval-result=\"denied\"]')", 15))
+chk("tool result shown (reject-once)", waitf(body_has("permission:reject-once"), 20))
+chk("deny run finishes", waitf(paste0("!", running_js), 20))
+
+settled_js <- paste0(
+  "(function(){",
+  "if(document.querySelector('[data-slot=tool-fallback-trigger][data-status=running]'))return false;",
+  "if(document.querySelector('.aui-shiny-tool .animate-spin'))return false;",
+  "return !document.querySelector('.aui-shiny-approval button:not([disabled])')})()")
+
+# 7a. Stop while an approval is pending -> run ends, tool card settles
+click_sel("[data-slot=aui_thread-list-new]"); Sys.sleep(0.8)
+send("permission-stop")
+chk("pending approval before Stop", waitf("!!document.querySelector('.aui-shiny-approval button')", 30))
+chk("stop button present (pending approval)", isTRUE(val(running_js)))
+chk("settled probe is false while approval pending", !isTRUE(val(settled_js)))
+click_sel("[aria-label=\"Stop generating\"]")
+chk("Stop ends the approval run", waitf(paste0("!", running_js), 15))
+chk("tool cards settled after Stop", waitf(settled_js, 10))
+chk("stopped tool card still rendered", isTRUE(val("!!document.querySelector('.aui-shiny-tool')")))
+
+# 7b. Stop a long streaming reply
 send("long")
 chk("long reply starts", waitf(body_has("long-3"), 20))
 chk("stop button present", isTRUE(val(running_js)))
@@ -190,6 +244,7 @@ click_sel("[aria-label=\"Stop generating\"]")
 chk("Stop ends the run", waitf(paste0("!", running_js), 15))
 Sys.sleep(1.5)
 chk("reply did not run to the end after Stop", !isTRUE(val(body_has("long-100"))))
+chk("no running tool card after Stop", waitf(settled_js, 5))
 
 # 8. errors
 Sys.sleep(0.5)
@@ -198,8 +253,40 @@ chk("0 console errors / exceptions", length(console_errors) == 0L,
 chk("0 window errors", length(window_errors()) == 0L, as.character(length(window_errors())))
 chk("app still alive", app$is_alive())
 
+# 9. cleanup: app tree (incl. fake kiro-cli ACP children) and Chromium reaped
+tree_of <- function(pid) {
+  kids <- function(p) {
+    path <- file.path("/proc", p, "task", p, "children")
+    if (!file.exists(path)) return(integer())
+    tryCatch(suppressWarnings(scan(path, what = integer(), quiet = TRUE)),
+             error = function(e) integer())
+  }
+  seen <- integer(); frontier <- kids(pid)
+  while (length(frontier)) {
+    frontier <- setdiff(unique(frontier), seen)
+    seen <- c(seen, frontier)
+    frontier <- unique(unlist(lapply(frontier, kids), use.names = FALSE))
+  }
+  seen
+}
+cmdline <- function(p) {
+  raw <- tryCatch(readBin(file.path("/proc", p, "cmdline"), "raw", 4096L), error = function(e) raw())
+  raw[raw == as.raw(0L)] <- charToRaw(" ")
+  rawToChar(raw)
+}
+app_tree <- c(app$get_pid(), tree_of(app$get_pid()))
+peers <- Filter(function(p) grepl("fake_kiro_peer", cmdline(p), fixed = TRUE), app_tree)
+chk("fake kiro-cli ACP peers were running", length(peers) > 0L, paste(peers, collapse = ","))
+cleanup()
+Sys.sleep(0.5)
+alive <- Filter(function(p) dir.exists(file.path("/proc", p)) &&
+                  !grepl("^\\s*$", cmdline(p)), app_tree)
+chk("app tree + kiro-cli children reaped", length(alive) == 0L, paste(alive, collapse = ","))
+app_err_tail <- tail(readLines(err, warn = FALSE), 30)
+unlink(root, recursive = TRUE, force = TRUE)
+
 if (length(fail)) {
-  cat(tail(readLines(err, warn = FALSE), 30), sep = "\n")
+  cat(app_err_tail, sep = "\n")
   stop("FAILED: ", paste(fail, collapse = ", "))
 }
 cat("KIRO_ADDIN_VERIFY_DONE\n")
