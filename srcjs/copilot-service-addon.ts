@@ -16,6 +16,8 @@ export type CopilotServiceState = {
   status: CopilotServiceStatus;
   autoStart: boolean;
   message?: string;
+  /** Service name for the banner; absent means copilot-api. */
+  label?: string;
 };
 
 export type CopilotServiceAddonConfig = {
@@ -48,6 +50,7 @@ export function parseCopilotServiceAddon(
       status: state.status,
       autoStart: state.autoStart,
       ...(typeof state.message === "string" ? { message: state.message } : {}),
+      ...(typeof state.label === "string" ? { label: state.label } : {}),
     },
   };
 }
@@ -70,6 +73,7 @@ export function createCopilotServiceBridge(inputId: string): CopilotServiceBridg
       status: value.status,
       autoStart: value.autoStart,
       ...(typeof value.message === "string" ? { message: value.message } : {}),
+      ...(typeof value.label === "string" ? { label: value.label } : {}),
     };
     if (statusHandler) statusHandler(state);
     else bufferedStatus = state;

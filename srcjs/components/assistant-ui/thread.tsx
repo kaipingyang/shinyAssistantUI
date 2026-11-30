@@ -2,6 +2,7 @@
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
 import { ClaudeKiroNotice } from "./claude-kiro-notice";
+import type { CopilotServiceState } from "@/copilot-service-addon";
 import { formatMessageTime } from "@/helpers";
 
 import {
@@ -715,19 +716,25 @@ const ShinyClaudeKiroNotice: FC = () => {
   return <ClaudeKiroNotice state={claudeKiro.state} act={claudeKiro.act} />;
 };
 
+export function serviceStatusLabel(state: CopilotServiceState): string {
+  const name = state.label ?? "copilot-api";
+  const labels = {
+    disabled: `${name} auto-start is disabled`,
+    checking: `Checking ${name}…`,
+    starting: `Starting ${name}…`,
+    ready: `${name} is ready`,
+    failed: `${name} is not ready`,
+  } as const;
+  return labels[state.status];
+}
+
 const ShinyServiceStatus: FC = () => {
   const {
     serviceState, pendingServiceSubmissions, retryService,
     cancelPendingServiceSubmissions,
   } = useShinyConfig();
   if (!serviceState || serviceState.status === "ready") return null;
-  const labels = {
-    disabled: "copilot-api auto-start is disabled",
-    checking: "Checking copilot-api…",
-    starting: "Starting copilot-api…",
-    ready: "copilot-api is ready",
-    failed: "copilot-api is not ready",
-  } as const;
+  const title = serviceStatusLabel(serviceState);
   const busy = serviceState.status === "checking" || serviceState.status === "starting";
   return (
     <div
@@ -743,8 +750,8 @@ const ShinyServiceStatus: FC = () => {
         <span aria-hidden="true">{serviceState.status === "failed" ? "⚠" : "○"}</span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="font-medium">{labels[serviceState.status]}</span>
-        {serviceState.message && serviceState.message !== labels[serviceState.status] ? (
+        <span className="font-medium">{title}</span>
+        {serviceState.message && serviceState.message !== title ? (
           <span className="text-muted-foreground ms-2">{serviceState.message}</span>
         ) : null}
         {(pendingServiceSubmissions ?? 0) > 0 ? (
@@ -790,7 +797,7 @@ const ShinyServiceReadyLine: FC = () => {
       className="aui-service-ready flex shrink-0 items-center gap-1.5 whitespace-nowrap py-0.5 text-[11px] text-green-700 dark:text-green-400"
     >
       <span data-slot="aui_service_ready_icon" className="shrink-0 font-bold text-green-600 dark:text-green-400" aria-hidden="true">✓</span>
-      <span className="font-medium">copilot-api is ready</span>
+      <span className="font-medium">{serviceStatusLabel(serviceState)}</span>
       {(pendingServiceSubmissions ?? 0) > 0 ? (
         <span data-slot="aui_service_pending" className="text-muted-foreground">
           · {pendingServiceSubmissions} submission{pendingServiceSubmissions === 1 ? "" : "s"} waiting

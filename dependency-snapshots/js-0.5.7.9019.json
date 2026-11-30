@@ -15,10 +15,10 @@
   "artifacts": {
     "packageJsonSha256": "9939a0d0359273b29b495dd44beba1a29e419fd173a0104d80379e8e9669c08f",
     "packageLockSha256": "74da7b4848beb7c481884b551de7e43b9039554948e5ce5721c50c5cf6baa49d",
-    "bundleSha256": "71789c2b83e15d89722804ea4a2f0ef1a9d702491bad0ab114ec81c7502ac524",
+    "bundleSha256": "deb4a5581e878d3fa6add60b1c9c616eeec6c738f29378d483da57406fb3235a",
     "stylesheetSha256": "02a4acd5c0148f5cc1137cec79fbbac27bcee705c89bf791dc3958820a6e0c3c",
     "webAssetFiles": 23,
-    "webAssetTreeSha256": "2c96c71391620e56a92264d9157b29568ec1f4f7337dff3f1b608569d753a3ab"
+    "webAssetTreeSha256": "be4de9fa6b47198046dd57ce40776b77612be1d02e6e44c33f9166494c84f55f"
   },
   "dependencies": {
     "@assistant-ui/react": {
