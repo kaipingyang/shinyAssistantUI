@@ -335,6 +335,10 @@
   # 工具注入 options$mcp_servers,让 Claude 能在你的活 .GlobalEnv 执行 R(经角度 A
   # env-server,可见)。gadget 模式无 console_url → run_r_server 为 NULL,不注册。
   run_r_server <- if (!is.null(console_url)) .addin_run_r_server(console_url) else NULL
+  # Spec addin-backend-decoupling 1.4: shell MCP servers (run_r, ui) are converted
+  # by the backend. The handler (and so the adapter) does not exist yet because it
+  # captures these options, so the handler-independent Claude part is used here.
+  backend_static <- .claude_backend_static()
   # Plan 163: run_r output is reviewed in the browser before it reaches Claude.
   # The URL is always passed: if the endpoint cannot start, requests fail and the
   # subprocess declines to share the output (fail closed).
@@ -350,9 +354,9 @@
   }
   run_r_review_bindings <- new.env(parent = emptyenv())
   if (!is.null(run_r_server)) {
-    ms <- options$mcp_servers %||% list()
-    ms[["r_session"]] <- run_r_server
-    options$mcp_servers <- ms
+    options$mcp_servers <- .addin_merge_mcp_servers(
+      options$mcp_servers, list(r_session = run_r_server), backend_static$mcp_config
+    )
   }
   # Plan 166: AskUserForm — Claude-callable form rendered as an A2UI surface.
   ask_form_emitters <- .new_ask_form_emitters()
@@ -371,9 +375,9 @@
     if (is.null(ask_form_endpoint)) {
       ask_form_service <- NULL
     } else {
-      ms <- options$mcp_servers %||% list()
-      ms[["ui"]] <- ask_form_config
-      options$mcp_servers <- ms
+      options$mcp_servers <- .addin_merge_mcp_servers(
+        options$mcp_servers, list(ui = ask_form_config), backend_static$mcp_config
+      )
       options$allowed_tools <- .addin_form_allowed_tools(options$allowed_tools)
     }
   }
@@ -428,7 +432,7 @@
   # 应用持久化的 run_r 开关(仅当 run_r 可用;首次连接前设置,reset_clients 无 client 时无副作用)。
   if (!is.null(run_r_server))
     backend_call("set_run_r_enabled", settings_state$v$runREnabled)
-  skills <- tryCatch(load_claude_skills(project_dir = cur_dir()), error = function(e) list())
+  skills <- backend_call("commands", cur_dir(), default = list())
   if (isTRUE(workspace)) {
     workspace_searchers <- new.env(parent = emptyenv())
     searcher_for <- function(project) {
@@ -542,9 +546,8 @@
       }
       if (!identical(args$message, "/reload-skills")) return(result)
       refresh_local <- function(value = NULL) {
-        ctrl$send_commands(tryCatch(
-          load_claude_skills(project_dir = project_for(args$thread_id, args$project)),
-          error = function(e) list()
+        ctrl$send_commands(backend_call(
+          "commands", project_for(args$thread_id, args$project), default = list()
         ))
         value
       }
@@ -686,9 +689,10 @@
     ui_addons$diagnosticsExport <- export_capability
     attr(server_handler, "ui_addons") <- ui_addons
 
-    base_session_loader <- make_claude_session_loader(
-      session_map_path = session_map_path
-    )
+    # Created eagerly per browser session (as before), through the adapter.
+    base_session_loader <- if (adapter_supports(adapter, "new_session_loader")) {
+      adapter$new_session_loader()
+    } else NULL
     session_loader <- if (isTRUE(workspace)) {
       function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
                project = NULL) {
@@ -818,10 +822,11 @@
         settings_state = settings_state,
         project_for = project_for
       ),
-      on_rename        = function(thread_id, title, project = NULL)
-        .claude_rename_session(
-          thread_id, title, session_map_path, project_for(thread_id, project)
-        ),
+      # Unsupported adapter members hide the entry (NULL callback).
+      on_rename        = if (adapter_supports(adapter, "rename_session")) {
+        function(thread_id, title, project = NULL)
+          adapter$rename_session(thread_id, title, project_for(thread_id, project))
+      },
       on_archive_session = function(session_id, archived, project = NULL) {
         # 仅服务端持久化软隐藏；前端已本地乐观更新（移入/移出归档区）。
         # 不再重推会话列表——重推会把"当前对话已生成的 server session"与其客户端新线程
@@ -830,14 +835,15 @@
           archived_path, project_for(session_id, project), session_id, archived
         )
       },
-      on_delete_session = function(session_id, project = NULL) {
+      on_delete_session = if (adapter_supports(adapter, "delete_session")) {
+        function(session_id, project = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
-        .claude_delete_session(
-          session_id, project = project_for(session_id, project), handler = adapter,
-          archived_path = archived_path, session_map_path = session_map_path,
+        adapter$delete_session(
+          session_id, project = project_for(session_id, project),
           on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
           diagnostics_service = diagnostics_service
         )
+        }
       },
       ide_context_provider = function(thread_id = NULL, project = NULL) {
         # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
@@ -862,7 +868,10 @@
       payload <- if (isTRUE(workspace)) {
         snapshot <- .workspace_session_snapshot(
           workspace_router$projects(),
-          archived_path = archived_path
+          archived_path = archived_path,
+          list_sessions = function(directory, limit = NULL, archived_ids = character()) {
+            .addin_adapter_list_sessions(adapter, directory, archived_ids)
+          }
         )
         if (!isTRUE(workspace_router$order_initialized())) {
           workspace_router$reorder(.workspace_project_activity_order(
@@ -881,11 +890,9 @@
         }
         list(sessions = snapshot, projectOrder = as.list(project_order))
       } else {
-        sessions <- .call_compatible_callback(list_claude_sessions, list(
-          directory = cur_dir(),
-          limit = NULL,
-          archived_ids = .read_archived_ids(archived_path, cur_dir())
-        ))
+        sessions <- .addin_adapter_list_sessions(
+          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
+        )
         list(sessions = sessions)
       }
       ctrl$send_sessions(payload)
@@ -912,6 +919,15 @@
       r
     }
 
+    # Working-dir switch: reload slash commands from the adapter. A failing member
+    # is recorded and, as before, the menu is left unchanged (no send).
+    no_commands <- structure(list(), class = "aui_no_backend_commands")
+    send_backend_commands <- function(project) {
+      cmds <- backend_call("commands", project, default = no_commands)
+      if (inherits(cmds, "aui_no_backend_commands")) return(invisible(NULL))
+      tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
+    }
+
     # 切换工作目录：校验 → 改 cwd → 断开所有 client（换目录=全部重连）→ 先发 :working-dir
     # （前端据此清本次实例本地线程）→ 再重推该目录 sessions（替换列表）。无效/未变则 no-op。
     apply_working_dir <- function(new_dir) {
@@ -925,10 +941,7 @@
       if (isTRUE(workspace)) {
         if (identical(nd, cur_dir())) return(invisible(nd))
         workspace_router$select(nd)
-        tryCatch(
-          ctrl$send_commands(load_claude_skills(project_dir = nd)),
-          error = function(e) NULL
-        )
+        send_backend_commands(nd)
         recent <- add_recent(nd)
         ctrl$send_working_dir(nd, as.list(recent))
         ctrl$send_git_branch(nd, .addin_git_branch(nd))
@@ -941,10 +954,7 @@
       backend_call("reset")
       # 切目录后重载新项目的 skills/commands 并热更新 slash 菜单(之前只在启动读一次 →
       # 切过去看不到新项目 .claude 的 skills)。
-      tryCatch(
-        ctrl$send_commands(load_claude_skills(project_dir = nd)),
-        error = function(e) NULL
-      )
+      send_backend_commands(nd)
       recent <- add_recent(nd)
       ctrl$send_working_dir(nd, as.list(recent))
       ctrl$send_git_branch(nd, .addin_git_branch(nd))
@@ -1153,12 +1163,44 @@
 
 .claude_bg_mode <- function(spec) if (isTRUE(spec$workspace)) "workspace" else "chat"
 
-.claude_bg_registry_key <- function(spec) {
-  project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
-  paste(.claude_bg_mode(spec), project, sep = "::")
+# Spec addin-backend-decoupling 1.5: Background Job records are backend-aware.
+# `backend` is the adapter (or any list with `id` + `job_record_prefix`, e.g.
+# `.claude_backend_static()`); the main-session manager runs before any handler
+# exists, so Claude uses its handler-independent descriptor by default.
+.claude_bg_backend <- function(backend = NULL) {
+  backend <- backend %||% .claude_backend_static()
+  id <- backend$id
+  prefix <- backend$job_record_prefix
+  if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id) ||
+      !is.character(prefix) || length(prefix) != 1L || is.na(prefix) || !nzchar(prefix)) {
+    stop("Background Job backend needs an `id` and a `job_record_prefix`.", call. = FALSE)
+  }
+  list(id = id, prefix = prefix)
 }
 
-.claude_bg_request_snapshot <- function(spec) {
+# Records written before 1.5 carry no backend id: they are Claude records.
+.claude_bg_record_backend <- function(record) {
+  id <- record$backend
+  if (is.character(id) && length(id) == 1L && !is.na(id) && nzchar(id)) id else "claude"
+}
+
+# Prefix of a materialized launch spec. Legacy specs (and Claude) use
+# ".claude_bg_"; another backend's spec is recognised by its `<prefix>nonce`.
+.claude_bg_spec_prefix <- function(spec) {
+  legacy <- .claude_backend_static()$job_record_prefix
+  if (!is.null(spec[[paste0(legacy, "nonce")]])) return(legacy)
+  hits <- grep("_bg_nonce$", names(spec), value = TRUE)
+  if (length(hits)) sub("nonce$", "", hits[[1L]]) else legacy
+}
+
+.claude_bg_registry_key <- function(spec, backend_id = "claude") {
+  project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
+  key <- paste(.claude_bg_mode(spec), project, sep = "::")
+  # Claude keeps the historical key so records from before 1.5 are found.
+  if (identical(backend_id, "claude")) key else paste(backend_id, key, sep = "::")
+}
+
+.claude_bg_request_snapshot <- function(spec, prefix = .claude_backend_static()$job_record_prefix) {
   out <- spec
   out$project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
   out$workspace <- isTRUE(spec$workspace)
@@ -1168,14 +1210,14 @@
     NULL
   }
   for (name in c(
-    "console_url", "job_name", ".claude_bg_nonce", ".claude_bg_mode",
-    ".claude_bg_generation", ".claude_bg_log_path"
+    "console_url", "job_name",
+    paste0(prefix, c("nonce", "mode", "generation", "log_path", "backend"))
   )) out[[name]] <- NULL
   out
 }
 
-.claude_bg_request_fingerprint <- function(spec) {
-  serialize(.claude_bg_request_snapshot(spec), NULL, version = 2L)
+.claude_bg_request_fingerprint <- function(spec, prefix = .claude_backend_static()$job_record_prefix) {
+  serialize(.claude_bg_request_snapshot(spec, prefix), NULL, version = 2L)
 }
 
 .claude_bg_nonce <- function() {
@@ -1314,9 +1356,13 @@
     is.character(record$status) && length(record$status) == 1L
 }
 
-.claude_bg_get_record <- function(registry, key) {
+.claude_bg_get_record <- function(registry, key, backend_id = NULL) {
   record <- get0(key, envir = registry, inherits = FALSE)
-  if (.claude_bg_valid_record(record)) record else NULL
+  if (!.claude_bg_valid_record(record)) return(NULL)
+  # Never adopt another backend's record (a missing id means legacy Claude).
+  if (!is.null(backend_id) && !identical(.claude_bg_record_backend(record), backend_id))
+    return(NULL)
+  record
 }
 
 .claude_bg_record_current <- function(registry, key, generation, identity = NULL) {
@@ -1546,8 +1592,10 @@
     } else {
       .diagnostics_launch_from_env()
     }
-    nonce <- nonce %||% spec$.claude_bg_nonce
-    mode <- mode %||% spec$.claude_bg_mode %||% .claude_bg_mode(spec)
+    # Reads legacy `.claude_bg_*` specs and backend-prefixed ones alike.
+    prefix <- .claude_bg_spec_prefix(spec)
+    nonce <- nonce %||% spec[[paste0(prefix, "nonce")]]
+    mode <- mode %||% spec[[paste0(prefix, "mode")]] %||% .claude_bg_mode(spec)
     app <- .call_compatible_callback(.claude_chat_app, list(
       project = spec$project,
       options = spec$options,
@@ -1588,8 +1636,10 @@
     instance_probe = .claude_bg_probe_instance,
     job_state = .claude_bg_default_job_state,
     startup_dir_factory = .claude_bg_startup_dir,
-    package_identity = .claude_bg_package_identity()) {
+    package_identity = .claude_bg_package_identity(),
+    backend = NULL) {
   stopifnot(is.environment(registry))
+  bg <- .claude_bg_backend(backend)
   if (!is.list(package_identity) ||
       !is.character(package_identity$path) || length(package_identity$path) != 1L ||
       is.na(package_identity$path) || !nzchar(package_identity$path) ||
@@ -1607,9 +1657,9 @@
   request$workspace <- isTRUE(spec$workspace)
   if (request$workspace)
     request$workspace_projects <- .canonical_workspace_projects(spec$workspace_projects)
-  key <- .claude_bg_registry_key(request)
-  fingerprint <- .claude_bg_request_fingerprint(request)
-  existing <- .claude_bg_get_record(registry, key)
+  key <- .claude_bg_registry_key(request, bg$id)
+  fingerprint <- .claude_bg_request_fingerprint(request, bg$prefix)
+  existing <- .claude_bg_get_record(registry, key, bg$id)
   # A synchronous re-entrant invocation must observe the transaction reservation
   # instead of allocating another generation while the first submission callback
   # is still on the stack.
@@ -1690,6 +1740,7 @@
   # logger factory, Job submitter, or state provider. It is rolled back only when
   # this exact transaction still owns the key.
   record <- list(
+    backend = bg$id,
     fingerprint = fingerprint, mode = mode, project = request$project,
     workspace_projects = request$workspace_projects,
     console_url = request$console_url %||% NULL,
@@ -1735,20 +1786,25 @@
     log_value <- as.character(log_value)[[1L]]
     spec_value <- tempfile("claude-addin-spec-", fileext = ".rds")
     script_value <- tempfile("claude-addin-job-", fileext = ".R")
+    # Field names come from the backend (Claude: the historical `.claude_bg_*`).
+    # `<prefix>backend` is new; readers look fields up by name, so older readers
+    # simply ignore it (and the Job pins this exact package path + version).
+    field <- function(name) paste0(bg$prefix, name)
     materialized <- request
-    materialized$.claude_bg_nonce <- nonce_value
-    materialized$.claude_bg_mode <- mode
-    materialized$.claude_bg_generation <- generation
-    materialized$.claude_bg_log_path <- log_value
-    materialized$.claude_bg_startup_dir <- startup_value
-    materialized$.claude_bg_package_path <- as.character(package_identity$path)[[1L]]
-    materialized$.claude_bg_package_version <- as.character(package_identity$version)[[1L]]
+    materialized[[field("nonce")]] <- nonce_value
+    materialized[[field("mode")]] <- mode
+    materialized[[field("generation")]] <- generation
+    materialized[[field("log_path")]] <- log_value
+    materialized[[field("startup_dir")]] <- startup_value
+    materialized[[field("package_path")]] <- as.character(package_identity$path)[[1L]]
+    materialized[[field("package_version")]] <- as.character(package_identity$version)[[1L]]
+    materialized[[field("backend")]] <- bg$id
     saveRDS(materialized, spec_value)
     writeLines(.claude_bg_launch_script(
       spec_value, port_value, host, libpaths,
       log_path = log_value, nonce = nonce_value, mode = mode,
-      package_path = materialized$.claude_bg_package_path,
-      package_version = materialized$.claude_bg_package_version,
+      package_path = materialized[[field("package_path")]],
+      package_version = materialized[[field("package_version")]],
       startup_dir = startup_value
     ), script_value)
     list(

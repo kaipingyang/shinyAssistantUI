@@ -61,3 +61,23 @@
     }
   )
 }
+
+# Spec 1.4: merge shell-owned MCP servers (run_r `r_session`, AskUserForm `ui`)
+# into the backend's existing server list after the backend converts them to its
+# own format. For Claude the conversion is the identity, so this is exactly the
+# historical `ms <- x %||% list(); ms[[name]] <- server`.
+.addin_merge_mcp_servers <- function(existing, servers, mcp_config) {
+  converted <- if (is.function(mcp_config)) mcp_config(servers) else servers
+  merged <- existing %||% list()
+  for (name in names(converted)) merged[[name]] <- converted[[name]]
+  merged
+}
+
+# Spec 1.4: sidebar session listing through the adapter. An unsupported member
+# lists nothing; errors propagate exactly as the direct helper call did.
+.addin_adapter_list_sessions <- function(adapter, project, archived_ids) {
+  if (!adapter_supports(adapter, "list_sessions")) return(list())
+  .call_compatible_callback(adapter$list_sessions, list(
+    project = project, limit = NULL, archived_ids = archived_ids
+  ))
+}

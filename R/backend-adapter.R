@@ -30,7 +30,8 @@
 
 # Optional function-valued members; NULL means "not supported" (shell hides it).
 .backend_optional_members <- c(
-  "list_sessions", "load_session", "delete_session", "rename_session",
+  "list_sessions", "load_session", "new_session_loader",
+  "delete_session", "rename_session",
   "commands", "mcp_config",
   "warmup", "reset", "release", "cleanup", "teardown",
   "set_permission_mode", "set_autorun", "set_run_r_enabled"
@@ -84,6 +85,9 @@
 #' @param capabilities Named list; see `.backend_capability_schema()`.
 #' @param new_handler `function(project, options)` returning a handler that
 #'   satisfies the assistantUIServer() handler contract.
+#' @param new_session_loader `NULL` or `function()` returning a fresh
+#'   `on_session_load` callback (per browser session; the shell creates it at the
+#'   same point it used to build the backend loader directly).
 #' @param job_record_prefix `NULL` or a single string: prefix of background
 #'   Job records (e.g. `".claude_bg_"`). The only non-function optional member.
 #' @param ... Extra backend-specific members; each must be a function or NULL.
@@ -91,6 +95,7 @@
 #' @noRd
 new_backend_adapter <- function(id, label, capabilities, new_handler,
                                 list_sessions = NULL, load_session = NULL,
+                                new_session_loader = NULL,
                                 delete_session = NULL, rename_session = NULL,
                                 commands = NULL, mcp_config = NULL,
                                 warmup = NULL, reset = NULL, release = NULL,
@@ -112,6 +117,7 @@ new_backend_adapter <- function(id, label, capabilities, new_handler,
   x <- list(
     id = id, label = label, capabilities = capabilities, new_handler = new_handler,
     list_sessions = list_sessions, load_session = load_session,
+    new_session_loader = new_session_loader,
     delete_session = delete_session, rename_session = rename_session,
     commands = commands, mcp_config = mcp_config,
     warmup = warmup, reset = reset, release = release, cleanup = cleanup,
