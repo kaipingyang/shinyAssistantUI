@@ -40,6 +40,12 @@ heartbeat 无停顿。
 ### OPT-003 后端无关的契约测试骨架　【已定，P0，随解耦 spec 步骤 1】
 把回合终态（清单 #1）、审批/Stop（#6）、AskUserForm 参数（#10）写成只依赖 handler 契约的测试，
 用 fake peer 驱动；Claude 先跑通，Kiro 适配器直接复用。
+状态：完成（待提交）。`tests/testthat/helper-contract-backends.R`（`contract_backends()` 参数化，
+Claude=脚本化 SDK client seam，Kiro=`fixtures/fake_acp_contract_peer.R` 真 ACP stdio）+
+`test-contract-terminal.R` / `test-contract-approval-stop.R` / `test-contract-ask-args.R`，
+26 测试 / 143 断言，Claude 全过。Kiro KNOWN BUG skip（条件触发，修复后自动转为断言）：
+KIRO-STOP-CARD（Stop 后在途/审批工具卡无终态 result）、KIRO-PERM-ARGS（tool_call 无 rawInput 时
+permission 的完整参数被丢弃）、KIRO-LATE-UPDATE（紧随 prompt 响应的 update 漏进已结束回复，约 2/3 次）。
 
 ## 待定
 
@@ -69,3 +75,6 @@ Orb 显示）；高压时经现有 `allows()` 暂停 warmup/proactive/索引重�
 ## 放弃
 - OPT-000 浏览器 240 条窗口改为可无限上翻 —— 放弃（2026-11-30 用户：240 条以前没人关心）。
   保留现状 `BROWSER_MESSAGE_WINDOW = 240`。
+
+### OPT-010 修复契约测试发现的 Kiro 问题　【已定，P0，spec 阶段 2 前】
+KIRO-STOP-CARD、KIRO-PERM-ARGS、KIRO-LATE-UPDATE（详见 OPT-003 状态行）。修复后对应 skip 自动转为断言。
