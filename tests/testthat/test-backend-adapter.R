@@ -261,7 +261,8 @@ test_that("claude_adapter session/commands/mcp members delegate to existing help
       TRUE
     },
     .claude_delete_session = function(session_id, project, handler, archived_path,
-                                      session_map_path, on_reappear = function() NULL) {
+                                      session_map_path, on_reappear = function() NULL,
+                                      diagnostics_service = NULL) {
       seen$delete <- list(session_id, project, identical(handler, s$handler),
                           archived_path, session_map_path)
       TRUE

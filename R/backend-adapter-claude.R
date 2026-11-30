@@ -4,6 +4,19 @@
 # (set by make_claude_handler()) or an existing helper. No logic is moved here;
 # the addin keeps building the handler and passes it in.
 
+# Handler-independent parts of the Claude backend. The addin shell needs these
+# before (MCP conversion, while building ClaudeAgentOptions) or without (the
+# main-session Background Job manager) a live handler; claude_adapter() reuses
+# the same values so both paths stay identical.
+.claude_backend_static <- function() {
+  list(
+    id = "claude",
+    job_record_prefix = ".claude_bg_",
+    # ClaudeAgentOptions$mcp_servers already uses the shell's server format.
+    mcp_config = function(servers) servers
+  )
+}
+
 .claude_adapter_option_values <- function(capability) {
   options <- if (is.list(capability)) capability$options else NULL
   if (!is.list(options) || !length(options)) return(NULL)
@@ -38,6 +51,7 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
   permission_modes <- .claude_adapter_option_values(
     if (is.list(ui_caps)) ui_caps$permission_mode else NULL)
 
+  static <- .claude_backend_static()
   has_map <- is.character(session_map_path) && length(session_map_path) == 1L
   has_archive <- is.character(archived_path) && length(archived_path) == 1L
 
@@ -57,7 +71,7 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
   }
 
   new_backend_adapter(
-    id = "claude",
+    id = static$id,
     label = "Claude Code",
     capabilities = list(
       permission_modes = permission_modes %||% character(0),
@@ -79,12 +93,17 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
       ))
     },
     load_session = load_session,
+    new_session_loader = if (has_map) {
+      function() make_claude_session_loader(session_map_path = session_map_path)
+    },
     delete_session = if (has_map && has_archive) {
-      function(session_id, project = NULL, on_reappear = function() invisible(NULL)) {
+      function(session_id, project = NULL, on_reappear = function() invisible(NULL),
+               diagnostics_service = NULL) {
         .claude_delete_session(session_id, project, handler,
                                archived_path = archived_path,
                                session_map_path = session_map_path,
-                               on_reappear = on_reappear)
+                               on_reappear = on_reappear,
+                               diagnostics_service = diagnostics_service)
       }
     },
     rename_session = if (has_map) {
@@ -94,8 +113,7 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
       }
     },
     commands = function(project) load_claude_skills(project_dir = project),
-    # Claude's ClaudeAgentOptions$mcp_servers already uses the shell's format.
-    mcp_config = function(servers) servers,
+    mcp_config = static$mcp_config,
     warmup = forward("warmup"),
     reset = forward("reset_clients"),
     release = forward("release_session"),
@@ -104,6 +122,6 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
     set_permission_mode = forward("set_default_permission_mode"),
     set_autorun = forward("set_autorun"),
     set_run_r_enabled = forward("set_run_r_enabled"),
-    job_record_prefix = ".claude_bg_"
+    job_record_prefix = static$job_record_prefix
   )
 }
