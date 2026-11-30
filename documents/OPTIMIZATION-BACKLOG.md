@@ -26,7 +26,7 @@
 引起虚拟列表跳动和跟随滚动误判）。门禁改用"文本→工具→工具→审批工具→工具→文本"夹具逐对断言，
 并断言 hover 前后只有目标轮出现 action bar。
 
-### OPT-002 大会话历史不阻塞（Plan 169）　【完成（待安装验证），P0；Plan 173】
+### OPT-002 大会话历史不阻塞（Plan 169）　【完成（安装门禁 13/13 通过），P0；Plan 173】
 实现（2026-11-30，Plan 173，`R/history-pager.R` + `R/handlers.R` + `R/server.R`）：
 - sidecar schema 3：记录 `complete_end` + 头尾样本哈希 + 16 窗前缀探针；文件变长且前缀不变 →
   只解析 `[旧 complete_end, 新 complete_end)` 的完整行并追加；缩短/重写/compact/旧格式 → 整体重建一次。
@@ -40,7 +40,8 @@
   发 `history-indexing` "Indexing large conversation history…"，最多等 12 s（低于前端 15 s 超时）后送页；
   更晚完成则提示 "Reopen the conversation"。无 callr 时同步建（旧行为）。
 - 实测（pod，104 MB 合成）：首次建 9 s（worker 中）；追加一轮 + 快照 1.18 s；未变重读 0.01 s；首页 0.49 s。
-- 待做：安装后跑 `tests/verify/verify_large_history_sync.R`（300 MB）；前端后续可把 "Indexing…" 放进
+- 安装门禁 `tests/verify/verify_large_history_sync.R`（298.7 MB，14,354 轮，2026-11-30）13/13 PASS：worker 建索引 21 s、期间事件循环最大停顿 1.02 s；重开显示最新轮、向上翻页 48→96；首次 reconcile 1.74 s、追加一轮 0.92 s、未变 0.008 s；全程最大停顿 1.83 s。索引另存列向量（chain/units 向量化），尾部另有 200 单元上限（`history_reconcile_units`）。
+- 后续：前端可把 "Indexing…" 放进
   历史占位并接受 pending 请求的迟到回包（本批 srcjs 冻结）。巨型会话发布的是有界尾部，
   浏览器在下次重开前看不到更早页（proactive replace 会清 hasMore）。
 原始分析：
@@ -105,3 +106,8 @@ Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只
 0.4 门禁发现：`make_opts()`（`R/handlers.R` ~4159）每次连接重建 `ClaudeAgentOptions` 时丢掉调用方的
 `cli_path`，SDK 改按 PATH 找 `claude`。门禁因此曾误连真实 CLI（只读 Bash，审批卡未批准，已清理）。
 修复后补单测：传入 `cli_path` 必须用于每次（重）连接。
+
+### OPT-012 超大会话的前端跟进（OPT-002 遗留）　【待定，P1】
+1. 回合结束后只发布有界尾部（≤16 MiB / 200 轮），proactive replace 清掉了 `hasMore`，需重开会话才能
+   继续上翻；前端应在替换时保留 cursor。
+2. 首次后台建索引超过 12 s 时，前端 15 s 超时并提示重开；前端应显示 "Indexing…" 并接受迟到的历史回复。

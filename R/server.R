@@ -1977,6 +1977,14 @@ assistantUIServer <- function(id, handler,
         thread_id = msg$threadId,
         project = msg$project,
         send_thread = send_thread,
+        # Optional: loaders that declare it may report a background index
+        # build ("history-indexing") through the existing status line.
+        on_status = function(status, text = NULL) {
+          session$sendCustomMessage(
+            paste0(input_id, ":status"),
+            list(status = status, text = text, threadId = msg$threadId)
+          )
+        },
         cursor = if (is_older_history) msg$cursor else NULL,
         limit = msg$limit %||% 50L
       ))
