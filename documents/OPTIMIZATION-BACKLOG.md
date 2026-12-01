@@ -72,6 +72,17 @@ permission 的完整参数被丢弃）、KIRO-LATE-UPDATE（紧随 prompt 响应
 用户决定 Write/Edit 卡**保持默认展开**。可选改进：展开但内容渐进——大 diff/大文件只先渲染前
 ~200 行，滚入视口再补；离开视口的卡用固定高度占位。前提是不破坏 Write 卡滚动位置保留与真实行号
 （清单 #4）。评估成本后再定。
+状态：完成（待提交，2026-12-01，Plan 178）。决定：做（实测值得）。基线（历史打开单卡，Chromium）：Write `.R`
+5,000 行 **44.6 s** 主线程阻塞、120k DOM 节点、卡高 90,120 px；Edit 5,000 行 diff 1.4 s / 20k 节点；
+Markdown 5,000 段 1.7 s / 15k 节点。根因两层：① react-syntax-highlighter 15.6.1 默认 renderer 每个 token
+重建整张主题 selector 表（O(K²)，约 10 ms/行）→ 新 `fast-prism-renderer.tsx` 经官方 `renderer` prop 输出逐字节
+一致、缓存 selector/style（助手代码块与工具结果同样受益）；② 一次挂载全部行 → `progressive-lines.tsx`：
+固定 200 行一块，首块立即渲染，其余块是"测量行高 × 行数"的占位，进入视口 600px 内（IntersectionObserver，
+含卡内滚动区）才渲染，占位内有 "Show all N lines"；已渲染块按卡片 LRU 记忆，重挂载高度不变。
+有保存的卡内滚动位置、参数流式中、≤400 行、无 IntersectionObserver 时全量渲染（行为同旧）。diff 只切片
+完整 `computeDiff` 结果 → 真实行号不变；Write/Edit 仍默认展开。之后：Write 5,000 行 0.36–0.8 s、初始
+≤400 行 / 9.7k 节点、卡高不变；Edit 0.31 s / 200 行；Markdown 0.34 s。门禁 `verify_progressive_tool_render.R`。
+已知取舍：块边界处跨行 token（多行字符串/注释）可能着色不同；未渲染行不能被浏览器 Ctrl+F 搜到。
 
 ### OPT-005 工具参数与 html/table 结果的懒加载　【待定，P1】
 参数（Write/Edit 全文、`input_json_delta`）无截断；html/table/image 结果最多 1 MiB 内联
@@ -177,8 +188,37 @@ Kiro 权限模式持久化 `kiro/settings.json`（显式启动参数仅本次优
 **待办**：额度允许时跑一次 `AUI_ALLOW_REAL_KIRO=1 Rscript tests/verify/verify_kiro_addin_real.R` 复验最终组合（门禁已改为只认
 `@r_session/run_r` 调用卡，并断言无 Tool Load 卡）。单测：handler-kiro 219、backend-adapter-kiro 138；假 peer 浏览器门禁 44/44。
 
-### OPT-016 Kiro 首轮冷启动约 28 秒才出现 Stop　【待定，P1】
-真实 kiro-cli（2026-12-01）：新会话第一轮从发送到 Stop 按钮出现约 28 s，期间只显示 "connecting"，
-用户无法停止。耗时包括 kiro-cli 进程启动、`session/new`（拉起 r_session / ui MCP）与 OPT-015 的
-MCP 就绪等待（≤20 s）。方向：插件启动后在后台预热 Kiro 进程与会话；connecting 阶段即显示 Stop
-并可取消；就绪等待只在 MCP 尚未上报时才等。验证：`verify_kiro_addin_real.R` 打印的 TIMING。
+### OPT-016 Kiro 首轮冷启动约 28 秒才出现 Stop　【完成，P1】
+真实 kiro-cli（2026-12-01）：新会话第一轮从发送到 Stop 按钮出现约 28 s，期间只显示 "connecting"，用户无法停止。
+**根因（实测，`~/pwb_runs/kiro-opt016/`）**：kiro-cli 3.7.1 对 clientInfo `shinyAssistantUI` 改用 **v2 引擎**（会话 id
+`sess_<uuid>`，存 `~/.kiro/sessions/<hash>/<id>/{session.json,messages.jsonl}`；clientInfo `probe` 仍是 v1）。v2 不再发
+`_kiro.dev/mcp/server_initialized`，而发 `_kiro/mcp/status`（全部服务器的 connecting/connected 列表）→ OPT-015 就绪等待
+从不满足、**每个新会话白等满 20 s**。分解（无模型调用的 handler 探针 `probe_turn.R`）：initialize 3.4 s → session/new 1.7 s →
+等待 20.3 s（超时）→ prompt → 首 token 1.5 s。另：新线程从不触发 `session/load`；但打开历史走 ACP `session/load` 全量回放，
+54 MB 会话 7 s（进程内 handler 12.3 s + 转换 1.3 s）。
+**修复**：① handler 识别 `_kiro/mcp/status`（服务器不再 connecting 即视为就绪；failed 也不再等），默认等待 20→10 s；
+② 插件挂载/切换项目时 `adapter$warmup(project)` 后台 spawn + `initialize`（**不**预建会话：MCP 环境带线程 id、
+预建会在 `~/.kiro` 留空会话）；③ 连接阶段 `on_warming(TRUE)`（"Starting Kiro…"+可用 Cancel，Stop 立即结算本轮、不发 prompt，
+会话后台建好供下一条复用），prompt 一发出即 `on_run_phase("streaming")` 显示 Stop；④ 历史**直接读会话文件**显示
+（`R/kiro-session-files.R`，v1/v2 两种格式，从文件尾按字节游标分页、每页 ≤2 MB、在用户提问边界切），线程只
+`bind_session`，首次发送才 `session/load`；无转录文件时退回 ACP 回放。另：v2 的 `available_commands_update` 也喂 slash 菜单。
+**结果**：真实门禁（预热后）`TIMING stop button after 7.0s`（原 28.1 s），run_r 直接调用 `[1] 2`、0 错误；无模型探针
+`probe_noprompt.R` 预热后 handler→prompt 3.9 s（session/new 1.6 s + MCP 连接 2.3 s），冷启动再加 initialize 1.5–5 s；
+历史首屏 54 MB 会话 0.8 s / 322 MB 会话 0.5 s（原 ACP 回放 13.6 s）；假 peer 门禁 49 项全过（文件历史 0.3 s、Stop 1.0 s）。
+
+### OPT-017 Kiro 侧栏大量会话标题是裸 UUID　【完成】
+v1 存储里 29 个顶层会话没有 `title`，**全部是 `.jsonl` 为空的未发言会话**（ACP `session/new` 后未提问即建档，含插件/探针）。
+`list_kiro_sessions()` 现在：隐藏转录为空（v1 空 `.jsonl` / v2 无 `messages.jsonl`）的会话；标题回退为首条用户提问
+（只读转录前 64 KB，按 UTF-8 边界截断，超长行用正则取前缀；按路径缓存），再回退 "Untitled Kiro session"，绝不显示 id；
+`preview` = 标题或首问（≤200 字），供侧栏搜索。同时纳入 v2 存储（同 id 取最新更新的那份）。真实目录：21 个可见会话，0 个裸 id；
+全量列举冷 1.15 s / 热 0.29 s。
+
+### OPT-018 深色模式下输入框与工具结果不可读　【待定，P1】
+截图脚本（tools/screenshots，2026-12-01）发现：dark 时 composer 仍是白底、按钮文字几乎不可见；工具结果框文字不可见
+（`dark_mode = "auto"` 的 fixture 同样）。addin 外壳也没有深色开关。
+
+### OPT-019 Kiro 审批按钮仍写 "Deny & tell Claude…"　【待定，P2】
+Kiro 后端下应换成不提 Claude 的文案（如 "Deny & explain…"），按后端能力选择。
+
+### OPT-020 窄宽度（≈420 px，未折叠侧栏）Claude 的 Manual/Default 控件重叠　【待定，P2】
+RStudio Viewer 窄窗口常见；需在 composer 工具条做换行或折叠。
