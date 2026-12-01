@@ -238,4 +238,42 @@ describe("PerformanceOrb UI", () => {
     expect(cancel).toHaveBeenCalledWith(7);
     controller.dispose();
   });
+
+  it("shows backend CPU: loop lag, admission, cores, throttling and CPU PSI (OPT-007)", () => {
+    const controller = createPerformanceOrbController({ document, performance: {} });
+    const sample = cacheHeavySample();
+    sample.cpu = {
+      usageUsec: 1_000_000, nrThrottled: 3, throttledUsec: 5000,
+      usageDeltaUsec: 15_000_000, nrThrottledDelta: 2, throttledUsecDelta: 4000, intervalMs: 10000,
+      psiSomeAvg10: 62.5, psiFullAvg10: 0, loopLagMs: 2004, loopLagMaxMs: 2500, admission: "paused",
+    };
+    const setVisible = vi.fn();
+    const rendered = render(<PerformanceOrb controller={controller} memoryMonitor={{
+      state: "normal", sample, setVisible,
+    }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Performance diagnostics" }));
+    const q = (slot: string) => rendered.container.querySelector(`[data-slot="${slot}"]`);
+    expect(q("aui_cpu_admission")?.getAttribute("data-state")).toBe("paused");
+    expect(q("aui_cpu_admission")?.textContent).toBe("Background work Paused (CPU busy)");
+    expect(q("aui_loop_lag")?.getAttribute("data-ms")).toBe("2004");
+    expect(q("aui_loop_lag")?.getAttribute("data-max-ms")).toBe("2500");
+    expect(q("aui_loop_lag")?.textContent).toBe("R event-loop lag 2.00 s (max 2.50 s / 60s)");
+    expect(q("aui_cpu_usage")?.textContent).toBe("CPU used 1.50 cores over 10s");
+    expect(q("aui_cpu_throttled")?.textContent).toBe("Throttled +2 periods · +4 ms / 10s");
+    expect(q("aui_cpu_stalls")?.textContent).toBe("CPU stalls (PSI avg10) some 62.50% · full 0.00%");
+
+    sample.cpu = { ...sample.cpu, usageDeltaUsec: null, nrThrottledDelta: null, throttledUsecDelta: null,
+      intervalMs: null, psiSomeAvg10: null, psiFullAvg10: null, loopLagMs: null, loopLagMaxMs: null,
+      admission: "unknown" };
+    rendered.rerender(<PerformanceOrb controller={controller} memoryMonitor={{ state: "normal", sample, setVisible }} />);
+    expect(q("aui_cpu_admission")?.textContent).toBe("Background work Unknown");
+    expect(q("aui_loop_lag")?.textContent).toBe("R event-loop lag Unavailable");
+    expect(q("aui_loop_lag")?.hasAttribute("data-ms")).toBe(false);
+    expect(q("aui_cpu_usage")?.textContent).toBe("CPU used Unavailable");
+    expect(q("aui_cpu_stalls")?.textContent).toBe("CPU stalls (PSI avg10) some Unavailable · full Unavailable");
+    delete sample.cpu;
+    rendered.rerender(<PerformanceOrb controller={controller} memoryMonitor={{ state: "normal", sample, setVisible }} />);
+    expect(q("aui_cpu_admission")?.textContent).toBe("Background work Unknown");
+    controller.dispose();
+  });
 });

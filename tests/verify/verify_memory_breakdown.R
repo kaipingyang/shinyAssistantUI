@@ -289,8 +289,12 @@ verify_memory_breakdown <- function() {
   check("cache-heavy session estimates 2 GiB rather than raw 28 GiB", wait_until(function() {
     identical(metric("aui_session_working_set"), as.character(2 * 1024^3))
   }))
-  check("v4 input envelope is exact", isTRUE(value(
-    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===4&&v.sample===null&&Object.keys(v).length===6})()"
+  # OPT-007 bumped the default snapshot protocol to v5 (adds an allowlisted cpu block).
+  check("v5 input envelope is exact", isTRUE(value(
+    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===5&&v.sample===null&&Object.keys(v).length===6})()"
+  )))
+  check("v5 cpu block without cpu data stays honest (Unknown, Unavailable)", isTRUE(value(
+    "document.querySelector('[data-slot=aui_cpu_admission]')?.getAttribute('data-state')==='unknown'&&document.querySelector('[data-slot=aui_loop_lag]')?.textContent==='R event-loop lag Unavailable'"
   )))
   check("raw, file and anonymous metrics are separate",
         identical(metric("aui_session_raw_usage"), as.character(28 * 1024^3)) &&

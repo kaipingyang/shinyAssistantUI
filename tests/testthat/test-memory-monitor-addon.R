@@ -26,15 +26,15 @@ memory_open <- function(binding, open_id, visible, revision = 0) list(
   visible = visible, revision = revision, sample = NULL
 )
 
-test_that("memory monitor advertises v4 latest-snapshot capability", {
+test_that("memory monitor advertises v5 latest-snapshot capability", {
   plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
   on.exit(plugin$dispose(), add = TRUE)
   expect_identical(plugin$config(), list(
-    version = 4L, protocol = "latest-snapshot"
+    version = 5L, protocol = "latest-snapshot"
   ))
   bound <- bind_memory_v2(plugin, "chat_input")
   expect_named(bound$binding$config, c("version", "ownerSeed", "lastRevision"))
-  expect_identical(bound$binding$config$version, 4L)
+  expect_identical(bound$binding$config$version, 5L)
   expect_gt(bound$binding$config$ownerSeed, 0)
 })
 
@@ -186,7 +186,7 @@ test_that("memory v3 exposes real sample times and keeps cached refreshes honest
   plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
   on.exit(plugin$dispose(), add = TRUE)
   bound <- bind_memory_v2(plugin, "timed_input")
-  expect_identical(bound$binding$config$version, 4L)
+  expect_identical(bound$binding$config$version, 5L)
   captured <- as.POSIXct("2026-09-18 09:17:43", tz = "UTC")
   plugin$observe(list(
     pss_bytes = 80, rss_bytes = 90,
@@ -330,4 +330,88 @@ test_that("session unavailable fields differ from valid zero and explicit unlimi
   expect_identical(zero$writebackFileBytes, 0)
   expect_identical(zero$oomKillEvents, 0)
   expect_identical(zero$psiFullAvg10, 0)
+})
+
+memory_v5_reader <- function(bound) {
+  opening <- 0
+  revision <- 0
+  function(version = 5L) {
+    opening <<- opening + 1
+    request <- memory_open(bound$binding, opening, TRUE, revision)
+    request$version <- version
+    bound$input(request)
+    expect_length(bound$sent(), opening)
+    frame <- bound$sent()[[opening]]$message
+    expect_identical(frame$version, version)
+    revision <<- frame$revision
+    frame$sample
+  }
+}
+
+memory_v5_sample <- function(at, usage = 1e6, throttled = 3, throttled_usec = 5000,
+                             psi = 62.5, lag = 2.004, lag_max = 2.5,
+                             admission = "high") {
+  sample <- memory_v4_sample(at)
+  sample$cpu_captured_at <- at
+  sample$cgroup_cpu_stat <- list(usage_usec = usage, nr_throttled = throttled,
+                                 throttled_usec = throttled_usec, private = "/PRIVATE")
+  sample$cgroup_cpu_pressure <- list(some = psi, full = 0)
+  sample$loop_lag <- list(latest_seconds = lag, max_seconds = lag_max,
+                          measured_at = as.numeric(at), ring_size = 3L)
+  sample$cpu_admission <- admission
+  sample
+}
+
+test_that("memory v5 adds an allowlisted cpu block; v4 keeps its exact shape", {
+  plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
+  on.exit(plugin$dispose(), add = TRUE)
+  bound <- bind_memory_v2(plugin, "cpu_input")
+  read <- memory_v5_reader(bound)
+  at <- as.POSIXct("2026-12-01 09:00:00", tz = "UTC")
+  plugin$observe(memory_v5_sample(at), "normal", "normal")
+  sample <- read()
+  expect_identical(sample$cpu, list(
+    usageUsec = 1e6, nrThrottled = 3, throttledUsec = 5000,
+    usageDeltaUsec = NULL, nrThrottledDelta = NULL, throttledUsecDelta = NULL,
+    intervalMs = NULL, psiSomeAvg10 = 62.5, psiFullAvg10 = 0,
+    loopLagMs = 2004, loopLagMaxMs = 2500, admission = "paused"
+  ))
+  wire <- jsonlite::toJSON(sample, auto_unbox = TRUE, null = "null")
+  expect_false(grepl("PRIVATE|SECRET", wire))
+  v4 <- read(4L)
+  expect_false("cpu" %in% names(v4))
+  expect_true("session" %in% names(v4))
+})
+
+test_that("cpu deltas use real cpu capture times, not refreshes", {
+  plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
+  on.exit(plugin$dispose(), add = TRUE)
+  bound <- bind_memory_v2(plugin, "cpu_delta_input")
+  read <- memory_v5_reader(bound)
+  at <- as.POSIXct("2026-12-01 09:00:00", tz = "UTC")
+  plugin$observe(memory_v5_sample(at), "normal", "normal")
+  expect_null(read()$cpu$intervalMs)
+  plugin$observe(memory_v5_sample(at + 10, usage = 1.5e7, throttled = 5,
+                                  throttled_usec = 9000), "normal", "normal")
+  delta <- read()$cpu
+  expect_identical(delta$intervalMs, 10000)
+  expect_identical(delta$usageDeltaUsec, 1.4e7)
+  expect_identical(delta$nrThrottledDelta, 2)
+  expect_identical(delta$throttledUsecDelta, 4000)
+  # A fast tick that reuses the same cpu sample keeps the same deltas.
+  repeat_sample <- memory_v5_sample(at + 10, usage = 1.5e7, throttled = 5,
+                                    throttled_usec = 9000)
+  repeat_sample$captured_at <- at + 12
+  plugin$observe(repeat_sample, "normal", "normal")
+  expect_identical(read()$cpu[c("intervalMs", "usageDeltaUsec")],
+                   delta[c("intervalMs", "usageDeltaUsec")])
+  # Counter rollback gives no delta instead of a negative or zero one.
+  plugin$observe(memory_v5_sample(at + 20, usage = 10), "normal", "normal")
+  expect_null(read()$cpu$usageDeltaUsec)
+  # Missing cpu sample: everything unknown, admission keeps its own value.
+  missing <- memory_v4_sample(at + 30)
+  plugin$observe(missing, "normal", "normal")
+  cpu <- read()$cpu
+  expect_identical(cpu$admission, "unknown")
+  expect_true(all(vapply(cpu[setdiff(names(cpu), "admission")], is.null, logical(1))))
 })

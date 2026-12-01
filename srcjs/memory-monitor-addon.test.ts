@@ -366,3 +366,55 @@ it("requires the process tree fields and still rejects unknown ones", () => {
   expect(frames[0]?.sample.treeProcessCount).toBe(3);
   bridge.dispose();
 });
+
+describe("memory monitor v5 cpu block (OPT-007)", () => {
+  const cpu = {
+    usageUsec: 1_000_000, nrThrottled: 3, throttledUsec: 5000,
+    usageDeltaUsec: 14_000_000, nrThrottledDelta: 2, throttledUsecDelta: 4000, intervalMs: 10000,
+    psiSomeAvg10: 62.5, psiFullAvg10: 0, loopLagMs: 2004, loopLagMaxMs: 2500, admission: "paused",
+  };
+  const v5Frame = (ownerId = 100, openId = 1, revision = 1) => ({
+    ...v4Frame(ownerId, openId, revision), version: 5,
+    sample: { ...v4Frame(ownerId, openId, revision).sample, cpu },
+  });
+  it("requires the exact allowlisted cpu shape; nulls are not zero", () => {
+    const valid = v5Frame();
+    expect(parseMemoryMonitorFrame(valid)).toEqual(valid);
+    const replace = (fields: Record<string, unknown>) => ({
+      ...valid, sample: { ...valid.sample, cpu: { ...cpu, ...fields } },
+    });
+    for (const key of Object.keys(cpu)) {
+      const incomplete = { ...cpu } as Record<string, unknown>;
+      delete incomplete[key];
+      expect(parseMemoryMonitorFrame({ ...valid, sample: { ...valid.sample, cpu: incomplete } })).toBeUndefined();
+    }
+    for (const key of ["usageUsec", "nrThrottled", "throttledUsec", "usageDeltaUsec",
+      "nrThrottledDelta", "throttledUsecDelta", "loopLagMs", "loopLagMaxMs"]) {
+      for (const value of [null, 0, 12]) expect(parseMemoryMonitorFrame(replace({ [key]: value }))).toBeDefined();
+      for (const value of [-1, 1.5, "0", undefined]) expect(parseMemoryMonitorFrame(replace({ [key]: value }))).toBeUndefined();
+    }
+    for (const value of [0, -1]) expect(parseMemoryMonitorFrame(replace({ intervalMs: value }))).toBeUndefined();
+    for (const value of [101, -1, NaN]) expect(parseMemoryMonitorFrame(replace({ psiSomeAvg10: value }))).toBeUndefined();
+    for (const value of ["normal", "paused", "unknown"]) expect(parseMemoryMonitorFrame(replace({ admission: value }))).toBeDefined();
+    for (const value of [null, "high", 1]) expect(parseMemoryMonitorFrame(replace({ admission: value }))).toBeUndefined();
+    expect(parseMemoryMonitorFrame(replace({ pid: 1 }))).toBeUndefined();
+    // v4 frames must not carry cpu; v5 frames must.
+    expect(parseMemoryMonitorFrame({ ...valid, version: 4 })).toBeUndefined();
+    expect(parseMemoryMonitorFrame(v4Frame())).toBeDefined();
+    const { cpu: _cpu, ...noCpu } = valid.sample;
+    expect(parseMemoryMonitorFrame({ ...valid, sample: noCpu })).toBeUndefined();
+  });
+  it("negotiates v5 through the bridge", () => {
+    const config = { ...addon(300), version: 5 as const };
+    expect(parseMemoryMonitorAddon({ addons: { memoryMonitor: config } })).toEqual(config);
+    const inputId = `memory-v5-${serial}`;
+    const bridge = createMemoryMonitorBridge(inputId, config);
+    bridge.setVisible(true);
+    expect(inputs[inputs.length - 1]?.value).toMatchObject({ version: 5, ownerId: 300 });
+    handlers[`${inputId}:memory-monitor-sample`](v4Frame(300));
+    expect(bridge.snapshot()).toBeNull();
+    handlers[`${inputId}:memory-monitor-sample`](v5Frame(300));
+    expect(bridge.snapshot()).toEqual(v5Frame(300));
+    bridge.dispose();
+  });
+});
