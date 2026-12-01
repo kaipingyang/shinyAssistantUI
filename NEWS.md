@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9022
+
+- **统一存储目录 `~/.shinyassistantui/`**：插件的设置、项目收藏、会话映射、归档、Job 日志、诊断和缓存集中到一个父文件夹，按 `shared/`、`claude/`、`kiro/` 分开。新版本先兼容旧的 `~/.claude_addin`，插件启动后在后台自动迁移（逐项复制并校验、不覆盖、可续跑），旧目录原样保留并留下 `MIGRATED.txt`；下次打开插件时切到新目录。其他通道的旧版本继续写旧目录时，新版本启动会把会话映射、归档、项目等按并集合并过来。后台 Job 日志保留 30 天、最多 200 个。删除 `~/.shinyassistantui/layout.json` 即回到旧布局。
+- **超大会话**：每轮结束后仍可继续 “Load older”；首次为大会话建索引时显示 “Indexing large conversation history…”，建好后历史自动出现，不再提示重开。
+- **Kiro**：注入的 run_r / AskUserForm 固定在 Kiro 工具列表里，模型可直接调用（不再先“加载工具”）；只有 Kiro 真正发出权限请求时才显示审批按钮（修复审批后整轮挂起）；权限模式（每次询问 / 全部信任）切换生效并按用户保存。
+- **修复**：`/compact` 期间输入框仍可编辑。
+
 # shinyAssistantUI 0.5.7.9021
 
 - **Kiro Chat / Kiro Workspace 插件入口**：与 Claude Code Chat 共用同一外壳（侧栏历史、工作目录、设置、run_r、AskUserForm、后台 Job），后端为 `kiro-cli acp`。侧栏与终端 kiro-cli 共享 `~/.kiro/sessions/cli` 中属于当前项目的会话，打开历史用 `session/load` 回放；权限模式为“每次询问 / 全部信任”；Claude 专属控件（模型、context 环、compact 等）在 Kiro 中隐藏。Kiro 额度等错误会显示具体原因。
