@@ -534,6 +534,20 @@ describe("Claude checklist lifecycle controls", () => {
 
 
 describe("historical thread paging controls", () => {
+  it("renders a large-history indexing placeholder instead of the generic reading text", () => {
+    const { getByTestId } = render(
+      <Widget
+        id="history-indexing"
+        context={{ readingHistory: true, historyIndexing: true } as Partial<ShinyConfigCtx>}
+      />,
+    );
+    const widget = getByTestId("widget-history-indexing");
+    const placeholder = widget.querySelector("[data-slot='aui_history_indexing']");
+    expect(placeholder?.textContent).toContain("Indexing large conversation history…");
+    expect(placeholder?.getAttribute("role")).toBe("status");
+    expect(widget.querySelector("[data-slot='aui_history_reading']")).toBeNull();
+  });
+
   it("renders reading and restoring as separate phases", () => {
     const { getByTestId, rerender } = render(
       <Widget id="history-status" context={{ readingHistory: true } as Partial<ShinyConfigCtx>} />,

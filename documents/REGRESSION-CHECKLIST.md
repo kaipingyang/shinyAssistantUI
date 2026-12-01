@@ -18,7 +18,7 @@
 | 2 | 流式跟随：在底部时跟随最新；上翻时不被拉回；审批/工具卡滚入视野 | ~6 | verify_stream_follow_visibility / verify_plan88_auto_scroll / verify_approval_scroll / verify_virtualized_history | 共用 | 前端；assistant-ui 升级必跑 |
 | 3 | Slash 菜单：高亮滚动、Tab 成 chip 后菜单关闭、Enter 执行、`/compact 参数` 原样传 | ~6 | verify_slash_context_history / verify_slash_submit / slash-composer.test.tsx | 需要（命令来源不同） | `load_claude_skills`、action_items |
 | 4 | 工具卡：参数显示、不重复、diff 真实行号（实时+历史）、Write 卡滚动保留、懒加载结果不丢；Write/Edit 卡默认展开（用户决定），其余历史大结果默认折叠 | ~6 | test-edit-diff-* / test-lazy-tool-results / verify_edit_diff_line_numbers / verify_tool_card_fixes / verify_lazy_tool_ui / verify_approval_dedup | 部分 | 工具元数据 `record_tool_metadata` |
-| 5 | 历史：列全部会话（>100）、重开续聊、快照不过期、大会话可同步、冷连接不阻塞其他会话 | ~6 | test-history-pager / verify_session_load / verify_bounded_history / verify_history_search / verify_addin_session_independence；**Plan 169 无门禁** | 需要 | `~/.claude/projects` + SDK session API |
+| 5 | 历史：列全部会话（>100）、重开续聊、快照不过期、大会话可同步、回合后仍可上翻、首次建索引自动送达、冷连接不阻塞其他会话 | ~6 | test-history-pager / verify_session_load / verify_bounded_history / verify_history_search / verify_addin_session_independence / verify_large_history_sync（大会话：增量索引、回合后仍可上翻、建索引占位与自动送达） | 需要 | `~/.claude/projects` + SDK session API |
 | 6 | 审批与 Stop：不串 widget/线程；Deny 真中断；Stop 后卡片不转圈；刷新/历史替换后未答审批仍在 | ~6 | test-approval-disconnect / verify_approval / verify_claude_deny / verify_handler_protocol / verify_long_task_lifecycle | 需要 | `attach/detach_ui_owner`、ui_owner 透传 |
 | 7 | 纯图片消息有回复、不死锁 | ~5 | test-claude-image / verify_image_only / verify_claude_image_reply | 需要 | — |
 | 8 | 长历史下打字不卡；@ / slash 键盘导航；Viewer 内输入框样式 | ~5 | verify_typing_lag_synthetic_history / assistant-store-context.test / tap-production.test | 共用 | 前端 |
@@ -32,6 +32,7 @@
 | 16 | 文件引用确认与点击打开 | ~3 | verify_file_reference_confirmation / verify_openfile_reveal | 共用 | — |
 | 17 | 白屏/大会话 | 少 | **仅探针 probe_white_screen*，非断言** | 共用 | — |
 | 18 | 跨会话并发、后台 Job、诊断、字号密度、copilot/kiro 后端 | 少 | test-cross-session-concurrency / verify_background_job_lifecycle / verify_diagnostics / verify_composer_density / verify_kiro_backend_real | 部分 | `.claude_bg_*` 记录 |
+| 19 | 存储目录与迁移（Plan 176）：升级后历史/归档/收藏/设置/Kiro 权限模式不丢；迁移在后台、不阻塞 UI；旧版本并行写入的改动下次启动合并；Claude/Kiro 归档互不影响；Job 日志有留存上限 | 新 | test-storage-layout / test-kiro-addin（Plan 176 两项）/ verify_storage_migration | 需要（归档、权限模式） | `.aui_storage_path`、`layout.json`、`R/addin-settings.R` 分组 |
 
 **复测分层**
 - Tier 1（每个触及插件或 handler 的 PR）：#1 #5 #6 #10 #11 #12 的门禁 + 流式时延门禁。
@@ -49,3 +50,6 @@
   `claude_workspace` / `slash_submit` / `rename` / `background_job_lifecycle` 断言全过但退出时遗留浏览器子进程（runner 判 LEAK）。
   `verify_session_load` 需真 AI，未跑。
 - 2026-12-01 OPT-013：independence（normal/cancel）、long_task_lifecycle（smoke/controls）修复后通过；controls 暴露 compact 期间输入框可编辑的真实缺陷（0822ed4）。
+- 2026-12-01 OPT-012（Plan 177）：#5 新增两条——回合结束的有界尾部替换后仍可"Load older"（尾部带 cursor）；首次大会话建索引显示 `aui_history_indexing` 占位、完成后自动送达、切走不串线程。门禁 `verify_large_history_sync.R` 已扩展（含 worker 延迟缝、console/window 错误），待安装后运行。
+- 2026-12-01 OPT-014（Plan 176）：新增 #19 存储目录与迁移。门禁 `verify_storage_migration.R`（旧布局临时 HOME → 立即可用 → 后台迁移完成 → 重启后历史/归档/设置/收藏/Kiro 权限模式仍在），待安装后运行。#5 #12 #14 #18 的路径改走解析器：迁移前行为不变，迁移后同一进程仍用旧路径，下次启动切换。
+- 2026-12-01 OPT-012/OPT-014 安装门禁：verify_large_history_sync、verify_storage_migration、verify_kiro_addin、settings_ux、slash_context_history 等通过；修复 Kiro 权限模式前端从未生效（ask/trust_all 被前端白名单忽略，且被 Claude 的默认模式覆盖）。

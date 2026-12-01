@@ -116,7 +116,18 @@ Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只
 单测 `tests/testthat/test-make-opts-carry-through.R`（首连/reset 重连/resume/权限切换/后端 overlay，
 假 CLI 哨兵断言未被执行）。
 
-### OPT-012 超大会话的前端跟进（OPT-002 遗留）　【待定，P1】
+### OPT-012 超大会话的前端跟进（OPT-002 遗留）　【完成】
+实现（2026-12-01，`R/history-pager.R` + `R/handlers.R` + `R/server.R` + `srcjs/runtime.ts` + `thread.tsx`）：
+- 有界尾部再按一页（`history_reconcile_page`，默认 50 条记录，同 `on_session_load` 分页单元规则）截断，
+  并随 proactive replace 发布 `cursor`/`hasMore`（cursor 的 traversal id 由索引 revision 派生，
+  loader 自行解析会话并校验 revision 后接管为活动 traversal；transcript 再变即 stale）。全量快照不变。
+- 前端替换时采用 payload 的 cursor（超出 240 窗口则不提供）；替换前已加载的更早页丢弃，重新上翻按 id 去重。
+- 首次后台建索引：`history-indexing` 状态 → 历史区显示 "Indexing large conversation history…" 占位
+  （`aui_history_indexing`），请求超时延长到 660 s；索引完成后服务端用原 requestId 推送历史；同会话更新的
+  请求使旧等待静默；600 s 上限 → `history-index-timeout`（可重开重试）。不再提示 "Reopen"。
+- 测试缝：`shinyAssistantUI.history_index_worker_delay`。单测 `test-history-large-followups.R`、
+  vitest "OPT-012"；门禁 `verify_large_history_sync.R` 已扩展（待协调者安装后运行）。
+原始问题：
 1. 回合结束后只发布有界尾部（≤16 MiB / 200 轮），proactive replace 清掉了 `hasMore`，需重开会话才能
    继续上翻；前端应在替换时保留 cursor。
 2. 首次后台建索引超过 12 s 时，前端 15 s 超时并提示重开；前端应显示 "Indexing…" 并接受迟到的历史回复。
@@ -130,3 +141,21 @@ fake `claude`（Python 包装）疑似未被拉起；OPT-011 修复后仍失败�
 `verify_long_task_lifecycle`（smoke：background approval after done 超时；controls：compact 不应挡 AI Stop）。
 4544385（解耦前）同样失败，非解耦回归；但它们守护回归清单 #1/#5/#6，需尽快修复门禁或定位产品缺陷。
 注意：运行 independence 需先设 `AUI_INDEPENDENCE_OUT`。
+
+### OPT-014 统一 HOME 存储目录 `~/.shinyassistantui`　【完成】
+状态：已实现（2026-12-01，待提交）。`R/storage-layout.R`：`.aui_storage_path(key, backend)` 单一解析器
+（`layout.json complete` 前返回旧 `~/.claude_addin` 路径；`SHINYASSISTANTUI_HOME` 可覆盖）；
+app `onStart` 后 `later` 分片后台迁移（每 tick 一项，锁 + temp→sha256(+readRDS)→rename，不覆盖已有目标，
+`layout.json` 最后写，旧目录保留 + `MIGRATED.txt`，可续跑；旧设置迁移日志/隔离文件存在时推迟）；
+本进程钉住启动时布局，下次启动切换；启动漂移守护（只旧变→复制，双变→map 类并集/其余新值，写
+`logs/storage-events.log`）；设置拆分 shared/ 与 claude/（CAS/revision 语义不变）；归档按后端拆分
+（Kiro id = Kiro 会话头文件存在）；Job 日志 `logs/jobs/<backend>-<mode>-*.log`，30 天/200 个后台清理；
+Kiro 权限模式持久化 `kiro/settings.json`（显式启动参数仅本次优先）。
+单测 `test-storage-layout.R`、`test-kiro-addin.R`（Plan 176 两项）；门禁 `verify_storage_migration.R`（待安装后运行）。
+后续：确认所有通道（Stable/Shared）都已带解析器后，在用户同意下删除旧 `~/.claude_addin`。
+
+### OPT-015 Kiro 找不到注入的 run_r / AskUserForm　【待定，P1】
+真实 kiro-cli 3.7.1 默认开启 MCP tool search：注入的 `r_session`/`ui` 服务在运行、工具也在列表里，
+但模型不先"加载"就看不到，常直接回答"工具不可用"（2026-12-01 真实验证 2/4 次）。
+方向：给 Kiro 会话加简短的工具使用指引（ACP 无 system prompt，需走 Kiro agent 配置或首轮上下文），
+或为注入的服务关闭 tool search（若 kiro-cli 提供该选项）。验证：真实 prompt "用 run_r 算 1+1" 一次即调用。
