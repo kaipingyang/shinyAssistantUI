@@ -39,10 +39,17 @@ other <- file.path(root, "proj-other")
 for (d in c(home, bin, sessions, project, other)) dir.create(d, recursive = TRUE)
 project <- normalizePath(project); other <- normalizePath(other)
 
-# Fake kiro-cli: ignores its `acp` argument and speaks ACP over stdio.
+# Fake kiro-cli: answers the OPT-022 probe (`--version`, `acp --help`,
+# `update --check`) like a current v3 CLI; otherwise speaks ACP over stdio.
 rscript <- file.path(R.home("bin"), "Rscript")
 writeLines(c(
   "#!/bin/sh",
+  "case \"$1 $2\" in",
+  "  '--version '*) echo 'kiro-cli 3.7.1'; exit 0 ;;",
+  "  'acp --help') echo '      --agent-engine <ENGINE>'; exit 0 ;;",
+  "  'update --check') echo 'You are on the latest version'; exit 0 ;;",
+  "  update*) echo 'refusing a real update in a gate' >&2; exit 1 ;;",
+  "esac",
   sprintf("R_LIBS=%s; export R_LIBS", shQuote(paste(.libPaths(), collapse = ":"))),
   sprintf("exec %s --vanilla %s", shQuote(rscript), shQuote(peer))
 ), file.path(bin, "kiro-cli"))

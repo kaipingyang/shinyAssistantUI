@@ -58,7 +58,8 @@
 .kiro_shell_handler <- function(adapter, project_for,
                                 cli_available = function() TRUE,
                                 command = "kiro-cli",
-                                permission_mode = "ask") {
+                                permission_mode = "ask",
+                                cli_gate = function() NULL) {
   state <- new.env(parent = emptyenv())
   state$mode <- if (identical(permission_mode, "trust_all")) "trust_all" else "ask"
 
@@ -67,6 +68,12 @@
     on_error <- args$on_error
     if (!isTRUE(cli_available())) {
       if (is.function(on_error)) on_error(.kiro_cli_missing_message(command))
+      return(invisible(NULL))
+    }
+    # OPT-022: no v2-engine fallback for new turns.
+    blocked <- tryCatch(cli_gate(), error = function(e) NULL)
+    if (is.character(blocked) && length(blocked) == 1L && nzchar(blocked)) {
+      if (is.function(on_error)) on_error(blocked)
       return(invisible(NULL))
     }
     target <- project_for(thread_id, project)

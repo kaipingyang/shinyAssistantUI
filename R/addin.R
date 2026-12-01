@@ -233,6 +233,7 @@
   if (is_claude && !requireNamespace("ClaudeAgentSDK", quietly = TRUE))
     stop("The Claude Code addin needs the 'ClaudeAgentSDK' package. Install it first.",
          call. = FALSE)
+  kiro_cli_service <- NULL
   if (!is_claude) {
     # Kiro process options (command / args / env); `mcp_servers` (shell format)
     # are user servers merged with the shell's run_r / ui servers below.
@@ -240,6 +241,23 @@
     kiro_command <- .kiro_addin_command(options)
     kiro_cli_available <- function() .kiro_cli_available(kiro_command)
     if (!isTRUE(kiro_cli_available())) message(.kiro_cli_missing_message(kiro_command))
+    # OPT-022: the default launch needs a v3-engine kiro-cli (probe cached by
+    # path + mtime); custom `options$args` mean the caller owns the ACP launch.
+    app_env <- environment()
+    kiro_cli_service <- if (is.null(options$args)) {
+      .new_kiro_cli_service(
+        command = kiro_command,
+        # After a successful upgrade: stop the old Kiro processes (new ones
+        # start with the new CLI; each browser session prewarms its project).
+        on_upgraded = function() {
+          current <- get0("adapter", envir = app_env, inherits = FALSE)
+          if (is.list(current) && is.function(current$teardown)) current$teardown()
+        }
+      )
+    } else NULL
+    kiro_cli_gate <- function() if (is.null(kiro_cli_service)) NULL else kiro_cli_service$gate()
+    gate_text <- kiro_cli_gate()
+    if (!is.null(gate_text)) message(gate_text)
   } else if (is.null(options)) {
     options <- ClaudeAgentSDK::ClaudeAgentOptions(
       cwd                         = project,
@@ -469,7 +487,8 @@
     handler <- .kiro_shell_handler(
       adapter, project_for,
       cli_available = kiro_cli_available, command = kiro_command,
-      permission_mode = kiro_options$permission_mode
+      permission_mode = kiro_options$permission_mode,
+      cli_gate = kiro_cli_gate
     )
     # Plan 176: the composer switch persists to kiro/settings.json.
     handler <- .kiro_persist_permission_mode(handler)
@@ -670,12 +689,17 @@
     # start. No ACP session is created, so nothing is written to ~/.kiro.
     prewarm_kiro <- function(project) {
       if (is_claude || !isTRUE(kiro_cli_available())) return(invisible(FALSE))
+      if (!is.null(kiro_cli_gate())) return(invisible(FALSE))
       if (!is.character(project) || length(project) != 1L || is.na(project) ||
           !nzchar(project)) return(invisible(FALSE))
       later::later(function() backend_call("warmup", project), 0.2)
       invisible(TRUE)
     }
     prewarm_kiro(cur_dir())
+    # OPT-022: kiro-cli v3 requirement / update notice (app-level service).
+    if (!is.null(kiro_cli_service)) {
+      kiro_cli_service$bind(session, "chat_input", on_restart = function() prewarm_kiro(cur_dir()))
+    }
 
     # The copilot-api / claude-kiro proxy services belong to the Claude CLI
     # (spec 3.1: Claude-only construction stays in the Claude branch).
@@ -753,6 +777,7 @@
       ui_addons$copilotService <- copilot_plugin$config()
       ui_addons$claudeKiro <- claude_kiro_plugin$config()
     }
+    if (!is.null(kiro_cli_service)) ui_addons$kiroCli <- kiro_cli_service$config()
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }
@@ -1102,6 +1127,7 @@
     }
     if (.diagnostics_callr_supervisor$references == 0L)
       tryCatch(.release_package_callr_supervisor(), error = function(error) NULL)
+    if (!is.null(kiro_cli_service)) tryCatch(kiro_cli_service$dispose(), error = function(error) NULL)
     handler_cleanup()
     invisible(TRUE)
   }
@@ -1115,6 +1141,8 @@
       # Plan 176: migration + job-log pruning run later, in small ticks, after
       # the app is serving; nothing here touches the disk.
       storage_background$job <- .aui_storage_start_background()
+      # OPT-022: daily background `kiro-cli update --check` (after serving).
+      if (!is.null(kiro_cli_service)) kiro_cli_service$start()
     }
   )
   attr(app, "shinyAssistantUI_cleanup") <- app_cleanup

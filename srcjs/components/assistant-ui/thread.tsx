@@ -2,6 +2,7 @@
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
 import { ClaudeKiroNotice } from "./claude-kiro-notice";
+import { ShinyKiroCliNotice } from "./kiro-cli-notice";
 import type { CopilotServiceState } from "@/copilot-service-addon";
 import { formatMessageTime } from "@/helpers";
 
@@ -466,6 +467,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <ShinyStatusPanels />
             <ShinyServiceStatus />
             <ShinyClaudeKiroNotice />
+            <ShinyKiroCliNotice />
             <ShinyChecklistPanel />
             <RunROutputReviewPanel />
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}

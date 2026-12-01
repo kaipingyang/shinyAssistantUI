@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
 import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
+import type { KiroCliView } from "./kiro-cli-addon";
 import type { RunRReviewBridge } from "./run-r-review-addon";
 import type {
   MemoryGuardState,
@@ -130,6 +131,8 @@ export interface ShinyConfigCtx {
     state?: ClaudeKiroState;
     act: (action: ClaudeKiroAction, extra?: Record<string, unknown>) => void;
   };
+  /** OPT-022, Kiro addin only: kiro-cli v3 requirement / update offer. */
+  kiroCli?: KiroCliView;
   /** Plan 163: pending R output reviews (addin only). */
   runROutputReview?: RunRReviewBridge;
   memoryMonitor?: {

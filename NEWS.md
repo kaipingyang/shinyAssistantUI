@@ -3,6 +3,7 @@
 - **统一存储目录 `~/.shinyassistantui/`**：插件的设置、项目收藏、会话映射、归档、Job 日志、诊断和缓存集中到一个父文件夹，按 `shared/`、`claude/`、`kiro/` 分开。新版本先兼容旧的 `~/.claude_addin`，插件启动后在后台自动迁移（逐项复制并校验、不覆盖、可续跑），旧目录原样保留并留下 `MIGRATED.txt`；下次打开插件时切到新目录。其他通道的旧版本继续写旧目录时，新版本启动会把会话映射、归档、项目等按并集合并过来。后台 Job 日志保留 30 天、最多 200 个。删除 `~/.shinyassistantui/layout.json` 即回到旧布局。
 - **超大会话**：每轮结束后仍可继续 “Load older”；首次为大会话建索引时显示 “Indexing large conversation history…”，建好后历史自动出现，不再提示重开。
 - **Kiro**：注入的 run_r / AskUserForm 固定在 Kiro 工具列表里，模型可直接调用（不再先“加载工具”）；只有 Kiro 真正发出权限请求时才显示审批按钮（修复审批后整轮挂起）；权限模式（每次询问 / 全部信任）切换生效并按用户保存。
+- **kiro-cli 版本要求与升级提示**：Kiro Chat 需要支持 v3 引擎的 kiro-cli（≥ 3.0，`acp --agent-engine`）；旧版本时不开始对话，显示“需要支持 v3 的 kiro-cli（当前 x.y）”和“Upgrade kiro-cli”，旧会话历史仍可查看。支持时每天最多后台检查一次更新，有新版时提示“kiro-cli b 可用（当前 a）”，可升级或“以后再说”（按版本记住）。升级先确认，再在后台运行 `kiro-cli update`；成功后重启插件内的 Kiro 进程，失败时显示原因和终端命令。
 - **修复**：`/compact` 期间输入框仍可编辑。
 
 # shinyAssistantUI 0.5.7.9021
