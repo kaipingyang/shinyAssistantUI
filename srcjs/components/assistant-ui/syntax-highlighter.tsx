@@ -15,6 +15,7 @@ import markdown from "react-syntax-highlighter/dist/esm/languages/prism/markdown
 import css from "react-syntax-highlighter/dist/esm/languages/prism/css";
 
 import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { fastPrismRenderer } from "./fast-prism-renderer";
 
 // 助手消息代码块的语法高亮。直接渲染 PrismLight（同步、只打包下面显式注册的语言），
 // 刻意不走 @assistant-ui/react-syntax-highlighter 的 make* 工厂——它会把完整
@@ -61,6 +62,8 @@ export const SyntaxHighlighter: FC<ShinySyntaxHighlighterProps> = ({ language, c
       style={oneLight}
       className="aui-syntax-highlighter [&_.token]:inline"
       data-syntax-highlighter="prism"
+      renderer={fastPrismRenderer as never}
+      wrapLines={false}
       customStyle={{
         margin: 0,
         width: "100%",
@@ -80,6 +83,8 @@ export const JsonHighlighter: FC<{ code: string }> = ({ code }) => (
     language="json"
     style={oneLight}
     data-syntax-highlighter="prism-json"
+    renderer={fastPrismRenderer as never}
+    wrapLines={false}
     customStyle={{
       margin: 0,
       width: "100%",

@@ -66,6 +66,16 @@ export function _rememberToolScrollState(key: string, state: ToolScrollState) {
 }
 export const _toolScrollStateCountForTests = () => _scrollRegistry.size;
 
+// Plan 178: a card whose argument regions have a remembered inner scroll position
+// renders fully, so the saved scrollTop is restored exactly (never into a placeholder).
+export function _hasSavedArgsScroll(registryKey: string): boolean {
+  const prefix = `${registryKey}::`;
+  for (const key of _scrollRegistry.keys()) {
+    if (key.startsWith(prefix) && key !== `${prefix}result`) return true;
+  }
+  return false;
+}
+
 export function _clearToolCardStateForTests() {
   _parentRegistry.clear();
   _decisionRegistry.clear();
@@ -414,6 +424,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
           <ToolArgsView
             view={resolveToolView(toolName, displayArgs, argsText, ann)}
             isRunning={ann?.argsStreaming === true}
+            progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
           />
 
           {!pending && (
