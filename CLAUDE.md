@@ -5,6 +5,21 @@
 
 Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript frontend.
 
+## ⚡ 2026-12-01 增补（0.5.7.9022）—— 先读这节
+
+- **后端解耦**（spec `.claude/specs/addin-backend-decoupling/`，全部完成）：插件外壳经 S3 适配器
+  （`R/backend-adapter*.R`，`new_backend_adapter()`/`claude_adapter()`/`kiro_adapter()`）访问后端；
+  `assistantUIServer()` 的 handler 属性契约不变。新增 **Kiro Chat / Kiro Workspace**
+  （`kiro_addin()`，`kiro-cli acp`，会话与终端 kiro-cli 共享 `~/.kiro/sessions/cli`）。
+- **存储**：所有持久化经 `.aui_storage_path()`，新目录 `~/.shinyassistantui/{shared,claude,kiro,logs,diagnostics,cache}`
+  （`SHINYASSISTANTUI_HOME` 覆盖；测试必须指向临时目录），旧 `~/.claude_addin` 后台自动迁移、保留不删。
+- **持久清单**：`documents/REGRESSION-CHECKLIST.md`（反复回归的功能 + 门禁，改动前后按 Tier 复测）、
+  `documents/OPTIMIZATION-BACKLOG.md`（OPT-NNN 增量维护）、`documents/UI-BEHAVIOR-CONTRACT.md`。
+- **验证 skill**：`.claude/skills/shinyassistantui-verify/`（有界 runner）、
+  `.claude/skills/shinyassistantui-ide-cases/`（真 RStudio 用例，基于用户级 `~/.claude/skills/rstudio-ide-verify/`）；
+  `.kiro/skills/` 是指向它们的符号链接。重的全量测试用 Workbench jobs（`~/.claude/skills/workbench-jobs`）。
+- 契约测试 `tests/testthat/test-contract-*.R` 对 Claude 与 Kiro 双后端各跑一遍；新后端必须过。
+
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
 > 本文档后半是**逐批次 changelog**（保留作历史）。若与本节冲突，**以本节 + `package.json` + `tests/` 为准**。
