@@ -89,7 +89,7 @@ test_that("context action returns the trimmed formatter output offline", {
     .new_claude_client = function(options) client
   )
 
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",
@@ -131,7 +131,7 @@ test_that("context action identifies an incompatible loaded SDK", {
     .new_claude_client = function(options) client
   )
 
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",
@@ -281,7 +281,7 @@ test_that("Result usage is immediate and legacy sync context usage is never auto
     .new_claude_options = function(...) list(...),
     .new_claude_client = function(options) client
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",
@@ -520,7 +520,7 @@ test_that("make_claude_handler refreshes Result fallback through async usage onl
     .new_claude_options = function(...) list(...),
     .new_claude_client = function(options) client
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",

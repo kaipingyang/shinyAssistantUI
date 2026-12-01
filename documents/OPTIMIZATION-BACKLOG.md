@@ -332,10 +332,25 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 进程，失败给出终端命令。能力探测按“可执行文件路径 + mtime”缓存。v2 会话存储（`sessions/cli/`）仍可只读打开。
 测试：模拟 kiro-cli 覆盖 缺失 / 无 `--agent-engine` / 有更新 / 最新 / 升级成功 / 升级失败；真实只跑 `--check`。
 
-### OPT-023 全量 testthat 单进程连跑时卡在 test-addin-plugin-boundary.R　【待定，P2】
-2026-12-01 三次单进程全量运行都在该文件处挂住（单独运行 3/3 通过，HEAD 与改动版相同）。说明它与之前某个测试文件
-存在共享状态（later 循环 / 后台进程 / 全局 option）。在查清前，全量测试一律“每文件一个 load_all 进程 + 每文件超时”
-（`~/pwb_runs/*/run_shard.sh` 模式）。修复后应能单进程跑通 `devtools::test()`。
+### OPT-023 全量 testthat 单进程连跑时卡在 test-addin-plugin-boundary.R　【完成，P2】
+2026-12-01 三次单进程全量运行都在该文件处挂住（单独运行 3/3 通过，HEAD 与改动版相同）。
+- 根因：前面的测试文件在全局 `later` 循环里留下**永不结束的定时器**；`shiny::testServer()` 的
+  `session$getOutput()` 经 `shiny:::extract()` → `wait_for_it()` 执行 `while (!later::loop_empty()) run_now()`，
+  于是永远等下去。二分（每次 前驱文件 + plugin-boundary，单进程）定位到第一个：`test-acp-client.R` 的
+  “event loop stays responsive” 用例里自我重排的 `tick` 定时器从不取消。修掉它后，同样的挂起移到
+  `test-diagnostics.R` 的 testServer 用例；逐文件扫描（每文件单独进程，跑完后最多排空 10 s 看循环是否清空）
+  又找出 12 个文件：建了 `make_claude_handler()` 却从不调用 `attr(handler, "cleanup")`（连接协调器的 idle
+  reader 按设计一直轮询，生产中由 `session$onSessionEnded` 清理），以及 `test-files-pane-sync.R` /
+  `test-claude-workspace.R` 建了 `.claude_chat_app()` 却不调用 `shinyAssistantUI_cleanup`（还留下 callr 子进程）。
+  R/ 产品代码无泄漏。
+- 修复（仅 tests/testthat）：tick 用 `later::later()` 返回的取消函数在退出时取消；新增
+  `helper-claude-handler.R` 的 `local_claude_handler()`（在调用帧上 defer cleanup，先于 mock 还原），12 个文件改用它；
+  两个 app 用例 defer `shinyAssistantUI_cleanup`。回归：`test-acp-client.R` 末尾断言本文件排空后循环为空（去掉取消即失败），
+  `test-zzz-later-loop-hygiene.R` 在单进程全量最后断言全局循环可排空，并测 helper 的清理时机。
+- 验证（pod，`testthat::test_dir` 单进程）：两次均 121 文件 / 6,035 断言 / 0 失败 / 0 错误 / 7 跳过，约 263 s、266 s；
+  逐文件分片扫描 120 文件全绿，改动的 14 个文件复扫全绿且排空后循环为空、无残留子进程。
+- 注意：`test-diagnostics-isolated.R` 等会用 callr 子进程 `library(shinyAssistantUI)` 加载**已安装**包；
+  若别的进程同时在 `R CMD INSTALL`，这些用例会偶发失败，与本项无关。
 
 ### OPT-024 RStudio Viewer 全屏按钮　【待定，P3（锦上添花）】
 在插件里加“全屏 / 退出全屏”按钮，R 端调用 `rstudioapi::executeCommand("layoutZoomViewer")` /
