@@ -4,6 +4,10 @@ suppressPackageStartupMessages({
   library(chromote)
   library(jsonlite)
 })
+# OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
+# Chrome) on any exit, so the bounded runner no longer reports LEAK.
+source("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
+register_owned_process_cleanup()
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
@@ -189,6 +193,7 @@ check(
 )
 
 try(browser$close(), silent = TRUE)
+invisible(.cleanup_runner_owned_descendants())
 try(app$kill(), silent = TRUE)
 if (length(failures)) stop("Edit diff line verification failed: ", paste(failures, collapse = ", "))
 cat("EDIT_DIFF_LINE_NUMBERS_VERIFY_DONE\n")

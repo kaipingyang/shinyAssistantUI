@@ -1,5 +1,9 @@
 #!/usr/bin/env Rscript
 suppressMessages({ library(chromote); library(callr) })
+# OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
+# Chrome) on any exit, so the bounded runner no longer reports LEAK.
+source("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
+register_owned_process_cleanup()
 PORT <- 8933
 proc <- callr::r_bg(function(port) {
   setwd("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI")
@@ -44,4 +48,5 @@ chk("approved_badge_or_result", grepl("Approved|File deleted successfully|Deleti
 chk("post_approval_reply", grepl("Deletion approved and completed", txt2), "")
 
 b$close(); proc$kill()
+invisible(.cleanup_runner_owned_descendants())
 cat("DONE\n")
