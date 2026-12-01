@@ -102,12 +102,28 @@ KIRO-STOP-CARD、KIRO-PERM-ARGS、KIRO-LATE-UPDATE（详见 OPT-003 状态行）
 Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只结算本 turn 挂起权限并过期其审批（STOP-CARD）；
 卡片按同 id 幂等更新，权限快照只补缺失参数键（PERM-ARGS）。契约 Kiro 三项不再 skip；`test-contract-terminal.R` 10 轮全绿。
 
-### OPT-011 make_claude_handler 丢弃传入的 cli_path　【已定，P0】
+### OPT-011 make_claude_handler 丢弃传入的 cli_path　【完成，P0】
 0.4 门禁发现：`make_opts()`（`R/handlers.R` ~4159）每次连接重建 `ClaudeAgentOptions` 时丢掉调用方的
 `cli_path`，SDK 改按 PATH 找 `claude`。门禁因此曾误连真实 CLI（只读 Bash，审批卡未批准，已清理）。
 修复后补单测：传入 `cli_path` 必须用于每次（重）连接。
+状态：完成（待提交）。`make_opts()` 改为以调用方 options 为底（`.claude_caller_carry_options()`），
+再由 handler 覆盖自管字段。原先同样被丢的还有 `extra_args`、`add_dirs`、`hooks`、`agents`、
+`setting_sources`、`disallowed_tools`、`max_turns`、`fallback_model`、`enable_file_checkpointing`、
+`stderr`、`plugins`、`sandbox` 等全部非自管字段（`/rewind` 所需的 checkpoint + `extra_args` 也因此从未生效）。
+有意不透传（见 `.claude_handler_managed_option_fields` 注释）：每线程会话身份
+`session_id`/`continue_conversation`/`fork_session`/`resume_session_at`/`resume_drops_turn`，
+以及 `can_use_tool`（审批归 handler UI）。claude-kiro 单一 `--settings` 合并逻辑未改。
+单测 `tests/testthat/test-make-opts-carry-through.R`（首连/reset 重连/resume/权限切换/后端 overlay，
+假 CLI 哨兵断言未被执行）。
 
 ### OPT-012 超大会话的前端跟进（OPT-002 遗留）　【待定，P1】
 1. 回合结束后只发布有界尾部（≤16 MiB / 200 轮），proactive replace 清掉了 `hasMore`，需重开会话才能
    继续上翻；前端应在替换时保留 cursor。
 2. 首次后台建索引超过 12 s 时，前端 15 s 超时并提示重开；前端应显示 "Indexing…" 并接受迟到的历史回复。
+
+### OPT-013 两个原本就失败的 Tier 1 门禁　【待定，P0】
+`verify_addin_session_independence`（normal/cancel：Alpha 一直收不到流，`peer-events.jsonl` 未生成，
+fake `claude`（Python 包装）疑似未被拉起；OPT-011 修复后仍失败，排除 cli_path 原因）与
+`verify_long_task_lifecycle`（smoke：background approval after done 超时；controls：compact 不应挡 AI Stop）。
+4544385（解耦前）同样失败，非解耦回归；但它们守护回归清单 #1/#5/#6，需尽快修复门禁或定位产品缺陷。
+注意：运行 independence 需先设 `AUI_INDEPENDENCE_OUT`。

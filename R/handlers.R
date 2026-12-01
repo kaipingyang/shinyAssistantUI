@@ -249,6 +249,34 @@
   client
 }
 
+# OPT-011: caller-set ClaudeAgentOptions fields that make_opts() must carry into
+# every (re)connect. Handler-managed fields are passed explicitly by make_opts()
+# (permission_mode, permission_prompt_tool_name, include_partial_messages, cwd,
+# system_prompt, thinking, model, settings, env, mcp_servers, allowed_tools,
+# resume) and so are dropped here. Also dropped on purpose:
+#   - session_id, continue_conversation, fork_session, resume_session_at,
+#     resume_drops_turn: per-thread session identity; the handler resumes each
+#     thread from its own session map, a caller value would hit every thread.
+#   - can_use_tool: approvals belong to the handler's UI; the SDK only forwards
+#     can_use_tool requests to it when this callback is NULL.
+.claude_handler_managed_option_fields <- c(
+  "permission_mode", "permission_prompt_tool_name", "include_partial_messages",
+  "cwd", "system_prompt", "thinking", "model", "settings", "env",
+  "mcp_servers", "allowed_tools", "resume",
+  "session_id", "continue_conversation", "fork_session", "resume_session_at",
+  "resume_drops_turn", "can_use_tool"
+)
+
+.claude_caller_carry_options <- function(options) {
+  if (!is.list(options)) return(list())
+  known <- if (requireNamespace("ClaudeAgentSDK", quietly = TRUE)) {
+    names(formals(ClaudeAgentSDK::ClaudeAgentOptions))
+  } else names(options)
+  fields <- setdiff(known, .claude_handler_managed_option_fields)
+  carried <- unclass(options)[intersect(fields, names(options))]
+  Filter(Negate(is.null), carried)
+}
+
 .claude_sdk_identity <- function(
     namespace = tryCatch(asNamespace("ClaudeAgentSDK"), error = function(error) NULL),
     namespace_info = getNamespaceInfo,
@@ -4165,8 +4193,11 @@ make_claude_handler <- function(options       = NULL,
     # Model backend (e.g. Kiro): merged into the same --settings, since claude
     # keeps only the last one. Errors here fail this connection attempt.
     .backend <- if (is.function(backend_provider)) backend_provider(thread_id) else NULL
-    .new_claude_options(
-      permission_mode             = if (.ask_all) "default" else if (.yolo) "bypassPermissions" else .pm,
+    # OPT-011: start from the caller's options so fields the handler does not
+    # manage (cli_path, extra_args, add_dirs, hooks, ...) survive every
+    # (re)connect; the handler-managed fields below always win.
+    do.call(.new_claude_options, c(.claude_caller_carry_options(options), list(
+      permission_mode            = if (.ask_all) "default" else if (.yolo) "bypassPermissions" else .pm,
       permission_prompt_tool_name = if (.yolo) NULL else (options$permission_prompt_tool_name %||% "stdio"),
       include_partial_messages    = options$include_partial_messages %||% TRUE,
       cwd                         = (if (is.function(cwd_provider)) {
@@ -4184,7 +4215,7 @@ make_claude_handler <- function(options       = NULL,
           ("r_session" %in% names(options$mcp_servers)),
         options$allowed_tools),
       resume                      = resume_sid
-    )
+    )))
   }
 
   connect_new_client <- function(thread_id, client_options, async = FALSE) {
