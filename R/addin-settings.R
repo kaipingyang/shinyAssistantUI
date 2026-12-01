@@ -27,8 +27,29 @@
   else .addin_settings_defaults()$composerDensity
 }
 
-.addin_settings_path <- function(home = Sys.getenv("HOME", unset = "~")) {
-  .claude_addin_path("addin_settings.json", home)
+# Plan 176: resolved through the storage layout. Old layout: one document
+# (~/.claude_addin/addin_settings.json). New layout: shared/settings.json, with the
+# Claude-only fields in claude/settings.json (see .addin_settings_groups()).
+.addin_settings_path <- function(home = NULL) {
+  .aui_storage_path("settings", home = home)
+}
+
+.addin_settings_claude_fields <- function() c("defaultPermissionMode", "modeVisibility")
+
+# The files that together make up one logical settings document. Each file is
+# a complete v2 document for its own fields (`_settingsV2.revisions` lists
+# exactly those fields), so field revisions and CAS semantics are unchanged.
+# One lock (next to the primary path) serializes writers of all groups.
+.addin_settings_groups <- function(path) {
+  fields <- .addin_settings_fields()
+  split <- is.character(path) && length(path) == 1L && !is.na(path) &&
+    identical(basename(path), "settings.json") && identical(basename(dirname(path)), "shared")
+  if (!split) return(list(list(path = path, fields = fields)))
+  claude <- intersect(fields, .addin_settings_claude_fields())
+  list(
+    list(path = path, fields = setdiff(fields, claude)),
+    list(path = file.path(dirname(dirname(path)), "claude", "settings.json"), fields = claude)
+  )
 }
 
 .settings_safe_integer <- function(value, positive = FALSE) {
@@ -178,8 +199,7 @@
   value
 }
 
-.addin_settings_revision_map <- function(metadata) {
-  fields <- .addin_settings_fields()
+.addin_settings_revision_map <- function(metadata, fields = .addin_settings_fields()) {
   zero <- setNames(as.list(rep(0, length(fields))), fields)
   if (is.null(metadata)) return(zero)
   if (!is.list(metadata) || !identical(sort(names(metadata)), c("revisions", "version")) ||
@@ -191,11 +211,39 @@
 }
 
 .read_addin_settings_document <- function(path = .addin_settings_path()) {
+  groups <- .addin_settings_groups(path)
+  if (length(groups) == 1L) return(.read_addin_settings_group(path, .addin_settings_fields()))
+  defaults <- .addin_settings_defaults()
+  fields <- .addin_settings_fields()
+  docs <- lapply(groups, function(group) .read_addin_settings_group(group$path, group$fields))
+  classes <- vapply(docs, `[[`, "", "classification")
+  if (any(classes == "malformed")) return(docs[[which(classes == "malformed")[[1L]]]])
+  zero <- setNames(as.list(rep(0, length(fields))), fields)
+  if (all(classes == "missing")) return(list(
+    classification = "missing", settings = defaults, revisions = zero,
+    object = list(), bytes = raw(), groups = docs
+  ))
+  settings <- defaults; revisions <- zero; object <- list()
+  for (index in seq_along(groups)) {
+    for (field in groups[[index]]$fields) {
+      settings[[field]] <- docs[[index]]$settings[[field]]
+      revisions[[field]] <- docs[[index]]$revisions[[field]]
+    }
+    extra <- docs[[index]]$object
+    extra$`_settingsV2` <- NULL
+    for (key in names(extra)) object[[key]] <- extra[[key]]
+  }
+  list(classification = "valid", settings = settings, revisions = revisions,
+       object = object, bytes = do.call(c, lapply(docs, `[[`, "bytes")), groups = docs)
+}
+
+# One file of the settings document (the whole document in the old layout).
+.read_addin_settings_group <- function(path, fields) {
   defaults <- .addin_settings_defaults()
   raw <- .read_strict_json_file(path)
   if (raw$classification == "missing") return(list(
     classification = "missing", settings = defaults,
-    revisions = setNames(as.list(rep(0, length(.addin_settings_fields()))), .addin_settings_fields()),
+    revisions = setNames(as.list(rep(0, length(fields))), fields),
     object = list(), bytes = raw$bytes
   ))
   if (raw$classification != "valid") return(list(
@@ -203,14 +251,14 @@
     settings = modifyList(defaults, list(diagnosticsEnabled = FALSE, showPerformanceOrb = TRUE)),
     revisions = NULL, object = NULL, bytes = raw$bytes
   ))
-  revisions <- .addin_settings_revision_map(raw$value$`_settingsV2`)
+  revisions <- .addin_settings_revision_map(raw$value$`_settingsV2`, fields)
   if (is.null(revisions)) return(list(
     classification = "malformed",
     settings = modifyList(defaults, list(diagnosticsEnabled = FALSE, showPerformanceOrb = TRUE)),
     revisions = NULL, object = NULL, bytes = raw$bytes
   ))
   settings <- defaults
-  for (field in .addin_settings_fields()) {
+  for (field in fields) {
     if (field %in% names(raw$value)) settings[[field]] <- .addin_setting_value(field, raw$value[[field]])
   }
   list(classification = "valid", settings = settings, revisions = revisions,
@@ -358,7 +406,7 @@
     return(result("migration_recovery_pending"))
   doc <- .read_addin_settings_document(path)
   if (doc$classification == "malformed") return(result("malformed_document"))
-  object <- if (doc$classification == "missing") list() else doc$object
+  groups <- .addin_settings_groups(path)
   revisions <- doc$revisions; settings <- doc$settings
   for (op in normalized) {
     current <- revisions[[op$field]]
@@ -368,12 +416,22 @@
     if (current >= 2^53 - 1) return(result("revision_exhausted", settings[[op$field]], current, settings))
   }
   for (op in normalized) {
-    object[[op$field]] <- op$value
     settings[[op$field]] <- op$value
     revisions[[op$field]] <- revisions[[op$field]] + 1
   }
-  object$`_settingsV2` <- list(version = 2L, revisions = revisions)
-  if (!.settings_atomic_publish(object, path, lock)) return(result("io_error"))
+  # Plan 176: one publish per settings file touched (only one file in the old
+  # layout). Fields of different files are independent; a failure after the
+  # first file is reported as io_error with that file already committed.
+  for (index in seq_along(groups)) {
+    group <- groups[[index]]
+    group_ops <- Filter(function(op) op$field %in% group$fields, normalized)
+    if (!length(group_ops)) next
+    group_doc <- if (length(groups) == 1L) doc else doc$groups[[index]]
+    object <- if (group_doc$classification == "missing") list() else group_doc$object
+    for (op in group_ops) object[[op$field]] <- op$value
+    object$`_settingsV2` <- list(version = 2L, revisions = revisions[group$fields])
+    if (!.settings_atomic_publish(object, group$path, lock)) return(result("io_error"))
+  }
   confirmed <- .read_addin_settings_document(path)
   if (confirmed$classification != "valid") return(result("readback_mismatch"))
   for (op in normalized) {
@@ -409,7 +467,9 @@
 }
 
 .migrate_addin_settings <- function(home = Sys.getenv("HOME", unset = "~")) {
-  path <- .addin_settings_path(home)
+  # Legacy *.rds -> addin_settings.json happens only in the old layout (Plan 176).
+  if (.aui_layout_complete(home)) return(invisible(FALSE))
+  path <- .claude_addin_path("addin_settings.json", home)
   directory <- dirname(path)
   if (!dir.exists(directory) &&
       !dir.create(directory, recursive = TRUE, mode = "0700", showWarnings = FALSE))

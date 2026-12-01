@@ -175,9 +175,9 @@
     # Verification scripts point this elsewhere so they never change the user's choice.
     override <- Sys.getenv("SHINYASSISTANTUI_BACKEND_FILE", unset = "")
     if (nzchar(override)) return(override)
-    home <- Sys.getenv("HOME", unset = "~")
+    return(.aui_storage_path("backend"))
   }
-  file.path(home, ".claude_addin", "backend.json")
+  .aui_storage_path("backend", home = home)
 }
 
 .read_addin_backend <- function(home = NULL) {
