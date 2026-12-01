@@ -48,3 +48,4 @@
   `verify_addin_session_independence`（fake CLI 未被调用——疑因 OPT-011 `cli_path` 被丢弃）。
   `claude_workspace` / `slash_submit` / `rename` / `background_job_lifecycle` 断言全过但退出时遗留浏览器子进程（runner 判 LEAK）。
   `verify_session_load` 需真 AI，未跑。
+- 2026-12-01 OPT-013：independence（normal/cancel）、long_task_lifecycle（smoke/controls）修复后通过；controls 暴露 compact 期间输入框可编辑的真实缺陷（0822ed4）。
