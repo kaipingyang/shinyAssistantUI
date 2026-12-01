@@ -60,10 +60,21 @@ wait_app <- function(app, timeout = 90) {
 }
 
 # Shell wrapper that runs an R peer script under Rscript --vanilla with our libraries.
-write_peer_wrapper <- function(path, peer, extra_args = "") {
+write_peer_wrapper <- function(path, peer, extra_args = "", kiro_probe = basename(path) == "kiro-cli") {
   rscript <- file.path(R.home("bin"), "Rscript")
+  # The fake kiro-cli answers the OPT-022 version probe like a current v3 CLI
+  # (otherwise Kiro Chat refuses to start a conversation); never updates.
+  probe <- if (isTRUE(kiro_probe)) c(
+    "case \"$1 $2\" in",
+    "  '--version '*) echo 'kiro-cli 3.8.0'; exit 0 ;;",
+    "  'acp --help') echo '      --agent-engine <ENGINE>'; exit 0 ;;",
+    "  'update --check') echo 'You are on the latest version'; exit 0 ;;",
+    "  update*) echo 'no updates in screenshots' >&2; exit 1 ;;",
+    "esac"
+  ) else character()
   writeLines(c(
     "#!/bin/sh",
+    probe,
     sprintf("R_LIBS=%s; export R_LIBS", shQuote(paste(.libPaths(), collapse = ":"))),
     sprintf("exec %s --vanilla %s %s\"$@\"", shQuote(rscript), shQuote(peer), extra_args)
   ), path)
