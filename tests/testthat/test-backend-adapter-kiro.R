@@ -323,3 +323,107 @@ test_that("set_permission_mode trust_all auto-approves Kiro permission requests"
   # Handlers created later inherit the mode.
   expect_identical(adapter$set_permission_mode("ask"), "ask")
 })
+
+# --- OPT-015: shell MCP tools are pinned (never deferred by Kiro tool search) --
+
+test_that("shell tool pins are the run_r and AskUserForm tool ids (OPT-015)", {
+  expect_identical(shinyAssistantUI:::.kiro_shell_tool_pins(),
+                   c("r_session::run_r", "ui::AskUserForm"))
+  expect_identical(shinyAssistantUI:::.kiro_tool_pin("mcp__ui__AskUserForm"), "ui::AskUserForm")
+})
+
+kiro_capture_factory <- function() {
+  seen <- new.env(parent = emptyenv())
+  seen$inits <- list()
+  factory <- function(...) list(
+    request = function(method, params = NULL, on_response = NULL) {
+      if (identical(method, "initialize")) seen$inits[[length(seen$inits) + 1L]] <- params
+      if (identical(method, "session/new")) return(promises::promise_resolve(list(sessionId = "s")))
+      if (identical(method, "session/prompt")) {
+        if (is.function(on_response)) on_response(list())
+        return(promises::promise_resolve(list(stopReason = "end_turn")))
+      }
+      promises::promise_resolve(list())
+    },
+    notify = function(...) invisible(TRUE), close = function() invisible(TRUE))
+  list(seen = seen, factory = factory)
+}
+
+kiro_capture_pins <- function(options) {
+  cap <- kiro_capture_factory()
+  options$client_factory <- cap$factory
+  options$mcp_ready_timeout <- 0   # the capture client announces no servers
+  adapter <- kiro_adapter(options = options)
+  withr::defer(adapter$teardown())
+  turn <- kiro_adapter_turn(adapter$new_handler(withr::local_tempdir()), "hi", "thread-pin")
+  expect_true(turn$done)
+  expect_length(cap$seen$inits, 1L)
+  pins <- cap$seen$inits[[1L]]$clientCapabilities[["_meta"]]$kiro$settings$toolSearch$neverDefer
+  if (is.null(pins)) NULL else unlist(pins)
+}
+
+test_that("an adapter with shell MCP servers pins their tools (OPT-015)", {
+  servers <- function(thread_id) list(r_session = list(type = "stdio", command = "Rscript"))
+  expect_identical(kiro_capture_pins(list(mcp_servers = servers)),
+                   c("r_session::run_r", "ui::AskUserForm"))
+  # Explicit option wins; character() turns pinning off.
+  expect_identical(kiro_capture_pins(list(mcp_servers = servers, pin_tools = "ui::AskUserForm")),
+                   "ui::AskUserForm")
+  expect_null(kiro_capture_pins(list(mcp_servers = servers, pin_tools = character())))
+  # No shell servers -> nothing to pin.
+  expect_null(kiro_capture_pins(list()))
+})
+
+test_that("shell steering names only the attached shell tools (OPT-015)", {
+  text <- shinyAssistantUI:::.kiro_shell_steering(c("r_session", "ui"))
+  expect_match(text, "run_r", fixed = TRUE)
+  expect_match(text, "AskUserForm", fixed = TRUE)
+  expect_match(text, "directly", fixed = TRUE)
+  expect_lt(nchar(text), 900L)
+  only_ui <- shinyAssistantUI:::.kiro_shell_steering("ui")
+  expect_false(grepl("run_r", only_ui, fixed = TRUE))
+  expect_match(only_ui, "AskUserForm", fixed = TRUE)
+  expect_identical(shinyAssistantUI:::.kiro_shell_steering(character()), "")
+  expect_identical(shinyAssistantUI:::.kiro_shell_steering("codegraph"), "")
+})
+
+test_that("adapter sends the shell steering with session/new per thread (OPT-015)", {
+  seen <- list()
+  factory <- function(...) list(
+    request = function(method, params = NULL, on_response = NULL) {
+      if (identical(method, "session/new")) {
+        seen[[length(seen) + 1L]] <<- params
+        return(promises::promise_resolve(list(sessionId = paste0("s", length(seen)))))
+      }
+      if (identical(method, "session/prompt")) {
+        if (is.function(on_response)) on_response(list())
+        return(promises::promise_resolve(list(stopReason = "end_turn")))
+      }
+      promises::promise_resolve(list())
+    },
+    notify = function(...) invisible(TRUE), close = function() invisible(TRUE))
+  run_r_on <- TRUE
+  servers <- function(thread_id) {
+    out <- list(ui = list(type = "stdio", command = "Rscript"))
+    if (run_r_on) out$r_session <- list(type = "stdio", command = "Rscript")
+    out
+  }
+  adapter <- kiro_adapter(options = list(mcp_servers = servers, client_factory = factory,
+                                         mcp_ready_timeout = 0))
+  withr::defer(adapter$teardown())
+  handler <- adapter$new_handler(withr::local_tempdir())
+  kiro_adapter_turn(handler, "hi", "thread-1")
+  run_r_on <- FALSE
+  kiro_adapter_turn(handler, "hi", "thread-2")
+  docs <- vapply(seen, function(p) p[["_meta"]]$kiro$steering[[1L]]$content, "")
+  expect_match(docs[[1L]], "run_r", fixed = TRUE)
+  expect_false(grepl("run_r", docs[[2L]], fixed = TRUE))
+  expect_match(docs[[2L]], "AskUserForm", fixed = TRUE)
+  # Explicit option: "" turns steering off.
+  seen <- list()
+  adapter2 <- kiro_adapter(options = list(mcp_servers = servers, client_factory = factory,
+                                          steering = "", mcp_ready_timeout = 0))
+  withr::defer(adapter2$teardown())
+  kiro_adapter_turn(adapter2$new_handler(withr::local_tempdir()), "hi", "thread-3")
+  expect_null(seen[[1L]][["_meta"]])
+})

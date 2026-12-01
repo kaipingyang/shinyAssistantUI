@@ -3,8 +3,9 @@
 # Launches the real "Kiro Chat" shell (`.claude_chat_app(backend = "kiro")`) from the
 # INSTALLED package with a live R console server (so run_r + output review + AskUserForm
 # are injected exactly as in the Background Job), sends ONE real prompt asking Kiro to
-# run 1+1 with run_r, approves the run_r permission card and the output review in the
-# browser, and checks the tool card settles with "[1] 2", the reply streams and there
+# run 1+1 with run_r (no hint to load it), approves only the @r_session/run_r MCP permission
+# card (denies any other tool) and the output review in the
+# browser, and checks no Kiro tool-loader card appears (OPT-015), the run_r call card settles with "[1] 2", the reply streams and there
 # are 0 console/window errors. Uses one Kiro model request. Isolated HOME for the
 # addin's own files; kiro-cli runs through a wrapper with the real HOME (sign-in).
 # Opt-in: AUI_ALLOW_REAL_KIRO=1 Rscript tests/verify/verify_kiro_addin_real.R (after R CMD INSTALL .)
@@ -20,7 +21,7 @@ source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()
 port <- as.integer(Sys.getenv("AUI_KIRO_REAL_PORT", "9587"))
 
-root <- tempfile("aui-kiro-real-")
+root <- Sys.getenv("AUI_KIRO_REAL_ROOT", tempfile("aui-kiro-real-"))  # set to keep app logs
 home <- file.path(root, "home"); bin <- file.path(root, "bin"); project <- file.path(root, "proj")
 for (d in c(home, bin, project)) dir.create(d, recursive = TRUE)
 project <- normalizePath(project)
@@ -95,10 +96,12 @@ running_js <- "!!document.querySelector('[aria-label=\"Stop generating\"]')"
 b$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); b$Page$loadEventFired()
 chk("page mounts (composer present)", waitf(sprintf("!!document.querySelector(%s)", toJSON(composer, auto_unbox = TRUE)), 40))
 click_sel(composer); Sys.sleep(0.3)
-b$Input$insertText(text = Sys.getenv("AUI_KIRO_REAL_PROMPT", "Load the run_r tool from the r_session MCP server, then use run_r to compute 1+1 and tell me the result.")); Sys.sleep(0.3)
+b$Input$insertText(text = Sys.getenv("AUI_KIRO_REAL_PROMPT", "Use run_r to compute 1+1 and tell me the result.")); Sys.sleep(0.3)
 b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
 b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
-chk("run starts", waitf(running_js, 20))
+send_at <- Sys.time()
+chk("run starts", waitf(running_js, 90))
+cat(sprintf("TIMING stop button after %.1fs\n", as.numeric(Sys.time() - send_at, units = "secs")))
 
 # Drive the turn: approve run_r permission cards (deny any other tool), approve run_r
 # output review. Returns a log of actions.
@@ -106,7 +109,7 @@ act_js <- paste0(
   "(function(){const acts=[];",
   "for(const card of document.querySelectorAll('.aui-shiny-tool')){",
   " const bs=Array.from(card.querySelectorAll('.aui-shiny-approval button:not([disabled])'));",
-  " if(!bs.length)continue; const t=card.innerText; const runr=/run_r/.test(t);",
+  " if(!bs.length)continue; const t=card.innerText; const runr=/@r_session\\/run_r/.test(t);",
   " const b=runr?bs.find(x=>!/deny|reject|no\\b|tell/i.test(x.textContent)):bs.find(x=>/deny|reject/i.test(x.textContent));",
   " if(b){b.click();acts.push((runr?'approve:':'deny:')+t.split('\\n')[0].slice(0,60));}}",
   "const r=document.querySelector('[data-run-r-review-action=approve]:not([disabled])');",
@@ -132,13 +135,21 @@ settled_js <- paste0("(function(){",
   "if(document.querySelector('.aui-shiny-tool .animate-spin'))return false;",
   "return !document.querySelector('.aui-shiny-approval button:not([disabled])')})()")
 chk("tool cards settled", waitf(settled_js, 10))
-card <- val(paste0("(function(){const c=Array.from(document.querySelectorAll('.aui-shiny-tool')).find(x=>/run_r/.test(x.innerText));",
+# The MCP run_r CALL card (Kiro titles it "@r_session/run_r"), not a shell command that
+# mentions run_r nor Kiro's tool-search loader card ("Tool Load(tool::r_session::run_r)"),
+# which also mentions run_r but never carries the result.
+loader_re <- "/Tool Load|load_resource|tool_search/i"
+call_card_js <- sprintf("Array.from(document.querySelectorAll('.aui-shiny-tool')).find(x=>/@r_session\\/run_r/.test(x.innerText)&&!%s.test(x.innerText))", loader_re)
+loaders <- val(sprintf("Array.from(document.querySelectorAll('.aui-shiny-tool')).filter(x=>%s.test(x.innerText)).length", loader_re))
+# OPT-015: run_r is pinned (never deferred), so Kiro calls it without loading it first.
+chk("no Kiro tool-loader card (run_r called directly, OPT-015)", identical(as.integer(loaders), 0L), as.character(loaders))
+card <- val(paste0("(function(){const c=", call_card_js, ";",
                    "return c?c.innerText.replace(/\\s+/g,' ').slice(0,300):null})()"))
-chk("run_r tool card present", !is.null(card), substr(card %||% "", 1, 120))
+chk("run_r call card present", !is.null(card), substr(card %||% "", 1, 120))
 # Result may sit in a collapsed body; check the card's full textContent.
-card_full <- val(paste0("(function(){const c=Array.from(document.querySelectorAll('.aui-shiny-tool')).find(x=>/run_r/.test(x.innerText));",
+card_full <- val(paste0("(function(){const c=", call_card_js, ";",
                         "return c?c.textContent:''})()"))
-chk("run_r tool card carries the result [1] 2", grepl("[1] 2", card_full, fixed = TRUE))
+chk("run_r call card carries the result [1] 2", grepl("[1] 2", card_full, fixed = TRUE))
 reply <- val(paste0("(function(){const ms=document.querySelectorAll('[data-role=assistant], .aui-assistant-message-root');",
                     "return ms.length?ms[ms.length-1].innerText.slice(-300):document.body.innerText.slice(-300)})()"))
 chk("assistant reply streamed and mentions 2", grepl("2", reply), gsub("\\s+", " ", substr(reply, 1, 160)))
