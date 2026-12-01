@@ -1,6 +1,6 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
-import { useShinyConfig } from "@/shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
 import { ClaudeKiroNotice } from "./claude-kiro-notice";
 import { ShinyKiroCliNotice } from "./kiro-cli-notice";
 import type { CopilotServiceState } from "@/copilot-service-addon";
@@ -624,6 +624,7 @@ const ThreadSuggestionItem: FC = () => {
 
 const IdeContextIndicator: FC = () => {
   const { ideContext, selectionVisible, setSelectionVisible } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   if (!ideContext?.relativePath && !ideContext?.activeFile) return null;
   const file = ideContext.relativePath ?? ideContext.activeFile;
   const hasLines = ideContext.hasSelection && ideContext.startLine != null;
@@ -645,8 +646,8 @@ const IdeContextIndicator: FC = () => {
       <button
         type="button"
         data-slot="aui_selection_visibility"
-        aria-label={selectionVisible ? "Hide this file from Claude" : "Send this file to Claude"}
-        title={selectionVisible ? "Hide this file from Claude" : "Send this file to Claude"}
+        aria-label={selectionVisible ? `Hide this file from ${agentLabel}` : `Send this file to ${agentLabel}`}
+        title={selectionVisible ? `Hide this file from ${agentLabel}` : `Send this file to ${agentLabel}`}
         onClick={() => setSelectionVisible(!selectionVisible)}
         className="hover:bg-accent ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5"
       >
@@ -683,6 +684,7 @@ const Composer: FC = () => {
 // Per-thread connection / scheduler indicator.
 const ShinyWarmingIndicator: FC = () => {
   const { warming, warmingResuming, warmingLabel, runPhase, runStage, runQueuePosition, cancelRun } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const waiting = runPhase === "queued";
   const active = waiting || runPhase === "connecting" || (runPhase === "running" && Boolean(runStage));
   if (!warming && !active) return null;
@@ -694,10 +696,10 @@ const ShinyWarmingIndicator: FC = () => {
   const stageLabels: Record<string, string> = {
     submitting: "Preparing request…",
     "model-switch": "Applying model…",
-    "cold-connect": warmingResuming ? "Resuming session…" : "Starting Claude…",
+    "cold-connect": warmingResuming ? "Resuming session…" : `Starting ${agentLabel}…`,
     "consumer-acquire": "Waiting for conversation stream…",
     sending: "Sending request…",
-    "awaiting-model": "Waiting for Claude…",
+    "awaiting-model": `Waiting for ${agentLabel}…`,
     streaming: "Generating…",
     finalizing: "Finalizing…",
   };
@@ -842,6 +844,7 @@ const ShinyServiceReadyLine: FC = () => {
 
 const ShinyChecklistPanel: FC = () => {
   const { checklist, dismissChecklist } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const allItems = checklist?.items ?? checklist?.visibleItems ?? [];
@@ -876,7 +879,7 @@ const ShinyChecklistPanel: FC = () => {
           <span aria-hidden="true" className="text-muted-foreground w-3">
             {collapsed ? "\u25B8" : "\u25BE"}
           </span>
-          <span>Claude checklist</span>
+          <span>{agentLabel} checklist</span>
           <span className="text-muted-foreground font-normal">({allItems.length})</span>
         </button>
         {dismissChecklist ? (
@@ -1199,14 +1202,20 @@ const ComposerSendGroup: FC = () => {
 
 const ComposerAction: FC = () => {
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      <div className="flex min-w-0 items-center gap-1.5">
+    // OPT-020 (Plan 186): at narrow widths (RStudio Viewer ~420 px with the sidebar open)
+    // the controls wrap instead of overlapping. The control group is `display: contents`
+    // so every control wraps individually and the send group (ml-auto) stays right-aligned
+    // at the end of the last row. Nothing wraps at normal widths, so spacing is unchanged.
+    <div className="aui-composer-action-wrapper relative flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <div className="aui-composer-action-controls contents">
         <ComposerAddAttachment />
         <PermissionModeControl compact />
         <ModelPickerDialog />
         <ShinyContextDisplay />
       </div>
-      <ComposerSendGroup />
+      <div className="aui-composer-action-send ml-auto shrink-0">
+        <ComposerSendGroup />
+      </div>
     </div>
   );
 };

@@ -6761,7 +6761,9 @@ make_claude_handler <- function(options       = NULL,
     model = list(
       value = initial_model,
       options = model_options
-    )
+    ),
+    # OPT-019: backend agent name for user-facing text.
+    agent_label = "Claude"
   )
   # 预热:提前 get_client(连接 CLI 子进程并缓存),使该线程首条消息不再冷启动。
   attr(handler_fn, "warmup") <- function(thread_id, project = NULL) {

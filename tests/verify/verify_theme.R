@@ -98,7 +98,7 @@ main <- function() {
   }
   palette <- function() {
     value(
-      "['chat_light','chat_dark','chat_auto'].map(id=>{const e=document.getElementById(id),r=e.querySelector('.aui-thread-root'),s=getComputedStyle(r);return {id,dark:e.classList.contains('dark'),background:s.backgroundColor,primary:getComputedStyle(e).getPropertyValue('--primary').trim(),radius:getComputedStyle(e).getPropertyValue('--radius').trim()}})"
+      "['chat_light','chat_dark','chat_auto'].map(id=>{const e=document.getElementById(id),r=e.querySelector('.aui-thread-root'),s=getComputedStyle(r);return {id,dark:e.classList.contains('dark')||e.classList.contains('aui-dark')||e.getAttribute('data-bs-theme')!=='light',background:s.backgroundColor,primary:getComputedStyle(e).getPropertyValue('--primary').trim(),radius:getComputedStyle(e).getPropertyValue('--radius').trim()}})"
     )
   }
   hover_rgba <- function(selector, property) {
@@ -146,10 +146,11 @@ main <- function() {
   )))
   check("custom background actually paints the light widget", identical(initial[[1L]]$background, "rgb(239, 246, 255)"))
   check("custom radius reaches the widget", identical(initial[[1L]]$radius, "1rem"))
+  # OPT-018 (Plan 186): dark is temporarily disabled; dark_mode = TRUE and "auto" render light.
   check(
-    "fixed dark and auto-light palettes are isolated",
-    !initial[[1L]]$dark && initial[[2L]]$dark && !initial[[3L]]$dark &&
-      initial[[2L]]$background != initial[[3L]]$background &&
+    "dark_mode TRUE and auto render the light palette; custom light stays isolated",
+    !initial[[1L]]$dark && !initial[[2L]]$dark && !initial[[3L]]$dark &&
+      identical(initial[[2L]]$background, initial[[3L]]$background) &&
       initial[[1L]]$background != initial[[3L]]$background
   )
   check("host colors remain unchanged outside widgets", host_colors_unchanged())
@@ -194,9 +195,8 @@ main <- function() {
     }
     link <- link_palette(id)
     expected <- c(37L, 99L, 235L, 255L)
-    if (mode == "dark") expected <- c(96L, 165L, 250L, 255L)
     cat("LINK_PALETTE ", jsonlite::toJSON(link, auto_unbox = TRUE), "\n", sep = "")
-    check(paste(id, "uses the correct light/dark link palette"),
+    check(paste(id, "uses the light link palette"),
           identical(as.integer(unlist(link$color)), expected))
     check(paste(id, "links remain underlined and meet AA contrast"),
           isTRUE(link$underline) && link$contrast >= 4.5)
@@ -207,29 +207,26 @@ main <- function() {
       id, mode
     ))))
   }
-  check("dark assistant text uses its foreground token", isTRUE(value(
-    "(()=>{const e=document.querySelector('#chat_dark [data-slot=aui_assistant-text] p');return !!e&&getComputedStyle(e).color==='oklch(0.985 0 0)'})()"
+  check("dark_mode = TRUE assistant text uses the light foreground token", isTRUE(value(
+    "(()=>{const e=document.querySelector('#chat_dark [data-slot=aui_assistant-text] p');return !!e&&getComputedStyle(e).color==='oklch(0.141 0.005 285.823)'})()"
   )))
 
   scheme("dark")
-  check("auto mode follows a system dark change", wait_for("document.getElementById('chat_auto').classList.contains('dark')"))
+  Sys.sleep(0.5)
   dark <- palette()
-  check("auto dark paints the same palette as fixed dark", identical(dark[[2L]]$background, dark[[3L]]$background))
-  check("auto links follow the dark palette", identical(
-    as.integer(unlist(link_palette("chat_auto")$color)), c(96L, 165L, 250L, 255L)
+  check("auto mode stays light under a system dark change",
+        !any(vapply(dark, function(p) isTRUE(p$dark), logical(1))) && identical(dark, initial))
+  check("auto links keep the light palette under system dark", identical(
+    as.integer(unlist(link_palette("chat_auto")$color)), c(37L, 99L, 235L, 255L)
   ))
   check(
     "system dark does not alter the explicit light theme",
     !dark[[1L]]$dark && identical(dark[[1L]]$background, initial[[1L]]$background)
   )
   scheme("light")
-  check("auto mode follows system light again", wait_for("!document.getElementById('chat_auto').classList.contains('dark')"))
+  Sys.sleep(0.3)
   restored <- palette()
-  check(
-    "fixed dark remains dark and auto-light recovers its original colors",
-    restored[[2L]]$dark && identical(restored[[2L]]$background, initial[[2L]]$background) &&
-      identical(restored[[3L]]$background, initial[[3L]]$background)
-  )
+  check("all palettes are unchanged after system light again", identical(restored, initial))
   check("system scheme changes leave host colors unchanged", host_colors_unchanged())
   check("widget link rules do not recolor host links", identical(
     value("getComputedStyle(document.getElementById('host_web_link')).color"), host_link_color
@@ -249,7 +246,8 @@ main <- function() {
   ))
   check("host colors remain unchanged after reload", host_colors_unchanged())
   scheme("dark")
-  check("remounted auto theme keeps its live media listener", wait_for("document.getElementById('chat_auto').classList.contains('dark')"))
+  Sys.sleep(0.5)
+  check("remounted auto theme stays light under system dark", identical(palette(), initial))
   check("zero console errors or runtime exceptions", length(errors) == 0L)
   check("zero direct window errors", length(window_errors()) == 0L)
   check("zero network or HTTP errors", length(network_errors) == 0L)

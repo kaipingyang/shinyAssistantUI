@@ -387,9 +387,13 @@ converted to assistant-ui's HSL-component format. Applied as scoped CSS
 variables on this widget only (multiple widgets can have different themes).
 Example: \code{theme = assistant_theme(primary = "#2563eb")}.}
 
-\item{dark_mode}{Dark color scheme control: \code{FALSE} (light, default), \code{TRUE}
-(dark), or \code{"auto"} (follow the OS/browser \code{prefers-color-scheme}). A custom
-\code{theme} overrides individual tokens in either mode.}
+\item{dark_mode}{Dark color scheme control: \code{FALSE} (light, default), \code{TRUE},
+or \code{"auto"}. \strong{Dark mode is temporarily disabled}: the built-in dark palette
+left the composer and tool results unreadable, so \code{TRUE} and \code{"auto"} currently
+render the light theme (with a one-time warning per R session) and the widget
+stays light even when the OS/browser or a host bslib page is dark. The argument
+is kept so apps need no change when a complete dark theme returns. A custom
+\code{theme} still overrides individual tokens.}
 
 \item{show_timestamps}{Logical. If \code{TRUE}, each user/assistant message shows
 its send time (HH:MM), derived from the message id. Defaults to \code{FALSE}.

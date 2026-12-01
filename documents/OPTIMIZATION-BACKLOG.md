@@ -271,15 +271,31 @@ v1 存储里 29 个顶层会话没有 `title`，**全部是 `.jsonl` 为空的�
 `preview` = 标题或首问（≤200 字），供侧栏搜索。同时纳入 v2 存储（同 id 取最新更新的那份）。真实目录：21 个可见会话，0 个裸 id；
 全量列举冷 1.15 s / 热 0.29 s。
 
-### OPT-018 深色模式下输入框与工具结果不可读　【待定，P1】
+### OPT-018 深色模式下输入框与工具结果不可读　【部分完成（待提交）：暂时只用浅色；真正的深色主题仍待做，P1；Plan 186】
 截图脚本（tools/screenshots，2026-12-01）发现：dark 时 composer 仍是白底、按钮文字几乎不可见；工具结果框文字不可见
 （`dark_mode = "auto"` 的 fixture 同样）。addin 外壳也没有深色开关。
+- 用户决定（为尽快发布）：深色时保持浅色样式。`dark_mode = TRUE` 与 `"auto"` 都解析为浅色（R 每会话警告一次，
+  `@param` 已注明暂停）；前端 `resolveColorScheme()` 恒为 light，widget 元素固定 `data-bs-theme="light"` +
+  `color-scheme: light`，`.assistantUI/.aui-root` 在 base 层自带文字色（宿主 bslib 深色时不再继承浅色正文 → 白底浅字）；
+  调色板类改为 widget 自有的 `.aui-dark`（宿主 `<html class="dark">` 不再翻转变量；目前无人设置，留作将来深色主题入口）。
+- 门禁 `verify_ui_polish.R`（系统深色 + 宿主 bslib 深色：composer 底色亮、文字对比 ≥ 4.5、无 < 3:1 可见文字）；
+  `verify_theme.R` / `verify_theming_tabs.R` 改为新契约。
+- 仍待：完整深色调色板（composer、工具结果框、代码块），届时只需改 `resolveColorScheme()` 并恢复门禁中的深色断言。
 
-### OPT-019 Kiro 审批按钮仍写 "Deny & tell Claude…"　【待定，P2】
+### OPT-019 Kiro 审批按钮仍写 "Deny & tell Claude…"　【完成（待提交），P2；Plan 186】
 Kiro 后端下应换成不提 Claude 的文案（如 "Deny & explain…"），按后端能力选择。
+- 实现：`ui_capabilities$agent_label`（Claude handler "Claude"，Kiro 外壳 "Kiro"）→ 前端 `resolveAgentLabel()` /
+  `useAgentLabel()`；缺省 "Claude"（通用 widget 文案不变）。Kiro 显示 "Deny & tell Kiro…"、占位 "Tell Kiro what to do differently"。
+  同时改走标签：IDE 文件眼睛按钮、Starting/Waiting for …、… checklist、run_r 审核面板、Auto-run R (…)、context 提示、
+  Show … edits in RStudio、Performance Orb CLI 提示。未改：slash 分类 "Claude Code"（仅 Claude SDK 实时命令）。
+  门禁 `verify_ui_polish.R`（审批卡与整页无 "Claude"）。
 
-### OPT-020 窄宽度（≈420 px，未折叠侧栏）Claude 的 Manual/Default 控件重叠　【待定，P2】
+### OPT-020 窄宽度（≈420 px，未折叠侧栏）Claude 的 Manual/Default 控件重叠　【完成（待提交），P2；Plan 186】
 RStudio Viewer 窄窗口常见；需在 composer 工具条做换行或折叠。
+- 修复：`ComposerAction` 改为 `flex-wrap`（gap-x-1.5 / gap-y-1），控件组 `display: contents` 让每个控件单独换行，
+  发送组 `ml-auto shrink-0` 留在最后一行右侧；宽屏不换行、间距不变，紧凑密度规则不变。Kiro 原先也重叠（权限下拉压住麦克风）。
+- 门禁 `verify_ui_polish.R`：420 px 且侧栏展开时 Claude / Kiro 工具条控件矩形两两不重叠、都在 composer 内、无横向滚动。
+- 观察（未改）：420 px 时侧栏约占 220 px，composer 仅约 150 px 宽（工具条 3 行）；Kiro 页右下角 Performance Orb 浮在发送按钮上，可另开项。
 
 ### OPT-021 打开重内容历史页主线程冻结 2.7–3.4 s　【完成（待提交），P1；Plan 184】
 OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write 卡 + 30 段 Markdown + 42 行 R 代码块 + 20 行表格）

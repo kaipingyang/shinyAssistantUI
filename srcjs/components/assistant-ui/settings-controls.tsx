@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDownIcon, SettingsIcon, XIcon } from "lucide-react";
-import { useShinyConfig } from "../../shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { RunROutputReviewToggle } from "@/components/assistant-ui/run-r-review-panel";
 import type {
@@ -285,6 +285,7 @@ function ShowClaudeEditsInRStudioToggle() {
     showClaudeEditsInRStudio,
     setShowClaudeEditsInRStudio,
   } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   if (showClaudeEditsInRStudio === undefined || !setShowClaudeEditsInRStudio) {
     return null;
   }
@@ -299,7 +300,7 @@ function ShowClaudeEditsInRStudioToggle() {
         onChange={(event) => setShowClaudeEditsInRStudio(event.target.checked)}
       />
       <span className="text-foreground font-medium">
-        Show Claude edits in RStudio
+        Show {agentLabel} edits in RStudio
       </span>
     </label>
   );

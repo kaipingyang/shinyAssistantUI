@@ -379,6 +379,17 @@ stat、PSI avg10、累计计数及采样间增量；旧 v2/v3 帧保持原形状
 不新建定时器（分辨率即 guard 节奏）。CPU PSI 或滞后高时 `allows()` 只拒绝后台操作（warmup 等），
 前台从不看 CPU；CPU/滞后字段不写入冻结的诊断日志。门禁 `verify_cpu_pressure.R`。
 
+### 深色暂停、后端文案与窄工具条（Plan 186）
+
+OPT-018：内置深色调色板不完整，`dark_mode` 的 TRUE/"auto" 暂时都解析为浅色（R `.aui_resolve_dark_mode()`
+每会话警告一次；JS `resolveColorScheme()` 恒为 light）。`widget-theme.ts` 给挂载元素写
+`data-bs-theme="light"` + `color-scheme: light`，`globals.css` base 层让 `.assistantUI/.aui-root` 自带
+`color: var(--foreground)`——否则宿主 bslib 深色的浅色正文会继承进白底（实测对比 1.27）。调色板类与
+Tailwind `dark:` 变体改为 widget 自有 `.aui-dark`，宿主 `.dark` 不再影响。恢复深色时只改 `resolveColorScheme()`。
+OPT-019：用户可见的 agent 名走 `ui_capabilities$agent_label` → `useAgentLabel()`，缺省 "Claude"；
+新增提到 agent 的文案不要硬编码 "Claude"。OPT-020：`ComposerAction` 是 `flex-wrap`，控件组 `display: contents`，
+发送组 `ml-auto`；不要恢复 `justify-between` + 不换行（420 px 时互相压住）。门禁 `verify_ui_polish.R`。
+
 ### bslib 与 Tailwind 主色类
 
 Bootstrap 的 `.bg-primary` / `.text-primary` 使用未分层的 `!important`，会盖过

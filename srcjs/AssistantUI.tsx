@@ -17,7 +17,7 @@ import { ThreadSidebar, SidebarToggleButton, useSidebarCollapse } from "@/compon
 import { SidebarSettings } from "@/components/assistant-ui/settings-controls";
 import { WorkingDirBar } from "@/components/assistant-ui/working-dir-bar";
 import { useShinyRuntime } from "./runtime";
-import { mergeSlashCommands } from "./helpers";
+import { mergeSlashCommands, resolveAgentLabel } from "./helpers";
 import { ShinyToolFallback } from "./shiny-tool-fallback";
 import { ArtifactPanel } from "./artifact-panel";
 import { registerApprovalHandler, unregisterApprovalHandler } from "./approval-registry";
@@ -213,6 +213,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     setAssistantTextSize: rt.setAssistantTextSize,
     runREnabled: rt.runREnabled,
     setRunREnabled: rt.setRunREnabled,
+    agentLabel: resolveAgentLabel(config),
     showClaudeEditsInRStudio: rt.showClaudeEditsInRStudio,
     setShowClaudeEditsInRStudio: rt.setShowClaudeEditsInRStudio,
     autoStartCopilotApi: rt.autoStartCopilotApi,

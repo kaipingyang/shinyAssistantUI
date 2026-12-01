@@ -105,7 +105,9 @@
     invisible(NULL)
   }
   attr(handler, "ui_capabilities") <- list(
-    permission_mode = list(value = state$mode, options = .kiro_permission_options())
+    permission_mode = list(value = state$mode, options = .kiro_permission_options()),
+    # OPT-019: user-facing text names Kiro, not Claude.
+    agent_label = "Kiro"
   )
   # Current (adapter-wide) mode, so a browser session opened later shows it.
   attr(handler, "permission_mode") <- function() state$mode

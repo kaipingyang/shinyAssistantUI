@@ -26,7 +26,7 @@ server <- function(input, output, session) {
     handler = h,
     theme = assistant_theme(primary = "#a21caf", background = "#eff6ff", radius = "1rem")
   )
-  # 暗色模式(无自定义色,走内置 .dark 调色板)
+  # OPT-018: dark_mode 暂时停用,TRUE 与 "auto" 均渲染浅色(每个 R 会话警告一次)
   assistantUIServer("chat_dark", handler = h, dark_mode = TRUE)
   assistantUIServer("chat_auto", handler = h, dark_mode = "auto")
 }

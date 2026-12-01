@@ -3,7 +3,7 @@
 @source not "./**/*.test.ts";
 @source not "./**/*.test.tsx";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.aui-dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -75,7 +75,7 @@
   --sidebar-ring: oklch(0.705 0.015 286.067);
 }
 
-.dark {
+.aui-dark {
   --aui-link-color: #60a5fa;
   --aui-link-hover-color: #93c5fd;
   --background: oklch(0.141 0.005 285.823);
@@ -109,6 +109,13 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+  /* OPT-018 (Plan 186): the widget owns its text colour. A host page in Bootstrap dark
+     mode (bslib input_dark_mode) sets a light inherited body colour that would otherwise
+     paint light-on-light inside our light surfaces. Base layer: utilities still win. */
+  .assistantUI,
+  .aui-root {
+    color: var(--foreground);
   }
 }
 
