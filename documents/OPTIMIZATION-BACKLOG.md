@@ -308,7 +308,7 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 - 已知取舍/后续：补全完成前浏览器 Ctrl+F 搜不到延后行（约 4 s）；窗口化模式（>60 行）下窗口移动仍是列表级插入，
   会整表重算已挂载行（流式追加新行同理，非本次引入）；后续可评估 Prism token 改用 class 样式（降低每元素样式成本）。
 
-### OPT-022 kiro-cli 版本要求与升级提示　【已定，P1；等 OPT-021 完成后开始】
+### OPT-022 kiro-cli 版本要求与升级提示　【完成，P1；77511ca，Plan 185】
 用户决定（2026-12-01）：**必须支持 v3 引擎**（`kiro-cli acp --help` 含 `--agent-engine`，且版本 ≥ 3.0），否则 Kiro Chat
 不开始对话，只显示“需要支持 v3 的 kiro-cli，当前 x.y”+“升级 kiro-cli”。支持 v3 时，后台 `kiro-cli update --check`
 （≤ 每天一次，结果存 `~/.shinyassistantui/kiro/`）发现新版则提示“kiro-cli b 可用（当前 a），是否升级？”，
