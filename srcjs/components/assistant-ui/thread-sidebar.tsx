@@ -6,6 +6,7 @@ import {
   type ButtonHTMLAttributes,
   type FC,
   type PropsWithChildren,
+  type ReactNode,
 } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -75,8 +76,8 @@ export const SidebarToggleButton: FC<
  * fully get out of the way when collapsed.
  */
 export const ThreadSidebar: FC<
-  PropsWithChildren<{ collapsed: boolean; onToggle: () => void }>
-> = ({ collapsed, onToggle, children }) => {
+  PropsWithChildren<{ collapsed: boolean; onToggle: () => void; headerActions?: ReactNode }>
+> = ({ collapsed, onToggle, headerActions, children }) => {
   if (collapsed) return null;
   return (
     <div
@@ -84,7 +85,10 @@ export const ThreadSidebar: FC<
       data-collapsed="false"
       className="aui-thread-list-sidebar relative flex w-56 shrink-0 flex-col overflow-hidden border-r p-2"
     >
-      <SidebarToggleButton collapsed={false} onToggle={onToggle} className="mb-1 self-end" />
+      <div className="mb-1 flex items-center justify-end gap-1">
+        {headerActions}
+        <SidebarToggleButton collapsed={false} onToggle={onToggle} />
+      </div>
       {children}
     </div>
   );

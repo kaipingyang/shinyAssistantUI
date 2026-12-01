@@ -155,6 +155,8 @@ for (name in names(apps)) {
   page <- new_page(apps[[name]]$port, "light", "media", c(1280L, 800L), 1)
   page$go("/")
   page$waitf("!!document.querySelector('[data-slot=aui_performance_orb]')", 20, "orb")
+  chk(paste(name, "no Viewer fullscreen button outside RStudio (OPT-024)"),
+      !isTRUE(page$val("!!document.querySelector('[data-slot=aui_viewer_zoom]')")))
   check_widths(page, name, "empty")
   page$viewport(1280L, 800L)
   page$send("say hello")
