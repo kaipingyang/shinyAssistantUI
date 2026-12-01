@@ -13,6 +13,7 @@ import type { PerformanceOrbController } from "./performance-orb";
 import type { ChecklistSnapshot } from "./checklist-reducer";
 import type { MonitoredTask } from "./task-monitor";
 import type { LazyToolResultClient } from "./lazy-tool-result";
+import type { LazyFullTextClient } from "./lazy-full-text";
 import type { FileReferenceView } from "./file-reference";
 
 export interface ShinyCommand { name: string; description?: string; prompt: string; category?: string; source?: string; kind?: string; argumentHint?: string; }
@@ -209,6 +210,8 @@ export interface ShinyConfigCtx {
   setAutoStartCopilotApi?: (value: boolean) => void;
   /** Session-scoped progressive loader for metadata-only large tool results. */
   lazyToolResults?: LazyToolResultClient;
+  /** Plan 179: whole-text loader for lazy tool arguments and html/table/image results. */
+  lazyFullText?: LazyFullTextClient;
   /** CSS length capping chat content width; undefined = full width (default). */
   threadMaxWidth?: string;
 }
