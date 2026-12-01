@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.7.9021
+
+- **Kiro Chat / Kiro Workspace 插件入口**：与 Claude Code Chat 共用同一外壳（侧栏历史、工作目录、设置、run_r、AskUserForm、后台 Job），后端为 `kiro-cli acp`。侧栏与终端 kiro-cli 共享 `~/.kiro/sessions/cli` 中属于当前项目的会话，打开历史用 `session/load` 回放；权限模式为“每次询问 / 全部信任”；Claude 专属控件（模型、context 环、compact 等）在 Kiro 中隐藏。Kiro 额度等错误会显示具体原因。
+- **后端解耦**：插件外壳通过 S3 后端适配器访问后端（设置、会话、slash、MCP、后台 Job 记录）；成员出错不再静默，写入诊断后按原方式降级。旧的 `.claude_bg_*` 后台 Job 记录仍可复用。
+- **消息间距**：工具卡之间 2px，用户消息前后 24px（Compact 8px），审批结果仍单独一行；复制/重试栏只在最后一轮末尾显示，鼠标移到之前的轮次时临时展开。
+- **超大会话历史**：历史索引改为增量更新，回合结束的核对只读新增部分；首次为大文件建索引在后台进程进行并提示 “Indexing large conversation history…”。300 MB 会话追加一轮后核对约 1 秒，不再卡住插件。
+- **修复**：`/compact` 期间输入框仍可编辑；`make_claude_handler()` 重连时丢弃调用方的 `cli_path` 等选项；Kiro 中 Stop 后工具卡不收尾、审批卡参数为空、回复混入下一轮更新。
+
 # shinyAssistantUI 0.5.7.9020
 
 - **Claude addin 默认使用 Kiro 模型**：通过 `claude-kiro --ensure-proxy` 非阻塞启动本地 kiro.rs 代理；Settings → Model backend 可切回即将停用的 copilot-api。未安装或版本过旧时，提示可打开包内附带的安装器完成安装或升级。
