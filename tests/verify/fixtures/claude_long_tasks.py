@@ -23,6 +23,11 @@ if not 1 <= WAIT_SECONDS <= 150:
 SESSION = None
 if "--resume" in sys.argv:
     SESSION = sys.argv[sys.argv.index("--resume") + 1]
+else:
+    # Newer ClaudeAgentSDK passes the flag as a single `--resume=<id>` token.
+    for _arg in sys.argv:
+        if _arg.startswith("--resume="):
+            SESSION = _arg.split("=", 1)[1]
 SESSION = str(uuid.UUID(SESSION)) if SESSION else str(uuid.uuid4())
 TRANSCRIPT = CONFIG / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(ROOT))
 TRANSCRIPT.mkdir(parents=True, exist_ok=True)
