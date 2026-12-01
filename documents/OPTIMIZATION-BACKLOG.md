@@ -358,8 +358,17 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 状态与用户手动切换不同步时按“切换”处理；非 RStudio Viewer（浏览器、普通 Shiny）时隐藏。门禁用 rstudio-ide-verify
 在真实 rsession 中验证面板放大与恢复。
 
-### OPT-025 Kiro 页面 Performance Orb 浮在发送按钮上　【待定，P2】
+### OPT-025 Kiro 页面 Performance Orb 浮在发送按钮上　【完成，P2；Plan 187】
 OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽度更明显）。Orb 位置应避开 composer。
+- 根因：Orb 固定 `absolute bottom-3 end-3`（距底 12 px），composer 在 sticky 页脚里；内容列伸到面板右缘时
+  （420 px，以及 Kiro/Claude 1280 px 回合后）Orb 正压在发送按钮那一行。改前门禁 4/8 个场景相交（发送按钮、composer、meta 行）。
+- 修复（仅前端 `srcjs/performance-orb.tsx`）：纯函数 `orbBottomOffset()`——默认仍在右下角；若 Orb 与 composer 页脚
+  （`[data-slot=aui_thread-viewport-footer]`：状态面板 + composer + 工具条 + meta 行）或可见的回到底部按钮相交，
+  就移到其上方 8 px（多障碍逐个清除，夹在面板内）。只在布局变化时测量（ResizeObserver：面板 / 页脚 / 内容列 /
+  消息组；回到底部按钮 `disabled` 变化；窗口 resize），不轮询、不随帧测量。Orb 原本不可拖动，仍不可拖动。
+- 验证：vitest `performance-orb-clearance.test.tsx`（7）；`tests/verify/verify_orb_clearance.R`（Claude/Kiro 假 peer，
+  1280 与 420 px、侧栏展开、空线程与回合后，Orb 与页脚内所有可见控件不相交，0 console 错误）34/34；
+  改前（旧安装包）同脚本 4 项 FAIL。
 
 ### OPT-026 插件放进 RStudio Sidebar（左侧全高度面板）　【待定，暂不排期】
 RStudio 2026.10.1 已有 Sidebar 区域（命令 `layoutZoomSidebar` / `layoutZoomChat`；Posit Assistant 1.7.0 也在此）。
