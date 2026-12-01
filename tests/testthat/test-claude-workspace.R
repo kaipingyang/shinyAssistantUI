@@ -276,6 +276,9 @@ test_that("selecting a new Workspace project prepends it without reordering exis
 })
 
 test_that("background job preserves workspace spec and display name", {
+  # The default log factory writes under HOME: keep it in a temp folder.
+  temp_home <- withr::local_tempdir()
+  withr::local_envvar(HOME = temp_home, SHINYASSISTANTUI_HOME = file.path(temp_home, ".shinyassistantui"))
   seen <- new.env(parent = emptyenv())
   spec <- list(
     project = "/workspace/one",

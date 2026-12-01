@@ -250,7 +250,10 @@
       include_partial_messages    = TRUE
     )
   }
-  .migrate_addin_storage()
+  # Plan 176: reconcile old-file drift (cheap stats) and pin this process to the
+  # layout it starts with; background migration starts in onStart, never here.
+  .aui_storage_startup(pin = TRUE)
+  if (!.aui_layout_complete()) .migrate_addin_storage()
   # Plan 45/46:持久化 UI 偏好 —— 合并到 ~/.claude_addin/addin_settings.json(JSON,可手改)。
   # 首次运行若发现旧的 *_.rds 偏好,一次性迁移进 json 并删除旧文件(老用户无感)。
   .migrate_addin_settings()
@@ -316,13 +319,15 @@
     options$permission_mode <- settings_state$v$defaultPermissionMode  # handler initial + new-thread default
   }
   # session_map stored in user home to survive project switches
-  session_map_path <- .claude_addin_path("session_map.rds")
+  # (claude/ in the new layout; tool_decisions/tool_metadata follow its directory)
+  session_map_path <- .aui_storage_path("session_map")
   # 归档软隐藏存储（per-project，存于 home 以跨会话保留）
-  archived_path <- .claude_addin_path("archived.rds")
+  # Plan 176: per backend in the new layout (claude/ or kiro/archived.rds).
+  archived_path <- .aui_storage_path("archived", backend = backend)
   # Ordinary Chat keeps its historical single mutable cwd. Workspace uses a
   # thread-bound router so changing the selected project cannot reroute existing
   # or queued conversations.
-  projects_path <- .claude_addin_path("projects.rds")
+  projects_path <- .aui_storage_path("projects")
   dir_state <- new.env(parent = emptyenv())
   dir_state$cwd <- project
   workspace_router <- if (isTRUE(workspace)) {
@@ -344,7 +349,7 @@
   # Files 面板跟随偏好（持久化，默认 TRUE）：切目录时是否同步 RStudio Files 面板。
   follow_pref <- new.env(parent = emptyenv())
   follow_pref$on <- {
-    p <- .claude_addin_path("follow_files.rds")
+    p <- .aui_storage_path("follow_files")
     v <- if (file.exists(p)) tryCatch(readRDS(p), error = function(e) TRUE) else TRUE
     if (is.logical(v) && length(v) == 1L && !is.na(v)) v else TRUE
   }
@@ -458,13 +463,16 @@
     kiro_options$mcp_servers <- function(thread_id) {
       .filter_run_r_mcp(shell_mcp_servers, isTRUE(settings_state$v$runREnabled), thread_id)
     }
-    kiro_options$permission_mode <- if (identical(permission_mode, "trust_all")) "trust_all" else "ask"
+    # Plan 176: an explicit ask/trust_all wins; otherwise the persisted mode.
+    kiro_options$permission_mode <- .kiro_resolve_permission_mode(permission_mode)
     adapter <- kiro_adapter(options = kiro_options)
     handler <- .kiro_shell_handler(
       adapter, project_for,
       cli_available = kiro_cli_available, command = kiro_command,
       permission_mode = kiro_options$permission_mode
     )
+    # Plan 176: the composer switch persists to kiro/settings.json.
+    handler <- .kiro_persist_permission_mode(handler)
   }
   backend_call <- function(member, ...) {
     .addin_adapter_call(adapter, member, ...,
@@ -862,7 +870,7 @@
       files_pane_follow = if (native_picker) follow_pref$on else NULL,
       on_toggle_files_pane_follow = function(v) {
         follow_pref$on <- isTRUE(v)
-        tryCatch(saveRDS(follow_pref$on, .claude_addin_path("follow_files.rds")),
+        tryCatch(saveRDS(follow_pref$on, .aui_storage_path("follow_files")),
                  error = function(e) NULL)
         # 刚开启 → 立即把 Files 面板跟到当前目录（Bug2：开启动作本身也导航）。
         if (isTRUE(v)) .addin_files_pane_navigate_soon(cur_dir())
@@ -997,7 +1005,7 @@
     }, once = TRUE, ignoreNULL = TRUE, ignoreInit = TRUE)
 
     # 最近工作目录（存 home，跨会话保留；最近在前，上限 8）。
-    recent_path <- .claude_addin_path("recent_dirs.rds")
+    recent_path <- .aui_storage_path("recent_dirs")
     read_recent <- function() {
       if (!file.exists(recent_path)) return(character(0))
       v <- tryCatch(readRDS(recent_path), error = function(e) character(0))
@@ -1054,10 +1062,13 @@
     }
   }
   handler_cleanup <- .claude_once_handler_cleanup(adapter)
+  storage_background <- new.env(parent = emptyenv())
   app_cleaned <- FALSE
   app_cleanup <- function() {
     if (app_cleaned) return(invisible(FALSE))
     app_cleaned <<- TRUE
+    if (is.list(storage_background$job))
+      tryCatch(storage_background$job$cancel(), error = function(error) NULL)
     tryCatch(settings_coordinator$dispose(), error = function(error) NULL)
     if (!is.null(ask_form_endpoint)) {
       tryCatch(ask_form_endpoint$close(), error = function(error) NULL)
@@ -1086,7 +1097,12 @@
   app <- shiny::shinyApp(
     ui,
     server,
-    onStart = function() shiny::onStop(app_cleanup, session = NULL)
+    onStart = function() {
+      shiny::onStop(app_cleanup, session = NULL)
+      # Plan 176: migration + job-log pruning run later, in small ticks, after
+      # the app is serving; nothing here touches the disk.
+      storage_background$job <- .aui_storage_start_background()
+    }
   )
   attr(app, "shinyAssistantUI_cleanup") <- app_cleanup
   attr(app, "shinyAssistantUI_cleanup_guard") <- cleanup_guard
@@ -1318,13 +1334,17 @@
         sep = "-")
 }
 
+# Plan 176: <parent>/logs/jobs/<backend>-<mode>-<stamp>-g<n>-p<port>.log, pruned
+# in the background (30 days / 200 files) by .aui_storage_start_background().
 .claude_bg_log_path <- function(spec, port, nonce, generation,
-                                home = Sys.getenv("HOME", unset = "~")) {
-  directory <- .claude_addin_path("logs", home = home)
+                                home = NULL, backend = "claude") {
+  directory <- .aui_storage_path("logs", home = home)
   suppressWarnings(dir.create(directory, recursive = TRUE, showWarnings = FALSE))
   stamp <- format(Sys.time(), "%Y%m%dT%H%M%S", tz = "UTC")
+  backend <- gsub("[^a-z0-9]", "", tolower(as.character(backend %||% "claude")[[1L]]))
+  if (!nzchar(backend)) backend <- "claude"
   file.path(directory, sprintf(
-    "%s-%s-g%d-p%d.log", .claude_bg_mode(spec), stamp,
+    "%s-%s-%s-g%d-p%d.log", backend, .claude_bg_mode(spec), stamp,
     as.integer(generation), as.integer(port)
   ))
 }
@@ -1562,7 +1582,7 @@
 .claude_bg_startup_root <- function(project = NULL) {
   roots <- path.expand(c(
     file.path(tempdir(), "shinyAssistantUI-job-startup"),
-    .claude_addin_path("job-startup")
+    .aui_storage_path("job_startup")
   ))
   usable <- roots[!vapply(roots, .claude_bg_path_within, logical(1), parent = project)]
   if (!length(usable)) {
@@ -1875,7 +1895,7 @@
     if (is.null(log_value)) {
       log_value <- .call_compatible_callback(log_path_factory, list(
         spec = request, port = port_value, nonce = nonce_value,
-        generation = generation
+        generation = generation, backend = bg$id
       ))
     }
     log_value <- as.character(log_value)[[1L]]
@@ -2135,7 +2155,11 @@ claude_workspace_addin <- function(
   project <- project %||% .addin_project()
   in_rstudio <- requireNamespace("rstudioapi", quietly = TRUE) &&
     isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+  # Plan 176: merge old-file drift before reading launch settings (no pin: the
+  # main session follows layout.json; only app processes pin).
+  .aui_storage_startup(pin = FALSE)
   .migrate_addin_settings()
+  if (!is_claude) permission_mode <- .kiro_resolve_permission_mode(permission_mode)
   launch_document <- .read_addin_settings_document()
   launch_contract <- .capture_addin_launch_contract(
     launch_document$settings,
@@ -2180,6 +2204,9 @@ claude_workspace_addin <- function(
   )
   if (!is_claude) app_args$backend <- backend
   app <- do.call(.claude_chat_app, app_args)
+  # The foreground app pinned the layout in this (long-lived) session; release
+  # it when the gadget ends so later launches follow layout.json.
+  on.exit(.aui_storage_unpin(), add = TRUE)
   viewer_function <- if (!in_rstudio) {
     shiny::browserViewer()
   } else {
