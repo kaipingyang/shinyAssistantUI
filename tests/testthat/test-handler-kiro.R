@@ -716,3 +716,178 @@ test_that("mcp_ready_timeout is validated (OPT-015)", {
   expect_error(make_kiro_handler(mcp_ready_timeout = -1), "mcp_ready_timeout")
   expect_error(make_kiro_handler(mcp_ready_timeout = NA_real_), "mcp_ready_timeout")
 })
+
+# ---- OPT-016: v2 MCP status, connect phase, prewarm, lazy history load ----------
+
+kiro_hold_client <- function() {
+  log <- new.env(parent = emptyenv())
+  log$requests <- list()
+  log$spawned <- 0L
+  log$hold <- list()
+  factory <- function(on_notification = NULL, ...) {
+    log$notify <- on_notification
+    log$spawned <- log$spawned + 1L
+    list(
+      request = function(method, params = NULL, on_response = NULL) {
+        log$requests[[length(log$requests) + 1L]] <- list(method = method, params = params)
+        if (identical(method, "session/new") && isTRUE(log$hold_new)) {
+          return(promises::promise(function(resolve, reject) {
+            log$hold[[length(log$hold) + 1L]] <- function() resolve(list(sessionId = "held-1"))
+          }))
+        }
+        if (identical(method, "session/new")) {
+          return(promises::promise_resolve(list(sessionId = paste0("new-", length(log$requests)))))
+        }
+        if (identical(method, "session/prompt")) {
+          if (is.function(on_response)) on_response(list(result = list(stopReason = "end_turn")))
+          return(promises::promise_resolve(list(stopReason = "end_turn")))
+        }
+        promises::promise_resolve(list())
+      },
+      notify = function(method, params = NULL) invisible(TRUE),
+      close = function() invisible(TRUE)
+    )
+  }
+  list(log = log, factory = factory)
+}
+
+start_kiro_turn_phases <- function(handler, message, thread_id, log) {
+  events <- character()
+  state <- new.env(parent = emptyenv())
+  state$settled <- FALSE
+  state$done <- FALSE
+  state$cancel <- NULL
+  mark <- function(what) state$events <- c(state$events, sprintf("%s@%d", what, length(log$requests)))
+  state$events <- character()
+  promise <- handler(
+    message = message, thread_id = thread_id, attachments = list(),
+    on_chunk = function(text) NULL, on_done = function(...) state$done <- TRUE,
+    on_error = function(message) state$error <- message,
+    on_tool_call = function(...) NULL, on_tool_result = function(...) NULL,
+    is_cancelled = function() FALSE, register_cancel = function(fn) state$cancel <- fn,
+    on_warming = function(active, resuming = FALSE) {
+      mark(paste0("warming:", tolower(as.character(isTRUE(active))),
+                  if (isTRUE(resuming)) ":resuming" else ""))
+    },
+    on_run_phase = function(stage) mark(paste0("phase:", stage))
+  )
+  promises::then(promise, function(value) state$settled <- TRUE,
+                 function(error) { state$promise_error <- error; state$settled <- TRUE })
+  state
+}
+
+test_that("v2 `_kiro/mcp/status` settles the MCP wait (OPT-016)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = kiro_wait_servers, mcp_ready_timeout = 30)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "v2", "thread-v2")
+  expect_true(kiro_pump_until(function() length(kiro_requests(rec$log, "session/new")) == 1L, 5))
+  status <- function(r, u) rec$log$notify("_kiro/mcp/status", list(
+    sessionId = "rec-1-1",
+    servers = list(list(name = "codegraph", status = "connected"),
+                   list(name = "r_session", status = r), list(name = "ui", status = u))))
+  status("connecting", "connecting")
+  status("connected", "connecting")
+  for (i in 1:30) later::run_now(0.01)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 0L)
+  # A failed server is settled too: waiting longer cannot add its tools.
+  status("connected", "failed")
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 1L)
+})
+
+test_that("the default MCP wait is 10 seconds (OPT-016)", {
+  expect_identical(formals(make_kiro_handler)$mcp_ready_timeout, 10)
+})
+
+test_that("a cold first turn reports connecting, then running once the prompt is sent (OPT-016)", {
+  rec <- kiro_hold_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn_phases(handler, "hi", "thread-p", rec$log)
+  expect_true(kiro_pump_until(function() isTRUE(state$settled), 5))
+  expect_true(state$done)
+  # warming on before session/new (request 2), off after it, running after the prompt (3).
+  expect_identical(state$events, c("warming:true@1", "warming:false@2", "phase:streaming@3"))
+  # A warm thread does not report connecting again.
+  again <- start_kiro_turn_phases(handler, "again", "thread-p", rec$log)
+  expect_true(kiro_pump_until(function() isTRUE(again$settled), 5))
+  expect_identical(again$events, "phase:streaming@4")
+})
+
+test_that("Stop while connecting settles at once and never sends the prompt (OPT-016)", {
+  rec <- kiro_hold_client()
+  rec$log$hold_new <- TRUE
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn_phases(handler, "hi", "thread-s", rec$log)
+  expect_true(kiro_pump_until(function() length(rec$log$hold) == 1L && is.function(state$cancel), 5))
+  state$cancel()
+  expect_true(kiro_pump_until(function() isTRUE(state$settled), 2))
+  expect_true(state$done)
+  expect_true("warming:false@2" %in% state$events)
+  # The session finishes in the background and is reused, still without a prompt.
+  rec$log$hold[[1L]]()
+  for (i in 1:30) later::run_now(0.01)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 0L)
+  rec$log$hold_new <- FALSE
+  next_turn <- start_kiro_turn_phases(handler, "next", "thread-s", rec$log)
+  expect_true(kiro_pump_until(function() isTRUE(next_turn$settled), 5))
+  prompts <- kiro_requests(rec$log, "session/prompt")
+  expect_length(prompts, 1L)
+  expect_identical(prompts[[1L]]$params$sessionId, "held-1")
+  expect_length(kiro_requests(rec$log, "session/new"), 1L)
+})
+
+test_that("prewarm starts the process and initialize once, without a session (OPT-016)", {
+  rec <- kiro_hold_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory)
+  withr::defer(attr(handler, "teardown")())
+  expect_true(attr(handler, "prewarm")())
+  expect_identical(vapply(rec$log$requests, `[[`, "", "method"), "initialize")
+  attr(handler, "prewarm")()
+  state <- start_kiro_turn(handler, "after", "thread-w2")
+  wait_kiro_turn(state, 5)
+  expect_identical(rec$log$spawned, 1L)
+  expect_length(kiro_requests(rec$log, "initialize"), 1L)
+  attr(handler, "teardown")()
+  expect_false(attr(handler, "prewarm")())
+})
+
+test_that("a history thread is bound lazily: session/load runs on the first send (OPT-016)", {
+  rec <- kiro_hold_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = list(list(name = "ui", command = "x", args = list(), env = list())),
+                               mcp_ready_timeout = 0)
+  withr::defer(attr(handler, "teardown")())
+  expect_true(attr(handler, "bind_session")("old-7", "thread-h", "/tmp/proj-h"))
+  expect_length(rec$log$requests, 0L)   # binding spawns nothing
+  state <- start_kiro_turn_phases(handler, "continue", "thread-h", rec$log)
+  expect_true(kiro_pump_until(function() isTRUE(state$settled), 5))
+  expect_identical(vapply(rec$log$requests, `[[`, "", "method"),
+                   c("initialize", "session/load", "session/prompt"))
+  load <- kiro_requests(rec$log, "session/load")[[1L]]$params
+  expect_identical(load$sessionId, "old-7")
+  expect_identical(load$cwd, "/tmp/proj-h")
+  expect_length(load$mcpServers, 1L)
+  expect_identical(kiro_requests(rec$log, "session/prompt")[[1L]]$params$sessionId, "old-7")
+  expect_true("warming:true:resuming@1" %in% state$events)
+  # Re-binding the same session is a no-op; the next turn loads nothing.
+  expect_false(attr(handler, "bind_session")("old-7", "thread-h"))
+  again <- start_kiro_turn_phases(handler, "more", "thread-h", rec$log)
+  expect_true(kiro_pump_until(function() isTRUE(again$settled), 5))
+  expect_length(kiro_requests(rec$log, "session/load"), 1L)
+})
+
+test_that("v2 available_commands_update feeds commands() (OPT-016)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory)
+  withr::defer(attr(handler, "teardown")())
+  wait_kiro_turn(start_kiro_turn(handler, "x", "thread-cmd"), 5)
+  rec$log$notify("session/update", list(sessionId = "rec-1-1", update = list(
+    sessionUpdate = "available_commands_update",
+    availableCommands = list(list(name = "compact", description = "Compact")))))
+  expect_identical(attr(handler, "commands")()[[1L]]$name, "compact")
+})

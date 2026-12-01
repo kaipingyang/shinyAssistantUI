@@ -2,8 +2,10 @@
 #
 # Wraps make_kiro_handler() (ACP over `kiro-cli acp`). Session list reads only
 # the small header json files Kiro keeps next to each transcript
-# (`~/.kiro/sessions/cli/<id>.json`); history uses ACP `session/load` on the
-# same ACP process that later continues the thread (R2.2 / R2.3).
+# (`~/.kiro/sessions/cli/<id>.json`, plus the v2 store, R/kiro-session-files.R).
+# History is displayed from the transcript files (OPT-016); the thread is bound
+# to the session and ACP `session/load` runs lazily on the first send (R2.3).
+# Without a transcript on disk the ACP replay below is the fallback.
 #
 # v1 decisions (plan 175):
 # - delete_session / rename_session are NULL: Kiro owns its session files and
@@ -100,7 +102,9 @@
     updated_at = text_field("updated_at"),
     title = text_field("title"),
     parent_session_id = text_field("parent_session_id"),
-    session_created_reason = text_field("session_created_reason")
+    session_created_reason = text_field("session_created_reason"),
+    transcript = sub("\\.json$", ".jsonl", path),
+    store = "v1"
   )
 }
 
@@ -130,23 +134,35 @@ list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
   files <- tryCatch(list.files(dir, pattern = "\\.json$", full.names = TRUE),
                     error = function(error) character())
   target <- if (is.null(project)) NULL else .kiro_normalize_dir(project)
+  # v1 headers (`cli/<id>.json`) and v2 headers (`<hash>/<id>/session.json`,
+  # OPT-016); one row per id, the most recently updated copy wins.
+  headers <- c(
+    lapply(files, function(path) tryCatch(.kiro_read_session_header(path), error = function(e) NULL)),
+    lapply(.kiro_v2_header_paths(root), function(path) {
+      tryCatch(.kiro_read_v2_header(path), error = function(e) NULL)
+    })
+  )
   rows <- list()
-  for (path in files) {
-    header <- tryCatch(.kiro_read_session_header(path), error = function(error) NULL)
+  for (header in headers) {
     if (is.null(header) || .kiro_is_subagent_header(header)) next
     if (!is.null(target) && !identical(.kiro_normalize_dir(header$cwd %||% ""), target)) next
+    # OPT-017: sessions Kiro created but never prompted are not history.
+    if (!.kiro_has_transcript(header)) next
     updated <- .kiro_epoch_ms(header$updated_at %||% NA_character_)
     if (is.na(updated)) updated <- .kiro_epoch_ms(header$created_at %||% NA_character_)
-    title <- header$title
-    if (is.null(title) || !nzchar(trimws(title))) title <- NULL
-    rows[[length(rows) + 1L]] <- list(
+    sort_key <- if (is.na(updated)) -Inf else updated
+    previous <- rows[[header$session_id]]
+    if (!is.null(previous) && previous$.sort >= sort_key) next
+    display <- .kiro_session_display(header)
+    rows[[header$session_id]] <- list(
       id = header$session_id,
-      title = title %||% header$session_id,
-      preview = title %||% "",
+      title = display$title,
+      preview = display$preview,
       createdAt = if (is.na(updated)) NULL else updated,
-      .sort = if (is.na(updated)) -Inf else updated
+      .sort = sort_key
     )
   }
+  rows <- unname(rows)
   if (length(rows)) {
     keys <- vapply(rows, function(row) row$.sort, numeric(1))
     ids <- vapply(rows, function(row) row$id, character(1))
@@ -409,7 +425,7 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
       approval = !identical(mode, "trust_all"),
       client_factory = opts$client_factory %||% .acp_client,
       mcp_servers = acp_servers,
-      mcp_ready_timeout = opts$mcp_ready_timeout %||% 20,
+      mcp_ready_timeout = opts$mcp_ready_timeout %||% 10,
       # OPT-015: keep the shell's own tools out of Kiro's deferred tool search.
       pin_tools = if (!is.null(opts$pin_tools)) {
         opts$pin_tools
@@ -470,6 +486,18 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
     cwd <- project
     if (is.null(cwd)) cwd <- .kiro_session_header(session_id, sessions_root)$cwd
     handler <- handler_for(project)
+    # OPT-016: display history straight from Kiro's transcript file (bounded,
+    # newest page first) and only bind the thread; ACP session/load (a full
+    # replay, ~7-12 s for a large session) runs lazily on the first send.
+    page <- tryCatch(.kiro_transcript_page(session_id, cursor = cursor, limit = limit,
+                                           root = sessions_root),
+                     error = function(error) NULL)
+    if (!is.null(page)) {
+      bind <- attr(handler, "bind_session", exact = TRUE)
+      if (is.function(bind)) bind(session_id, thread_id, cwd = cwd)
+      send_thread(page$messages, cursor = page$cursor, has_more = page$has_more)
+      return(promises::promise_resolve(invisible(page)))
+    }
     loader <- attr(handler, "load_session", exact = TRUE)
     promises::then(
       loader(session_id, thread_id, cwd = cwd),
@@ -527,6 +555,14 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
       .kiro_command_items(if (is.function(fn)) fn() else list())
     },
     mcp_config = .kiro_mcp_config,
+    # OPT-016: start the project's kiro-cli and ACP `initialize` ahead of the
+    # first message (no session is created, so nothing is written to disk).
+    warmup = function(project = NULL, ...) {
+      handler <- handler_for(project, create = TRUE)
+      prewarm <- attr(handler, "prewarm", exact = TRUE)
+      if (is.function(prewarm)) prewarm()
+      invisible(TRUE)
+    },
     set_permission_mode = function(mode) {
       if (!mode %in% c("ask", "trust_all")) {
         stop("Kiro permission mode must be \"ask\" or \"trust_all\".", call. = FALSE)

@@ -31,23 +31,28 @@
 #'   text, so it is never prepended to prompts or shown in replayed history.
 #'   `NULL` or `""` sends nothing.
 #' @param mcp_ready_timeout Seconds the first turn of a session waits for the
-#'   injected `mcp_servers` to report `_kiro.dev/mcp/server_initialized` before
-#'   it sends the prompt (Kiro answers `session/new` before stdio servers have
-#'   connected, and a turn started earlier does not see their tools). After the
-#'   wait (or the timeout) the session never waits again. `0` disables it.
+#'   injected `mcp_servers` to report ready before it sends the prompt (Kiro
+#'   answers `session/new` before stdio servers have connected, and a turn
+#'   started earlier does not see their tools). Readiness is
+#'   `_kiro.dev/mcp/server_initialized` (v1 engine) or a settled server status
+#'   in `_kiro/mcp/status` (v2 engine). After the wait (or the timeout) the
+#'   session never waits again. `0` disables it.
 #'
 #' @return A coroutine handler suitable for [assistantUIServer()]. Its
 #'   `teardown` attribute closes the ACP child process. Further attributes:
 #'   `load_session(session_id, thread_id, cwd)` (ACP `session/load`; resolves to
 #'   the replayed `session/update` payloads and binds the thread to that
-#'   session), `commands()` (latest `_kiro.dev/commands/available` command
-#'   list) and `set_permission_mode(mode)` (`"ask"` or `"trust_all"`).
+#'   session), `bind_session(session_id, thread_id, cwd)` (bind a thread to a
+#'   saved session without loading it; the first prompt on that thread runs
+#'   `session/load` first), `prewarm()` (start the process and `initialize`
+#'   now, creating no session), `commands()` (latest Kiro command list) and
+#'   `set_permission_mode(mode)` (`"ask"` or `"trust_all"`).
 #' @export
 make_kiro_handler <- function(command = "kiro-cli", args = "acp",
                               cwd = getwd(), env = NULL, approval = TRUE,
                               client_factory = .acp_client,
                               mcp_servers = NULL, pin_tools = NULL,
-                              steering = NULL, mcp_ready_timeout = 20) {
+                              steering = NULL, mcp_ready_timeout = 10) {
   if (!is.character(command) || length(command) != 1L || !nzchar(command)) {
     stop("make_kiro_handler(): `command` must be one non-empty string.", call. = FALSE)
   }
@@ -92,6 +97,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   state$commands <- list()
   state$mcp_ready <- list()     # session id -> MCP server names Kiro reported initialized
   state$mcp_checked <- list()   # session id -> TRUE once the first turn waited
+  state$pending_loads <- list() # thread id -> list(session_id, cwd): session/load on first send
   state$approval <- approval
   cwd_default <- cwd
   state$closed <- FALSE
@@ -226,6 +232,24 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   }
 
   on_notification <- function(method, params) {
+    # OPT-016: the v2 engine (`sess_` ids) reports every server's status in one
+    # list instead; a server that is no longer "connecting" (connected, failed,
+    # disabled, ...) will not change the first tool list any more.
+    if (identical(method, "_kiro/mcp/status")) {
+      sid <- scalar_text(params$sessionId)
+      if (!nzchar(sid)) return(invisible(NULL))
+      settled <- character()
+      for (server in params$servers %||% list()) {
+        name <- scalar_text(if (is.list(server)) server$name else NULL)
+        status <- scalar_text(if (is.list(server)) server$status else NULL)
+        if (nzchar(name) && nzchar(status) &&
+            !status %in% c("connecting", "pending", "starting", "initializing")) {
+          settled <- c(settled, name)
+        }
+      }
+      if (length(settled)) state$mcp_ready[[sid]] <- union(state$mcp_ready[[sid]], settled)
+      return(invisible(NULL))
+    }
     if (identical(method, "_kiro.dev/mcp/server_initialized")) {
       sid <- scalar_text(params$sessionId)
       name <- scalar_text(params$serverName)
@@ -239,6 +263,11 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       return(invisible(NULL))
     }
     if (!identical(method, "session/update")) return(invisible(NULL))
+    # v2 engine: the command list is the standard ACP session update.
+    if (identical(scalar_text(params$update$sessionUpdate), "available_commands_update")) {
+      if (is.list(params$update$availableCommands)) state$commands <- params$update$availableCommands
+      return(invisible(NULL))
+    }
     session_id <- scalar_text(params$sessionId)
     turn <- state$active[[session_id]]
     if (is.null(turn)) {
@@ -361,7 +390,17 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     if (promises::is.promising(existing)) return(existing)
 
     client <- ensure_client()
+    load <- state$pending_loads[[thread_id]]
     pending <- promises::then(state$initialize, function(value) {
+      if (!is.null(load)) {
+        # OPT-016: a thread opened from history continues its saved session.
+        # The replay is not collected (the history is already on screen).
+        return(promises::then(
+          client$request("session/load", session_params(
+            thread_id, list(sessionId = load$session_id, cwd = load$cwd %||% cwd))),
+          function(response) list(sessionId = load$session_id)
+        ))
+      }
       client$request("session/new", session_params(thread_id, list(cwd = cwd)))
     })
     pending <- promises::then(
@@ -370,6 +409,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
         session_id <- scalar_text(value$sessionId)
         if (!nzchar(session_id)) stop("Kiro ACP session/new returned no sessionId.", call. = FALSE)
         state$sessions[[thread_id]] <- session_id
+        state$pending_loads[[thread_id]] <- NULL
         session_id
       },
       function(error) {
@@ -459,31 +499,86 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     invisible(NULL)
   }
 
+  # OPT-016: the connect phase (process start, initialize, session/new or the
+  # lazy session/load) is shown as "connecting" with a working Stop. Stop
+  # there settles the turn at once and no prompt is sent; the session keeps
+  # being created in the background and is reused by the next message.
+  connect_gate <- function(thread_id, register_cancel, on_warming) {
+    gate <- new.env(parent = emptyenv())
+    gate$cold <- !(is.character(state$sessions[[thread_id]]) &&
+                     length(state$sessions[[thread_id]]) == 1L)
+    gate$warming <- FALSE
+    gate$promise <- promises::promise(function(resolve, reject) gate$resolve <- resolve)
+    if (is.function(register_cancel)) register_cancel(function() {
+      gate$resolve(structure(list(), class = "kiro_connect_cancelled"))
+      invisible(NULL)
+    })
+    if (isTRUE(gate$cold) && is.function(on_warming)) {
+      resuming <- !is.null(state$pending_loads[[thread_id]])
+      tryCatch(on_warming(TRUE, resuming), error = function(error) NULL)
+      gate$warming <- TRUE
+    }
+    gate
+  }
+
+  connect_session <- function(thread_id, gate) {
+    promises::promise_race(ensure_session(thread_id), gate$promise)
+  }
+
+  connect_done <- function(gate, on_warming) {
+    if (!is.null(gate) && isTRUE(gate$warming) && is.function(on_warming)) {
+      gate$warming <- FALSE
+      tryCatch(on_warming(FALSE), error = function(error) NULL)
+    }
+    invisible(NULL)
+  }
+
+  stop_requested <- function(value, is_cancelled) {
+    inherits(value, "kiro_connect_cancelled") ||
+      (is.function(is_cancelled) && isTRUE(tryCatch(is_cancelled(), error = function(e) FALSE)))
+  }
+
+  # The prompt is with Kiro: the run is "running" (Stop button) from here on,
+  # not only from the first streamed token.
+  mark_sent <- function(on_run_phase) {
+    if (is.function(on_run_phase)) tryCatch(on_run_phase("streaming"), error = function(error) NULL)
+    invisible(NULL)
+  }
+
   handler <- coro::async(function(
     message, thread_id, attachments,
     on_chunk, on_done, on_error,
     on_tool_call, on_tool_result, on_thinking = NULL,
-    is_cancelled, wait_for_approval = NULL, register_cancel
+    is_cancelled, wait_for_approval = NULL, register_cancel,
+    on_warming = NULL, on_run_phase = NULL
   ) {
     session_id <- NULL
     turn <- NULL
+    gate <- NULL
     tryCatch({
       client <- ensure_client()
-      session_id <- coro::await(ensure_session(thread_id))
-      ready <- coro::await(servers_ready(session_id, thread_id, is_cancelled, register_cancel))
+      gate <- connect_gate(thread_id, register_cancel, on_warming)
+      connected <- coro::await(connect_session(thread_id, gate))
+      connect_done(gate, on_warming)
       response <- NULL
-      if (isTRUE(ready)) {
-        turn <- open_turn(client, session_id, message, list(
-          on_chunk = on_chunk, on_tool_call = on_tool_call,
-          on_tool_result = on_tool_result, on_thinking = on_thinking,
-          wait_for_approval = wait_for_approval
-        ), register_cancel)
-        response <- coro::await(turn$prompt)
-        end_turn(session_id, turn, response)
+      if (!stop_requested(connected, is_cancelled)) {
+        session_id <- connected
+        ready <- coro::await(servers_ready(session_id, thread_id, is_cancelled, register_cancel))
+        if (isTRUE(ready) && !stop_requested(NULL, is_cancelled)) {
+          turn <- open_turn(client, session_id, message, list(
+            on_chunk = on_chunk, on_tool_call = on_tool_call,
+            on_tool_result = on_tool_result, on_thinking = on_thinking,
+            wait_for_approval = wait_for_approval
+          ), register_cancel)
+          mark_sent(on_run_phase)
+          response <- coro::await(turn$prompt)
+          end_turn(session_id, turn, response)
+        }
       }
       if (is.function(on_done)) on_done()
       invisible(response)
     }, error = function(error) {
+      connect_done(gate, on_warming)
       end_turn(session_id, turn, failed = TRUE)
       if (is.function(on_error)) on_error(conditionMessage(error))
       invisible(NULL)
@@ -535,6 +630,33 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       )
     })
   }
+  # OPT-016: a thread opened from history is bound to its saved session; the
+  # first prompt on it runs session/load first (see ensure_session()).
+  attr(handler, "bind_session") <- function(session_id, thread_id, cwd = NULL) {
+    session_id <- scalar_text(session_id)
+    thread_id <- scalar_text(thread_id)
+    if (!nzchar(session_id) || !nzchar(thread_id) || isTRUE(state$closed)) {
+      return(invisible(FALSE))
+    }
+    existing <- state$sessions[[thread_id]]
+    if (identical(existing, session_id) || promises::is.promising(existing)) {
+      return(invisible(FALSE))
+    }
+    state$sessions[[thread_id]] <- NULL
+    state$pending_loads[[thread_id]] <- list(session_id = session_id,
+                                             cwd = scalar_text(cwd, cwd_default))
+    invisible(TRUE)
+  }
+  # OPT-016: start kiro-cli and `initialize` before the first message.
+  attr(handler, "prewarm") <- function() {
+    if (isTRUE(state$closed)) return(invisible(FALSE))
+    tryCatch({
+      ensure_client()
+      # A failed or closed initialize surfaces on the first turn, not here.
+      promises::catch(state$initialize, function(error) NULL)
+      invisible(TRUE)
+    }, error = function(error) invisible(FALSE))
+  }
   attr(handler, "commands") <- function() state$commands
   attr(handler, "set_permission_mode") <- function(mode) {
     mode <- scalar_text(mode)
@@ -557,6 +679,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     state$replays <- list()
     state$mcp_ready <- list()
     state$mcp_checked <- list()
+    state$pending_loads <- list()
     if (!is.null(client)) tryCatch(client$close(), error = function(error) NULL)
     invisible(TRUE)
   }

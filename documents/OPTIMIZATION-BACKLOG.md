@@ -87,20 +87,78 @@ Markdown 5,000 段 1.7 s / 15k 节点。根因两层：① react-syntax-highligh
 ### OPT-005 工具参数与 html/table 结果的懒加载　【待定，P1】
 参数（Write/Edit 全文、`input_json_delta`）无截断；html/table/image 结果最多 1 MiB 内联
 （`R/server.R:542,982`）。超过阈值存 descriptor，用到时再取。与 OPT-004 一起评估。
+状态：完成（待提交，2026-12-01，Plan 179）。复用懒结果协议（同一 `_tool_result_chunk` 通道），新增独立
+`full-` 前缀仓（256 KiB 块，独立 LRU 配额，阈值选项 `shinyAssistantUI.lazy_tool_full_threshold_bytes`，默认 64 KiB）：
+① 参数 JSON > 阈值 → 浏览器只收有界 preview（保留 file_path 等短字段，长字符串取前 200 行 ≤8 KiB）+
+`artifact$lazyArgs` 描述符（owner `<id>::args`）；服务器侧 diffStartLine / metadata / edit reveal / 审批仍用完整参数；
+AskUserQuestion/AskUserForm 豁免。② html/table/image 结果 > 阈值 → 整取描述符（owner `<id>::full`），`file` 不变。
+③ `input_json_delta` 转发累计超过阈值即停止，最终 tool-call 用 preview 替换浏览器累加的 argsText。
+前端 `srcjs/lazy-full-text.ts` 顺序取完再交付、完成文本 LRU（8 项 / 32 MiB）；卡片展开且进入视口 600px 内才取
+（Edit 取到前不渲染截断 diff，只显示 "Loading full arguments…"；失败显示错误 + preview）。历史页与实时同路径。
+实测（`verify_lazy_tool_args.R`）：历史页帧 5.5 MB → 71 KB；实时 tool-call/result 帧最大 18 KB；200 个 delta 只转发 9 个；
+离屏卡不取，滚入后完整（20,000 行 Write、5,100 行 diff 行号 101…5100、570 KB html）。
 
 ### OPT-006 HTML 结果视口懒挂载　【待定，P1】
 会话 ≤60 条时全部挂载，`defaultOpen` 的 HTML 卡会同时挂多个 iframe。IntersectionObserver 离屏卸载
 + 高度占位，iframe 加 `loading="lazy"`。门禁：50 个默认展开 HTML 结果，视口外 iframe 为 0。
+状态：完成（待提交，2026-12-01，Plan 180）。`shiny-tool-result.tsx` 新 `SandboxedHtmlFrame`：外框固定为 iframe
+同高（`resultHeight` 或 240px），IntersectionObserver（以聊天视口为 root，600px 边距）进入时挂 iframe、离开卸载，
+iframe 带 `loading="lazy"`；无 IntersectionObserver 时直接挂载；受信 HTML（`htmlSandbox=FALSE`）与 A2UI 不变。
+同时修正：隐式 root 的 rootMargin 会被聊天视口裁剪而失效 → 新 `srcjs/viewport-roots.ts`，卡片/HTML 用聊天视口，
+OPT-004 块占位用最近的真实纵向滚动区（`overflow-x:auto` 计算出的 overflow-y 不算）。
+实测（50 × 160px 历史 HTML）：iframe 50 → 4（2 可见 + 边距预挂），打开 0.78 s → 0.28 s，long task 0.59 s → 0.12 s；
+滚动全程视口外（±600px 外）iframe 为 0，线程高度不变。门禁 `verify_html_lazy_mount.R`。
+已知取舍：卸载会丢 iframe 内部滚动位置（沙箱静态内容，重挂内容一致）。
 
 ### OPT-007 CPU / 事件循环卡顿监控与限流　【待定，P1】
 目前完全没有 CPU 控制。读 cgroup `cpu.stat`、`cpu.pressure`；`later` 调度偏差探针（>1s 记诊断、
 Orb 显示）；高压时经现有 `allows()` 暂停 warmup/proactive/索引重建。
+状态：完成（待提交，2026-12-01，Plan 181）。决定：做。
+- 采样：`cpu.stat`（usage_usec / nr_throttled / throttled_usec）与 `cpu.pressure`（some/full avg10）并入现有 cgroup 慢采样
+  （与 memory cgroup 同 10 tick 节奏、同缓存），无新轮询；`cpu_captured_at` 只在 usage_usec 有效时设置。
+- 事件循环滞后探针：guard 自身 tick 定时器的到期偏差（`now - due`，≥0），32 项有界环、60 s 窗口最大值；
+  分辨率 = guard 节奏（忙 1 s / 闲 5 s），短于剩余等待的阻塞可能看不到（不另起定时器，已记录）。
+- 准入：CPU PSI some avg10 ≥ 50（`cpu_psi_some_high`）或最近一次滞后 ≥ 1 s（`loop_lag_high_seconds`，
+  保持 `loop_lag_hold_seconds`=30 s）→ `allows()` 拒绝后台操作（warmup/proactive/auto_continue）；
+  显式操作（foreground/compact/resume/reload）从不看 CPU。warmup 拒绝文案说明“R session busy”。
+- 未做（有意）：proactive 发布不新增门控（UI 契约 Assistant status #3：已写出的内容不能扣留）；
+  历史索引 worker 不门控（进程外、不会造成 loop lag，且用户正在等 “Indexing…”）。
+  诊断 schema 冻结：`memory_guard_sample` 指标是显式列表，CPU/lag 字段不进日志，也不新增事件（偏离原文“>1s 记诊断”）。
+- 快照协议 v5：sample 增加 allowlist 的 `cpu` 对象（计数、真实采样时间差分、PSI、`loopLagMs`/`loopLagMaxMs`、
+  `admission` normal|paused|unknown），v2–v4 请求形状不变。Orb 新增 “Backend CPU” 块（`aui_backend_cpu`）。
+- 门禁 `tests/verify/verify_cpu_pressure.R`（假 proc/cgroup + cpu.pressure；PSI 75 → warmup 拒绝、恢复后放行；
+  2 s 阻塞 → 滞后 1.85–1.95 s、warmup 拒绝、前台照常到达 SDK 构造；Orb v5 显示滞后与 Paused；0 错误）。
+  同批修正既有门禁：`verify_memory_guard_browser.R`（默认 claude-kiro 后端代理缺失会挂起提交 → 写 copilot；
+  过时的 v3/Session 文本断言）、`verify_memory_breakdown.R`（v5 信封 + CPU 块未知时诚实显示）。
 
 ### OPT-008 跳转到历史某条消息　【待定，P2】
 现在侧栏搜索只能打开整个会话。搜索命中 → 滚到该消息 → 临时间隙高亮（与 OPT-001 hover 机制共用）。
+状态：完成（待提交，2026-12-01，Plan 182）。决定：做，范围如实收窄。
+- 侧栏搜索仍只匹配已加载的标题与预览（Plan 151 约束不变：不逐键请求 R、不索引未加载会话的正文）。
+  搜索中点击命中项 → 记录一次跳转请求（`srcjs/message-jump.ts`，每 widget 一个 store）；会话打开后在**已加载页**中
+  用同一归一化（NFKC/大小写/空白）查找文本部分（只查 user/assistant 文本，不查工具参数/结果），取最新的命中。
+- 已加载页没有 → 经现有 “Load older messages” 通道最多再取 4 页（且不超过 240 条浏览器窗口）；仍没有 →
+  临时提示 “Match not in loaded history”（`aui_jump_notice`，4 s）。常见原因：标题被重命名、命中词只在标题里。
+- 命中后：关闭跟随、固定该行、滚到视口约 25% 处（3 帧内随上方行高校正）、打开该轮 footer 间隙（复用 OPT-001
+  `openEnd` 规则：hover ＞ focus ＞ jump；命中的是用户提问时打开其回答轮的 footer），行加 `data-jump-highlight`
+  轮廓 2.5 s 后撤销。运行中不开 footer（同 hover 规则）。请求 30 s 过期，新点击替换旧请求；不搜索时点击行为不变。
+- 门禁 `tests/verify/verify_history_jump.R`（三个合成分页会话：首页命中、往回 2 页命中、重命名未命中提示、
+  无搜索点击仍停在底部；0 console/window 错误）。
 
 ### OPT-009 补门禁：模型切换 ACK、白屏断言　【待定，P2】
 `model_switch_ack_app.R` 只有 app 无 verify；白屏只有探针。
+状态：完成（待提交，2026-12-01，Plan 183）。
+- 模型切换：`model_switch_ack_app.R` 增加 `MODEL_SWITCH_ACK_FAKE=1` 脚本化本地 client（不起 CLI、不接模型；
+  sonnet 0.3 s ACK、opus 拒绝、haiku 3 s 迟到 ACK），无该变量时仍是原真实夹具（Python 脚本）。新门禁
+  `tests/verify/verify_model_switch_ack.R` 走真实 `make_claude_handler` 动作路径：ACK 前 pending 且不提交、
+  ACK 后提交、拒绝显示 “Model change failed” 并保留原模型、迟到 ACK 期间提交的消息在 ACK 之后才发送、0 错误。
+- 白屏：新门禁 `tests/verify/verify_white_screen.R` + `white_screen_app.R`（151 个会话、450 条重内容分页历史）：
+  冷启动/重载挂载 ≤ 20 s，冷开大会话 + 上翻一页 + 侧栏收起展开 + 重载重开全程空白 ≤ 2 s、无错误边界、0 错误。
+  实测挂载 3.8–5.4 s、空白 0 ms。发现（未修，记录）：打开该 50 条重内容首页时主线程长任务 2.7–3.4 s
+  （界面冻结而非白屏；门禁只报告不判失败）。旧探针保留作诊断（load 探针依赖用户真实数据）。
+- LEAK：`verify_approval` / `verify_edit_diff_line_numbers` / `verify_html_sandbox` / `verify_write_markdown` /
+  `verify_tool_card_fixes` 注册 owned cleanup（退出 finalizer + 结尾显式清理），runner 不再判 LEAK；
+  `verify_tool_card_fixes` 夹具传 no-op `on_open_file`，“文件路径按钮”一项通过（测试修正，产品未改）。
 
 ## 放弃
 - OPT-000 浏览器 240 条窗口改为可无限上翻 —— 放弃（2026-11-30 用户：240 条以前没人关心）。

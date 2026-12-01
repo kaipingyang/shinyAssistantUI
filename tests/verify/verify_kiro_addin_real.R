@@ -95,6 +95,9 @@ running_js <- "!!document.querySelector('[aria-label=\"Stop generating\"]')"
 
 b$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); b$Page$loadEventFired()
 chk("page mounts (composer present)", waitf(sprintf("!!document.querySelector(%s)", toJSON(composer, auto_unbox = TRUE)), 40))
+# OPT-016: the addin prewarms kiro-cli + initialize at mount. AUI_KIRO_REAL_WARM_WAIT
+# (seconds, default 0 = cold) waits before sending to time the warm first turn.
+Sys.sleep(as.numeric(Sys.getenv("AUI_KIRO_REAL_WARM_WAIT", "0")))
 click_sel(composer); Sys.sleep(0.3)
 b$Input$insertText(text = Sys.getenv("AUI_KIRO_REAL_PROMPT", "Use run_r to compute 1+1 and tell me the result.")); Sys.sleep(0.3)
 b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)

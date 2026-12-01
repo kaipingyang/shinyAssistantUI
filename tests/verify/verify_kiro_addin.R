@@ -64,6 +64,28 @@ header("kiro-gate-x", other, "2026-11-22T10:00:00Z", "Other project session")
 # Same project, but a subagent child (parent_session_id set): must not be listed.
 header("kiro-gate-sub", project, "2026-11-23T10:00:00Z", "Subagent child session",
        parent = "kiro-gate-a")
+# OPT-016/017: v1 transcripts. A titled session with a transcript is shown from the
+# file (no ACP replay); an untitled one shows its first prompt; an unprompted one
+# (empty transcript) is hidden instead of showing its raw id.
+transcript <- function(id, records) {
+  writeLines(vapply(records, function(r) as.character(toJSON(r, auto_unbox = TRUE)), ""),
+             file.path(sessions, paste0(id, ".jsonl")))
+}
+v1_rec <- function(kind, content, id) list(version = "v1", kind = kind,
+  data = list(message_id = id, content = content))
+header("kiro-gate-f", project, "2026-11-19T10:00:00Z", "Gate file history")
+transcript("kiro-gate-f", list(
+  v1_rec("Prompt", list(list(kind = "text", data = "File history question")), "f1"),
+  v1_rec("AssistantMessage", list(list(kind = "text", data = "File history answer"),
+    list(kind = "toolUse", data = list(toolUseId = "fu1", name = "read_file",
+                                       input = list(path = "notes.txt")))), "f2"),
+  v1_rec("ToolResults", list(list(kind = "toolResult", data = list(toolUseId = "fu1",
+    status = "success", content = list(list(kind = "text", data = "file body"))))), "f3")))
+header("kiro-gate-u", project, "2026-11-18T10:00:00Z", NULL)
+transcript("kiro-gate-u", list(
+  v1_rec("Prompt", list(list(kind = "text", data = "Untitled prompt becomes the title")), "u1")))
+header("kiro-gate-e", project, "2026-11-24T10:00:00Z", NULL)
+file.create(file.path(sessions, "kiro-gate-e.jsonl"))
 
 out <- file.path(root, "app.out"); err <- file.path(root, "app.err")
 app <- callr::r_bg(function(project, port, home, bin, sessions) {
@@ -155,6 +177,10 @@ chk("sidebar lists both project sessions",
     waitf(paste(body_has("Gate history alpha"), "&&", body_has("Gate history beta")), 30))
 chk("sidebar excludes other project's session", !isTRUE(val(body_has("Other project session"))))
 chk("sidebar excludes subagent session", !isTRUE(val(body_has("Subagent child session"))))
+chk("untitled session shows its first prompt (OPT-017)",
+    waitf(body_has("Untitled prompt becomes the title"), 10))
+chk("unprompted session hidden, no raw id (OPT-017)",
+    !isTRUE(val(paste(body_has("kiro-gate-e"), "||", body_has("kiro-gate-u")))))
 
 # Claude-only controls are not rendered for the Kiro backend.
 claude_only <- c(
@@ -176,11 +202,30 @@ chk("history replays user + assistant text",
     waitf(paste(body_has("Hello Kiro"), "&&", body_has("Second answer")), 30))
 chk("history replays tool cards", waitf(body_has("Read a.txt"), 10))
 
+# 3b. OPT-016: a session with a transcript opens from the file; the first send in
+# it continues the saved session (lazy ACP session/load), shown by the peer's echo.
+idx_f <- val(paste0("Array.from(document.querySelectorAll('[data-slot=aui_thread-list-item]'))",
+                    ".findIndex(e=>e.innerText.includes('Gate file history'))"))
+if (is.numeric(idx_f) && idx_f >= 0) click_sel("[data-slot=aui_thread-list-item]", idx_f)
+opened_at <- Sys.time()
+chk("file history shows text + tool card (OPT-016)",
+    waitf(paste(body_has("File history question"), "&&", body_has("File history answer"), "&&",
+                body_has("read_file")), 15))
+cat(sprintf("TIMING file history visible after %.1fs\n", as.numeric(Sys.time() - opened_at, units = "secs")))
+chk("file history is not the ACP replay", !isTRUE(val(body_has("Second question"))))
+send("session-id")
+chk("send in file history continues the saved session (lazy session/load)",
+    waitf(body_has("kiro-gate-f"), 30))
+chk("history turn finishes", waitf(paste0("!", running_js), 20))
+
 # 4. new conversation, streaming reply
 new_thread <- click_sel("[data-slot=aui_thread-list-new]")
 chk("new thread button", isTRUE(new_thread))
 Sys.sleep(0.8)
 send("stream")
+sent_at <- Sys.time()
+chk("Stop button while the new thread starts", waitf(running_js, 30, 0.05))
+cat(sprintf("TIMING stop button after %.1fs (fake peer)\n", as.numeric(Sys.time() - sent_at, units = "secs")))
 chk("streaming reply arrives", waitf(body_has("[c05@"), 30))
 chk("run finishes", waitf(paste0("!", running_js), 20))
 
