@@ -226,9 +226,13 @@
 #'   converted to assistant-ui's HSL-component format. Applied as scoped CSS
 #'   variables on this widget only (multiple widgets can have different themes).
 #'   Example: `theme = assistant_theme(primary = "#2563eb")`.
-#' @param dark_mode Dark color scheme control: `FALSE` (light, default), `TRUE`
-#'   (dark), or `"auto"` (follow the OS/browser `prefers-color-scheme`). A custom
-#'   `theme` overrides individual tokens in either mode.
+#' @param dark_mode Dark color scheme control: `FALSE` (light, default), `TRUE`,
+#'   or `"auto"`. **Dark mode is temporarily disabled**: the built-in dark palette
+#'   left the composer and tool results unreadable, so `TRUE` and `"auto"` currently
+#'   render the light theme (with a one-time warning per R session) and the widget
+#'   stays light even when the OS/browser or a host bslib page is dark. The argument
+#'   is kept so apps need no change when a complete dark theme returns. A custom
+#'   `theme` still overrides individual tokens.
 #' @param show_timestamps Logical. If `TRUE`, each user/assistant message shows
 #'   its send time (HH:MM), derived from the message id. Defaults to `FALSE`.
 #'
@@ -569,6 +573,9 @@ assistantUIServer <- function(id, handler,
   if (is.logical(dark_mode)) dark_mode <- isTRUE(dark_mode)
   else if (!identical(dark_mode, "auto"))
     stop("`dark_mode` must be TRUE, FALSE, or \"auto\".")
+  # OPT-018 (Plan 186): the built-in dark palette is incomplete (unreadable composer
+  # and tool results), so dark is temporarily disabled: TRUE and "auto" render light.
+  dark_mode <- .aui_resolve_dark_mode(dark_mode)
 
   config <- list(
     show_thread_list = show_thread_list,
@@ -2365,3 +2372,20 @@ assistantUIServer <- function(id, handler,
 # extractable into a standalone package (see .claude/plans/02-runtime-extraction.md),
 # so the widget layer keeps its own copy to stay self-sufficient post-split.
 `%||%` <- function(x, y) if (is.null(x)) y else x
+
+# OPT-018 (Plan 186): dark mode is temporarily disabled. Every accepted
+# `dark_mode` value resolves to light; asking for dark warns once per R session.
+.aui_dark_mode_state <- new.env(parent = emptyenv())
+.aui_dark_mode_state$warned <- FALSE
+
+.aui_resolve_dark_mode <- function(dark_mode) {
+  if (!identical(dark_mode, FALSE) && !isTRUE(.aui_dark_mode_state$warned)) {
+    .aui_dark_mode_state$warned <- TRUE
+    warning(
+      "`dark_mode` is temporarily disabled; the widget renders the light theme ",
+      "(the dark palette left the composer and tool results unreadable).",
+      call. = FALSE
+    )
+  }
+  FALSE
+}

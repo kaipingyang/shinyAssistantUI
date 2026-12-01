@@ -66,6 +66,8 @@ export interface WorkspaceMentionState {
 }
 
 export interface ShinyConfigCtx {
+  /** OPT-019 (Plan 186): backend agent name for user-facing text ("Claude", "Kiro"). */
+  agentLabel?: string;
   tools: ShinyToolItem[];
   commands: ShinyCommand[];
   actionItems: ShinyActionItem[];
@@ -240,3 +242,5 @@ export const ShinyConfigContext = createContext<ShinyConfigCtx>({
 });
 
 export const useShinyConfig = () => useContext(ShinyConfigContext);
+/** OPT-019: the agent name to show; widgets without a backend label keep "Claude". */
+export const useAgentLabel = () => useContext(ShinyConfigContext).agentLabel || "Claude";

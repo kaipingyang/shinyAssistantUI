@@ -46,3 +46,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 3. The Copy/Reload footer is shown by default only at the end of the last turn, including a tool-only last turn (Reload only). Earlier turns reserve no footer space.
 4. Hovering (about 120ms intent delay; about 200ms to collapse) or focusing an earlier turn opens the gap at that turn's end and shows its footer; leaving collapses it. While it is open the viewport keeps its reading anchor: scrollTop does not move and the hovered turn stays under the pointer.
 5. While a run is active no earlier footer opens, so hover cannot interrupt streaming follow mode.
+
+## Colour scheme and agent wording (Plan 186; gate `tests/verify/verify_ui_polish.R`)
+
+1. Until a complete dark theme exists the widget is always light: `dark_mode = TRUE` and `"auto"` render light, and an OS/RStudio dark preference or a host bslib dark page does not darken it or leak light host text into it (composer text contrast ≥ 4.5:1, no dark-on-dark text).
+2. User-facing text names the backend's agent (`ui_capabilities.agent_label`): Kiro mode never shows "Claude" (approval "Deny & tell Kiro…"); widgets without a label keep "Claude".
+3. At ≈420 px with the sidebar open the composer toolbar wraps: controls never overlap, stay inside the composer, and nothing scrolls horizontally. Wide layouts do not wrap.

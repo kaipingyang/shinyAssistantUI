@@ -29,8 +29,9 @@ chk("tab2_warm_mounted_radius", identical(p2, "1.25rem"), p2)
 # 点 tab3 (Dark mode)
 ev("(function(){var t=Array.from(document.querySelectorAll('a.nav-link,button.nav-link,[data-bs-toggle=tab]')).find(a=>/Dark/.test(a.textContent));if(t)t.click();return !!t})()")
 Sys.sleep(2.5)
-dk <- ev("(function(){var e=document.getElementById('chat_dark');return e?e.classList.contains('dark'):false})()")
-chk("tab3_dark_class", isTRUE(dk), "")
+# OPT-018 (Plan 186): dark mode is temporarily disabled; dark_mode = TRUE renders light.
+dk <- ev("(function(){var e=document.getElementById('chat_dark');return e?(!e.classList.contains('dark')&&!e.classList.contains('aui-dark')&&e.getAttribute('data-bs-theme')==='light'):false})()")
+chk("tab3_dark_mode_renders_light", isTRUE(dk), "")
 
 b$close(); proc$kill()
 cat("DONE\n")
