@@ -3,7 +3,7 @@
 import { useState, type FC } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { FolderIcon, ChevronDownIcon, StarIcon, XIcon } from "lucide-react";
-import { useShinyConfig } from "@/shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
 
 /**
  * 侧栏顶部工作目录选择器（addin）。先选目录 → 刷新该目录 sessions → 再决定新聊/续聊。
@@ -17,6 +17,7 @@ export const WorkingDirBar: FC = () => {
     filesPaneFollow, setFilesPaneFollow,
     autoRunEnabled, setAutoRunEnabled,
   } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const [editing, setEditing] = useState(false);
   const [favOpen, setFavOpen] = useState(false);   // 收藏默认收起，展开滚动
   const isRunning = useAuiState((state) => state.thread.isRunning);
@@ -139,7 +140,7 @@ export const WorkingDirBar: FC = () => {
         <label
           data-slot="aui_auto_run"
           className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[11px]"
-          title="Auto-approve Claude's run_r calls in your live R session (this session)"
+          title={`Auto-approve ${agentLabel}'s run_r calls in your live R session (this session)`}
         >
           <input
             type="checkbox"
@@ -147,7 +148,7 @@ export const WorkingDirBar: FC = () => {
             onChange={(e) => setAutoRunEnabled?.(e.target.checked)}
             className="size-3 accent-current"
           />
-          <span>Auto-run R (Claude)</span>
+          <span>Auto-run R ({agentLabel})</span>
         </label>
       )}
       {saved.length > 0 && (

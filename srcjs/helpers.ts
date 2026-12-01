@@ -563,6 +563,30 @@ export function themeToCssVars(
   return out;
 }
 
+// ── Colour scheme (OPT-018, Plan 186) ─────────────────────────────────────────
+// The built-in dark palette is incomplete (composer and tool results become
+// unreadable), so dark is temporarily disabled: every `dark_mode` value — FALSE,
+// TRUE and "auto" — and every system preference renders the light scheme. Keep
+// the signature so a proper dark theme can be re-enabled here in one place.
+export type WidgetColorScheme = "light" | "dark";
+export function resolveColorScheme(
+  _darkMode: unknown,
+  _systemPrefersDark: boolean,
+): WidgetColorScheme {
+  return "light";
+}
+
+// ── Agent label (OPT-019, Plan 186) ───────────────────────────────────────────
+// User-facing strings name the agent through the backend's
+// `ui_capabilities.agent_label` ("Claude", "Kiro"). Widgets whose handler does not
+// name itself keep the historical "Claude" wording.
+export function resolveAgentLabel(config: Record<string, unknown> | null | undefined): string {
+  const caps = config?.ui_capabilities as Record<string, unknown> | undefined;
+  const label = caps?.agent_label;
+  if (typeof label === "string" && label.trim()) return label.trim();
+  return "Claude";
+}
+
 // ── 消息时间戳:从消息 id 尾部的 epoch ms 解析并格式化为 HH:MM ────────────────
 // 用户/assistant 消息 id 形如 `user-<ms>` / `assistant-<ms>`(含 Date.now())。
 // 解析不到(如 R 提供的历史 session id 不含时间戳)返回 null,不显示。

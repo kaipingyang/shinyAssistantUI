@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LongTaskObservation } from "./diagnostics";
+import { useAgentLabel } from "./shiny-config-context";
 import type { MemoryGuardState, MemoryMonitorCpu, MemoryMonitorSample } from "./memory-monitor-addon";
 
 export type PerformanceOrbSnapshot = {
@@ -315,6 +316,7 @@ export function PerformanceOrb({
   memoryMonitor?: PerformanceOrbMemory;
   activity?: string;
 }) {
+  const agentLabel = useAgentLabel();
   const [state, setState] = useState(controller.snapshot);
   const orbRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -402,7 +404,7 @@ export function PerformanceOrb({
             <p data-slot="aui_process_guard">Plugin guard {guardLabel(memoryMonitor?.state, memory)}</p>
             <p className="text-muted-foreground text-[10px]">Guard follows plugin process PSS/RSS, not whole-session health.</p>
             <p>PSS {formatBytes(memory?.pssBytes)} · RSS {formatBytes(memory?.rssBytes)}</p>
-            <p title="Addin R process plus the Claude CLI it spawned. Shared pages are counted once per process, so this is an upper bound.">
+            <p title={`Addin R process plus the ${agentLabel} CLI it spawned. Shared pages are counted once per process, so this is an upper bound.`}>
               Process tree {formatBytes(memory?.treeRssBytes)}
               {typeof memory?.treeProcessCount === "number" && memory.treeProcessCount > 0
                 ? ` · ${memory.treeProcessCount} procs` : ""}

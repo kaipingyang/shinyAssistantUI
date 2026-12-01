@@ -2,7 +2,7 @@
 import { useEffect, useId, useState, useSyncExternalStore, type FC } from "react";
 import { ShieldCheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useShinyConfig } from "@/shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
 import {
   RUN_R_REVIEW_MAX_TEXT,
   type RunRReview,
@@ -26,7 +26,8 @@ const ReviewCard: FC<{ review: RunRReview; bridge: RunRReviewBridge }> = ({ revi
   useEffect(() => setText(review.text), [review.id, review.text]);
   const edited = text !== review.text;
   const tooLong = text.length > RUN_R_REVIEW_MAX_TEXT;
-  const target = review.source === "local" ? "this conversation" : "Claude";
+  const agentLabel = useAgentLabel();
+  const target = review.source === "local" ? "this conversation" : agentLabel;
   return (
     <section
       data-run-r-review={review.id}
@@ -39,7 +40,7 @@ const ReviewCard: FC<{ review: RunRReview; bridge: RunRReviewBridge }> = ({ revi
         <p className="text-sm font-medium">
           {review.source === "local"
             ? "Review console output before sending it"
-            : "Review R output before Claude sees it"}
+            : `Review R output before ${agentLabel} sees it`}
         </p>
       </div>
       <p className="text-muted-foreground text-xs">
@@ -127,6 +128,7 @@ export const RunROutputReviewPanel: FC = () => {
 
 export const RunROutputReviewToggle: FC = () => {
   const { runROutputReview: bridge } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const { enabled, pendingEnabled } = useRunRReview(bridge);
   if (!bridge) return null;
   const saving = pendingEnabled !== undefined;
@@ -142,7 +144,7 @@ export const RunROutputReviewToggle: FC = () => {
         onChange={(event) => bridge.setEnabled(event.target.checked)}
       />
       <span className="flex flex-col">
-        <span className="text-foreground font-medium">Review R output before sending to Claude</span>
+        <span className="text-foreground font-medium">Review R output before sending to {agentLabel}</span>
         <span className="text-muted-foreground">
           Recommended. When off, run_r and Run in Console output is shared immediately.
         </span>
