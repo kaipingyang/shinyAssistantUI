@@ -214,6 +214,15 @@ node .claude/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs
 
 Use `--files` for targeted checks and `--resume` only with a matching runner fingerprint.
 
+The whole testthat suite runs again in **one** R process (`devtools::test()` or `load_all` +
+`testthat::test_dir("tests/testthat")`; about 4.5 min on a `large` pod, OPT-023); per-file shards
+remain fine. Keep it that way: a test must not leave a recurring `later` timer, because a later
+`shiny::testServer()` `session$getOutput()` waits for an empty later loop and hangs forever. Build
+Claude handlers in tests with `local_claude_handler()` (helper; defers `attr(handler, "cleanup")`),
+defer `attr(app, "shinyAssistantUI_cleanup")()` for `.claude_chat_app()`, and cancel self-rescheduling
+tickers. `test-zzz-later-loop-hygiene.R` (runs last) fails on a leak that survives to the end;
+to find a leaker, run each file in its own process and check `later::loop_empty()` after a short drain.
+
 ## Git
 
 - Branch `feat/registry-migration`; `main` = v0.1.0 stable backup — do **not** merge without

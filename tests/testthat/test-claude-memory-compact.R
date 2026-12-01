@@ -91,7 +91,7 @@ test_that("live oversized result is bounded for UI and reclaims once", {
     .new_claude_client = function(options) client,
     .claude_full_gc = function() { gc_calls <<- gc_calls + 1L; invisible(NULL) }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "bypassPermissions",
       permission_prompt_tool_name = "stdio",
@@ -210,7 +210,7 @@ test_that("oversized advisor result clears StreamEvent bindings before full GC",
       invisible(NULL)
     }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "bypassPermissions",
       permission_prompt_tool_name = "stdio",

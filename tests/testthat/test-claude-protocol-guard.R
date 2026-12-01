@@ -209,7 +209,7 @@ test_that("malformed tool prose is never converted into a tool invocation", {
       .new_claude_options = function(...) list(...),
       .new_claude_client = function(options) client
     )
-    handler <- make_claude_handler(
+    handler <- local_claude_handler(
       options = list(permission_mode = "default", include_partial_messages = TRUE),
       session_map_path = tempfile(fileext = ".rds")
     )

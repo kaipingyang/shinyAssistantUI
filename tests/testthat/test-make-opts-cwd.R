@@ -12,7 +12,7 @@ test_that("make_opts 透传 cwd 与 system_prompt 给真实 ClaudeAgentOptions",
   testthat::local_mocked_bindings(
     .new_claude_client = function(options) { received <<- options; client }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       cwd                         = "/tmp/my-workdir",
       system_prompt               = "MY-SYSTEM-PROMPT",
@@ -38,7 +38,7 @@ test_that("options 无 cwd 时 cwd 为 NULL（回退继承 getwd，不报错）"
   testthat::local_mocked_bindings(
     .new_claude_client = function(options) { received <<- options; client }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", permission_prompt_tool_name = "stdio",
                    include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
