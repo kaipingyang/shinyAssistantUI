@@ -1,8 +1,9 @@
-# shinyAssistantUI (development version)
+# shinyAssistantUI 0.5.7.9024
 
 - **深色时保持浅色、可读**：系统 / RStudio / 宿主 bslib 为深色时，聊天界面（插件与通用 widget）仍为浅色，输入框与工具结果文字清晰。`assistantUIServer(dark_mode = TRUE / "auto")` 暂时也显示浅色（每个 R 会话提示一次），完整深色主题之后再提供。
 - **Kiro 文案不再提 Claude**：Kiro 审批卡显示 “Deny & tell Kiro…”，启动/等待提示、checklist、run_r 审核等也按后端显示 Kiro。
 - **窄窗口工具条不重叠**：RStudio Viewer 约 420 px 宽且侧栏展开时，输入框下方的权限 / 模型等控件自动换行，不再互相压住。
+- **测试可单进程跑完**：修复多个测试遗留的后台定时器，`devtools::test()` 不再卡在 plugin-boundary 测试（不影响插件本身）。
 
 # shinyAssistantUI 0.5.7.9023
 
