@@ -15,6 +15,7 @@ import {
   ComposerPrimitive,
   INTERNAL,
   useAui,
+  useAuiState,
   type Unstable_DirectiveFormatter,
   type Unstable_DirectiveSegment,
   type Unstable_TriggerItem,
@@ -409,6 +410,27 @@ const CommandHintPlugin: FC = () => {
 
 // A trailing separator ends the active trigger, including slash-action chips.
 // Only handle newly created directives, so deleting the space is not undone.
+// Compact (and any other blocking action) must make the editor read-only.
+// Writing `contentEditable` on the DOM is not enough: Lexical re-applies its own
+// editable state on every update. Upstream's EditablePlugin only re-runs when
+// the thread's disabled state changes, so restore that value on unblock.
+const BlockedEditablePlugin: FC<{ blocked: boolean }> = ({ blocked }) => {
+  const [editor] = useLexicalComposerContext();
+  const threadDisabled = useAuiState(
+    (s: any) => Boolean(s.thread?.isDisabled || s.composer?.dictation?.inputDisabled),
+  );
+  useEffect(() => {
+    // Passive effect, so it runs after upstream's EditablePlugin effect; the
+    // listener re-asserts read-only if anything flips it back while blocked.
+    editor.setEditable(!blocked && !threadDisabled);
+    if (!blocked) return undefined;
+    return editor.registerEditableListener((editable) => {
+      if (editable) editor.setEditable(false);
+    });
+  }, [editor, blocked, threadDisabled]);
+  return null;
+};
+
 const TrailingSpacePlugin: FC = () => {
   const [editor] = useLexicalComposerContext();
   useEffect(
@@ -489,6 +511,7 @@ const ShinyLexicalInput: FC<{
       <PasteAttachmentPlugin />
       <CommandHintPlugin />
       <TrailingSpacePlugin />
+      <BlockedEditablePlugin blocked={blocked} />
     </LexicalComposerInput>
   );
 };

@@ -717,3 +717,24 @@ describe("Claude checklist bounded expansion and collapse", () => {
     expect(widget.querySelector('[data-slot="aui_checklist_body"]')).not.toBeNull();
   });
 });
+
+describe("compact blocking", () => {
+  it("keeps the Lexical editor non-editable while compact blocks the composer, then restores it", async () => {
+    const blocking = { kind: "compact", phase: "compacting", startedAt: Date.now() } as const;
+    const view = render(<Widget id="compact-block" context={{ blockingAction: blocking }} />);
+    const widget = view.getByTestId("widget-compact-block");
+    const input = () => widget.querySelector<HTMLElement>(".aui-lexical-input")!;
+    await waitFor(() => expect(input()).not.toBeNull());
+    // Lexical reconciles contenteditable from its own editable state on every
+    // update; trigger one and the block must still hold.
+    const editor = (input() as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+    await act(async () => {
+      editor.update(() => { $getRoot().clear(); $getRoot().append($createParagraphNode()); });
+    });
+    await waitFor(() => expect(input().getAttribute("contenteditable")).toBe("false"));
+    expect(editor.isEditable()).toBe(false);
+    view.rerender(<Widget id="compact-block" context={{ blockingAction: undefined }} />);
+    await waitFor(() => expect(input().getAttribute("contenteditable")).toBe("true"));
+    expect(editor.isEditable()).toBe(true);
+  });
+});
