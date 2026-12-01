@@ -36,3 +36,4 @@
 ^src/.*\.(o|so)$
 ^\.codegraph$
 ^\.codegraph/
+^release-notes$
