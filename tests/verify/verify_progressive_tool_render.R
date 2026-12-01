@@ -101,9 +101,10 @@ chk("live 5,000-line Write turn completes", wait_for("(document.body.innerText||
     sprintf("%.2fs", as.numeric(difftime(Sys.time(), t0, units = "secs"))))
 chk("live Write card is expanded with its file body",
     wait_for("(document.querySelector('[data-arg-view=code]')?.textContent||'').includes('value_00001 <-')", 20))
+# OPT-005: a 400 KB Write arrives as a preview + lazy args; wait for the full fetch.
 chk("live Write card renders progressively or fully, never truncated",
-    isTRUE(value(sprintf("(()=>{const n=%s,p=%s;const c=document.querySelector('[data-arg-view=code]');const full=(c.textContent||'').includes('value_05000 <-');return full || (n>0 && p>0)})()",
-                         rendered_lines_js, placeholders_js))))
+    wait_for(sprintf("(()=>{const n=%s,p=%s;const c=document.querySelector('[data-arg-view=code]');const full=(c.textContent||'').includes('value_05000 <-');return !document.querySelector('[data-lazy-args]') && (full || (n>0 && p>0))})()",
+                     rendered_lines_js, placeholders_js), 30))
 
 # 1. 5,000-line Write (.R) in history ------------------------------------------------
 secs <- open_thread("Big R write history", "BIG_WRITE_DONE")

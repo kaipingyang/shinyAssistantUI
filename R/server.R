@@ -523,6 +523,20 @@ assistantUIServer <- function(id, handler,
   }
 
   lazy_tool_results <- .new_lazy_tool_result_store()
+  # OPT-005 (Plan 179): large arguments and html/table/image results are fetched
+  # whole on demand; separate quota and larger chunks than progressive results.
+  lazy_full_threshold <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.lazy_tool_full_threshold_bytes", 64 * 1024
+  ))[[1L]])
+  if (!is.finite(lazy_full_threshold) || lazy_full_threshold < 1) lazy_full_threshold <- 64 * 1024
+  lazy_tool_full <- .new_lazy_tool_result_store(
+    root = tempfile("shinyAssistantUI-tool-full-"), prefix = "full-",
+    threshold_bytes = lazy_full_threshold, chunk_bytes = 256 * 1024
+  )
+  lazy_store_for_handle <- function(handle) {
+    if (startsWith(handle, "full-")) lazy_tool_full else lazy_tool_results
+  }
+  tool_delta_bytes <- new.env(parent = emptyenv())
   tool_result_annotations <- new.env(parent = emptyenv())
   tool_result_key <- function(thread_id, tool_call_id) {
     paste0(thread_id, "\u001f", tool_call_id)
@@ -535,34 +549,10 @@ assistantUIServer <- function(id, handler,
       if (!is.list(message) || !is.list(message$content)) next
       for (part_index in seq_along(message$content)) {
         part <- message$content[[part_index]]
-        if (!is.list(part) || !identical(part$type, "tool-call") ||
-            !is.character(part$toolCallId) || length(part$toolCallId) != 1L) next
-        artifact <- if (is.list(part$artifact)) part$artifact else list()
-        result_type <- as.character(artifact$resultType %||% "auto")[[1L]]
-        progressive_type <- !(result_type %in% c("html", "image", "file", "table"))
-        source_bytes <- tryCatch(
-          .claude_tool_result_source_bytes(part$result),
-          error = function(e) NA_real_
+        if (!is.list(part)) next
+        message$content[[part_index]] <- .prepare_lazy_tool_part(
+          part, thread_id, input_id, lazy_tool_results, lazy_tool_full
         )
-        ui_result <- tryCatch(
-          .claude_ui_tool_result(part$result),
-          error = function(e) "[UI preview unavailable because the tool result could not be bounded safely.]"
-        )
-        descriptor <- if (progressive_type) tryCatch(
-          lazy_tool_results$put(
-            ui_result, thread_id, part$toolCallId, source_bytes = source_bytes
-          ),
-          error = function(e) NULL
-        ) else NULL
-        if (!is.null(descriptor)) {
-          artifact$inputId <- input_id
-          artifact$threadId <- thread_id
-          part$artifact <- artifact
-          part$result <- descriptor
-        } else {
-          part$result <- ui_result
-        }
-        message$content[[part_index]] <- part
       }
       messages[[message_index]] <- message
     }
@@ -932,13 +922,29 @@ assistantUIServer <- function(id, handler,
           )
         }
         edit_reveal$note_call(tool_call_id, tool_name, args)
+        args_text <- as.character(jsonlite::toJSON(args, auto_unbox = TRUE, pretty = FALSE))
+        delta_key <- tool_result_key(thread_id, tool_call_id)
+        if (exists(delta_key, envir = tool_delta_bytes, inherits = FALSE)) {
+          rm(list = delta_key, envir = tool_delta_bytes)
+        }
+        # OPT-005: everything above (metadata, diff start line, edit reveal) used the
+        # complete args; the browser gets a bounded preview plus a lazy descriptor.
+        lazy_args <- if (is.list(args) && !.lazy_tool_args_exempt(tool_name)) .lazy_tool_args_part(
+          args, args_text, lazy_tool_full, thread_id, tool_call_id
+        ) else NULL
+        ui_args <- args
+        if (!is.null(lazy_args)) {
+          ui_args <- lazy_args$args
+          args_text <- lazy_args$argsText
+          annotations$lazyArgs <- lazy_args$descriptor
+        }
         session$sendCustomMessage(
           paste0(input_id, ":tool-call"),
           list(
             toolCallId  = tool_call_id,
             toolName    = tool_name,
-            args        = args,
-            argsText    = as.character(jsonlite::toJSON(args, auto_unbox = TRUE, pretty = FALSE)),
+            args        = ui_args,
+            argsText    = args_text,
             annotations = annotations,
             threadId    = thread_id
           )
@@ -965,6 +971,15 @@ assistantUIServer <- function(id, handler,
       },
       on_tool_call_delta = function(tool_call_id, delta) {
         mark_running()
+        # OPT-005: stop forwarding input_json_delta once the streamed preview reaches
+        # the lazy threshold; the final tool-call replaces it with preview + descriptor.
+        delta_key <- tool_result_key(thread_id, tool_call_id)
+        sent <- get0(delta_key, envir = tool_delta_bytes, inherits = FALSE) %||% 0
+        if (sent > lazy_full_threshold) return(invisible(NULL))
+        delta_bytes <- if (is.character(delta) && length(delta) == 1L && !is.na(delta)) {
+          nchar(delta, type = "bytes")
+        } else 0
+        assign(delta_key, sent + delta_bytes, envir = tool_delta_bytes)
         session$sendCustomMessage(
           paste0(input_id, ":tool-call-delta"),
           list(toolCallId = tool_call_id, delta = delta, threadId = thread_id)
@@ -995,7 +1010,10 @@ assistantUIServer <- function(id, handler,
             ),
             error = function(e) NULL
           )
-        } else NULL
+        } else .lazy_tool_full_result(
+          ui_result, result_type, lazy_tool_full, thread_id, tool_call_id,
+          source_bytes = source_bytes
+        )
         session$sendCustomMessage(
           paste0(input_id, ":tool-result"),
           list(
@@ -2102,7 +2120,7 @@ assistantUIServer <- function(id, handler,
       return()
     }
     chunk <- tryCatch(
-      lazy_tool_results$read_chunk(
+      lazy_store_for_handle(handle)$read_chunk(
         handle = handle,
         generation = msg$generation,
         thread_id = thread_id,
@@ -2187,6 +2205,7 @@ assistantUIServer <- function(id, handler,
     }
     cancel_pending_approvals()
     lazy_tool_results$cleanup()
+    lazy_tool_full$cleanup()
     if (is.function(handler_detach_ui_owner)) {
       .run_handler_cleanup(function() handler_detach_ui_owner(ui_owner))
     } else if (is.function(handler_cleanup)) {

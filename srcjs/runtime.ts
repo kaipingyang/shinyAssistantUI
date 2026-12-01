@@ -100,6 +100,7 @@ import {
 import { projectPartialWriteArgs } from "./tool-views/partial-tool-args";
 import { projectLabel, reuseThreadMetadata, sessionsToWorkspaceThreads } from "./workspace-threads";
 import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-tool-result";
+import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFileOpenClient } from "./file-open";
 import {
@@ -362,11 +363,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     };
   }, [diagnosticsKey]); // config identity is intentionally excluded; key contains every validated primitive.
   const lazyToolResults = useRef<LazyToolResultClient>(null!);
+  const lazyFullText = useRef<LazyFullTextClient>(null!);
   if (!lazyToolResults.current) {
     lazyToolResults.current = createLazyToolResultClient(
       (request) => bridge.current.requestToolResultChunk(request),
     );
-    bridge.current.onToolResultChunk((chunk) => lazyToolResults.current.accept(chunk));
+    lazyFullText.current = createLazyFullTextClient(
+      (request) => bridge.current.requestToolResultChunk(request),
+    );
+    // One chunk channel; each client accepts only its own pending requestIds.
+    bridge.current.onToolResultChunk((chunk) => {
+      lazyToolResults.current.accept(chunk);
+      lazyFullText.current.accept(chunk);
+    });
   }
   const fileReferenceClient = useRef<FileReferenceClient>(null!);
   if (!fileReferenceClient.current) {
@@ -3980,6 +3989,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
   return {
     runtime, currentThreadId, lazyToolResults: lazyToolResults.current,
+    lazyFullText: lazyFullText.current,
     dispatchA2uiAction,
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,

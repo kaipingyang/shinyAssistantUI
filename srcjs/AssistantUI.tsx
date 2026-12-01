@@ -139,6 +139,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     workspaceMentions: rt.workspaceMentions,
     searchWorkspace: rt.searchWorkspace,
     lazyToolResults: rt.lazyToolResults,
+    lazyFullText: rt.lazyFullText,
     readingHistory: rt.readingHistory,
     historyIndexing: rt.historyIndexing,
     historyHasMore: rt.historyHasMore,
