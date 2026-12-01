@@ -1,7 +1,7 @@
 // Dumb 渲染:按 ToolView.kind 复用现有渲染件(DiffViewer / SyntaxHighlighter /
 // JsonHighlighter),不含任何工具判定逻辑(那在 resolve.ts)。data-arg-view / data-arg-lang
 // 供无头断言。
-import { useState, type FC } from "react";
+import { memo, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import type { ToolView } from "./types";
 import { splitMultiSelectAnswer } from "./ask-user-question-args";
@@ -13,10 +13,75 @@ import {
   SyntaxHighlighter,
   JsonHighlighter,
 } from "@/components/assistant-ui/syntax-highlighter";
+import {
+  ProgressivePlaceholder,
+  lineCount,
+  progressiveEligible,
+  splitLineChunks,
+  splitMarkdownChunks,
+  useMeasuredLineHeight,
+  useProgressiveChunks,
+  type ProgressiveOptions,
+} from "@/components/assistant-ui/progressive-lines";
+
+// Plan 178 (OPT-004): large bodies render in chunks; eligibility is fixed at mount
+// so a card that mounted fully (streaming / saved inner scroll) never shrinks.
+const ProgressiveChunks: FC<{
+  text: string;
+  split: (text: string) => string[];
+  progressive?: ProgressiveOptions;
+  isRunning: boolean;
+  renderAll: () => ReactNode;
+  renderChunk: (chunk: string) => ReactNode;
+}> = ({ text, split, progressive, isRunning, renderAll, renderChunk }) => {
+  const totalLines = lineCount(text);
+  const [eligible] = useState(() => progressiveEligible(progressive, totalLines, isRunning));
+  const chunks = useMemo(() => (eligible ? split(text) : []), [eligible, split, text]);
+  const { isRendered, complete, placeholderRef, showAll } = useProgressiveChunks(
+    chunks.length, eligible, progressive?.memoryKey,
+  );
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lineHeight = useMeasuredLineHeight(containerRef, eligible && !complete, isRendered);
+  if (!eligible) return <>{renderAll()}</>;
+  let firstLine = 1;
+  return (
+    <div ref={containerRef} data-progressive-total={totalLines}>
+      {chunks.map((chunk, index) => {
+        const lines = lineCount(chunk);
+        const start = firstLine;
+        firstLine += lines;
+        return isRendered(index) ? (
+          <div key={index} data-progressive-chunk="true" data-progressive-lines={lines}>
+            <MemoChunk chunk={chunk} render={renderChunk} />
+          </div>
+        ) : (
+          <ProgressivePlaceholder
+            key={index}
+            placeholderRef={placeholderRef}
+            index={index}
+            firstLine={start}
+            lines={lines}
+            totalLines={totalLines}
+            lineHeight={lineHeight}
+            onShowAll={showAll}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
+// Chunk text never changes for a given index, so growth only renders new chunks.
+const MemoChunk = memo(
+  ({ chunk, render }: { chunk: string; render: (chunk: string) => ReactNode }) => <>{render(chunk)}</>,
+  (previous, next) => previous.chunk === next.chunk,
+);
 
 type MarkdownView = Extract<ToolView, { kind: "markdown" }>;
 
-const MarkdownToolView: FC<{ view: MarkdownView; isRunning: boolean }> = ({ view, isRunning }) => {
+const MarkdownToolView: FC<{
+  view: MarkdownView; isRunning: boolean; progressive?: ProgressiveOptions;
+}> = ({ view, isRunning, progressive }) => {
   const [mode, setMode] = useState<"preview" | "source">(view.defaultMode);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
   const previewLabel = view.defaultMode === "source" ? "Preview as Markdown" : "Preview";
@@ -73,9 +138,22 @@ const MarkdownToolView: FC<{ view: MarkdownView; isRunning: boolean }> = ({ view
       </div>
       {mode === "preview" ? (
         <div data-markdown-preview="true" data-tool-scroll-region="markdown-preview" className="max-h-96 overflow-auto p-3 text-sm">
-          <TextMessagePartProvider text={view.text} isRunning={isRunning}>
-            <MarkdownText />
-          </TextMessagePartProvider>
+          <ProgressiveChunks
+            text={view.text}
+            split={splitMarkdownChunks}
+            progressive={progressive && { ...progressive, memoryKey: `${progressive.memoryKey}::preview` }}
+            isRunning={isRunning}
+            renderAll={() => (
+              <TextMessagePartProvider text={view.text} isRunning={isRunning}>
+                <MarkdownText />
+              </TextMessagePartProvider>
+            )}
+            renderChunk={(chunk) => (
+              <TextMessagePartProvider text={chunk} isRunning={false}>
+                <MarkdownText />
+              </TextMessagePartProvider>
+            )}
+          />
         </div>
       ) : (
         <div
@@ -84,11 +162,22 @@ const MarkdownToolView: FC<{ view: MarkdownView; isRunning: boolean }> = ({ view
           data-source-language={view.sourceLanguage ?? "markdown"}
           className="bg-muted/30 text-foreground/90 max-h-96 overflow-auto p-3 font-mono text-xs"
         >
-          {(view.sourceLanguage ?? "markdown") === "text" ? (
-            <pre className="whitespace-pre-wrap">{view.text}</pre>
-          ) : (
-            <SyntaxHighlighter language={view.sourceLanguage ?? "markdown"} code={view.text} />
-          )}
+          <ProgressiveChunks
+            text={view.text}
+            split={splitLineChunks}
+            progressive={progressive && { ...progressive, memoryKey: `${progressive.memoryKey}::source` }}
+            isRunning={isRunning}
+            renderAll={() => ((view.sourceLanguage ?? "markdown") === "text" ? (
+              <pre className="whitespace-pre-wrap">{view.text}</pre>
+            ) : (
+              <SyntaxHighlighter language={view.sourceLanguage ?? "markdown"} code={view.text} />
+            ))}
+            renderChunk={(chunk) => ((view.sourceLanguage ?? "markdown") === "text" ? (
+              <pre className="whitespace-pre-wrap">{chunk}</pre>
+            ) : (
+              <SyntaxHighlighter language={view.sourceLanguage ?? "markdown"} code={chunk} />
+            ))}
+          />
         </div>
       )}
     </div>
@@ -214,45 +303,88 @@ const DelimitedTableToolView: FC<{ view: TableView }> = ({ view }) => {
 };
 
 
-export const ToolArgsView: FC<{ view: ToolView; isRunning?: boolean }> = ({ view, isRunning = false }) => {
-  if (view.kind === "markdown") return <MarkdownToolView view={view} isRunning={isRunning} />;
+type DiffView = Extract<ToolView, { kind: "diff" }>;
+
+const DiffToolView: FC<{ view: DiffView; isRunning: boolean; progressive?: ProgressiveOptions }> = ({
+  view, isRunning, progressive,
+}) => {
+  // Stable file objects: the diff is recomputed only when its inputs change.
+  const oldFile = useMemo(() => ({ content: view.oldContent, name: view.fileName }), [view.oldContent, view.fileName]);
+  const newFile = useMemo(() => ({ content: view.newContent, name: view.fileName }), [view.newContent, view.fileName]);
+  const [eligibleAtMount] = useState(() => !!progressive?.enabled && !isRunning);
+  return (
+    <div
+      data-arg-view="diff"
+      data-slot="aui_edit_diff"
+      data-tool-scroll-region="diff"
+      className="mt-1 max-h-96 overflow-y-auto"
+    >
+      <DiffViewer
+        oldFile={oldFile}
+        newFile={newFile}
+        viewMode="unified"
+        startLine={view.startLine}
+        showLineNumbers={view.startLine !== undefined}
+        progressive={progressive && { ...progressive, enabled: eligibleAtMount }}
+        isRunning={false}
+      />
+    </div>
+  );
+};
+
+type CodeView = Extract<ToolView, { kind: "code" }>;
+
+const CodeToolView: FC<{ view: CodeView; isRunning: boolean; progressive?: ProgressiveOptions }> = ({
+  view, isRunning, progressive,
+}) => (
+  <div
+    data-arg-view="code"
+    data-arg-lang={view.lang}
+    data-slot="tool-fallback-args"
+    data-progressive-total={
+      progressiveEligible(progressive, lineCount(view.code), isRunning) ? lineCount(view.code) : undefined
+    }
+    className="aui-tool-fallback-args bg-muted/50 overflow-x-auto rounded-md p-2.5 text-xs"
+  >
+    <ProgressiveChunks
+      text={view.code}
+      split={splitLineChunks}
+      progressive={progressive && { ...progressive, memoryKey: `${progressive.memoryKey}::code` }}
+      isRunning={isRunning}
+      renderAll={() => (view.lang === "text" ? (
+        <pre data-plain-source="true" className="text-foreground/90 font-mono whitespace-pre-wrap">
+          {view.code}
+        </pre>
+      ) : (
+        <SyntaxHighlighter language={view.lang} code={view.code} />
+      ))}
+      renderChunk={(chunk) => (view.lang === "text" ? (
+        <pre data-plain-source="true" className="text-foreground/90 font-mono whitespace-pre-wrap">
+          {chunk}
+        </pre>
+      ) : (
+        <SyntaxHighlighter language={view.lang} code={chunk} />
+      ))}
+    />
+  </div>
+);
+
+export const ToolArgsView: FC<{
+  view: ToolView;
+  isRunning?: boolean;
+  /** Plan 178: progressive rendering of large Write/Edit bodies (card key + eligibility). */
+  progressive?: ProgressiveOptions;
+}> = ({ view, isRunning = false, progressive }) => {
+  if (view.kind === "markdown") {
+    return <MarkdownToolView view={view} isRunning={isRunning} progressive={progressive} />;
+  }
   if (view.kind === "table") return <DelimitedTableToolView view={view} />;
   if (view.kind === "diff") {
-    return (
-      <div
-        data-arg-view="diff"
-        data-slot="aui_edit_diff"
-        data-tool-scroll-region="diff"
-        className="mt-1 max-h-96 overflow-y-auto"
-      >
-        <DiffViewer
-          oldFile={{ content: view.oldContent, name: view.fileName }}
-          newFile={{ content: view.newContent, name: view.fileName }}
-          viewMode="unified"
-          startLine={view.startLine}
-          showLineNumbers={view.startLine !== undefined}
-        />
-      </div>
-    );
+    return <DiffToolView view={view} isRunning={isRunning} progressive={progressive} />;
   }
 
   if (view.kind === "code") {
-    return (
-      <div
-        data-arg-view="code"
-        data-arg-lang={view.lang}
-        data-slot="tool-fallback-args"
-        className="aui-tool-fallback-args bg-muted/50 overflow-x-auto rounded-md p-2.5 text-xs"
-      >
-        {view.lang === "text" ? (
-          <pre data-plain-source="true" className="text-foreground/90 font-mono whitespace-pre-wrap">
-            {view.code}
-          </pre>
-        ) : (
-          <SyntaxHighlighter language={view.lang} code={view.code} />
-        )}
-      </div>
-    );
+    return <CodeToolView view={view} isRunning={isRunning} progressive={progressive} />;
   }
 
   if (view.kind === "questions") {
