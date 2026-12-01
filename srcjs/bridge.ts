@@ -184,6 +184,10 @@ export type ProactiveMessagesPayload = {
   revision: number;
   messages: unknown[];
   afterRunId?: string | null;
+  // OPT-012: present when the server published a bounded tail of a huge
+  // transcript; same cursor semantics as `load_session_page`.
+  cursor?: string | number | null;
+  hasMore?: boolean;
 };
 
 export interface ShinyBridge {

@@ -1064,18 +1064,26 @@ assistantUIServer <- function(id, handler,
       # Keep these closures alive after the handler returns, but never mutate run
       # state: the browser reconciles the full transcript independently.
       on_proactive_messages = function(messages, revision, after_run_id = NULL) {
+        # OPT-012: a bounded tail of a huge transcript carries the loader
+        # cursor for its older units; full snapshots carry none.
+        history_page <- attr(messages, "history_page", exact = TRUE)
+        attr(messages, "history_page") <- NULL
         messages <- prepare_lazy_history_results(messages, thread_id)
-        session$sendCustomMessage(
-          paste0(input_id, ":proactive-messages"),
-          list(
-            version = 1L,
-            operation = "replace",
-            threadId = thread_id,
-            revision = as.integer(revision),
-            afterRunId = after_run_id,
-            messages = messages
-          )
+        payload <- list(
+          version = 1L,
+          operation = "replace",
+          threadId = thread_id,
+          revision = as.integer(revision),
+          afterRunId = after_run_id,
+          messages = messages
         )
+        if (is.list(history_page) && isTRUE(history_page$has_more) &&
+            is.character(history_page$cursor) && length(history_page$cursor) == 1L &&
+            !is.na(history_page$cursor) && nzchar(history_page$cursor)) {
+          payload$cursor <- history_page$cursor
+          payload$hasMore <- TRUE
+        }
+        session$sendCustomMessage(paste0(input_id, ":proactive-messages"), payload)
       },
       on_proactive_task = function(task_id, kind, description = NULL, status = NULL,
                                    tool_name = NULL, summary = NULL) {
@@ -1978,7 +1986,9 @@ assistantUIServer <- function(id, handler,
         project = msg$project,
         send_thread = send_thread,
         # Optional: loaders that declare it may report a background index
-        # build ("history-indexing") through the existing status line.
+        # build ("history-indexing"). The browser shows its indexing placeholder
+        # and keeps this request (requestId) open; `send_thread` may be called
+        # later, when the build finishes (OPT-012).
         on_status = function(status, text = NULL) {
           session$sendCustomMessage(
             paste0(input_id, ":status"),

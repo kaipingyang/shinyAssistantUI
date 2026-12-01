@@ -6872,6 +6872,50 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
   })
 }
 
+# OPT-012: serve one page for the cursor published with a bounded tail
+# (`.new_claude_history_snapshot_reader()`). The transcript is resolved by the
+# loader itself (the requested session, else the thread's mapped session), and
+# the cursor is accepted only when its traversal id and revision match the
+# current index of that transcript. Returns list(page, state) or NULL (stale).
+.serve_claude_tail_cursor <- function(decoded, cursor, session_id, thread_id, directory,
+                                      session_map_path, limit = 50L,
+                                      decisions = list(), metadata = list()) {
+  if (!identical(decoded$t, .history_tail_traversal_id(decoded$r))) return(NULL)
+  capability <- .claude_history_index_capability()
+  if (!isTRUE(capability$ok)) return(NULL)
+  mapped <- tryCatch(
+    .read_claude_session_map(session_map_path)[[thread_id %||% ""]],
+    error = function(error) NULL
+  )
+  candidates <- unique(Filter(function(value) {
+    is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value)
+  }, list(session_id, mapped)))
+  for (candidate in candidates) {
+    path <- tryCatch(capability$finder(candidate, directory), error = function(error) NULL)
+    if (!is.character(path) || length(path) != 1L || is.na(path) || !file.exists(path)) next
+    requested <- tryCatch(
+      .request_claude_history_index(
+        path, cache_root = .claude_history_cache_root(),
+        sdk_version = capability$version, background = TRUE
+      ),
+      error = function(error) NULL
+    )
+    if (!identical(requested$state, "ready") ||
+        !identical(requested$index$revision, decoded$r)) next
+    page <- .claude_index_page(
+      requested$index, cursor = cursor, limit = limit, traversal_id = decoded$t,
+      decisions = decisions, metadata = metadata
+    )
+    if (isTRUE(page$stale)) return(NULL)
+    return(list(
+      page = page,
+      state = list(backend = "index", path = requested$index$source$path,
+                   revision = requested$index$revision)
+    ))
+  }
+  NULL
+}
+
 #' Create an on_session_load callback for ClaudeAgentSDK sessions
 #'
 #' Returns a function suitable for the `on_session_load` argument of
@@ -6884,7 +6928,8 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
 #'   `function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L, project = NULL, on_status = NULL)`.
 #'   `project` is the owning Workspace directory; when omitted, the legacy global
 #'   Claude session lookup remains in effect. `on_status(status, text)` optionally
-#'   reports a background index build of a large transcript ("history-indexing").
+#'   reports a background index build of a large transcript ("history-indexing"; the page
+#'   follows when the build finishes, or "history-index-timeout" after the maximum wait).
 #'
 #' @export
 make_claude_session_loader <- function(session_map_path = ".claude_session_map.rds") {
@@ -6894,6 +6939,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   )
   active_traversals <- new.env(parent = emptyenv())
   traversal_serial <- 0L
+  # OPT-012: newest initial request per session; a request still waiting for a
+  # background index build is superseded by a newer one and then stays silent.
+  initial_requests <- new.env(parent = emptyenv())
+  initial_serial <- 0L
 
   release_traversal <- function(session_key, traversal_id = NULL) {
     current <- get0(session_key, envir = active_traversals, inherits = FALSE)
@@ -6940,6 +6989,27 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     if (!is.null(cursor)) {
       decoded <- .decode_history_cursor(cursor)
       active_id <- get0(session_key, envir = active_traversals, inherits = FALSE)
+      # OPT-012: the cursor published with a bounded authoritative tail starts
+      # an index traversal here when it matches the current transcript index.
+      if (!is.null(decoded) && !identical(decoded$t, active_id) &&
+          startsWith(decoded$t, "tail-")) {
+        tail_page <- .serve_claude_tail_cursor(
+          decoded, cursor, session_id, thread_id, directory, session_map_path,
+          limit = limit, decisions = decisions, metadata = metadata
+        )
+        if (is.null(tail_page)) {
+          return(finish_page(.history_stale_page(), session_key, NULL, send_thread))
+        }
+        if (!is.null(active_id)) release_traversal(session_key, active_id)
+        if (isTRUE(tail_page$page$has_more) &&
+            isTRUE(traversals$set(decoded$t, tail_page$state))) {
+          assign(session_key, decoded$t, envir = active_traversals)
+        } else if (isTRUE(tail_page$page$has_more)) {
+          tail_page$page$has_more <- FALSE
+          tail_page$page$cursor <- NULL
+        }
+        return(finish_page(tail_page$page, session_key, decoded$t, send_thread))
+      }
       if (is.null(decoded) || is.null(active_id) || !identical(decoded$t, active_id)) {
         return(finish_page(.history_stale_page(), session_key, active_id, send_thread))
       }
@@ -6984,6 +7054,12 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       return(finish_page(page, session_key, active_id, send_thread))
     }
 
+    initial_serial <<- initial_serial + 1L
+    request_serial <- initial_serial
+    assign(session_key, request_serial, envir = initial_requests)
+    is_current_request <- function() {
+      identical(get0(session_key, envir = initial_requests, inherits = FALSE), request_serial)
+    }
     previous_id <- get0(session_key, envir = active_traversals, inherits = FALSE)
     last_success_key <- paste0("last:", .history_hash_text(session_key))
     previous_state <- if (!is.null(previous_id)) traversals$get(previous_id) else NULL
@@ -7063,10 +7139,13 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       invisible(NULL)
     }
 
-    # Plan 173: a large first index build runs in a background worker. Keep the
-    # request open (the browser shows "Loading history...") for at most
-    # `history_index_wait` seconds, below the browser's 15 s request timeout;
-    # a later completion can only ask the user to reopen the conversation.
+    # Plan 173 / OPT-012: a large first index build runs in a background worker.
+    # The "history-indexing" status tells the browser to show its indexing
+    # placeholder and keep this request open; the page is delivered to this
+    # request whenever the build finishes (polled every 0.25 s for the first
+    # `history_index_wait` seconds, then every second) unless a newer initial
+    # request for the same session superseded it. After `history_index_max_wait`
+    # the request ends with "history-index-timeout" (the browser allows a retry).
     wait_for_index <- function(transcript_path, sdk_version) {
       report_status("history-indexing", "Indexing large conversation history…")
       started <- Sys.time()
@@ -7079,6 +7158,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       )[[1L]])
       if (!is.finite(max_wait) || max_wait < wait_budget) max_wait <- max(600, wait_budget)
       poll <- function() {
+        if (!is_current_request()) return(invisible(NULL))
         waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
         requested <- tryCatch(
           .request_claude_history_index(
@@ -7091,21 +7171,18 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           if (waited < max_wait) {
             .history_index_schedule(poll, if (waited < wait_budget) 0.25 else 1)
           } else {
-            report_status("idle")
+            report_status(
+              "history-index-timeout",
+              "Indexing is taking longer than expected. Reopen the conversation to retry."
+            )
           }
           return(invisible(NULL))
         }
-        if (waited <= wait_budget) {
-          if (identical(requested$state, "ready")) serve_indexed(requested$index)
-          else serve_fallback()
-          report_status("idle")
-        } else {
-          report_status(
-            "history-indexed",
-            "Conversation history indexed. Reopen the conversation to view it."
-          )
-          .history_index_schedule(function() report_status("idle"), 30)
-        }
+        # Traversal ownership may have changed while waiting.
+        previous_id <<- get0(session_key, envir = active_traversals, inherits = FALSE)
+        if (identical(requested$state, "ready")) serve_indexed(requested$index)
+        else serve_fallback()
+        report_status("idle")
         invisible(NULL)
       }
       .history_index_schedule(poll, 0.25)

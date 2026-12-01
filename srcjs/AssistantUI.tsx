@@ -140,6 +140,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     searchWorkspace: rt.searchWorkspace,
     lazyToolResults: rt.lazyToolResults,
     readingHistory: rt.readingHistory,
+    historyIndexing: rt.historyIndexing,
     historyHasMore: rt.historyHasMore,
     loadingOlder: rt.loadingOlder,
     loadOlderHistory: rt.loadOlderHistory,

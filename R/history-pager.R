@@ -391,7 +391,7 @@
 .claude_history_cache_root <- function() {
   getOption(
     "shinyAssistantUI.history_index_dir",
-    file.path(tools::R_user_dir("shinyAssistantUI", which = "cache"), "history-index")
+    .aui_storage_path("history_index")  # Plan 176: cache/history-index (not migrated)
   )
 }
 
@@ -536,8 +536,15 @@
 
 .start_history_index_worker <- function(path, cache_root, sdk_version) {
   limits <- .history_sidecar_limits()
+  # Test seam (verification only): delay the worker before it builds, to
+  # exercise first opens whose build outlives the loader's wait.
+  delay <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_index_worker_delay", 0
+  ))[[1L]])
+  if (is.na(delay) || delay < 0) delay <- 0
   callr::r_bg(
-    function(path, cache_root, sdk_version, dev_path, entries, bytes) {
+    function(path, cache_root, sdk_version, dev_path, entries, bytes, delay) {
+      if (delay > 0) Sys.sleep(delay)
       options(
         shinyAssistantUI.history_index_entries = entries,
         shinyAssistantUI.history_index_bytes = bytes
@@ -554,7 +561,7 @@
     args = list(
       path = path, cache_root = cache_root, sdk_version = sdk_version,
       dev_path = .history_worker_dev_path(),
-      entries = limits$entries, bytes = limits$bytes
+      entries = limits$entries, bytes = limits$bytes, delay = delay
     ),
     stdout = NULL, stderr = NULL, supervise = TRUE, package = FALSE
   )
@@ -782,14 +789,30 @@
   units <- suppressWarnings(as.numeric(getOption(
     "shinyAssistantUI.history_reconcile_units", 200L
   ))[[1L]])
+  page <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_reconcile_page", 50L
+  ))[[1L]])
   if (is.na(bytes) || bytes < 0) bytes <- 16 * 1024^2
   if (is.na(units) || units < 1) units <- 200
-  list(bytes = bytes, units = units)
+  if (is.na(page) || page < 1) page <- 50
+  list(bytes = bytes, units = units, page = page)
+}
+
+# OPT-012: traversal id of the paging cursor published with a bounded tail.
+# It is derived from the index revision only, so the session loader can verify
+# it against the transcript it resolves itself (the revision hashes the path,
+# size, mtime and content samples); a changed transcript makes it stale.
+.history_tail_traversal_id <- function(revision) {
+  paste0("tail-", .history_hash_text(c("history-tail-v1", as.character(revision))))
 }
 
 # Newest complete units whose raw bytes (records plus the tool results they
 # depend on) fit `max_bytes`, at most `max_units`; always at least the newest
 # unit. Small sessions convert their whole history, huge ones a bounded tail.
+# OPT-012: a bounded tail is further cut to one history page (`max_page`
+# records, the same unit rule as `.claude_index_page()`), so the browser keeps
+# it whole within its message window and can page older units with the cursor.
+# The first converted unit position is returned as attribute `tail_lower`.
 # `cache` (an environment owned by the caller) keeps each unit's converted
 # messages keyed by the unit's records and tool-result dependencies, so a new
 # turn converts only new or changed units. Callers must drop the cache when
@@ -798,7 +821,8 @@
     index, decisions = list(), metadata = list(),
     max_bytes = .history_reconcile_limits()$bytes,
     cache = NULL,
-    max_units = .history_reconcile_limits()$units) {
+    max_units = .history_reconcile_limits()$units,
+    max_page = .history_reconcile_limits()$page) {
   max_bytes <- suppressWarnings(as.numeric(max_bytes)[[1L]])
   if (is.na(max_bytes) || max_bytes < 0) max_bytes <- 16 * 1024^2
   max_units <- suppressWarnings(as.numeric(max_units)[[1L]])
@@ -834,8 +858,15 @@
     lower <- lower - 1L
     total <- total + candidate
   }
+  if (lower > 1L) {
+    max_page <- suppressWarnings(as.numeric(max_page)[[1L]])
+    if (is.na(max_page) || max_page < 1) max_page <- 50
+    lower <- max(lower, .history_unit_bounds(units, upper, max_page)$lower)
+  }
   if (!is.environment(cache)) {
-    return(.claude_index_convert_units(index, indexed, lower, upper, decisions, metadata))
+    converted <- .claude_index_convert_units(index, indexed, lower, upper, decisions, metadata)
+    attr(converted, "tail_lower") <- as.integer(lower)
+    return(converted)
   }
   positions <- seq.int(lower, upper)
   selected_tools <- lapply(positions, tools_of)
@@ -879,7 +910,10 @@
   }
   stale <- setdiff(ls(cache, all.names = TRUE), keys)
   if (length(stale)) rm(list = stale, envir = cache)
-  unlist(lapply(keys, get, envir = cache, inherits = FALSE), recursive = FALSE) %||% list()
+  converted <- unlist(lapply(keys, get, envir = cache, inherits = FALSE),
+                      recursive = FALSE) %||% list()
+  attr(converted, "tail_lower") <- as.integer(lower)
+  converted
 }
 
 
@@ -1079,6 +1113,19 @@
     snapshot <- .claude_index_tail_messages(
       result$index, decisions = decisions(), metadata = metadata(), cache = unit_cache
     )
+    # OPT-012: a bounded tail publishes the loader cursor for the older units
+    # (deterministic per revision, so stable reads keep equal fingerprints).
+    tail_lower <- attr(snapshot, "tail_lower") %||% 1L
+    attr(snapshot, "tail_lower") <- NULL
+    if (tail_lower > 1L) {
+      attr(snapshot, "history_page") <- list(
+        cursor = .encode_history_cursor(
+          .history_tail_traversal_id(result$index$revision),
+          result$index$revision, tail_lower - 1L
+        ),
+        has_more = TRUE
+      )
+    }
     index <- result$index
     index$sidecar_path <- NULL
     assign(key, list(

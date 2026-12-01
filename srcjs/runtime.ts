@@ -255,12 +255,13 @@ type CompactActionProgress = {
 
 const COMPACT_CLIENT_TIMEOUT_MS = 185_000;
 const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
+// Initial history request timeout, and the extended wait once the server
+// reports a background index build (server cap: history_index_max_wait, 600 s).
+const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
+const HISTORY_INDEXING_TIMEOUT_MS = 660_000;
 
 const isCompactPhase = (value: unknown): value is CompactPhase =>
   value === "starting" || value === "compacting" || value === "complete" || value === "error";
-const AVAILABLE_PERMISSION_MODES = new Set([
-  "default", "plan", "acceptEdits", "bypassPermissions", "askAll", "yolo",
-]);
 const diagnosticsTextEncoder = new TextEncoder();
 const diagnosticsUtf8Bytes = (value: string) => diagnosticsTextEncoder.encode(value).byteLength;
 
@@ -421,9 +422,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     hasMore: boolean;
     cursor: string | number | null;
     loadingOlder: boolean;
+    // OPT-012: the server is building a large transcript index for the
+    // pending initial request; the request outlives the normal timeout.
+    indexing: boolean;
   };
   const emptyHistoryPage: HistoryPageState = {
-    reading: false, hasMore: false, cursor: null, loadingOlder: false,
+    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false,
   };
   const [historyPageStates, setHistoryPageStates] = useState<Record<string, HistoryPageState>>({});
   const historyPageStatesRef = useRef<Record<string, HistoryPageState>>({});
@@ -492,6 +496,34 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // onSessions 到达时用 server 列表替换 localStorage 线程，但保留这些本地新建线程，
   // 避免把用户正在进行的对话丢掉。
   const thisSessionThreadIds = useRef(new Set<string>());
+  // Expire one pending initial history request. A matching late response after
+  // expiry is ignored (requestId no longer pending) and a revisit retries.
+  const expireInitialHistoryRequest = useCallback((threadId: string, requestId: string) => {
+    const pending = historyReplaceRequestsRef.current.get(threadId);
+    if (pending?.requestId !== requestId) return;
+    historyReplaceRequestsRef.current.delete(threadId);
+    historyRequiresRequestIdRef.current.add(threadId);
+    if (sessionLoadStates.current.get(threadId) === "loading") {
+      sessionLoadStates.current.set(threadId, "unloaded");
+      updateHistoryPage(threadId, (previous) => ({ ...previous, reading: false, indexing: false }));
+    }
+    const timer = sessionLoadRetryTimers.current.get(threadId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    sessionLoadRetryTimers.current.delete(threadId);
+  }, [updateHistoryPage]);
+  const armInitialHistoryTimeout = useCallback((
+    threadId: string, requestId: string, delay: number,
+  ) => {
+    const existing = sessionLoadRetryTimers.current.get(threadId);
+    if (existing !== undefined) window.clearTimeout(existing);
+    const timer = window.setTimeout(() => {
+      if (sessionLoadRetryTimers.current.get(threadId) === timer) {
+        sessionLoadRetryTimers.current.delete(threadId);
+      }
+      expireInitialHistoryRequest(threadId, requestId);
+    }, delay);
+    sessionLoadRetryTimers.current.set(threadId, timer);
+  }, [expireInitialHistoryRequest]);
   const requestSessionLoad = useCallback((threadId: string, refresh = false) => {
     const state = sessionLoadStates.current.get(threadId);
     if (state === "loading") return;
@@ -515,22 +547,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
     updateHistoryPage(threadId, (previous) => ({
       ...previous, reading: true, hasMore: false, cursor: null, loadingOlder: false,
+      indexing: false,
     }));
     bridge.current.sendLoadSession(threadId, threadId, requestId, projectForThreadId(threadId));
-    const timer = window.setTimeout(() => {
-      const pending = historyReplaceRequestsRef.current.get(threadId);
-      if (pending?.requestId === requestId) {
-        historyReplaceRequestsRef.current.delete(threadId);
-        historyRequiresRequestIdRef.current.add(threadId);
-        if (sessionLoadStates.current.get(threadId) === "loading") {
-          sessionLoadStates.current.set(threadId, "unloaded");
-          updateHistoryPage(threadId, (previous) => ({ ...previous, reading: false }));
-        }
-        sessionLoadRetryTimers.current.delete(threadId);
-      }
-    }, 15_000);
-    sessionLoadRetryTimers.current.set(threadId, timer);
-  }, [updateHistoryPage, projectForThreadId]);
+    armInitialHistoryTimeout(threadId, requestId, HISTORY_REQUEST_TIMEOUT_MS);
+  }, [updateHistoryPage, projectForThreadId, armInitialHistoryTimeout]);
 
   useEffect(() => () => {
     for (const timer of sessionLoadRetryTimers.current.values()) {
@@ -1309,7 +1330,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     runErrorNoticesRef.current.delete(threadId);
   }, []);
 
-  const invalidateHistoryForProactive = useCallback((threadId: string) => {
+  const invalidateHistoryForProactive = useCallback((
+    threadId: string,
+    page?: { hasMore: boolean; cursor: string | number | null },
+  ) => {
     const initialTimer = sessionLoadRetryTimers.current.get(threadId);
     if (initialTimer !== undefined) window.clearTimeout(initialTimer);
     const olderTimer = olderPageRetryTimers.current.get(threadId);
@@ -1323,8 +1347,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     historyReplaceRequestsRef.current.delete(threadId);
     historyOlderRequestsRef.current.delete(threadId);
     sessionLoadStates.current.set(threadId, "loaded");
+    // OPT-012: a bounded authoritative tail carries the server cursor for the
+    // units before it; a full snapshot (no cursor) ends paging as before.
+    const keepPaging = page?.hasMore === true && page.cursor != null;
     updateHistoryPage(threadId, () => ({
-      reading: false, hasMore: false, cursor: null, loadingOlder: false,
+      reading: false,
+      hasMore: keepPaging,
+      cursor: keepPaging ? page!.cursor : null,
+      loadingOlder: false,
+      indexing: false,
     }));
   }, [updateHistoryPage]);
 
@@ -1368,7 +1399,6 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     if (deletedThreadIdsRef.current.has(threadId) ||
         !knownThreadIdsRef.current.has(threadId)) return;
 
-    invalidateHistoryForProactive(threadId);
     fileReferenceClient.current.invalidate(threadId);
     if (threadId !== currentThreadIdRef.current && serverSessionIdsRef.current.has(threadId)) {
       // The authoritative replacement satisfies the first hydration. A later
@@ -1378,10 +1408,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
     // A same-batch terminal ACK can clear the registry before React runs this updater.
     const pendingActionAckIds = snapshotPendingActionAckIds(threadId);
-    setMessagesMap((previous) => {
+    const buildReplacement = (previousThread: ThreadMessageLike[]) => {
       const incoming = mergePendingUiMessages(
         normalizeProactiveMessages(payload.messages, payload.revision),
-        previous[threadId] ?? [],
+        previousThread,
         pendingActionAckIds,
       );
       const incomingIds = new Set(
@@ -1393,7 +1423,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           .filter((submission) => submission.threadId === threadId)
           .map((submission) => submission.userMessageId),
       );
-      const pendingUsers = (previous[threadId] ?? []).filter((message) =>
+      const pendingUsers = previousThread.filter((message) =>
         message.role === "user" && typeof message.id === "string" &&
         pendingUserIds.has(message.id) && !incomingIds.has(message.id)
       );
@@ -1401,10 +1431,23 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const notices = errorNotice && errorNotice.runId === payload.afterRunId
         && !incomingIds.has(errorNotice.message.id)
         ? [errorNotice.message] : [];
-      const updated = normalizeProactiveMessages(
+      return normalizeProactiveMessages(
         [...incoming, ...notices, ...pendingUsers],
         payload.revision,
       );
+    };
+    // The cursor addresses the units before the published tail. It stays valid
+    // only while the browser window keeps the whole replacement.
+    const projected = buildReplacement(messagesMapRef.current[threadId] ?? []);
+    const payloadCursor = typeof payload.cursor === "string" || typeof payload.cursor === "number"
+      ? payload.cursor : null;
+    const windowTruncated = projected.length > boundBrowserMessages(projected).length;
+    invalidateHistoryForProactive(threadId, {
+      hasMore: payload.hasMore === true && payloadCursor != null && !windowTruncated,
+      cursor: windowTruncated ? null : payloadCursor,
+    });
+    setMessagesMap((previous) => {
+      const updated = buildReplacement(previous[threadId] ?? []);
       messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
       if (usesClientPersistence) {
         saveMessages(inputId, usesClientPersistence, threadId, updated);
@@ -1823,6 +1866,20 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onStatus((d) => {
       const tid = d.threadId ?? currentThreadIdRef.current;
       if (deletedThreadIdsRef.current.has(tid)) return;
+      // OPT-012: a large first index build belongs to one pending initial
+      // history request. It is shown in the history placeholder (not the
+      // status line) and extends that request's timeout; the server delivers
+      // the page when the build finishes. Without a pending request it is stale.
+      if (d.status === "history-indexing" || d.status === "history-index-timeout") {
+        const pending = d.threadId ? historyReplaceRequestsRef.current.get(d.threadId) : undefined;
+        if (!pending) return;
+        if (d.status === "history-indexing") {
+          updateHistoryPage(tid, (previous) => ({ ...previous, indexing: true }));
+          armInitialHistoryTimeout(tid, pending.requestId, HISTORY_INDEXING_TIMEOUT_MS);
+          return;
+        }
+        expireInitialHistoryRequest(tid, pending.requestId);
+      }
       // Run-scoped statuses can arrive late from the CLI after done. Never let
       // them resurrect a terminal thread's status line; persistent statuses
       // (hooks, background work, compaction) remain independently visible.
@@ -2186,7 +2243,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         (runSeqRef.current[threadId] ?? 0) !== requestedAtRunSeq;
       if (runSuperseded) {
         updateHistoryPage(threadId, (previous) => ({
-          ...previous, reading: false, loadingOlder: false,
+          ...previous, reading: false, loadingOlder: false, indexing: false,
         }));
         return;
       }
@@ -2284,6 +2341,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         hasMore: data.hasMore === true && !browserWindowTruncated,
         cursor: browserWindowTruncated ? null : (data.cursor ?? null),
         loadingOlder: false,
+        indexing: false,
       }));
     });
 
@@ -3766,7 +3824,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   );
 
   const setPermissionMode = useCallback((nextValue: string) => {
-    if (!permissionCapability || !AVAILABLE_PERMISSION_MODES.has(nextValue)) return;
+    // The server-offered options are the allowlist: Claude modes, or a
+    // backend-specific set such as Kiro ask / trust_all.
+    if (!permissionCapability) return;
     const threadId = currentThreadIdRef.current;
     const option = permissionCapability.options.find((item) => item.value === nextValue);
     if (!option || option.disabled) return;
@@ -3836,11 +3896,18 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     : undefined;
 
   const currentPermissionPending = permissionPending[currentThreadId];
+  // The saved default (a Claude setting) applies only when the current backend
+  // offers it; otherwise e.g. Kiro's persisted ask / trust_all would be hidden.
+  const offeredDefaultPermissionMode =
+    defaultPermissionMode &&
+    permissionCapability?.options.some((option) => option.value === defaultPermissionMode)
+      ? defaultPermissionMode
+      : undefined;
   const permissionMode: PermissionModeState | undefined = permissionCapability
     ? {
         value: currentPermissionPending?.requested
           ?? permissionValues[currentThreadId]
-          ?? defaultPermissionMode
+          ?? offeredDefaultPermissionMode
           ?? permissionCapability.value,
         options: permissionCapability.options,
         pending: Boolean(currentPermissionPending),
@@ -4043,6 +4110,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     threadMaxWidth:
       typeof config?.thread_max_width === "string" ? config.thread_max_width : undefined,
     readingHistory: historyPageStates[currentThreadId]?.reading ?? false,
+    historyIndexing: historyPageStates[currentThreadId]?.indexing ?? false,
     historyHasMore: historyPageStates[currentThreadId]?.hasMore ?? false,
     historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,
     loadingOlder: historyPageStates[currentThreadId]?.loadingOlder ?? false,

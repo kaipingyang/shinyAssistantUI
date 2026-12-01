@@ -2119,6 +2119,43 @@ describe("useShinyRuntime — permission progress correlation", () => {
       expect(result.current.permissionMode).toMatchObject({ value: "default", error: "denied" });
     }
   });
+
+  it("sends backend-specific permission modes offered by the server (Kiro ask / trust_all)", async () => {
+    const { result } = setup({
+      ui_capabilities: {
+        permission_mode: {
+          value: "ask",
+          options: [
+            { value: "ask", label: "Ask every time" },
+            { value: "trust_all", label: "Trust all" },
+          ],
+        },
+      },
+    });
+    await act(async () => { result.current.permissionMode?.setValue("trust_all"); });
+    const request = inputs.find((item) => item.id === "test_action")?.value;
+    expect(request?.id).toBe("permissions:trust_all");
+    // A value the server did not offer is still refused.
+    inputs.length = 0;
+    await act(async () => { result.current.permissionMode?.setValue("bypassPermissions"); });
+    expect(inputs.find((item) => item.id === "test_action")).toBeUndefined();
+  });
+
+  it("ignores a saved Claude default mode that the current backend does not offer", async () => {
+    const { result } = setup({
+      default_permission_mode: "default",
+      ui_capabilities: {
+        permission_mode: {
+          value: "trust_all",
+          options: [
+            { value: "ask", label: "Ask every time" },
+            { value: "trust_all", label: "Trust all" },
+          ],
+        },
+      },
+    });
+    expect(result.current.permissionMode?.value).toBe("trust_all");
+  });
 });
 
 
@@ -4895,5 +4932,178 @@ describe("useShinyRuntime — A2UI client checkpoint persistence", () => {
       sequence: 1, operations: createOps,
     });
     expect(Object.keys(localStorage).some((key) => key.includes("a2ui-checkpoint"))).toBe(false);
+  });
+});
+
+
+describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
+  const text = (id: string, body: string, role: "user" | "assistant" = "user") => ({
+    id,
+    role,
+    ...(role === "assistant" ? { status: { type: "complete", reason: "stop" } } : {}),
+    content: [{ type: "text", text: body }],
+  });
+  const ids = (result: ReturnType<typeof setup>["result"]) =>
+    messages(result).map((message) => message.id);
+  const lastRequest = (type: string) => {
+    const matching = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === type,
+    );
+    return matching[matching.length - 1]!.value;
+  };
+
+  async function openHistory(threadId: string, otherIds: string[] = []) {
+    const hook = setup({ persistence: "server" });
+    await fireR("sessions", {
+      sessions: [threadId, ...otherIds].map((id) => ({ id, title: id })),
+    });
+    await act(async () => hook.result.current.runtime.threads.switchToThread(threadId));
+    return hook;
+  }
+
+  it("keeps paging available after a bounded tail replacement and dedupes the older page", async () => {
+    const threadId = "huge-tail";
+    const { result } = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId,
+      messages: [text("h-u10", "q10"), text("h-b10", "a10", "assistant")],
+      cursor: "initial-cursor", hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(true);
+
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1,
+      messages: [
+        text("h-u10", "q10"), text("h-b10", "a10", "assistant"),
+        text("h-u11", "q11"), text("h-b11", "a11", "assistant"),
+      ],
+      cursor: "tail-cursor", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u10", "h-b10", "h-u11", "h-b11"]);
+    expect(result.current.historyHasMore).toBe(true);
+    expect(result.current.historyCursor).toBe("tail-cursor");
+
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    expect(page.cursor).toBe("tail-cursor");
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true,
+      messages: [text("h-u9", "q9"), text("h-b9", "a9", "assistant"), text("h-u10", "q10")],
+      cursor: null, hasMore: false,
+    });
+    expect(ids(result)).toEqual(["h-u9", "h-b9", "h-u10", "h-b10", "h-u11", "h-b11"]);
+    expect(result.current.historyHasMore).toBe(false);
+  });
+
+  it("does not offer a tail cursor when the replacement overflows the browser window", async () => {
+    const threadId = "huge-overflow";
+    const { result } = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId, messages: [],
+    });
+    const many = Array.from({ length: 300 }, (_, index) =>
+      text(`m-${index}`, `m${index}`, index % 2 ? "assistant" : "user"));
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1,
+      messages: many, cursor: "tail-cursor", hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(false);
+    expect(result.current.historyCursor).toBeNull();
+  });
+
+  it("shows an indexing placeholder, outlives the 15 s timeout and accepts the late history", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-indexing";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await fireR("status", {
+      threadId, status: "history-indexing", text: "Indexing large conversation history…",
+    });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+    expect(result.current.statusText).toBeNull();
+
+    await act(async () => { vi.advanceTimersByTime(30_000); });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "late question"), text("h-b1", "late answer", "assistant")],
+      cursor: "c1", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u1", "h-b1"]);
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+    expect(result.current.historyHasMore).toBe(true);
+  });
+
+  it("keeps a late indexed history in its own thread after the user switched away", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-switch";
+    const otherId = "small-other";
+    const { result } = await openHistory(threadId, [otherId]);
+    const request = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-indexing" });
+
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    await fireR("load-thread", {
+      threadId: otherId, requestId: lastRequest("load_session").requestId,
+      messages: [text("other-1", "other history")],
+    });
+    expect(result.current.historyIndexing).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "indexed question")],
+    });
+    expect(ids(result)).toEqual(["other-1"]);
+
+    const before = inputs.length;
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    expect(ids(result)).toContain("h-u1");
+    // The explicit revisit may refresh, but the delivered page is already present.
+    expect(inputs.length).toBeGreaterThanOrEqual(before);
+  });
+
+  it("ignores a superseded indexing reply after its long wait expired and a retry started", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-superseded";
+    const otherId = "small-superseded";
+    const { result } = await openHistory(threadId, [otherId]);
+    const first = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-indexing" });
+    await act(async () => { vi.advanceTimersByTime(11 * 60_000); });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const retry = lastRequest("load_session");
+    expect(retry.requestId).not.toBe(first.requestId);
+    await fireR("load-thread", {
+      threadId, requestId: first.requestId, messages: [text("stale", "stale")],
+    });
+    expect(ids(result)).not.toContain("stale");
+    expect(result.current.readingHistory).toBe(true);
+  });
+
+  it("ends the indexing state on an index timeout status and ignores indexing without a request", async () => {
+    const threadId = "huge-timeout";
+    const otherId = "small-timeout";
+    const { result } = await openHistory(threadId, [otherId]);
+    await fireR("status", { threadId, status: "history-indexing" });
+    expect(result.current.historyIndexing).toBe(true);
+    await fireR("status", {
+      threadId, status: "history-index-timeout",
+      text: "Indexing is taking longer than expected. Reopen the conversation to retry.",
+    });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+
+    await fireR("status", { threadId: otherId, status: "history-indexing" });
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    expect(result.current.historyIndexing).toBe(false);
   });
 });
