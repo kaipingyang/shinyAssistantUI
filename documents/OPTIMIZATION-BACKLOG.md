@@ -280,3 +280,38 @@ Kiro 后端下应换成不提 Claude 的文案（如 "Deny & explain…"），�
 
 ### OPT-020 窄宽度（≈420 px，未折叠侧栏）Claude 的 Manual/Default 控件重叠　【待定，P2】
 RStudio Viewer 窄窗口常见；需在 composer 工具条做换行或折叠。
+
+### OPT-021 打开重内容历史页主线程冻结 2.7–3.4 s　【完成（待提交），P1；Plan 184】
+OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write 卡 + 30 段 Markdown + 42 行 R 代码块 + 20 行表格）
+主线程长任务 2.7–3.4 s。
+- 测量（Plan 184，CDP CPU profile + timeline/invalidation trace，探针 `tests/verify/probe_heavy_history_trace.R` +
+  `analyze_heavy_history_trace.mjs`，未压缩构建经 CDP Fetch 替换）：最长任务 3,217 ms 中**强制样式重算/布局 1,809 ms**
+  （47,399 个元素，约 31 µs/元素，在 base-ui Collapsible 的 `getComputedStyle` 处付账）、Markdown 解析 382、React 321、
+  Prism 175（助手代码块已用 OPT-004 快速渲染器，无需再改）、GC 128、DOM 创建约 150；表格无法单列（解析在 Markdown、
+  DOM 在样式/布局里）。随后又两个约 1.5 s 的任务＝**同样 47k 元素再整树重算两次**：宿主 Bootstrap reboot 的
+  `legend + *` 兄弟规则使 Chromium 在父元素下插入/删除任一子元素时重算**整个父子树**（`ShinyCurrentQuestion` 出现时插进 viewport）。
+- 修复：① 自下而上渐进挂载：`ids` 变化时“本该新挂载”的一批行，只有最新的（权重 ≤16k 字符、至少 1 行）同一提交挂载，
+  其余为**逐行占位**（同一元素、估算高度、不测量），空闲时（requestIdleCallback，超时 120 ms）自下而上每块 ≤16k 释放；
+  不含最新行的重批次（Load older）整批延后；逐条追加（流式/提交）从不延后；固定行（编辑/A2UI/焦点/跳转目标）立即挂载；
+  ≤60 行全挂载规则与 tail/overscan 不变。占位行就是将来的行元素，释放时内容插进该行，重算只影响这一行
+  （先试的 spacer 方案每块随列表变大从 130 涨到 840 ms）。② `ShinyCurrentQuestion` 放进常驻 `display:contents` 槽位。
+  ③ `SyntaxHighlighter`/`JsonHighlighter` 按 language+code memo（Load older 翻转 ShinyConfig 时不再对每个代码块重跑 Prism）。
+  ④ `reuseUnchangedMessages`：历史替换中 JSON 相同的消息沿用旧对象（重载时 localStorage 恢复后服务器同页替换不再整页重渲染）。
+- 结果（已安装压缩包，门禁 `MEASURE`，本机 load 4–9）：冷开最长任务 2,830 → **151–215 ms**，最新消息可见
+  3,011 → **224–294 ms**（自历史帧到达），空闲补全 3.9–5.6 s；重载 2,540 → **370–478 ms**；Load older 931–1,129 →
+  **440–560 ms**。
+- 门禁 `verify_white_screen.R` 改为 FAIL：单个长任务 > 800 ms、最新消息在历史帧**到达浏览器后** > 1 s 才可见（不计网络/服务器时间）、
+  补全 > 10 s、空白 > 2 s、错误边界、console/window 错误；新增“全新空线程首条消息可提交并得到回复”。每次打印 `MEASURE`；
+  超阈值的阶段重测一次，两次都超才失败，两次都打印。**阈值 500 → 800 ms 的原因**：用户规则（本服务器经常测到 400–500 ms
+  则放宽到 800 ms）；Load older 稳定在 440–560、重载 370–478 ms，地板是仍挂载的约 11k 元素（8 条 tail + 阅读位置行）被
+  `legend + *` 整树重算两次，每元素约 31 µs（主要是内联样式的 Prism token span，无法共享样式缓存）。
+- 已知取舍/后续：补全完成前浏览器 Ctrl+F 搜不到延后行（约 4 s）；窗口化模式（>60 行）下窗口移动仍是列表级插入，
+  会整表重算已挂载行（流式追加新行同理，非本次引入）；后续可评估 Prism token 改用 class 样式（降低每元素样式成本）。
+
+### OPT-022 kiro-cli 版本要求与升级提示　【已定，P1；等 OPT-021 完成后开始】
+用户决定（2026-12-01）：**必须支持 v3 引擎**（`kiro-cli acp --help` 含 `--agent-engine`，且版本 ≥ 3.0），否则 Kiro Chat
+不开始对话，只显示“需要支持 v3 的 kiro-cli，当前 x.y”+“升级 kiro-cli”。支持 v3 时，后台 `kiro-cli update --check`
+（≤ 每天一次，结果存 `~/.shinyassistantui/kiro/`）发现新版则提示“kiro-cli b 可用（当前 a），是否升级？”，
+“以后再说”按版本记住。升级按钮先确认，再后台跑 `kiro-cli update`，显示进度；成功后重新探测并重启插件内的 Kiro
+进程，失败给出终端命令。能力探测按“可执行文件路径 + mtime”缓存。v2 会话存储（`sessions/cli/`）仍可只读打开。
+测试：模拟 kiro-cli 覆盖 缺失 / 无 `--agent-engine` / 有更新 / 最新 / 升级成功 / 升级失败；真实只跑 `--check`。

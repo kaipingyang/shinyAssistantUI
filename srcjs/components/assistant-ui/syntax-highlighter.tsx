@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import { memo, type FC } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { PrismLight } from "react-syntax-highlighter";
 
@@ -55,7 +55,10 @@ export function resolveCodeLanguage(language?: string): string {
 type ShinySyntaxHighlighterProps = Omit<SyntaxHighlighterProps, "components"> &
   Partial<Pick<SyntaxHighlighterProps, "components">>;
 
-export const SyntaxHighlighter: FC<ShinySyntaxHighlighterProps> = ({ language, code }) => {
+// OPT-021 (Plan 184): output depends only on `language` and `code`. Memoized so an
+// unrelated parent re-render (a ShinyConfig context flip such as "Loading older
+// messages…" re-renders every markdown block) does not re-run Prism for every code block.
+const SyntaxHighlighterImpl: FC<ShinySyntaxHighlighterProps> = ({ language, code }) => {
   return (
     <PrismLight
       language={resolveCodeLanguage(language)}
@@ -77,8 +80,13 @@ export const SyntaxHighlighter: FC<ShinySyntaxHighlighterProps> = ({ language, c
   );
 };
 
+export const SyntaxHighlighter = memo(
+  SyntaxHighlighterImpl,
+  (previous, next) => previous.language === next.language && previous.code === next.code,
+) as FC<ShinySyntaxHighlighterProps>;
+
 // 工具参数 JSON 高亮（缩进后的对象）——复用 PrismLight + json（已注册）+ oneLight。
-export const JsonHighlighter: FC<{ code: string }> = ({ code }) => (
+export const JsonHighlighter: FC<{ code: string }> = memo(({ code }) => (
   <PrismLight
     language="json"
     style={oneLight}
@@ -95,4 +103,5 @@ export const JsonHighlighter: FC<{ code: string }> = ({ code }) => (
   >
     {code}
   </PrismLight>
-);
+));
+JsonHighlighter.displayName = "JsonHighlighter";
