@@ -27,7 +27,7 @@
   is.list(value) && identical(names(value), c(
     "version", "ownerId", "openId", "visible", "revision", "sample"
   )) && (identical(value$version, 2L) || identical(value$version, 3L) ||
-         identical(value$version, 4L)) &&
+         identical(value$version, 4L) || identical(value$version, 5L)) &&
     !is.null(.settings_safe_integer(value$ownerId, positive = TRUE)) &&
     !is.null(.settings_safe_integer(value$openId, positive = TRUE)) &&
     .diagnostics_scalar_logical(value$visible) &&
@@ -53,6 +53,8 @@
   state$latest <- NULL
   state$cgroup_previous <- NULL
   state$cgroup_deltas <- NULL
+  state$cpu_previous <- NULL
+  state$cpu_deltas <- NULL
   state$owner_allocator <- 0
   state$serial <- 0L
   state$bindings <- new.env(hash = TRUE, parent = emptyenv())
@@ -114,6 +116,61 @@
     ))
   }
 
+  # OPT-007 (protocol v5): allowlisted CPU block. Deltas only between two real
+  # cpu.stat captures; a repeated capture time reuses the cached deltas.
+  safe_cpu <- function(sample) {
+    stat <- if (is.list(sample$cgroup_cpu_stat)) sample$cgroup_cpu_stat else list()
+    pressure <- if (is.list(sample$cgroup_cpu_pressure)) sample$cgroup_cpu_pressure else list()
+    lag <- if (is.list(sample$loop_lag)) sample$loop_lag else list()
+    counters <- list(
+      usageUsec = .settings_safe_integer(stat$usage_usec),
+      nrThrottled = .settings_safe_integer(stat$nr_throttled),
+      throttledUsec = .settings_safe_integer(stat$throttled_usec)
+    )
+    at <- .memory_monitor_time_ms(sample$cpu_captured_at)
+    previous <- state$cpu_previous
+    deltas <- list(usageDeltaUsec = NULL, nrThrottledDelta = NULL,
+                   throttledUsecDelta = NULL, intervalMs = NULL)
+    delta_names <- c(usageUsec = "usageDeltaUsec", nrThrottled = "nrThrottledDelta",
+                     throttledUsec = "throttledUsecDelta")
+    if (at > 0 && !is.null(previous)) {
+      if (identical(at, previous$at)) {
+        deltas <- state$cpu_deltas %||% deltas
+      } else if (at > previous$at) {
+        deltas$intervalMs <- .settings_safe_integer(at - previous$at, positive = TRUE)
+        for (name in names(counters)) {
+          current <- counters[[name]]
+          before <- previous$counters[[name]]
+          if (!is.null(current) && !is.null(before) && current >= before) {
+            deltas[[delta_names[[name]]]] <- current - before
+          }
+        }
+      }
+    }
+    if (at == 0) {
+      state$cpu_previous <- NULL
+    } else if (is.null(previous) || !identical(at, previous$at)) {
+      state$cpu_previous <- list(at = at, counters = counters)
+    }
+    state$cpu_deltas <- deltas
+    lag_ms <- function(value) {
+      if (!is.numeric(value) || length(value) != 1L || !is.finite(value) || value < 0) return(NULL)
+      .settings_safe_integer(round(value * 1000))
+    }
+    admission <- switch(
+      as.character(sample$cpu_admission %||% "unknown")[[1L]],
+      high = "paused", normal = "normal", "unknown"
+    )
+    if (at == 0) counters[] <- list(NULL)
+    c(counters, deltas, list(
+      psiSomeAvg10 = .memory_monitor_percentage(pressure$some),
+      psiFullAvg10 = .memory_monitor_percentage(pressure$full),
+      loopLagMs = lag_ms(lag$latest_seconds),
+      loopLagMaxMs = lag_ms(lag$max_seconds),
+      admission = admission
+    ))
+  }
+
   safe_sample <- function(sample, next_state) {
     cgroup_max <- sample$cgroup_max_bytes
     cgroup_limited <- is.numeric(cgroup_max) && length(cgroup_max) == 1L &&
@@ -134,7 +191,8 @@
       sampledAt = .memory_monitor_time_ms(sample$captured_at),
       treeSampledAt = .memory_monitor_time_ms(sample$tree_captured_at),
       cgroupSampledAt = .memory_monitor_time_ms(sample$cgroup_captured_at),
-      session = safe_session(sample)
+      session = safe_session(sample),
+      cpu = safe_cpu(sample)
     )
   }
 
@@ -143,6 +201,7 @@
         !isTRUE(binding$expanded) || isTRUE(binding$sent_for_open) ||
         is.null(state$latest)) return(invisible(FALSE))
     sample <- state$latest
+    if (binding$version < 5L) sample$cpu <- NULL
     if (binding$version < 4L) sample$session <- NULL
     if (identical(binding$version, 2L)) {
       sample[c("sampledAt", "treeSampledAt", "cgroupSampledAt")] <- NULL
@@ -204,7 +263,7 @@
     binding <- new.env(parent = emptyenv())
     binding$session <- session; binding$input_id <- as.character(input_id)[[1L]]
     binding$owner_id <- state$owner_allocator; binding$open_id <- 0
-    binding$version <- 4L
+    binding$version <- 5L
     binding$expanded <- FALSE; binding$sent_for_open <- FALSE
     binding$sent_revision <- 0; binding$retry_used <- FALSE
     binding$disposed <- FALSE; binding$observer <- NULL
@@ -251,7 +310,7 @@
     )
     session$onSessionEnded(function() dispose_binding(key))
     list(
-      config = list(version = 4L, ownerSeed = binding$owner_id,
+      config = list(version = 5L, ownerSeed = binding$owner_id,
                     lastRevision = binding$sent_revision),
       unbind = function() dispose_binding(key)
     )
@@ -264,6 +323,8 @@
     state$latest <- NULL
     state$cgroup_previous <- NULL
     state$cgroup_deltas <- NULL
+    state$cpu_previous <- NULL
+    state$cpu_deltas <- NULL
     TRUE
   }
 
@@ -281,7 +342,7 @@
   }
 
   list(
-    config = function() list(version = 4L, protocol = "latest-snapshot"),
+    config = function() list(version = 5L, protocol = "latest-snapshot"),
     observe = observe, bind = bind, dispose = dispose, snapshot = snapshot
   )
 }

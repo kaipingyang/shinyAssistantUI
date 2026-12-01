@@ -23,6 +23,21 @@ export type MemoryMonitorSession = {
   psiSomeAvg10: number | null;
   psiFullAvg10: number | null;
 };
+/** OPT-007 (protocol v5): CPU and R event-loop pressure. All counters nullable. */
+export type MemoryMonitorCpu = {
+  usageUsec: number | null;
+  nrThrottled: number | null;
+  throttledUsec: number | null;
+  usageDeltaUsec: number | null;
+  nrThrottledDelta: number | null;
+  throttledUsecDelta: number | null;
+  intervalMs: number | null;
+  psiSomeAvg10: number | null;
+  psiFullAvg10: number | null;
+  loopLagMs: number | null;
+  loopLagMaxMs: number | null;
+  admission: "normal" | "paused" | "unknown";
+};
 export type MemoryMonitorSample = {
   state: MemoryGuardState;
   pssBytes: number;
@@ -42,8 +57,9 @@ export type MemoryMonitorSample = {
   treeSampledAt?: number;
   cgroupSampledAt?: number;
   session?: MemoryMonitorSession;
+  cpu?: MemoryMonitorCpu;
 };
-type MemoryMonitorVersion = 2 | 3 | 4;
+type MemoryMonitorVersion = 2 | 3 | 4 | 5;
 export type MemoryMonitorAddonConfig = { version: MemoryMonitorVersion; ownerSeed: number; lastRevision: number };
 export type MemoryMonitorFrame = {
   version: MemoryMonitorVersion;
@@ -68,6 +84,12 @@ const SESSION_INTEGER_KEYS = [
 ];
 const SESSION_PERCENT_KEYS = ["psiSomeAvg10", "psiFullAvg10"];
 const SESSION_KEYS = ["currentAvailable", "limitKind", ...SESSION_INTEGER_KEYS, "intervalMs", ...SESSION_PERCENT_KEYS];
+const CPU_INTEGER_KEYS = [
+  "usageUsec", "nrThrottled", "throttledUsec", "usageDeltaUsec", "nrThrottledDelta",
+  "throttledUsecDelta", "loopLagMs", "loopLagMaxMs",
+];
+const CPU_KEYS = [...CPU_INTEGER_KEYS, "intervalMs", "psiSomeAvg10", "psiFullAvg10", "admission"];
+const CPU_ADMISSION = new Set(["normal", "paused", "unknown"]);
 const STATES = new Set<MemoryGuardState>(["normal", "soft", "hard", "recovering", "disabled", "unknown"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -80,7 +102,10 @@ const positiveSafe = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const nonNegativeSafe = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-const isVersion = (value: unknown): value is MemoryMonitorVersion => value === 2 || value === 3 || value === 4;
+const isVersion = (value: unknown): value is MemoryMonitorVersion =>
+  value === 2 || value === 3 || value === 4 || value === 5;
+const isPercent = (value: unknown) => value === null ||
+  (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100);
 
 function isSession(value: unknown): value is MemoryMonitorSession {
   if (!isRecord(value) || !exactKeys(value, SESSION_KEYS) ||
@@ -97,6 +122,14 @@ function isSession(value: unknown): value is MemoryMonitorSession {
   return true;
 }
 
+function isCpu(value: unknown): value is MemoryMonitorCpu {
+  if (!isRecord(value) || !exactKeys(value, CPU_KEYS) ||
+      typeof value.admission !== "string" || !CPU_ADMISSION.has(value.admission) ||
+      (value.intervalMs !== null && !positiveSafe(value.intervalMs)) ||
+      !isPercent(value.psiSomeAvg10) || !isPercent(value.psiFullAvg10)) return false;
+  return CPU_INTEGER_KEYS.every((key) => value[key] === null || nonNegativeSafe(value[key]));
+}
+
 export function parseMemoryMonitorAddon(config: Record<string, unknown> | undefined): MemoryMonitorAddonConfig | undefined {
   if (!isRecord(config?.addons)) return undefined;
   const value = config.addons.memoryMonitor;
@@ -106,7 +139,8 @@ export function parseMemoryMonitorAddon(config: Record<string, unknown> | undefi
 }
 
 function parseSample(value: unknown, version: MemoryMonitorVersion): MemoryMonitorSample | undefined {
-  const keys = version === 4 ? [...SAMPLE_KEYS, ...TIME_KEYS, "session"]
+  const keys = version === 5 ? [...SAMPLE_KEYS, ...TIME_KEYS, "session", "cpu"]
+    : version === 4 ? [...SAMPLE_KEYS, ...TIME_KEYS, "session"]
     : version === 3 ? [...SAMPLE_KEYS, ...TIME_KEYS] : SAMPLE_KEYS;
   if (!isRecord(value) || !exactKeys(value, keys) ||
       typeof value.state !== "string" || !STATES.has(value.state as MemoryGuardState) ||
@@ -118,7 +152,8 @@ function parseSample(value: unknown, version: MemoryMonitorVersion): MemoryMonit
     for (const key of TIME_KEYS) {
       if (!nonNegativeSafe(value[key]) || value[key] > 8.64e15) return undefined;
     }
-    if (version === 4 && !isSession(value.session)) return undefined;
+    if (version >= 4 && !isSession(value.session)) return undefined;
+    if (version === 5 && !isCpu(value.cpu)) return undefined;
   }
   return value as MemoryMonitorSample;
 }

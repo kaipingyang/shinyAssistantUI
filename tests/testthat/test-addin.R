@@ -229,7 +229,7 @@ test_that("Background Job memory guard exposes the addin monitor without diagnos
     session$flushReact()
     expect_true(is.function(memory_observer))
     addon <- attr(server_args$handler, "ui_addons")$memoryMonitor
-    expect_identical(addon$version, 4L)
+    expect_identical(addon$version, 5L)  # OPT-007 protocol v5
     expect_named(addon, c("version", "ownerSeed", "lastRevision"))
     expect_gt(addon$ownerSeed, 0)
     expect_null(server_args$diagnostics)

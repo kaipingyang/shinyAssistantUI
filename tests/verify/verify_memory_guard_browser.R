@@ -133,6 +133,10 @@ app <- callr::r_bg(
       .package = "shinyAssistantUI"
     )
 
+    # The addin defaults to the claude-kiro backend, whose proxy is absent in
+    # this temporary HOME and would hold the submission; use copilot (as
+    # verify_addin_session_independence does).
+    stopifnot(shinyAssistantUI:::.write_addin_backend("copilot"))
     guard_config <- list(
       enabled = TRUE,
       soft_pss_bytes = 100,
@@ -285,7 +289,7 @@ check("initial Orb opening reaches R as openId 1", wait_js(
 ))
 check("backend panel separates process from process tree", wait_js(
   paste0("(function(){const t=document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'';",
-         "return /RSS /.test(t)&&/Process tree /.test(t)&&/Session /.test(t);})()"), 8
+         "return /RSS /.test(t)&&/Process tree /.test(t)&&!!document.querySelector('[data-slot=aui_session_memory]');})()"), 8
 ))
 check("first frame reports a process tree covering at least the R process", wait_js(
   paste0("(function(){const t=document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'';",
@@ -297,7 +301,7 @@ check("backend refresh uses a real pointer click", click_selector(
   "button[aria-label='Refresh backend memory']"
 ))
 check("refresh advances exact memory opening to openId 2", wait_js(
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===3&&v?.visible===true&&v?.openId===2&&v?.sample===null&&Object.keys(v).length===6;})()", 8
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.openId===2&&v?.sample===null&&Object.keys(v).length===6;})()", 8
 ))
 check("refreshed backend panel remains rendered", wait_js(
   "(document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'').includes('Backend memory')", 8

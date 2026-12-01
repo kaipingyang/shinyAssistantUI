@@ -13,7 +13,13 @@
     cgroup_min_headroom_bytes = .memory_guard_gib(1),
     active_interval = 1,
     idle_interval = 5,
-    settle_delay = 2
+    settle_delay = 2,
+    # OPT-007: CPU admission for background work only. CPU PSI "some" avg10
+    # (percent) at or above this pauses warmup; an R event-loop stall of at
+    # least `loop_lag_high_seconds` pauses it for `loop_lag_hold_seconds`.
+    cpu_psi_some_high = 50,
+    loop_lag_high_seconds = 1,
+    loop_lag_hold_seconds = 30
   )
 }
 
@@ -64,9 +70,12 @@
       output$cgroup_min_headroom_bytes < 0) {
     output$cgroup_min_headroom_bytes <- defaults$cgroup_min_headroom_bytes
   }
-  for (name in c("active_interval", "idle_interval", "settle_delay")) {
+  for (name in c("active_interval", "idle_interval", "settle_delay",
+                 "loop_lag_high_seconds", "loop_lag_hold_seconds")) {
     output[[name]] <- positive(output[[name]], defaults[[name]])
   }
+  output$cpu_psi_some_high <- positive(output$cpu_psi_some_high, defaults$cpu_psi_some_high)
+  if (output$cpu_psi_some_high > 100) output$cpu_psi_some_high <- defaults$cpu_psi_some_high
   output
 }
 
@@ -243,14 +252,21 @@
   cgroup_current <- cgroup_max <- NULL
   cgroup_events <- cgroup_stat <- list()
   cgroup_pressure <- list(some = NULL, full = NULL)
+  cpu_stat <- list()
+  cpu_pressure <- list(some = NULL, full = NULL)
   if (isTRUE(include_cgroup)) {
     cgroup_current <- .memory_parse_scalar_file(file.path(cgroup_root, "memory.current"))
     cgroup_max <- .memory_parse_scalar_file(file.path(cgroup_root, "memory.max"), infinity = TRUE)
     cgroup_events <- .memory_parse_events(file.path(cgroup_root, "memory.events"))
     cgroup_stat <- .memory_parse_events(file.path(cgroup_root, "memory.stat"))
     cgroup_pressure <- .memory_parse_pressure(file.path(cgroup_root, "memory.pressure"))
+    # OPT-007: CPU counters ride the same (slow) cgroup refresh; no new loop.
+    cpu_stat <- .memory_parse_events(file.path(cgroup_root, "cpu.stat"))
+    cpu_pressure <- .memory_parse_pressure(file.path(cgroup_root, "cpu.pressure"))
   }
   captured_at <- now()
+  usage <- cpu_stat$usage_usec
+  cpu_valid <- is.numeric(usage) && length(usage) == 1L && is.finite(usage) && usage >= 0
 
   list(
     available = !is.null(pss) || !is.null(rss),
@@ -269,7 +285,10 @@
     cgroup_max_bytes = cgroup_max,
     cgroup_events = cgroup_events,
     cgroup_stat = cgroup_stat,
-    cgroup_pressure = cgroup_pressure
+    cgroup_pressure = cgroup_pressure,
+    cgroup_cpu_stat = cpu_stat,
+    cgroup_cpu_pressure = cpu_pressure,
+    cpu_captured_at = if (cpu_valid) captured_at else NULL
   )
 }
 
@@ -296,7 +315,10 @@
     tree_rss_bytes = NULL,
     tree_process_count = NULL,
     tree_captured_at = NULL,
-    cgroup_captured_at = NULL
+    cgroup_captured_at = NULL,
+    cgroup_cpu_stat = list(),
+    cgroup_cpu_pressure = list(some = NULL, full = NULL),
+    cpu_captured_at = NULL
   )
   function() {
     count <<- count + 1L
@@ -379,6 +401,29 @@
   )
 }
 
+# OPT-007: CPU state for background admission. `lag` is the guard's own
+# event-loop lag summary; `hold_until` is the time until which a stall keeps
+# background work paused. Unknown (no PSI and no lag measurement) admits.
+.memory_guard_cpu_state <- function(sample, lag, hold_until, config, now) {
+  pressure <- if (is.list(sample) && is.list(sample$cgroup_cpu_pressure)) {
+    sample$cgroup_cpu_pressure$some
+  } else NULL
+  psi_known <- is.numeric(pressure) && length(pressure) == 1L &&
+    is.finite(pressure) && pressure >= 0 && pressure <= 100
+  lag_known <- is.list(lag) && is.numeric(lag$measured_at)
+  if (is.numeric(hold_until) && is.finite(hold_until) && now < hold_until) {
+    return(list(state = "high", reason = "loop_lag",
+                psi_some = if (psi_known) pressure else NULL))
+  }
+  if (psi_known && pressure >= config$cpu_psi_some_high) {
+    return(list(state = "high", reason = "psi", psi_some = pressure))
+  }
+  list(
+    state = if (psi_known || lag_known) "normal" else "unknown",
+    reason = NULL, psi_some = if (psi_known) pressure else NULL
+  )
+}
+
 .memory_guard_busy <- function(value) {
   isTRUE(tryCatch(value$busy, error = function(error) FALSE))
 }
@@ -399,7 +444,9 @@
     gc_full,
     schedule,
     config = NULL,
-    on_observation = NULL) {
+    on_observation = NULL,
+    clock = function() as.numeric(Sys.time())) {
+  stopifnot(is.function(clock))
   stopifnot(
     is.function(sample), is.function(busy_snapshot),
     is.function(gc_full), is.function(schedule),
@@ -420,6 +467,54 @@
   state$generation <- 0L
   state$cancel_timer <- NULL
   state$peak_bytes <- 0
+  # OPT-007 event-loop lag probe: the drift of this guard's own tick timer.
+  # Bounded ring of (time, lag) pairs; no extra timer is created.
+  state$lag_times <- numeric()
+  state$lag_values <- numeric()
+  state$lag_latest <- NULL
+  state$lag_measured_at <- NULL
+  state$cpu_hold_until <- NULL
+  lag_window_seconds <- 60
+  lag_ring_size <- 32L
+
+  safe_now <- function() {
+    value <- tryCatch(as.numeric(clock())[[1L]], error = function(error) NA_real_)
+    if (is.finite(value)) value else NA_real_
+  }
+  record_lag <- function(due_at) {
+    now <- safe_now()
+    if (!is.finite(now) || !is.numeric(due_at) || !is.finite(due_at)) {
+      return(invisible(NULL))
+    }
+    lag <- max(0, now - due_at)
+    state$lag_times <- utils::tail(c(state$lag_times, now), lag_ring_size)
+    state$lag_values <- utils::tail(c(state$lag_values, lag), lag_ring_size)
+    state$lag_latest <- lag
+    state$lag_measured_at <- now
+    if (lag >= config$loop_lag_high_seconds) {
+      state$cpu_hold_until <- now + config$loop_lag_hold_seconds
+    }
+    invisible(lag)
+  }
+  lag_summary <- function() {
+    if (is.null(state$lag_measured_at)) return(NULL)
+    now <- safe_now()
+    recent <- if (is.finite(now)) state$lag_times >= now - lag_window_seconds else
+      rep(TRUE, length(state$lag_times))
+    list(
+      latest_seconds = state$lag_latest,
+      max_seconds = if (any(recent)) max(state$lag_values[recent]) else 0,
+      measured_at = state$lag_measured_at,
+      ring_size = length(state$lag_values)
+    )
+  }
+  cpu_state <- function() {
+    now <- safe_now()
+    .memory_guard_cpu_state(
+      state$latest, lag_summary(), state$cpu_hold_until, config,
+      if (is.finite(now)) now else 0
+    )
+  }
 
   cancel_timer <- function() {
     state$generation <- state$generation + 1L
@@ -448,6 +543,11 @@
     value <- tryCatch(sample(), error = function(error) list(
       available = FALSE, source = "error", error = conditionMessage(error)
     ))
+    if (is.list(value)) {
+      value$loop_lag <- lag_summary()
+      state$latest <- value
+      value$cpu_admission <- cpu_state()$state
+    }
     state$latest <- value
     state$metric <- .memory_guard_metric(value, config)
     if (!is.null(state$metric)) {
@@ -576,7 +676,9 @@
     }
     busy <- .memory_guard_busy(busy_snapshot())
     delay <- delay %||% if (busy) config$active_interval else config$idle_interval
+    due_at <- safe_now() + delay
     schedule_callback(function() {
+      record_lag(due_at)
       observe()
       if (!state$settling) schedule_tick()
     }, delay)
@@ -599,6 +701,9 @@
     },
     allows = function(operation) {
       operation <- as.character(operation %||% "")[[1L]]
+      # OPT-007: CPU/loop pressure only ever pauses background work.
+      if (config$enabled && operation %in% .memory_guard_background_operations &&
+          identical(cpu_state()$state, "high")) return(FALSE)
       blocked <- state$level %in% c("hard_pending", "hard_idle")
       if (!blocked || !operation %in% .memory_guard_model_operations) return(TRUE)
       if (operation %in% .memory_guard_background_operations) return(FALSE)
@@ -610,6 +715,8 @@
       latest = state$latest,
       metric = state$metric,
       cgroup_pressure = .memory_guard_cgroup_pressure(state$latest, config),
+      cpu = cpu_state(),
+      loop_lag = lag_summary(),
       peak_bytes = state$peak_bytes,
       soft_count = state$soft_count,
       hard_count = state$hard_count,
