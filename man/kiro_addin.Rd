@@ -21,7 +21,9 @@ active RStudio project, else \code{\link[=getwd]{getwd()}}.}
 
 \item{permission_mode}{Kiro tool-use policy: \code{"ask"} (default; every tool
 call Kiro requests shows an approval card) or \code{"trust_all"} (approve every
-request automatically). Can be changed in the composer while chatting.}
+request automatically). Can be changed in the composer while chatting; the
+composer choice is remembered and used when this argument is not given.
+An explicit value applies to this launch only.}
 
 \item{options}{Optional list of Kiro process options: \code{command} (default
 \code{"kiro-cli"}), \code{args} (default \code{"acp"}) and \code{env} (named character vector

@@ -44,7 +44,7 @@
 .diagnostics_numeric_metrics <- c("count", "bytes")
 .diagnostics_logical_metrics <- character()
 
-.diagnostics_default_dir <- function() .claude_addin_path("diagnostics")
+.diagnostics_default_dir <- function() .aui_storage_path("diagnostics")
 .diagnostics_disabled_config <- function(reason = NULL) list(enabled = FALSE, sampled = FALSE, reason = reason)
 
 .cancel_later_timer <- function(timer) {

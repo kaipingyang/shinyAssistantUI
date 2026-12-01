@@ -156,7 +156,9 @@
 #'   active RStudio project, else [getwd()].
 #' @param permission_mode Kiro tool-use policy: `"ask"` (default; every tool
 #'   call Kiro requests shows an approval card) or `"trust_all"` (approve every
-#'   request automatically). Can be changed in the composer while chatting.
+#'   request automatically). Can be changed in the composer while chatting; the
+#'   composer choice is remembered and used when this argument is not given.
+#'   An explicit value applies to this launch only.
 #' @param options Optional list of Kiro process options: `command` (default
 #'   `"kiro-cli"`), `args` (default `"acp"`) and `env` (named character vector
 #'   of extra environment variables for the Kiro process).
@@ -176,7 +178,8 @@ kiro_addin <- function(project = NULL,
   .launch_claude_addin(
     project = project,
     viewer = match.arg(viewer),
-    permission_mode = match.arg(permission_mode),
+    # Plan 176: NULL (not given) -> persisted kiro/settings.json mode at launch.
+    permission_mode = if (missing(permission_mode)) NULL else match.arg(permission_mode),
     prewarm = FALSE,
     models = NULL,
     options = options,
@@ -210,7 +213,8 @@ kiro_workspace_addin <- function(project = NULL,
   .launch_claude_addin(
     project = project,
     viewer = match.arg(viewer),
-    permission_mode = match.arg(permission_mode),
+    # Plan 176: NULL (not given) -> persisted kiro/settings.json mode at launch.
+    permission_mode = if (missing(permission_mode)) NULL else match.arg(permission_mode),
     prewarm = FALSE,
     models = NULL,
     options = options,

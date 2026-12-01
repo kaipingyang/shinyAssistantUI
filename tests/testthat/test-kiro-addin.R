@@ -125,7 +125,10 @@ kiro_shell_fixture <- function(envir = parent.frame()) {
   skip_if_not_installed("later")
   skip_if_not_installed("promises")
   home <- withr::local_tempdir(.local_envir = envir)
-  withr::local_envvar(HOME = home, .local_envir = envir)
+  withr::local_envvar(HOME = home, SHINYASSISTANTUI_HOME = file.path(home, ".shinyassistantui"),
+                      .local_envir = envir)
+  .aui_storage_reset()
+  withr::defer(.aui_storage_reset(), envir = envir)
   project <- normalizePath(withr::local_tempdir(.local_envir = envir), mustWork = TRUE)
   sessions <- withr::local_tempdir(.local_envir = envir)
   kiro_addin_header(sessions, "kiro-old", project, "2026-11-01T10:00:00Z")
@@ -341,7 +344,8 @@ test_that("kiro_addin() and kiro_workspace_addin() launch the shell with backend
   expect_identical(kiro_addin(project = "/p"), "launched")
   kiro_workspace_addin(project = "/p", projects = "/q", permission_mode = "trust_all")
   expect_identical(captured[[1L]]$backend, "kiro")
-  expect_identical(captured[[1L]]$permission_mode, "ask")
+  # Plan 176: not given -> NULL, resolved to the persisted mode at launch.
+  expect_null(captured[[1L]]$permission_mode)
   expect_null(captured[[1L]]$workspace)
   expect_identical(captured[[2L]]$backend, "kiro")
   expect_true(captured[[2L]]$workspace)
@@ -438,3 +442,60 @@ test_that("Kiro Chat and Kiro Workspace are registered addins bound to exported 
   # Claude entries are untouched.
   expect_true(all(c("claude_addin", "claude_workspace_addin") %in% dcf[, "Binding"]))
 })
+
+test_that("Plan 176: the composer permission switch persists and the next shell starts with it", {
+  fx <- kiro_shell_fixture()
+  calls <- kiro_addin_calls()
+  local_kiro_shell_mocks(calls)
+  app <- .claude_chat_app(fx$project, options = kiro_peer_options(), prewarm = FALSE,
+                          console_url = "ipc://unused", backend = "kiro")
+  shiny::testServer(app$serverFuncSource(), {
+    session$flushReact()
+    attr(calls$server_args$handler, "action_handler")(
+      "permissions:trust_all", "thread-1", function(...) NULL)
+  })
+  attr(app, "shinyAssistantUI_cleanup")()
+  expect_identical(.read_kiro_permission_mode(), "trust_all")
+  expect_true(file.exists(file.path(fx$home, ".shinyassistantui", "kiro", "settings.json")))
+
+  calls2 <- kiro_addin_calls()
+  local_kiro_shell_mocks(calls2)
+  app2 <- .claude_chat_app(fx$project, options = kiro_peer_options(), prewarm = FALSE,
+                           console_url = "ipc://unused", backend = "kiro")
+  on.exit(attr(app2, "shinyAssistantUI_cleanup")(), add = TRUE)
+  expect_identical(calls2$adapter_options$permission_mode, "trust_all")
+  # An explicit launch value wins for that launch only.
+  app3 <- .claude_chat_app(fx$project, options = kiro_peer_options(), prewarm = FALSE,
+                           console_url = "ipc://unused", backend = "kiro",
+                           permission_mode = "ask")
+  on.exit(attr(app3, "shinyAssistantUI_cleanup")(), add = TRUE)
+  expect_identical(calls2$adapter_options$permission_mode, "ask")
+  expect_identical(.read_kiro_permission_mode(), "trust_all")
+})
+
+test_that("Plan 176: building and starting the app never migrates storage synchronously", {
+  skip_if_not_installed("later")
+  fx <- kiro_shell_fixture()
+  withr::local_envvar(SHINYASSISTANTUI_STORAGE_MIGRATION_DELAY = "0",
+                      SHINYASSISTANTUI_KIRO_SESSIONS_DIR = fx$sessions)
+  old <- file.path(fx$home, ".claude_addin"); dir.create(old)
+  saveRDS(list(t1 = "s1"), file.path(old, "session_map.rds"))
+  saveRDS(list("/p" = c("kiro-old", "claude-x")), file.path(old, "archived.rds"))
+  root <- file.path(fx$home, ".shinyassistantui")
+  calls <- kiro_addin_calls()
+  local_kiro_shell_mocks(calls)
+  app <- .claude_chat_app(fx$project, options = kiro_peer_options(), prewarm = FALSE,
+                          console_url = "ipc://unused", backend = "kiro")
+  on.exit(attr(app, "shinyAssistantUI_cleanup")(), add = TRUE)
+  expect_false(file.exists(file.path(root, "layout.json")))
+  app$onStart()                       # what runApp calls once the app is up
+  expect_false(file.exists(file.path(root, "layout.json")))
+  expect_false(file.exists(file.path(root, "claude", "session_map.rds")))
+  expect_true(kiro_addin_pump(function() file.exists(file.path(root, "layout.json")), 30))
+  expect_identical(readRDS(file.path(root, "kiro", "archived.rds")), list("/p" = "kiro-old"))
+  # This process stays on the layout it started with (old); the next launch switches.
+  expect_identical(.aui_storage_path("archived", "kiro"), file.path(old, "archived.rds"))
+  .aui_storage_unpin()
+  expect_identical(.aui_storage_path("archived", "kiro"), file.path(root, "kiro", "archived.rds"))
+})
+

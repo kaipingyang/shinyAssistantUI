@@ -11,8 +11,8 @@
 .RUN_R_REVIEW_DECISIONS <- c("approve", "edit", "reject")
 
 # ── Toggle (own file, so older installed versions keep reading settings v2) ───
-.run_r_output_review_path <- function(home = Sys.getenv("HOME", unset = "~")) {
-  .claude_addin_path("run_r_output_review.json", home)
+.run_r_output_review_path <- function(home = NULL) {
+  .aui_storage_path("run_r_review", home = home)
 }
 
 # Missing, unreadable, malformed or unsafe state means "review on" (fail closed).
