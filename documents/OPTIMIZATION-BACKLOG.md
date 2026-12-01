@@ -360,3 +360,10 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 
 ### OPT-025 Kiro 页面 Performance Orb 浮在发送按钮上　【待定，P2】
 OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽度更明显）。Orb 位置应避开 composer。
+
+### OPT-026 插件放进 RStudio Sidebar（左侧全高度面板）　【待定，暂不排期】
+RStudio 2026.10.1 已有 Sidebar 区域（命令 `layoutZoomSidebar` / `layoutZoomChat`；Posit Assistant 1.7.0 也在此）。
+`side::kick()`（simonpcouch/side）的做法与本插件相同：后台 Job + `rstudioapi::viewer()`，由用户把 Viewer 放进 Sidebar。
+因此无需迁移：① 使用说明加“把插件放进侧边栏”一节（零代码）；② 可选“在侧边栏打开”（`writeRStudioPreference` 改
+面板布局，必须用户主动且可恢复）；③ OPT-024 全屏在 Sidebar 内应调 `layoutZoomSidebar`。另：Posit Assistant 支持
+MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 claude-kiro 代理作为其 Anthropic baseURL（均未实测）。
