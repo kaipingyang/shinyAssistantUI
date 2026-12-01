@@ -121,7 +121,10 @@ Stop/cancelled/出错时为本 turn 未出结果的卡片发 `Interrupted`，只
    继续上翻；前端应在替换时保留 cursor。
 2. 首次后台建索引超过 12 s 时，前端 15 s 超时并提示重开；前端应显示 "Indexing…" 并接受迟到的历史回复。
 
-### OPT-013 两个原本就失败的 Tier 1 门禁　【待定，P0】
+### OPT-013 两个原本就失败的 Tier 1 门禁　【完成，P0】
+状态：完成（2026-12-01）。根因：(1) fake claude 只认 `--resume <id>`，新版 SDK 传 `--resume=<id>` → 0e701f3；
+(2) independence 门禁未选无代理后端（addin 默认 Kiro）→ 0e701f3；(3) 真实产品缺陷：compact 期间输入框仍可编辑
+（Lexical 覆盖 DOM 的 contentEditable）→ 0822ed4。四种模式均通过。
 `verify_addin_session_independence`（normal/cancel：Alpha 一直收不到流，`peer-events.jsonl` 未生成，
 fake `claude`（Python 包装）疑似未被拉起；OPT-011 修复后仍失败，排除 cli_path 原因）与
 `verify_long_task_lifecycle`（smoke：background approval after done 超时；controls：compact 不应挡 AI Stop）。
