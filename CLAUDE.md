@@ -19,9 +19,10 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `.claude/skills/shinyassistantui-ide-cases/`（真 RStudio 用例，基于用户级 `~/.claude/skills/rstudio-ide-verify/`）；
   `.kiro/skills/` 是指向它们的符号链接。重的全量测试用 Workbench jobs（`~/.claude/skills/workbench-jobs`）。
 - 契约测试 `tests/testthat/test-contract-*.R` 对 Claude 与 Kiro 双后端各跑一遍；新后端必须过。
-- **Kiro 双引擎（OPT-016）**：kiro-cli 按 `clientInfo.name` 选引擎，本包（`shinyAssistantUI`）得到 v2：会话 `sess_<uuid>`
-  存 `~/.kiro/sessions/<hash>/<id>/`，MCP 就绪是 `_kiro/mcp/status`；终端/其他名字仍是 v1（`cli/<id>.json(l)`、
-  `_kiro.dev/*`）。两种都要支持；无模型探针务必用 `shinyAssistantUI` 作 clientInfo，否则测的是另一个引擎。
+- **Kiro 双引擎（OPT-016，官方名称）**：kiro-cli 3.x 有 **v3**（最新 KAS 引擎，默认）与 **v2**（旧引擎）。v3：会话 `sess_<uuid>`
+  存 `~/.kiro/sessions/<hash>/<id>/`，通知 `_kiro/*`（MCP 就绪 `_kiro/mcp/status`）；v2：`~/.kiro/sessions/cli/<id>.json(l)`、
+  `_kiro.dev/*`。kiro-cli 会对部分 clientInfo 名或 v2-only 参数（如 `--trust-all-tools`）悄悄退回 v2，所以适配器用
+  `.kiro_default_acp_args()` 显式传 `--agent-engine v3`（旧 CLI 无此参数时不传）。两种存储都要读；探针用 `shinyAssistantUI` 作 clientInfo 并显式 `--agent-engine v3`。
   历史从转录文件显示（`R/kiro-session-files.R`），`session/load` 只在首次发送时懒执行。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

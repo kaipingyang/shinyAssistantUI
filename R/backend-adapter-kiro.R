@@ -395,6 +395,35 @@ list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
 #'   `mcp_ready_timeout` (seconds; see make_kiro_handler()), `client_factory`.
 #' @param sessions_root Header directory override (tests).
 #' @noRd
+# ACP launch args for the addin. kiro-cli >= 3.x picks the agent engine by
+# itself: v3 (the current KAS engine) by default, but it silently falls back
+# to the older v2 engine for some client names or when a v2-only flag is
+# given. Pin v3 explicitly when this kiro-cli knows `--agent-engine`; older
+# CLIs without the flag keep plain "acp". Probed once per command (cached).
+.kiro_acp_args_cache <- new.env(parent = emptyenv())
+
+.kiro_acp_args_cache_reset <- function() {
+  rm(list = ls(.kiro_acp_args_cache, all.names = TRUE), envir = .kiro_acp_args_cache)
+  invisible(NULL)
+}
+
+.kiro_acp_help_text <- function(command) {
+  if (!requireNamespace("processx", quietly = TRUE)) return("")
+  out <- processx::run(command, c("acp", "--help"), error_on_status = FALSE,
+                       timeout = 10, stdin = NULL)
+  paste(out$stdout, out$stderr)
+}
+
+.kiro_default_acp_args <- function(command = "kiro-cli", help = .kiro_acp_help_text) {
+  key <- as.character(command)[[1L]]
+  cached <- .kiro_acp_args_cache[[key]]
+  if (!is.null(cached)) return(cached)
+  text <- tryCatch(paste(help(key), collapse = "\n"), error = function(e) "")
+  args <- if (grepl("--agent-engine", text, fixed = TRUE)) c("acp", "--agent-engine", "v3") else "acp"
+  assign(key, args, envir = .kiro_acp_args_cache)
+  args
+}
+
 kiro_adapter <- function(options = list(), sessions_root = NULL) {
   state <- new.env(parent = emptyenv())
   state$handlers <- list()      # normalized project -> handler
@@ -419,7 +448,7 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
     }
     handler <- make_kiro_handler(
       command = opts$command %||% "kiro-cli",
-      args = opts$args %||% "acp",
+      args = opts$args %||% .kiro_default_acp_args(opts$command %||% "kiro-cli"),
       cwd = project %||% getwd(),
       env = opts$env,
       approval = !identical(mode, "trust_all"),

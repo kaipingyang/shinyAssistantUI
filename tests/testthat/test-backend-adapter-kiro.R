@@ -600,3 +600,23 @@ test_that("kiro_adapter warmup starts the project's process without a session (O
   expect_false(is.null(state$client))
   expect_length(state$sessions, 0L)
 })
+
+test_that("Kiro ACP args pin the v3 engine when kiro-cli supports --agent-engine", {
+  .kiro_acp_args_cache_reset()
+  help_v3 <- function(command) "      --agent-engine <ENGINE>\n          Agent engine to use"
+  expect_identical(.kiro_default_acp_args("kiro-cli", help = help_v3),
+                   c("acp", "--agent-engine", "v3"))
+  .kiro_acp_args_cache_reset()
+  expect_identical(.kiro_default_acp_args("kiro-cli", help = function(command) "Usage: kiro-cli acp"),
+                   "acp")
+  .kiro_acp_args_cache_reset()
+  expect_identical(.kiro_default_acp_args("kiro-cli", help = function(command) stop("boom")), "acp")
+  # Cached per command: the help probe runs once.
+  .kiro_acp_args_cache_reset()
+  calls <- 0L
+  counting <- function(command) { calls <<- calls + 1L; "--agent-engine" }
+  .kiro_default_acp_args("kiro-cli", help = counting)
+  .kiro_default_acp_args("kiro-cli", help = counting)
+  expect_identical(calls, 1L)
+  .kiro_acp_args_cache_reset()
+})
