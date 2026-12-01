@@ -52,3 +52,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. Until a complete dark theme exists the widget is always light: `dark_mode = TRUE` and `"auto"` render light, and an OS/RStudio dark preference or a host bslib dark page does not darken it or leak light host text into it (composer text contrast ≥ 4.5:1, no dark-on-dark text).
 2. User-facing text names the backend's agent (`ui_capabilities.agent_label`): Kiro mode never shows "Claude" (approval "Deny & tell Kiro…"); widgets without a label keep "Claude".
 3. At ≈420 px with the sidebar open the composer toolbar wraps: controls never overlap, stay inside the composer, and nothing scrolls horizontally. Wide layouts do not wrap.
+
+## Performance Orb placement (OPT-025, Plan 187; gate `tests/verify/verify_orb_clearance.R`)
+
+1. The Orb sits in the panel's bottom-right corner. When the composer footer (status panels, composer, toolbar, send button, meta line) or the visible scroll-to-bottom button reaches that corner, the Orb moves above it with an 8 px gap; it never covers a composer control at any width (checked at 1280 and 420 px, empty thread and after a turn, Claude and Kiro).

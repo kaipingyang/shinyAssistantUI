@@ -307,6 +307,85 @@ const guardLabel = (
   return critical ? "Process high · raw session near limit" : "Process high · chat available";
 };
 
+// OPT-025: keep the orb off the composer. Default corner (12 px); when the composer footer or the
+// visible scroll-to-bottom button reaches the corner, the orb moves above it with an 8 px gap.
+type RectLike = { top: number; left: number; right: number; bottom: number };
+const ORB_EDGE_GAP = 12;
+const ORB_CLEARANCE = 8;
+const intersects = (a: RectLike, b: RectLike, gap: number) =>
+  a.left < b.right + gap && a.right > b.left - gap && a.top < b.bottom + gap && a.bottom > b.top - gap;
+
+export function orbBottomOffset(
+  host: RectLike,
+  orb: { width: number; height: number },
+  obstacles: readonly RectLike[],
+): number {
+  const maxBottom = Math.max(ORB_EDGE_GAP, host.bottom - host.top - orb.height - ORB_CLEARANCE);
+  const solid = obstacles.filter((r) => r.right - r.left > 0 && r.bottom - r.top > 0);
+  const right = host.right - ORB_EDGE_GAP;
+  let bottom = ORB_EDGE_GAP;
+  for (let pass = 0; pass <= solid.length; pass++) {
+    const rect = { left: right - orb.width, right, bottom: host.bottom - bottom, top: host.bottom - bottom - orb.height };
+    const hit = solid.find((r) => intersects(rect, r, ORB_CLEARANCE - 0.5));
+    if (!hit) break;
+    bottom = Math.max(bottom, host.bottom - hit.top + ORB_CLEARANCE);
+    if (bottom >= maxBottom) return maxBottom;
+  }
+  return Math.min(bottom, maxBottom);
+}
+
+const FOOTER_SELECTOR = "[data-slot=aui_thread-viewport-footer]";
+const SCROLL_SELECTOR = ".aui-thread-scroll-to-bottom";
+
+// Re-measures only when layout around the composer changes (ResizeObserver on the panel, the
+// footer, its column and the message group; the scroll button's `disabled` flip), never per frame.
+function useComposerClearance(orbRef: { current: HTMLDivElement | null }): number {
+  const [bottom, setBottom] = useState(ORB_EDGE_GAP);
+  useLayoutEffect(() => {
+    const orb = orbRef.current;
+    const host = orb?.offsetParent ?? orb?.parentElement;
+    if (!orb || !(host instanceof Element)) return;
+    let watched: Element | null | undefined;
+    const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => measure());
+    const mutation = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => measure());
+    const watch = (footer: Element | null) => {
+      if (footer === watched) return;
+      watched = footer;
+      resize?.disconnect();
+      mutation?.disconnect();
+      resize?.observe(host);
+      if (!footer) return;
+      resize?.observe(footer);
+      const column = footer.parentElement;
+      if (column) resize?.observe(column);
+      const group = column?.querySelector("[data-slot=aui_message-group]");
+      if (group) resize?.observe(group);
+      const scroll = footer.querySelector(SCROLL_SELECTOR);
+      if (scroll) mutation?.observe(scroll, { attributes: true, attributeFilter: ["disabled"] });
+    };
+    function measure() {
+      const footer = host!.querySelector(FOOTER_SELECTOR);
+      watch(footer);
+      const size = orb!.firstElementChild?.getBoundingClientRect();
+      const scroll = footer?.querySelector<HTMLButtonElement>(SCROLL_SELECTOR);
+      const obstacles: RectLike[] = [];
+      if (footer) obstacles.push(footer.getBoundingClientRect());
+      if (scroll && !scroll.disabled) obstacles.push(scroll.getBoundingClientRect());
+      const next = orbBottomOffset(host!.getBoundingClientRect(),
+        { width: size?.width || 36, height: size?.height || 36 }, obstacles);
+      setBottom((previous) => previous === next ? previous : next);
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      resize?.disconnect();
+      mutation?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [orbRef]);
+  return bottom;
+}
+
 export function PerformanceOrb({
   controller,
   memoryMonitor,
@@ -319,6 +398,7 @@ export function PerformanceOrb({
   const agentLabel = useAgentLabel();
   const [state, setState] = useState(controller.snapshot);
   const orbRef = useRef<HTMLDivElement>(null);
+  const orbBottom = useComposerClearance(orbRef);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panelLimits, setPanelLimits] = useState<{ maxHeight: number; maxWidth: number }>();
   const contentId = useId();
@@ -345,7 +425,7 @@ export function PerformanceOrb({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [state.expanded]);
+  }, [state.expanded, orbBottom]);
   useEffect(() => {
     const unsubscribe = controller.subscribe(setState);
     setState(controller.snapshot());
@@ -356,7 +436,7 @@ export function PerformanceOrb({
     };
   }, [controller, memoryMonitor?.setVisible]);
   return (
-    <div ref={orbRef} className="aui-performance-orb absolute bottom-3 end-3 z-30" data-slot="aui_performance_orb" data-severity={state.severity}>
+    <div ref={orbRef} className="aui-performance-orb absolute end-3 z-30" style={{ bottom: orbBottom }} data-slot="aui_performance_orb" data-severity={state.severity}>
       <button type="button" aria-label="Performance diagnostics" aria-expanded={state.expanded}
         aria-controls={contentId} onClick={() => {
           const next = !state.expanded;
