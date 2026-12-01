@@ -5,7 +5,7 @@
 
 Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript frontend.
 
-## ⚡ 2026-12-01 增补（0.5.7.9022）—— 先读这节
+## ⚡ 2026-12-01 增补（截至 0.5.7.9025）—— 先读这节
 
 - **后端解耦**（spec `.claude/specs/addin-backend-decoupling/`，全部完成）：插件外壳经 S3 适配器
   （`R/backend-adapter*.R`，`new_backend_adapter()`/`claude_adapter()`/`kiro_adapter()`）访问后端；
