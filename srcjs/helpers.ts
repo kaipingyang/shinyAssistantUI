@@ -100,6 +100,33 @@ export function mergePendingApprovals(
   return merged;
 }
 
+// OPT-021 (Plan 184): an authoritative history replacement often repeats messages the
+// browser already shows (reload restore, reopening a session). Reusing the existing
+// object for a message whose serialized form is identical keeps the runtime's converted
+// message, so mounted rows do not re-render (markdown parse + Prism for every row).
+// Any difference (content, result, role, key order) keeps the incoming object.
+export function reuseUnchangedMessages(
+  incoming: ThreadMessageLike[],
+  current: ThreadMessageLike[],
+): ThreadMessageLike[] {
+  if (!incoming.length || !current.length) return incoming;
+  const byId = new Map<string, ThreadMessageLike>();
+  for (const message of current) if (typeof message.id === "string") byId.set(message.id, message);
+  let reused = false;
+  const result = incoming.map((message) => {
+    const previous = typeof message.id === "string" ? byId.get(message.id) : undefined;
+    if (!previous || previous === message || previous.role !== message.role) return message;
+    try {
+      if (JSON.stringify(previous) !== JSON.stringify(message)) return message;
+    } catch {
+      return message;
+    }
+    reused = true;
+    return previous;
+  });
+  return reused ? result : incoming;
+}
+
 export function mergePendingUiMessages(
   incoming: ThreadMessageLike[],
   current: ThreadMessageLike[],

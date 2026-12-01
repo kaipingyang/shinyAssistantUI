@@ -84,7 +84,7 @@ import {
 } from "./shiny-config-context";
 import {
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
-  mergePendingUiMessages, markToolApprovalSubmitted,
+  mergePendingUiMessages, markToolApprovalSubmitted, reuseUnchangedMessages,
   extractAttachments, expandSlashCommands, applyEdit, matchSlashAction,
   resolveToolFileReference,
 } from "./helpers";
@@ -2330,7 +2330,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           }
           updated = [...older, ...(prev[threadId] ?? [])];
         } else {
-          updated = mergePendingUiMessages(incoming, prev[threadId] ?? [], pendingActionAckIds);
+          updated = mergePendingUiMessages(
+            reuseUnchangedMessages(incoming, prev[threadId] ?? []),
+            prev[threadId] ?? [],
+            pendingActionAckIds,
+          );
           messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
         }
         if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);

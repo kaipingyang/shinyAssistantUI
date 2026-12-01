@@ -419,7 +419,13 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
         }}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-scroll scroll-smooth"
       >
-        <ShinyCurrentQuestion visible={overflowing} question={activeQuestion} />
+        {/* OPT-021: a persistent box-less slot. Inserting/removing an element directly in
+            the viewport (before the message content) made Chromium restyle the whole
+            message subtree (host Bootstrap's `legend + *` sibling rule), ~1.6 s for a
+            heavy page; inside this wrapper the toggle only touches the wrapper. */}
+        <div data-slot="aui_current_question_slot" style={{ display: "contents" }}>
+          <ShinyCurrentQuestion visible={overflowing} question={activeQuestion} />
+        </div>
         <div
           ref={contentRef}
           className={cn(
