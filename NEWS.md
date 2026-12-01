@@ -1,3 +1,7 @@
+# shinyAssistantUI (development version)
+
+- **Performance Orb 不再压住发送按钮**：输入框伸到右下角时（窄 Viewer，或 Kiro / Claude 页面有对话后），Orb 自动移到输入框上方；宽布局仍在右下角。
+
 # shinyAssistantUI 0.5.7.9024
 
 - **深色时保持浅色、可读**：系统 / RStudio / 宿主 bslib 为深色时，聊天界面（插件与通用 widget）仍为浅色，输入框与工具结果文字清晰。`assistantUIServer(dark_mode = TRUE / "auto")` 暂时也显示浅色（每个 R 会话提示一次），完整深色主题之后再提供。
