@@ -3877,6 +3877,14 @@ make_claude_handler <- function(options       = NULL,
   )
   memory_guard_block_message <- function(operation) {
     snapshot <- memory_guard$snapshot()
+    if (operation %in% .memory_guard_background_operations &&
+        identical(snapshot$cpu$state, "high")) {
+      # OPT-007: CPU / event-loop pressure pauses background work only.
+      return(paste(
+        "Background warmup was paused because the R session is busy",
+        "(CPU pressure or event-loop lag). Explicit chat remains available."
+      ))
+    }
     pressure <- snapshot$cgroup_pressure %||% list(known = FALSE, critical = FALSE)
     if (operation %in% .memory_guard_background_operations &&
         isTRUE(pressure$known) && !isTRUE(pressure$critical)) {

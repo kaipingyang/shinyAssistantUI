@@ -185,7 +185,7 @@ test_that("Plan 123 memory hub advertises v4 and preserves exact v2 opening free
   }
   binding <- shiny::withReactiveDomain(session, plugin$bind(session, "chat_input"))
   session$flushReact()
-  expect_identical(binding$config$version, 4L)
+  expect_identical(binding$config$version, 5L)  # OPT-007 protocol v5
   owner <- binding$config$ownerSeed
   plugin$observe(list(pss_bytes = 80, rss_bytes = 90), "normal", "normal")
   session$setInputs(chat_input_memory_monitor_visible = list(

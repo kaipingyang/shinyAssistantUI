@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LongTaskObservation } from "./diagnostics";
-import type { MemoryGuardState, MemoryMonitorSample } from "./memory-monitor-addon";
+import type { MemoryGuardState, MemoryMonitorCpu, MemoryMonitorSample } from "./memory-monitor-addon";
 
 export type PerformanceOrbSnapshot = {
   expanded: boolean;
@@ -249,6 +249,48 @@ function SessionCounter({ label, total, delta, intervalMs, slot }: {
     {total == null ? "" : ` (total ${total})`}
   </p>;
 }
+const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+const ADMISSION_LABEL: Record<MemoryMonitorCpu["admission"], string> = {
+  normal: "Normal", paused: "Paused (CPU busy)", unknown: "Unknown",
+};
+// OPT-007: backend CPU / R event-loop block. Missing data stays "Unavailable".
+function BackendCpu({ cpu }: { cpu?: MemoryMonitorCpu }) {
+  const admission = cpu?.admission ?? "unknown";
+  const interval = cpu?.intervalMs ?? null;
+  const cores = cpu?.usageDeltaUsec != null && interval != null
+    ? cpu.usageDeltaUsec / (interval * 1000) : null;
+  const lag = cpu?.loopLagMs ?? null;
+  const lagMax = cpu?.loopLagMaxMs ?? null;
+  return (
+    <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_backend_cpu">
+      <p className="font-medium">Backend CPU</p>
+      <p data-slot="aui_cpu_admission" data-state={admission}
+        title="Background warmup pauses while CPU pressure or R event-loop lag is high. Chat is never paused.">
+        Background work {ADMISSION_LABEL[admission]}
+      </p>
+      <p data-slot="aui_loop_lag" data-ms={lag ?? undefined} data-max-ms={lagMax ?? undefined}
+        title="Delay of the guard's own timer: how long the R session was too busy to run scheduled work.">
+        R event-loop lag {lag == null ? "Unavailable"
+          : `${formatSeconds(lag)}${lagMax == null ? "" : ` (max ${formatSeconds(lagMax)} / 60s)`}`}
+      </p>
+      <p data-slot="aui_cpu_usage" data-cores={cores ?? undefined}>
+        CPU used {cores == null || interval == null ? "Unavailable"
+          : `${cores.toFixed(2)} cores over ${interval / 1000}s`}
+      </p>
+      <p data-slot="aui_cpu_throttled" data-delta={cpu?.nrThrottledDelta ?? undefined}
+        title="cgroup CPU quota throttling between two background samples.">
+        Throttled {cpu?.nrThrottledDelta != null && interval != null
+          ? `+${cpu.nrThrottledDelta} periods · +${Math.round((cpu.throttledUsecDelta ?? 0) / 1000)} ms / ${interval / 1000}s`
+          : "Unavailable"}
+      </p>
+      <p data-slot="aui_cpu_stalls" data-some={cpu?.psiSomeAvg10 ?? undefined}
+        data-full={cpu?.psiFullAvg10 ?? undefined}
+        title="10-second moving averages of time tasks waited for CPU.">
+        CPU stalls (PSI avg10) some {formatPercent(cpu?.psiSomeAvg10)} · full {formatPercent(cpu?.psiFullAvg10)}
+      </p>
+    </div>
+  );
+}
 const titleState = (value: string) => value === "waiting"
   ? "Waiting" : value.charAt(0).toUpperCase() + value.slice(1);
 const guardLabel = (
@@ -401,6 +443,7 @@ export function PerformanceOrb({
               Memory stalls (PSI avg10) some {formatPercent(session?.psiSomeAvg10)} · full {formatPercent(session?.psiFullAvg10)}
             </p>
           </div>
+          <BackendCpu cpu={memory?.cpu} />
           <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_browser_performance">
             <p className="font-medium">Browser UI</p>
             <p>Frame p95 {state.p95IntervalMs == null ? "Waiting" : `${state.p95IntervalMs.toFixed(1)} ms`}</p>
