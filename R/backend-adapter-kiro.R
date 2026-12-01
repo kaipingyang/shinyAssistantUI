@@ -309,6 +309,41 @@ list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
   out
 }
 
+# Claude-style MCP tool name (`mcp__server__tool`) -> Kiro tool id (`server::tool`).
+.kiro_tool_pin <- function(tool) sub("^mcp__([^_]+(?:_[^_]+)*?)__", "\\1::", tool, perl = TRUE)
+
+# OPT-015: the shell tools Kiro must never defer (run_r, AskUserForm). Pinning a
+# tool whose server is not attached (run_r switched off) is harmless.
+.kiro_shell_tool_pins <- function() {
+  .kiro_tool_pin(c("mcp__r_session__run_r", .ASK_FORM_TOOL))
+}
+
+# OPT-015: Kiro steering text for the attached shell MCP servers (`r_session`,
+# `ui`). Even with the tools pinned, real Kiro first went looking for run_r in
+# the shell / its MCP config. Short and UI-first, like `.addin_context_text`.
+.kiro_shell_steering <- function(server_names) {
+  server_names <- as.character(server_names %||% character())
+  lines <- character()
+  if ("r_session" %in% server_names) {
+    lines <- c(lines, paste0(
+      "- `run_r` (MCP server `r_session`) runs R code in the user's live RStudio ",
+      "R session (their .GlobalEnv) and returns the console output. Use it whenever ",
+      "you need to evaluate R code or inspect the user's R objects."))
+  }
+  if ("ui" %in% server_names) {
+    lines <- c(lines, paste0(
+      "- `AskUserForm` (MCP server `ui`) asks the user through a form in the chat. ",
+      "Whenever you need the user's input, a decision or a confirmation, use it ",
+      "instead of writing a plain-text question and stopping."))
+  }
+  if (!length(lines)) return("")
+  paste(c(
+    "You are assisting a user inside the RStudio IDE through the shinyAssistantUI chat.",
+    "These tools are already in your tool list; call them directly (do not look for them in the shell, on PATH or in MCP config files):",
+    lines
+  ), collapse = "\n")
+}
+
 .kiro_command_items <- function(commands) {
   items <- list()
   for (command in commands %||% list()) {
@@ -337,7 +372,11 @@ list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
 #' @param options Default handler options merged under the `options` passed to
 #'   `new_handler()`: `command`, `args`, `env`, `permission_mode` (`"ask"` /
 #'   `"trust_all"`), `mcp_servers` (shell format, or `function(thread_id)`
-#'   returning it), `client_factory`.
+#'   returning it), `pin_tools` (Kiro tool ids never deferred; defaults to the
+#'   shell's run_r and AskUserForm when `mcp_servers` is given, `character()`
+#'   turns it off), `steering` (string or `function(thread_id)`; defaults to
+#'   `.kiro_shell_steering()` of the attached shell servers, `""` turns it off),
+#'   `mcp_ready_timeout` (seconds; see make_kiro_handler()), `client_factory`.
 #' @param sessions_root Header directory override (tests).
 #' @noRd
 kiro_adapter <- function(options = list(), sessions_root = NULL) {
@@ -369,7 +408,22 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
       env = opts$env,
       approval = !identical(mode, "trust_all"),
       client_factory = opts$client_factory %||% .acp_client,
-      mcp_servers = acp_servers
+      mcp_servers = acp_servers,
+      mcp_ready_timeout = opts$mcp_ready_timeout %||% 20,
+      # OPT-015: keep the shell's own tools out of Kiro's deferred tool search.
+      pin_tools = if (!is.null(opts$pin_tools)) {
+        opts$pin_tools
+      } else if (!is.null(servers)) {
+        .kiro_shell_tool_pins()
+      },
+      # OPT-015: short per-thread note naming the attached shell tools.
+      steering = if (!is.null(opts$steering)) {
+        opts$steering
+      } else if (is.function(servers)) {
+        function(thread_id) .kiro_shell_steering(names(servers(thread_id)))
+      } else if (!is.null(servers)) {
+        .kiro_shell_steering(names(servers))
+      }
     )
     key <- project_key(project)
     previous <- state$handlers[[key]]
