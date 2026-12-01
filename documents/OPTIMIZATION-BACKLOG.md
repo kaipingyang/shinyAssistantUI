@@ -315,3 +315,8 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 “以后再说”按版本记住。升级按钮先确认，再后台跑 `kiro-cli update`，显示进度；成功后重新探测并重启插件内的 Kiro
 进程，失败给出终端命令。能力探测按“可执行文件路径 + mtime”缓存。v2 会话存储（`sessions/cli/`）仍可只读打开。
 测试：模拟 kiro-cli 覆盖 缺失 / 无 `--agent-engine` / 有更新 / 最新 / 升级成功 / 升级失败；真实只跑 `--check`。
+
+### OPT-023 全量 testthat 单进程连跑时卡在 test-addin-plugin-boundary.R　【待定，P2】
+2026-12-01 三次单进程全量运行都在该文件处挂住（单独运行 3/3 通过，HEAD 与改动版相同）。说明它与之前某个测试文件
+存在共享状态（later 循环 / 后台进程 / 全局 option）。在查清前，全量测试一律“每文件一个 load_all 进程 + 每文件超时”
+（`~/pwb_runs/*/run_shard.sh` 模式）。修复后应能单进程跑通 `devtools::test()`。
