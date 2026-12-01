@@ -219,6 +219,21 @@ chk("denial recorded", waitf("!!document.querySelector('[data-approval-result=\"
 chk("tool result shown (reject-once)", waitf(body_has("permission:reject-once"), 20))
 chk("deny run finishes", waitf(paste0("!", running_js), 20))
 
+# 6c. A "pending" tool_call announced before Kiro's permission request (real
+# kiro-cli 3.7.1 does this) must not offer approval until the request exists: a
+# click before it had no resolver and the later request then waited forever.
+click_sel("[data-slot=aui_thread-list-new]"); Sys.sleep(0.8)
+send("late-permission")
+chk("late permission: card announced", waitf("!!document.querySelector('.aui-shiny-tool')", 20))
+chk("late permission: no approval buttons before the request",
+    !isTRUE(val("!!document.querySelector('.aui-shiny-approval button')")))
+chk("late permission: approval appears with the request",
+    waitf("!!document.querySelector('.aui-shiny-approval button')", 10))
+val(paste0("(function(){const bs=Array.from(document.querySelectorAll('.aui-shiny-approval button'));",
+           "const y=bs.find(x=>!/deny|reject|no\\b|tell/i.test(x.textContent));if(y)y.click()})()"))
+chk("late permission: approved tool completes", waitf(body_has("permission:allow-once"), 20))
+chk("late permission: run finishes", waitf(paste0("!", running_js), 20))
+
 settled_js <- paste0(
   "(function(){",
   "if(document.querySelector('[data-slot=tool-fallback-trigger][data-status=running]'))return false;",
