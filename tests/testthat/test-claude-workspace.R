@@ -224,6 +224,7 @@ test_that("chat app keeps ordinary defaults and enables workspace defaults", {
   )
 
   ordinary <- .claude_chat_app(project, options = list())
+  withr::defer(attr(ordinary, "shinyAssistantUI_cleanup")())  # OPT-023
   shiny::testServer(ordinary$serverFuncSource(), {
     session$flushReact()
     session$setInputs(chat_input_sessions_ready = list(ts = 1))
@@ -233,6 +234,7 @@ test_that("chat app keeps ordinary defaults and enables workspace defaults", {
     project, options = list(), workspace = TRUE,
     workspace_projects = other
   )
+  withr::defer(attr(workspace, "shinyAssistantUI_cleanup")())  # OPT-023
   shiny::testServer(workspace$serverFuncSource(), {
     session$flushReact()
     session$setInputs(chat_input_sessions_ready = list(ts = 2))
@@ -332,7 +334,7 @@ test_that("Claude handler resolves cwd from the submitted thread project", {
     },
     .claude_drain_timeout_seconds = function() 0
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",

@@ -64,7 +64,7 @@ test_that("caller cli_path and unmanaged options survive every (re)connect", {
   )
   map_path <- tempfile(fileext = ".rds")
   .update_claude_session_map(map_path, "resumed", "sid-123")
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = carry_through_options(fake$cli),
     session_map_path = map_path
   )
@@ -114,7 +114,7 @@ test_that("a model backend keeps the caller cli_path and its single --settings J
   testthat::local_mocked_bindings(
     .new_claude_client = function(options) { received <<- options; client }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = carry_through_options(fake$cli, list(settings = '{"model":"x"}')),
     session_map_path = tempfile(fileext = ".rds"),
     backend_provider = function(thread_id) list(
@@ -140,7 +140,7 @@ test_that("the default handler options still connect without a cli_path", {
   testthat::local_mocked_bindings(
     .new_claude_client = function(options) { received <<- options; client }
   )
-  handler <- make_claude_handler(session_map_path = tempfile(fileext = ".rds"))
+  handler <- local_claude_handler(session_map_path = tempfile(fileext = ".rds"))
   attr(handler, "warmup")("t1")
   expect_s3_class(received, "ClaudeAgentOptions")
   expect_null(received$cli_path)

@@ -84,8 +84,14 @@ test_that("the event loop stays responsive during a stream", {
   ticks <- 0L
   client <- new_client(chunks = 10, delay = 0.05)
   settle(client$request("initialize", list(protocolVersion = 1L)))
-  tick <- function() { ticks <<- ticks + 1L; later::later(tick, 0.02) }
-  later::later(tick, 0.02)
+  # The ticker reschedules itself, so it must be cancelled when the test ends:
+  # a leaked forever-timer keeps the global later loop busy and made later
+  # files (shiny::testServer in test-addin-plugin-boundary.R) hang in a
+  # single-process suite run (OPT-023).
+  cancel_tick <- NULL
+  tick <- function() { ticks <<- ticks + 1L; cancel_tick <<- later::later(tick, 0.02) }
+  cancel_tick <- later::later(tick, 0.02)
+  withr::defer(cancel_tick())
   settle(client$request("session/prompt", list(sessionId = "s1", prompt = list())))
   expect_gt(ticks, 10L)
 })
@@ -252,4 +258,9 @@ test_that("on_response runs synchronously before later lines of the same read ba
   expect_false(is.null(settle(failing)$value))
   expect_s3_class(settle(errored)$error, "acp_error")
   expect_identical(seen, -32000L)
+})
+
+test_that("this file leaves no self-rescheduling timers on the global loop (OPT-023)", {
+  # Every client is closed by its defer; a bounded drain must empty the loop.
+  expect_true(pump_until(function() later::loop_empty(), secs = 10))
 })

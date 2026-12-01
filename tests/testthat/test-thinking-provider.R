@@ -9,7 +9,7 @@ test_that("thinking_provider 覆盖 options$thinking 且随之变化", {
   testthat::local_mocked_bindings(.new_claude_client = function(options) { received <<- options; client })
 
   th <- list(type = "adaptive")
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", permission_prompt_tool_name = "stdio",
                    include_partial_messages = TRUE),
     thinking_provider = function() th,
@@ -30,7 +30,7 @@ test_that("thinking action 切换强度、ui_capabilities 暴露、重连后生�
   client <- new.env(parent = emptyenv())
   client$connect <- function() invisible(NULL); client$disconnect <- function() invisible(NULL)
   testthat::local_mocked_bindings(.new_claude_client = function(options) { received <<- options; client })
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", permission_prompt_tool_name = "stdio",
                    include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
@@ -64,7 +64,7 @@ test_that("thinking_provider=NULL 回退 options$thinking", {
   client <- new.env(parent = emptyenv())
   client$connect <- function() invisible(NULL); client$disconnect <- function() invisible(NULL)
   testthat::local_mocked_bindings(.new_claude_client = function(options) { received <<- options; client })
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(thinking = list(type = "disabled"), permission_mode = "default",
                    permission_prompt_tool_name = "stdio", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
