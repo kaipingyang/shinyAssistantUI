@@ -41,6 +41,13 @@ old <- file.path(home, ".claude_addin"); dir.create(old)
 rscript <- file.path(R.home("bin"), "Rscript")
 writeLines(c(
   "#!/bin/sh",
+  # OPT-022 probe answers (a current v3 CLI); never a real update.
+  "case \"$1 $2\" in",
+  "  '--version '*) echo 'kiro-cli 3.7.1'; exit 0 ;;",
+  "  'acp --help') echo '      --agent-engine <ENGINE>'; exit 0 ;;",
+  "  'update --check') echo 'You are on the latest version'; exit 0 ;;",
+  "  update*) exit 1 ;;",
+  "esac",
   sprintf("R_LIBS=%s; export R_LIBS", shQuote(paste(.libPaths(), collapse = ":"))),
   sprintf("exec %s --vanilla %s", shQuote(rscript), shQuote(peer))
 ), file.path(bin, "kiro-cli"))

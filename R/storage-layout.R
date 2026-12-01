@@ -5,7 +5,7 @@
 #     shared/   settings.json backend.json run_r_output_review.json
 #               projects.rds recent_dirs.rds follow_files.rds
 #     claude/   settings.json session_map.rds tool_decisions.rds tool_metadata.rds archived.rds
-#     kiro/     settings.json archived.rds
+#     kiro/     settings.json archived.rds cli-update.json
 #     logs/     jobs/<backend>-<mode>-*.log, storage-events.log
 #     diagnostics/
 #     cache/    history-index/ workspace_cache.rds job-startup/
@@ -62,7 +62,9 @@
   # New-only keys: nothing older knows them, so they always live in the new folder.
   logs            = list(old = NA_character_, new = "logs/jobs", new_only = TRUE),
   storage_events  = list(old = NA_character_, new = "logs/storage-events.log", new_only = TRUE),
-  kiro_settings   = list(old = NA_character_, new = "kiro/settings.json", new_only = TRUE)
+  kiro_settings   = list(old = NA_character_, new = "kiro/settings.json", new_only = TRUE),
+  # OPT-022: daily `kiro-cli update --check` result and the "Later" version.
+  kiro_cli_update = list(old = NA_character_, new = "kiro/cli-update.json", new_only = TRUE)
 )
 
 # ── context / resolver ────────────────────────────────────────────────────────

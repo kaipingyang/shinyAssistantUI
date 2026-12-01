@@ -33,6 +33,7 @@
 | 17 | 白屏/大会话：冷启动与重载 ≤ 20 s 挂载；打开大会话、上翻、侧栏收起展开、重载全程空白 ≤ 2 s、无错误边界；打开重内容页 / 重载 / Load older 单个长任务 ≤ 800 ms，最新消息在历史帧到达浏览器后 ≤ 1 s 可见，空闲补全 ≤ 10 s（超阈值重测一次）；全新空线程首条消息可提交（OPT-021） | 少 | verify_white_screen（`MEASURE` 行）/ virtualized-messages.progressive.test / message-window.test（探针 probe_white_screen*、probe_heavy_history_trace 保留作诊断） | 共用 | 宿主 Bootstrap `legend + *` 使子元素插入重算整个父子树 |
 | 18 | 跨会话并发、后台 Job、诊断、字号密度、copilot/kiro 后端 | 少 | test-cross-session-concurrency / verify_background_job_lifecycle / verify_diagnostics / verify_composer_density / verify_kiro_backend_real | 部分 | `.claude_bg_*` 记录 |
 | 19 | 存储目录与迁移（Plan 176）：升级后历史/归档/收藏/设置/Kiro 权限模式不丢；迁移在后台、不阻塞 UI；旧版本并行写入的改动下次启动合并；Claude/Kiro 归档互不影响；Job 日志有留存上限 | 新 | test-storage-layout / test-kiro-addin（Plan 176 两项）/ verify_storage_migration | 需要（归档、权限模式） | `.aui_storage_path`、`layout.json`、`R/addin-settings.R` 分组 |
+| 20 | kiro-cli 版本门禁（OPT-022）：无 v3 引擎不开始对话、不退回 v2、旧历史仍可看；每天至多一次更新检查；“以后再说”按版本记住；升级先确认、后台运行、成功后重启 Kiro、失败给终端命令 | 新 | test-kiro-cli-version / test-kiro-addin（OPT-022 两项）/ kiro-cli-addon.test.tsx / verify_kiro_cli_version（假 kiro-cli，绝不真升级） | 仅 Kiro | `.kiro_cli_probe`、`kiro/cli-update.json` |
 
 **复测分层**
 - Tier 1（每个触及插件或 handler 的 PR）：#1 #5 #6 #10 #11 #12 的门禁 + 流式时延门禁。

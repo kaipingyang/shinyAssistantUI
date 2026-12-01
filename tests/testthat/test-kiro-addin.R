@@ -287,6 +287,63 @@ test_that("missing kiro-cli gives a friendly notice instead of failing", {
   })
 })
 
+test_that("OPT-022: a kiro-cli without the v3 engine blocks turns until upgraded", {
+  fx <- kiro_shell_fixture()
+  calls <- kiro_addin_calls()
+  local_kiro_shell_mocks(calls)
+  .kiro_cli_probe_reset(); .kiro_acp_args_cache_reset()
+  withr::defer({ .kiro_cli_probe_reset(); .kiro_acp_args_cache_reset() })
+  cli <- fake_kiro_cli(version = "2.9.0", engine = "auto", update = "ok:3.8.0")
+  expect_message(
+    app <- .claude_chat_app(fx$project, options = list(command = cli), prewarm = FALSE,
+                            console_url = "ipc://unused", backend = "kiro"),
+    "needs a kiro-cli with the v3 engine (current 2.9.0)", fixed = TRUE
+  )
+  on.exit(attr(app, "shinyAssistantUI_cleanup")(), add = TRUE)
+  shiny::testServer(app$serverFuncSource(), {
+    session$flushReact()
+    sa <- calls$server_args
+    addon <- attr(sa$handler, "ui_addons")$kiroCli
+    expect_identical(addon$version, 1L)
+    expect_identical(addon$state$status, "unsupported")
+    expect_identical(addon$state$current, "2.9.0")
+    turn <- kiro_shell_turn(sa$handler, "hello", "thread-1")
+    expect_match(turn$error, "v3 engine (current 2.9.0)", fixed = TRUE)
+    expect_false(any(grepl("^acp$", fake_kiro_calls(cli))))
+    session$setInputs(chat_input_kiro_cli_action = list(action = "upgrade", ts = 1))
+    deadline <- Sys.time() + 15
+    while (!length(kiro_addin_args(calls, "teardown")) && Sys.time() < deadline) {
+      later::run_now(0.05)
+    }
+    expect_length(kiro_addin_args(calls, "teardown"), 1L)
+    expect_true(any(fake_kiro_calls(cli) == "update --non-interactive"))
+    expect_identical(.kiro_default_acp_args(cli), c("acp", "--agent-engine", "v3"))
+  })
+})
+
+test_that("OPT-022: a v3 kiro-cli shows no notice; custom ACP args skip the gate", {
+  fx <- kiro_shell_fixture()
+  calls <- kiro_addin_calls()
+  local_kiro_shell_mocks(calls)
+  .kiro_cli_probe_reset(); .kiro_acp_args_cache_reset()
+  withr::defer({ .kiro_cli_probe_reset(); .kiro_acp_args_cache_reset() })
+  cli <- fake_kiro_cli(version = "3.7.1")
+  app <- .claude_chat_app(fx$project, options = list(command = cli), prewarm = FALSE,
+                          console_url = "ipc://unused", backend = "kiro")
+  on.exit(attr(app, "shinyAssistantUI_cleanup")(), add = TRUE)
+  shiny::testServer(app$serverFuncSource(), {
+    session$flushReact()
+    expect_identical(attr(calls$server_args$handler, "ui_addons")$kiroCli$state$status, "hidden")
+  })
+  app2 <- .claude_chat_app(fx$project, options = kiro_peer_options(), prewarm = FALSE,
+                           console_url = "ipc://unused", backend = "kiro")
+  on.exit(attr(app2, "shinyAssistantUI_cleanup")(), add = TRUE)
+  shiny::testServer(app2$serverFuncSource(), {
+    session$flushReact()
+    expect_null(attr(calls$server_args$handler, "ui_addons")$kiroCli)
+  })
+})
+
 test_that("settings effects route to the Kiro adapter without failures", {
   .addin_adapter_failures_reset()
   on.exit(.addin_adapter_failures_reset(), add = TRUE)

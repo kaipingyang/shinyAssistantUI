@@ -24,6 +24,7 @@ import { registerApprovalHandler, unregisterApprovalHandler } from "./approval-r
 import { ShinyConfigContext } from "./shiny-config-context";
 import { PerformanceOrb } from "./performance-orb";
 import { MessageJumpContext, createMessageJumpStore } from "./message-jump";
+import { useKiroCli } from "./kiro-cli-addon";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
 // @assistant-ui/react-devtools 的浮层 modal,便于迁移期检查 ExternalStore 运行时/消息 parts。
@@ -68,6 +69,7 @@ StableToolGroup.displayName = "StableToolGroup";
 
 export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const rt = useShinyRuntime(inputId, config);
+  const kiroCli = useKiroCli(inputId, config);
   // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
   const [jumpStore] = useState(createMessageJumpStore);
 
@@ -162,6 +164,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     statusText: rt.statusText,
     serviceState: rt.serviceState,
     claudeKiro: rt.claudeKiro,
+    kiroCli,
     runROutputReview: rt.runROutputReview,
     memoryMonitor: rt.memoryMonitor,
     diagnosticsLogging: rt.diagnosticsLogging,

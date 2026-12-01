@@ -24,6 +24,14 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `_kiro.dev/*`。kiro-cli 会对部分 clientInfo 名或 v2-only 参数（如 `--trust-all-tools`）悄悄退回 v2，所以适配器用
   `.kiro_default_acp_args()` 显式传 `--agent-engine v3`（旧 CLI 无此参数时不传）。两种存储都要读；探针用 `shinyAssistantUI` 作 clientInfo 并显式 `--agent-engine v3`。
   历史从转录文件显示（`R/kiro-session-files.R`），`session/load` 只在首次发送时懒执行。
+- **kiro-cli 版本门禁（OPT-022，Plan 185，`R/kiro-cli-version.R`）**：默认启动（`options$args` 为 NULL）要求
+  `acp --help` 含 `--agent-engine` 且 `--version` ≥ 3.0，否则不开始对话（`.kiro_shell_handler(cli_gate=)`），
+  文件历史仍可打开；探针按可执行文件路径 + mtime 缓存并顺带写 `.kiro_acp_args_cache`；终端里升级后首次探测
+  到“不支持→支持”会 teardown 适配器并 prewarm（旧 handler 带着旧 ACP 参数）。`update --check` 每天至多一次，
+  结果与“以后再说”版本存 `kiro/cli-update.json`（storage key `kiro_cli_update`）。升级跑
+  `kiro-cli update --non-interactive`（CLI 自述 update 从不提示；该 flag 为兼容旧版保留）。前端 addon
+  `config$addons$kiroCli`、消息 `<id>:kiro-cli-status`、输入 `<id>_kiro_cli_action`。测试/门禁只用假 kiro-cli，
+  **绝不跑真实 `kiro-cli update`**；带假 kiro-cli 的门禁脚本须应答 `--version` / `acp --help` / `update --check`。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
