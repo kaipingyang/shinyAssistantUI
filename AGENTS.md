@@ -192,7 +192,8 @@ an unbounded full suite manually:
 /shinyassistantui-verify targeted|js-full|r-full|browser|full|resume|benchmark
 ```
 
-The skill lives at `.kiro/skills/shinyassistantui-verify/SKILL.md` and calls its reusable
+The skill lives at `.claude/skills/shinyassistantui-verify/SKILL.md` (canonical; `.kiro/skills/` holds
+symlinks so Kiro and Claude Code share one copy; both folders stay untracked) and calls its reusable
 `scripts/run-verification-bounded.mjs` runner. Its batch limits, Linux child-subreaper plus
 TERM→KILL descendant cleanup, fingerprinted resume state, HOME-only install boundary, per-batch progress,
 and final evidence report are mandatory. Keep `.kiro/` untracked as required by Rule #0.
@@ -200,11 +201,15 @@ A cancelled or timed-out outer tool call is not cleanup evidence: confirm the ex
 processes exited before starting replacement work. Never rerun an already evidenced successful
 batch merely to improve output wording.
 
+Real-RStudio checks (addin launch as Background Job, white screen, rstudioapi, storage migration on a
+copy of user data): project cases in `.claude/skills/shinyassistantui-ide-cases/`, built on the
+user-level generic helper `~/.claude/skills/rstudio-ide-verify/` (standalone rsession + headless Chromium).
+
 ## Test & regress
 
 ```bash
-node .kiro/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs js
-node .kiro/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs r
+node .claude/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs js
+node .claude/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs r
 ```
 
 Use `--files` for targeted checks and `--resume` only with a matching runner fingerprint.

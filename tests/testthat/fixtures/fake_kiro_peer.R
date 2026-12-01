@@ -23,6 +23,8 @@ next_request_id <- 1000L
 turns <- list()
 permissions <- list()
 session_servers <- list()
+initializes <- 0L
+init_pins <- "<none>"
 now <- function() as.numeric(Sys.time())
 
 finish_turn <- function(key, stop_reason = "end_turn") {
@@ -63,9 +65,21 @@ start_permission <- function(key, show_tool = TRUE) {
   turns[[key]] <<- turn
 }
 
+# Like kiro-cli 3.7.1: every attached MCP server is announced (often before the
+# session/new or session/load response) once it has connected.
+announce_servers <- function(sid) {
+  for (name in session_servers[[sid]]) {
+    notify("_kiro.dev/mcp/server_initialized", list(sessionId = sid, serverName = name))
+  }
+}
+
 handle_message <- function(m) {
   method <- m$method %||% ""
   if (identical(method, "initialize")) {
+    # OPT-015: remember the tool pins sent in clientCapabilities._meta.kiro.settings.
+    initializes <<- initializes + 1L
+    pins <- m$params$clientCapabilities[["_meta"]]$kiro$settings$toolSearch$neverDefer
+    init_pins <<- if (is.null(pins)) "<none>" else paste(unlist(pins), collapse = ",")
     response(m$id, list(
       protocolVersion = 1L,
       agentCapabilities = list(),
@@ -78,6 +92,7 @@ handle_message <- function(m) {
     sid <- paste0("session-", sessions)
     session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),
                                       function(s) s$name %||% "?", character(1))
+    announce_servers(sid)
     response(m$id, list(sessionId = sid))
     notify("_kiro.dev/commands/available", list(sessionId = sid, commands = list(
       list(name = "/compact", description = "Compact the conversation"),
@@ -94,6 +109,7 @@ handle_message <- function(m) {
     }
     session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),
                                       function(s) s$name %||% "?", character(1))
+    announce_servers(sid)
     chunk <- function(kind, text) update(sid, list(sessionUpdate = kind,
       content = list(type = "text", text = text), `_meta` = list(kiro = list())))
     chunk("user_message_chunk", "Hello ")
@@ -210,6 +226,12 @@ advance_turn <- function(key) {
       sessionUpdate = "agent_message_chunk",
       content = list(type = "text", text = "extensions ignored")
     ))
+    finish_turn(key)
+    return(invisible(NULL))
+  }
+  if (identical(mode, "pinned-tools")) {
+    update(key, list(sessionUpdate = "agent_message_chunk",
+      content = list(type = "text", text = paste0("init=", initializes, " pins=", init_pins))))
     finish_turn(key)
     return(invisible(NULL))
   }

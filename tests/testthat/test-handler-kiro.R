@@ -462,3 +462,257 @@ test_that("a pending tool_call asks for approval only when Kiro requests permiss
   wait_kiro_turn(state, 5)
   expect_true(state$done)
 })
+
+# --- OPT-015: pin the injected MCP tools so Kiro never defers them -----------
+
+kiro_recording_client <- function() {
+  log <- new.env(parent = emptyenv())
+  log$requests <- list()
+  log$spawned <- 0L
+  factory <- function(on_notification = NULL, ...) {
+    log$notify <- on_notification
+    log$spawned <- log$spawned + 1L
+    sessions <- 0L
+    list(
+      request = function(method, params = NULL, on_response = NULL) {
+        log$requests[[length(log$requests) + 1L]] <- list(method = method, params = params)
+        if (identical(method, "session/new")) {
+          sessions <<- sessions + 1L
+          return(promises::promise_resolve(list(sessionId = paste0("rec-", log$spawned, "-", sessions))))
+        }
+        if (identical(method, "session/prompt")) {
+          if (is.function(on_response)) on_response(list(result = list(stopReason = "end_turn")))
+          return(promises::promise_resolve(list(stopReason = "end_turn")))
+        }
+        promises::promise_resolve(list())
+      },
+      notify = function(method, params = NULL) invisible(TRUE),
+      close = function() invisible(TRUE)
+    )
+  }
+  list(log = log, factory = factory)
+}
+
+kiro_requests <- function(log, method) {
+  Filter(function(r) identical(r$method, method), log$requests)
+}
+
+test_that("pin_tools sends neverDefer once per ACP process in initialize (OPT-015)", {
+  rec <- kiro_recording_client()
+  pins <- c("r_session::run_r", "ui::AskUserForm")
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               pin_tools = pins)
+  withr::defer(attr(handler, "teardown")())
+  a <- start_kiro_turn(handler, "first", "thread-a")
+  wait_kiro_turn(a, 5)
+  b <- start_kiro_turn(handler, "second", "thread-b")
+  wait_kiro_turn(b, 5)
+  loaded <- NULL
+  promises::then(attr(handler, "load_session")("old-session", "thread-c", tempdir()),
+                 function(value) loaded <<- TRUE)
+  expect_true(kiro_pump_until(function() isTRUE(loaded), 5))
+
+  inits <- kiro_requests(rec$log, "initialize")
+  expect_length(inits, 1L)
+  setting <- inits[[1L]]$params$clientCapabilities[["_meta"]]$kiro$settings$toolSearch
+  expect_identical(setting$neverDefer, as.list(pins))
+  expect_true(isTRUE(setting$enabled))
+  # Still the standard ACP capabilities next to the Kiro metadata.
+  expect_false(inits[[1L]]$params$clientCapabilities$terminal)
+  # JSON shape: neverDefer is an array even for a single pin.
+  json <- shinyAssistantUI:::.acp_json(inits[[1L]]$params)
+  expect_match(json, '"neverDefer":["r_session::run_r","ui::AskUserForm"]', fixed = TRUE)
+
+  # Without `steering`, nothing is added to session/new or session/load.
+  for (r in c(kiro_requests(rec$log, "session/new"), kiro_requests(rec$log, "session/load"))) {
+    expect_null(r$params[["_meta"]])
+  }
+  prompts <- kiro_requests(rec$log, "session/prompt")
+  expect_identical(vapply(prompts, function(r) r$params$prompt[[1L]]$text, ""),
+                   c("first", "second"))
+})
+
+test_that("a single pin is still a JSON array (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               pin_tools = "r_session::run_r")
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "one", "thread-one")
+  wait_kiro_turn(state, 5)
+  json <- shinyAssistantUI:::.acp_json(kiro_requests(rec$log, "initialize")[[1L]]$params)
+  expect_match(json, '"neverDefer":["r_session::run_r"]', fixed = TRUE)
+})
+
+test_that("without pin_tools initialize carries no Kiro settings (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "plain", "thread-plain")
+  wait_kiro_turn(state, 5)
+  init <- kiro_requests(rec$log, "initialize")[[1L]]
+  expect_null(init$params$clientCapabilities[["_meta"]])
+})
+
+test_that("pin_tools is validated (OPT-015)", {
+  expect_error(make_kiro_handler(pin_tools = 1), "pin_tools")
+  expect_error(make_kiro_handler(pin_tools = c("run_r")), "server::tool")
+  expect_error(make_kiro_handler(pin_tools = NA_character_), "pin_tools")
+})
+
+test_that("a re-created handler pins again on its own process (OPT-015)", {
+  rec <- kiro_recording_client()
+  first <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                             pin_tools = "r_session::run_r")
+  state <- start_kiro_turn(first, "one", "thread-x")
+  wait_kiro_turn(state, 5)
+  attr(first, "teardown")()
+  second <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                              pin_tools = "r_session::run_r")
+  withr::defer(attr(second, "teardown")())
+  state <- start_kiro_turn(second, "two", "thread-x")
+  wait_kiro_turn(state, 5)
+  inits <- kiro_requests(rec$log, "initialize")
+  expect_length(inits, 2L)
+  expect_identical(rec$log$spawned, 2L)
+  for (init in inits) {
+    expect_identical(init$params$clientCapabilities[["_meta"]]$kiro$settings$toolSearch$neverDefer,
+                     list("r_session::run_r"))
+  }
+})
+
+test_that("the fake Kiro peer process receives the pins once (OPT-015)", {
+  handler <- make_kiro_handler(
+    command = file.path(R.home("bin"), "Rscript"),
+    args = c("--vanilla", kiro_peer_script()),
+    cwd = tempdir(),
+    env = c(R_LIBS = paste(.libPaths(), collapse = ":")),
+    pin_tools = c("r_session::run_r", "ui::AskUserForm")
+  )
+  withr::defer(attr(handler, "teardown")())
+  a <- start_kiro_turn(handler, "pinned-tools", "thread-p1")
+  wait_kiro_turn(a, 10)
+  b <- start_kiro_turn(handler, "pinned-tools", "thread-p2")
+  wait_kiro_turn(b, 10)
+  expect_identical(paste(a$chunks, collapse = ""), "init=1 pins=r_session::run_r,ui::AskUserForm")
+  expect_identical(paste(b$chunks, collapse = ""), "init=1 pins=r_session::run_r,ui::AskUserForm")
+})
+
+test_that("steering is a per-session Kiro steering doc, never prompt text (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(
+    command = "unused", client_factory = rec$factory,
+    steering = function(thread_id) paste("Use run_r for", thread_id)
+  )
+  withr::defer(attr(handler, "teardown")())
+  a <- start_kiro_turn(handler, "first", "thread-a")
+  wait_kiro_turn(a, 5)
+  again <- start_kiro_turn(handler, "again", "thread-a")
+  wait_kiro_turn(again, 5)
+  loaded <- NULL
+  promises::then(attr(handler, "load_session")("old-session", "thread-c", tempdir()),
+                 function(value) loaded <<- TRUE)
+  expect_true(kiro_pump_until(function() isTRUE(loaded), 5))
+
+  news <- kiro_requests(rec$log, "session/new")
+  expect_length(news, 1L)   # one session per thread: the doc is sent once
+  doc <- news[[1L]]$params[["_meta"]]$kiro$steering
+  expect_length(doc, 1L)
+  expect_identical(doc[[1L]]$name, "shinyassistantui-tools")
+  expect_identical(doc[[1L]]$inclusion, "always")
+  expect_identical(doc[[1L]]$content, "Use run_r for thread-a")
+  loads <- kiro_requests(rec$log, "session/load")
+  expect_identical(loads[[1L]]$params[["_meta"]]$kiro$steering[[1L]]$content,
+                   "Use run_r for thread-c")
+  # The user's text goes to Kiro unchanged (no preamble in prompts or history).
+  prompts <- kiro_requests(rec$log, "session/prompt")
+  expect_identical(vapply(prompts, function(r) r$params$prompt[[1L]]$text, ""),
+                   c("first", "again"))
+  json <- shinyAssistantUI:::.acp_json(news[[1L]]$params)
+  expect_match(json, '"steering":[{', fixed = TRUE)
+})
+
+test_that("empty or NULL steering adds no metadata; bad steering is rejected (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               steering = function(thread_id) "")
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "x", "thread-empty")
+  wait_kiro_turn(state, 5)
+  expect_null(kiro_requests(rec$log, "session/new")[[1L]]$params[["_meta"]])
+  expect_error(make_kiro_handler(steering = 1), "steering")
+  expect_error(make_kiro_handler(steering = c("a", "b")), "steering")
+})
+
+kiro_wait_servers <- list(list(name = "r_session", command = "Rscript", args = list(), env = list()),
+                          list(name = "ui", command = "Rscript", args = list(), env = list()))
+
+test_that("the first turn waits for injected MCP servers to initialize (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = kiro_wait_servers, mcp_ready_timeout = 30)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "first", "thread-w")
+  expect_true(kiro_pump_until(function() length(kiro_requests(rec$log, "session/new")) == 1L, 5))
+  # Another server of the user (not injected) does not count; ours are pending.
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "rec-1-1", serverName = "codegraph"))
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "rec-1-1", serverName = "r_session"))
+  for (i in 1:30) later::run_now(0.01)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 0L)
+  # A notification for another session does not count either.
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "other", serverName = "ui"))
+  for (i in 1:30) later::run_now(0.01)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 0L)
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "rec-1-1", serverName = "ui"))
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 1L)
+  # Later turns of the session never wait again.
+  again <- start_kiro_turn(handler, "again", "thread-w")
+  wait_kiro_turn(again, 2)
+  expect_true(again$done)
+})
+
+test_that("servers announced before session/new answers count (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = kiro_wait_servers, mcp_ready_timeout = 30)
+  withr::defer(attr(handler, "teardown")())
+  # Real Kiro often reports server_initialized before the session/new response.
+  state <- start_kiro_turn(handler, "early", "thread-e")
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "rec-1-1", serverName = "r_session"))
+  rec$log$notify("_kiro.dev/mcp/server_initialized", list(sessionId = "rec-1-1", serverName = "ui"))
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 1L)
+})
+
+test_that("the wait is bounded: a server that never starts does not block (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = kiro_wait_servers, mcp_ready_timeout = 0.3)
+  withr::defer(attr(handler, "teardown")())
+  started <- Sys.time()
+  state <- start_kiro_turn(handler, "slow", "thread-slow")
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
+  expect_gte(as.numeric(Sys.time() - started, units = "secs"), 0.25)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 1L)
+})
+
+test_that("Stop during the wait sends no prompt and ends the turn (OPT-015)", {
+  rec <- kiro_recording_client()
+  handler <- make_kiro_handler(command = "unused", client_factory = rec$factory,
+                               mcp_servers = kiro_wait_servers, mcp_ready_timeout = 30)
+  withr::defer(attr(handler, "teardown")())
+  state <- start_kiro_turn(handler, "stopped", "thread-stop")
+  expect_true(kiro_pump_until(function() is.function(state$cancel), 5))
+  state$cancel()
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
+  expect_length(kiro_requests(rec$log, "session/prompt"), 0L)
+})
+
+test_that("mcp_ready_timeout is validated (OPT-015)", {
+  expect_error(make_kiro_handler(mcp_ready_timeout = -1), "mcp_ready_timeout")
+  expect_error(make_kiro_handler(mcp_ready_timeout = NA_real_), "mcp_ready_timeout")
+})

@@ -154,8 +154,31 @@ Kiro 权限模式持久化 `kiro/settings.json`（显式启动参数仅本次优
 单测 `test-storage-layout.R`、`test-kiro-addin.R`（Plan 176 两项）；门禁 `verify_storage_migration.R`（待安装后运行）。
 后续：确认所有通道（Stable/Shared）都已带解析器后，在用户同意下删除旧 `~/.claude_addin`。
 
-### OPT-015 Kiro 找不到注入的 run_r / AskUserForm　【待定，P1】
+### OPT-015 Kiro 找不到注入的 run_r / AskUserForm　【完成】
 真实 kiro-cli 3.7.1 默认开启 MCP tool search：注入的 `r_session`/`ui` 服务在运行、工具也在列表里，
 但模型不先"加载"就看不到，常直接回答"工具不可用"（2026-12-01 真实验证 2/4 次）。
 方向：给 Kiro 会话加简短的工具使用指引（ACP 无 system prompt，需走 Kiro agent 配置或首轮上下文），
 或为注入的服务关闭 tool search（若 kiro-cli 提供该选项）。验证：真实 prompt "用 run_r 算 1+1" 一次即调用。
+
+状态（2026-12-01，待提交）：读 kiro-cli 3.7.1 自带的 v3 引擎源码（`~/.local/share/kiro-cli/kas/3.7.1-*/node_modules/@kiro/agent/dist/server/acp-server.js`）后确定三件事并实现：
+1. **钉住工具（主机制）**：v3 默认把**所有** MCP 工具放进延迟列表（需 `load_resource`/`tool_load` 才可调用）；
+   客户端在 `initialize` 的 `clientCapabilities._meta.kiro.settings.toolSearch.neverDefer` 给出 `server::tool` 即常驻工具列表。
+   `make_kiro_handler(pin_tools=)`；适配器有 `mcp_servers` 时默认钉 `r_session::run_r`、`ui::AskUserForm`（`.kiro_shell_tool_pins()`）。
+   每个 ACP 进程一次；不改用户 `~/.kiro` 设置；用户其他 MCP 仍延迟。未选 agent 文件方案（无需写 `~/.kiro/agents`）。
+2. **等 MCP 就绪**：Kiro 常在 stdio 服务连上前就应答 `session/new`；首轮若早于连接，钉住的工具也不在首个工具列表里
+   （真实日志：prompt 05:04:03.7，r_session 连上 05:04:05.4 → 模型答"run_r 不可用"）。会话首轮等注入服务的
+   `_kiro.dev/mcp/server_initialized`（`mcp_ready_timeout` 默认 20 s，可 Stop，超时照发；之后不再等；new/load 都适用）。
+3. **steering 指引**：`session/new`/`session/load` 的 `_meta.kiro.steering`（Kiro 客户端 steering 文档，inclusion always，
+   名 `shinyassistantui-tools`），按线程实际挂载的服务列出 run_r / AskUserForm 并要求直接调用——是会话上下文不是用户消息，
+   不进 prompt、不出现在 session/load 回放里，重连/续聊不重复。`.kiro_shell_steering()`。
+真实验证（`~/pwb_runs/kiro-opt015/`，共 3 次真实 prompt）：`handler_opt015.log`（仅钉住）"Use run_r to compute 1+1" → 直接 `@r_session/run_r`，
+无 Tool Load，`[1] 2`；`real_browser_opt015.log`（仅钉住）浏览器无 Tool Load 卡、run_r 直接调用（模型先试了一条 shell）；
+`real_browser_opt015_final.log`（钉住+steering，**等待就绪之前**）模型答"run_r 不可用"→ 由 Kiro 日志定位为上面第 2 点的时序竞争并已修。
+**待办**：额度允许时跑一次 `AUI_ALLOW_REAL_KIRO=1 Rscript tests/verify/verify_kiro_addin_real.R` 复验最终组合（门禁已改为只认
+`@r_session/run_r` 调用卡，并断言无 Tool Load 卡）。单测：handler-kiro 219、backend-adapter-kiro 138；假 peer 浏览器门禁 44/44。
+
+### OPT-016 Kiro 首轮冷启动约 28 秒才出现 Stop　【待定，P1】
+真实 kiro-cli（2026-12-01）：新会话第一轮从发送到 Stop 按钮出现约 28 s，期间只显示 "connecting"，
+用户无法停止。耗时包括 kiro-cli 进程启动、`session/new`（拉起 r_session / ui MCP）与 OPT-015 的
+MCP 就绪等待（≤20 s）。方向：插件启动后在后台预热 Kiro 进程与会话；connecting 阶段即显示 Stop
+并可取消；就绪等待只在 MCP 尚未上报时才等。验证：`verify_kiro_addin_real.R` 打印的 TIMING。

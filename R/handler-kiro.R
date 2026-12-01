@@ -17,6 +17,24 @@
 #'   env = list(list(name, value)))` for stdio). Either a list, or a
 #'   `function(thread_id)` returning one (per-thread environment, e.g. a thread
 #'   id for routing). Defaults to none.
+#' @param pin_tools Optional character vector of MCP tool ids
+#'   (`"server::tool"`, e.g. `"r_session::run_r"`) that Kiro must keep in the
+#'   model's tool list instead of deferring them behind its tool search
+#'   (Kiro 3.7 defers every MCP tool by default, so the model has to load a tool
+#'   before it can call it). Sent once per ACP process in `initialize` as
+#'   `clientCapabilities._meta.kiro.settings.toolSearch.neverDefer`; does not
+#'   change the user's Kiro settings. Defaults to none.
+#' @param steering Optional short instructions for the model, as one string or
+#'   a `function(thread_id)` returning one. Sent with `session/new` and
+#'   `session/load` as a Kiro client steering document
+#'   (`_meta.kiro.steering`, inclusion `"always"`) — session context, not user
+#'   text, so it is never prepended to prompts or shown in replayed history.
+#'   `NULL` or `""` sends nothing.
+#' @param mcp_ready_timeout Seconds the first turn of a session waits for the
+#'   injected `mcp_servers` to report `_kiro.dev/mcp/server_initialized` before
+#'   it sends the prompt (Kiro answers `session/new` before stdio servers have
+#'   connected, and a turn started earlier does not see their tools). After the
+#'   wait (or the timeout) the session never waits again. `0` disables it.
 #'
 #' @return A coroutine handler suitable for [assistantUIServer()]. Its
 #'   `teardown` attribute closes the ACP child process. Further attributes:
@@ -28,7 +46,8 @@
 make_kiro_handler <- function(command = "kiro-cli", args = "acp",
                               cwd = getwd(), env = NULL, approval = TRUE,
                               client_factory = .acp_client,
-                              mcp_servers = NULL) {
+                              mcp_servers = NULL, pin_tools = NULL,
+                              steering = NULL, mcp_ready_timeout = 20) {
   if (!is.character(command) || length(command) != 1L || !nzchar(command)) {
     stop("make_kiro_handler(): `command` must be one non-empty string.", call. = FALSE)
   }
@@ -43,6 +62,27 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
          call. = FALSE)
   }
 
+  if (!is.null(pin_tools)) {
+    if (!is.character(pin_tools) || anyNA(pin_tools)) {
+      stop("make_kiro_handler(): `pin_tools` must be a character vector.", call. = FALSE)
+    }
+    if (!all(grepl("^[^:]+::[^:]+$", pin_tools))) {
+      stop("make_kiro_handler(): `pin_tools` entries must look like \"server::tool\".",
+           call. = FALSE)
+    }
+  }
+  client_capabilities <- .kiro_client_capabilities(pin_tools)
+  if (!is.null(steering) && !is.function(steering) &&
+      !(is.character(steering) && length(steering) == 1L && !is.na(steering))) {
+    stop("make_kiro_handler(): `steering` must be NULL, one string or a function.",
+         call. = FALSE)
+  }
+
+  if (!is.numeric(mcp_ready_timeout) || length(mcp_ready_timeout) != 1L ||
+      is.na(mcp_ready_timeout) || mcp_ready_timeout < 0) {
+    stop("make_kiro_handler(): `mcp_ready_timeout` must be one number >= 0.", call. = FALSE)
+  }
+
   state <- new.env(parent = emptyenv())
   state$client <- NULL
   state$initialize <- NULL
@@ -50,6 +90,8 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   state$active <- list()
   state$replays <- list()   # session id -> env collecting session/load replay
   state$commands <- list()
+  state$mcp_ready <- list()     # session id -> MCP server names Kiro reported initialized
+  state$mcp_checked <- list()   # session id -> TRUE once the first turn waited
   state$approval <- approval
   cwd_default <- cwd
   state$closed <- FALSE
@@ -59,6 +101,16 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   servers_for <- function(thread_id) {
     servers <- if (is.function(mcp_servers)) mcp_servers(thread_id) else mcp_servers
     if (is.null(servers)) list() else unname(servers)
+  }
+
+  # session/new and session/load parameters: MCP servers plus the optional
+  # steering doc (OPT-015), resolved for this thread.
+  session_params <- function(thread_id, params) {
+    params$mcpServers <- servers_for(thread_id)
+    text <- if (is.function(steering)) steering(thread_id) else steering
+    meta <- .kiro_steering_meta(text)
+    if (!is.null(meta)) params[["_meta"]] <- meta
+    params
   }
 
   option_id <- function(options, kind) {
@@ -174,6 +226,14 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   }
 
   on_notification <- function(method, params) {
+    if (identical(method, "_kiro.dev/mcp/server_initialized")) {
+      sid <- scalar_text(params$sessionId)
+      name <- scalar_text(params$serverName)
+      if (nzchar(sid) && nzchar(name)) {
+        state$mcp_ready[[sid]] <- union(state$mcp_ready[[sid]], name)
+      }
+      return(invisible(NULL))
+    }
     if (identical(method, "_kiro.dev/commands/available")) {
       if (is.list(params$commands)) state$commands <- params$commands
       return(invisible(NULL))
@@ -287,10 +347,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     )
     state$initialize <- state$client$request("initialize", list(
       protocolVersion = 1L,
-      clientCapabilities = list(
-        fs = list(readTextFile = FALSE, writeTextFile = FALSE),
-        terminal = FALSE
-      ),
+      clientCapabilities = client_capabilities,
       clientInfo = list(name = "shinyAssistantUI", version = version)
     ))
     state$client
@@ -305,7 +362,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
 
     client <- ensure_client()
     pending <- promises::then(state$initialize, function(value) {
-      client$request("session/new", list(cwd = cwd, mcpServers = servers_for(thread_id)))
+      client$request("session/new", session_params(thread_id, list(cwd = cwd)))
     })
     pending <- promises::then(
       pending,
@@ -322,6 +379,43 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     )
     state$sessions[[thread_id]] <- pending
     pending
+  }
+
+  # OPT-015: the first turn of a session waits (bounded) until Kiro reports the
+  # injected MCP servers initialized, so pinned tools are in the model's first
+  # tool list. Resolves TRUE to go on, FALSE when the turn was stopped meanwhile.
+  servers_ready <- function(session_id, thread_id, is_cancelled, register_cancel) {
+    if (isTRUE(state$mcp_checked[[session_id]]) || mcp_ready_timeout <= 0) {
+      return(promises::promise_resolve(TRUE))
+    }
+    expected <- vapply(servers_for(thread_id), function(server) {
+      scalar_text(if (is.list(server)) server$name else NULL)
+    }, character(1))
+    expected <- expected[nzchar(expected)]
+    missing <- function() setdiff(expected, state$mcp_ready[[session_id]] %||% character())
+    if (!length(missing())) {
+      state$mcp_checked[[session_id]] <- TRUE
+      return(promises::promise_resolve(TRUE))
+    }
+    stopped <- FALSE
+    if (is.function(register_cancel)) register_cancel(function() {
+      stopped <<- TRUE
+      invisible(NULL)
+    })
+    deadline <- Sys.time() + mcp_ready_timeout
+    promises::promise(function(resolve, reject) {
+      poll <- function() {
+        cancelled <- isTRUE(stopped) || isTRUE(state$closed) ||
+          (is.function(is_cancelled) && isTRUE(tryCatch(is_cancelled(), error = function(e) FALSE)))
+        if (cancelled) return(resolve(FALSE))
+        if (!length(missing()) || Sys.time() >= deadline) {
+          state$mcp_checked[[session_id]] <- TRUE
+          return(resolve(TRUE))
+        }
+        later::later(poll, 0.1)
+      }
+      poll()
+    })
   }
 
   # Synchronous turn setup, kept out of the coroutine body (CLAUDE.md: small,
@@ -376,13 +470,17 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     tryCatch({
       client <- ensure_client()
       session_id <- coro::await(ensure_session(thread_id))
-      turn <- open_turn(client, session_id, message, list(
-        on_chunk = on_chunk, on_tool_call = on_tool_call,
-        on_tool_result = on_tool_result, on_thinking = on_thinking,
-        wait_for_approval = wait_for_approval
-      ), register_cancel)
-      response <- coro::await(turn$prompt)
-      end_turn(session_id, turn, response)
+      ready <- coro::await(servers_ready(session_id, thread_id, is_cancelled, register_cancel))
+      response <- NULL
+      if (isTRUE(ready)) {
+        turn <- open_turn(client, session_id, message, list(
+          on_chunk = on_chunk, on_tool_call = on_tool_call,
+          on_tool_result = on_tool_result, on_thinking = on_thinking,
+          wait_for_approval = wait_for_approval
+        ), register_cancel)
+        response <- coro::await(turn$prompt)
+        end_turn(session_id, turn, response)
+      }
       if (is.function(on_done)) on_done()
       invisible(response)
     }, error = function(error) {
@@ -423,7 +521,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       promises::then(
         client$request(
           "session/load",
-          list(sessionId = session_id, cwd = target_cwd, mcpServers = servers_for(thread_id)),
+          session_params(thread_id, list(sessionId = session_id, cwd = target_cwd)),
           on_response = stop_collecting
         ),
         function(response) {
@@ -457,11 +555,46 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     state$initialize <- NULL
     state$sessions <- list()
     state$replays <- list()
+    state$mcp_ready <- list()
+    state$mcp_checked <- list()
     if (!is.null(client)) tryCatch(client$close(), error = function(error) NULL)
     invisible(TRUE)
   }
 
   handler
+}
+
+# ACP clientCapabilities for `initialize`. OPT-015: Kiro (3.7.1, v3 engine)
+# defers every MCP tool behind tool search, so the model often answered that
+# run_r / AskUserForm were not available. Kiro reads
+# `_meta.kiro.settings.toolSearch.neverDefer` (tool ids "server::tool") from the
+# client's initialize capabilities and keeps those tools in the model's tool
+# list. Process-wide and client-supplied: the user's own Kiro settings files are
+# not touched, and other MCP servers stay deferred. `enabled = TRUE` keeps tool
+# search itself as it is (the schema requires the flag).
+.kiro_client_capabilities <- function(pin_tools = NULL) {
+  capabilities <- list(
+    fs = list(readTextFile = FALSE, writeTextFile = FALSE),
+    terminal = FALSE
+  )
+  pin_tools <- unique(as.character(pin_tools))
+  if (length(pin_tools)) {
+    capabilities[["_meta"]] <- list(kiro = list(settings = list(
+      toolSearch = list(enabled = TRUE, neverDefer = as.list(pin_tools))
+    )))
+  }
+  capabilities
+}
+
+# `_meta` carrying one Kiro client steering document (OPT-015), or NULL when
+# there is no text. Kiro adds it to the session's steering context (inclusion
+# "always") for both session/new and session/load; it is not a message.
+.kiro_steering_meta <- function(text) {
+  text <- .kiro_scalar_text(text)
+  if (!nzchar(trimws(text))) return(NULL)
+  list(kiro = list(steering = list(list(
+    name = "shinyassistantui-tools", inclusion = "always", content = text
+  ))))
 }
 
 .kiro_scalar_text <- function(value, default = "") {
