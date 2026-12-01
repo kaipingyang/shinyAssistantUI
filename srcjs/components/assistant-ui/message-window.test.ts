@@ -6,6 +6,10 @@ import {
   restoreMessageAnchor,
   selectMessageWindow,
   selectMountedMessageIds,
+  planProgressiveFill,
+  takeFillChunk,
+  messageRenderWeight,
+  PROGRESSIVE_PART_WEIGHT_CAP,
 } from "./message-window";
 
 // 虚拟化的窗口选择逻辑:给定全部消息 id、当前被观察到"在视口附近"的 id、
@@ -140,5 +144,126 @@ describe("selectMountedMessageIds", () => {
     expect(selectMountedMessageIds(ids, new Set(["c"]), { tail: 0 })).toEqual(
       new Set(["c"]),
     );
+  });
+});
+
+// OPT-021 (Plan 184): bottom-first progressive mount of large history batches.
+describe("progressive fill planning", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `r${i}`);
+  const heavy = () => 10_000;
+  const options = { syncWeight: 25_000, chunkWeight: 15_000, rowWeight: 0 };
+
+  it("mounts a light batch synchronously (nothing deferred)", () => {
+    const fill = planProgressiveFill(null, ids, () => 100, options);
+    expect(fill.deferred.size).toBe(0);
+    expect([...fill.known]).toEqual(ids);
+  });
+
+  it("defers all but the newest rows of a heavy opened page, contiguous from the bottom", () => {
+    const fill = planProgressiveFill(null, ids, heavy, options);
+    // newest two fit the 25k budget; the first row is always synchronous
+    expect([...fill.deferred].sort()).toEqual(ids.slice(0, 8).sort());
+  });
+
+  it("always mounts at least the newest row even if it alone exceeds the budget", () => {
+    const fill = planProgressiveFill(null, ids, () => 99_999, options);
+    expect(fill.deferred.has("r9")).toBe(false);
+    expect(fill.deferred.size).toBe(9);
+  });
+
+  it("never defers rows appended one at a time (live streaming turns)", () => {
+    let fill = planProgressiveFill(null, ids.slice(0, 3), () => 1, options);
+    fill = planProgressiveFill(fill, ids.slice(0, 4), heavy, options);
+    fill = planProgressiveFill(fill, ids.slice(0, 5), () => 99_999, options);
+    expect(fill.deferred.size).toBe(0);
+  });
+
+  it("defers a whole heavy batch that does not contain the newest row (Load older)", () => {
+    // Nothing new is at the bottom: mounting part of it synchronously would only move
+    // the reading window in the same task (a second full restyle of the mounted rows).
+    let fill = planProgressiveFill(null, ids.slice(5), () => 1, options);
+    fill = planProgressiveFill(fill, ids, heavy, options);
+    expect([...fill.deferred].sort()).toEqual(["r0", "r1", "r2", "r3", "r4"]);
+    // a light prepended page still mounts at once
+    fill = planProgressiveFill(planProgressiveFill(null, ids.slice(5), () => 1, options), ids, () => 10, options);
+    expect(fill.deferred.size).toBe(0);
+  });
+
+  it("drops ids that left the thread and keeps still-deferred ids on later batches", () => {
+    let fill = planProgressiveFill(null, ids, heavy, options);
+    fill = planProgressiveFill(fill, [...ids.slice(3), "new"], () => 1, options);
+    expect([...fill.deferred].sort()).toEqual(["r3", "r4", "r5", "r6", "r7"]);
+  });
+
+  it("treats rows that become mountable at once (not only new ids) as the batch", () => {
+    // e.g. a 100-row window shrinking to 50 rows (all now mounted) or a history replace
+    // that keeps ids: the batch is whatever the caller says is freshly mounting.
+    let fill = planProgressiveFill(null, ids, () => 1, options);
+    const mountedBefore = new Set(["r8", "r9"]);
+    fill = planProgressiveFill(fill, ids.slice(), heavy, options, (id) => !mountedBefore.has(id));
+    expect([...fill.deferred].sort()).toEqual(["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"]);
+    const withNewest = planProgressiveFill({ known: new Set(), deferred: new Set() }, ids, heavy, options,
+      (id) => id !== "r0");
+    expect([...withNewest.deferred].sort()).toEqual(["r1", "r2", "r3", "r4", "r5", "r6", "r7"]);
+    // rows the caller does not report as fresh (already mounted or off-window) never defer
+    fill = planProgressiveFill({ known: new Set(), deferred: new Set() }, ids, heavy, options, () => false);
+    expect(fill.deferred.size).toBe(0);
+  });
+
+  it("releases chunks bottom-first within the chunk budget, at least one row", () => {
+    const fill = planProgressiveFill(null, ids, heavy, options);
+    const first = takeFillChunk(ids, fill.deferred, heavy, () => true, options);
+    expect([...first]).toEqual(["r7"]);
+    const light = takeFillChunk(ids, fill.deferred, () => 5_000, () => true, options);
+    expect([...light]).toEqual(["r7", "r6", "r5"]);
+    const huge = takeFillChunk(ids, fill.deferred, () => 50_000, () => true, options);
+    expect([...huge]).toEqual(["r7"]);
+  });
+
+  it("releases rows that would not mount (outside the window) for free", () => {
+    const fill = planProgressiveFill(null, ids, heavy, options);
+    const chunk = takeFillChunk(ids, fill.deferred, heavy, (id) => id === "r7" || id === "r2", options);
+    // r7 + r2 cost budget: r2 does not fit after r7, all others are free
+    expect([...chunk].sort()).toEqual(["r0", "r1", "r3", "r4", "r5", "r6", "r7"]);
+  });
+
+  it("selectMessageWindow renders in-window deferred rows as per-row placeholders unless pinned", () => {
+    const layout = buildMessageLayout(ids, new Map(), 100, 0);
+    const items = selectMessageWindow(layout, 0, 2000, {
+      overscan: Number.POSITIVE_INFINITY, tail: 2, pinnedIds: new Set(["r1"]),
+      deferredIds: new Set(["r0", "r1", "r2", "r9"]),
+    });
+    // Every row keeps its own element (no spacer runs), so releasing a row inserts
+    // content into that row instead of inserting a sibling into the list.
+    expect(items.map((item) => item.type === "message" ? [item.id, Boolean(item.deferred)] : item.type))
+      .toEqual([["r0", true], ["r1", false], ["r2", true], ["r3", false], ["r4", false],
+        ["r5", false], ["r6", false], ["r7", false], ["r8", false], ["r9", true]]);
+  });
+
+  it("keeps deferred rows outside the virtual window as ordinary spacers", () => {
+    const layout = buildMessageLayout(ids, new Map(), 100, 0);
+    const items = selectMessageWindow(layout, 500, 100, {
+      overscan: 0, tail: 1, pinnedIds: new Set(), deferredIds: new Set(["r0", "r5", "r6"]),
+    });
+    expect(items).toEqual([
+      { type: "spacer", id: "before-r5", height: 500 },
+      { type: "message", id: "r5", index: 5, deferred: true },
+      { type: "message", id: "r6", index: 6, deferred: true },
+      { type: "spacer", id: "before-r9", height: 200 },
+      { type: "message", id: "r9", index: 9 },
+    ]);
+  });
+});
+
+describe("messageRenderWeight", () => {
+  it("counts text, reasoning and tool args/results, capped per part", () => {
+    expect(messageRenderWeight({ content: [{ type: "text", text: "abcd" }] })).toBe(4);
+    expect(messageRenderWeight({ content: [
+      { type: "tool-call", argsText: "x".repeat(10), result: "y".repeat(5) },
+      { type: "reasoning", text: "zz" },
+    ] })).toBe(17);
+    expect(messageRenderWeight({ content: [{ type: "text", text: "a".repeat(500_000) }] })).toBe(PROGRESSIVE_PART_WEIGHT_CAP);
+    expect(messageRenderWeight({ content: [{ type: "tool-call", args: { a: 1 } }] })).toBe(7);
+    expect(messageRenderWeight(undefined)).toBe(0);
   });
 });

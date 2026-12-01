@@ -7,7 +7,7 @@ import {
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
   matchSlashAction, mergeSlashCommands, rankMentionItems, mentionInsertText,
-  toolHistoryDefaultOpen, toolCallSummary, resolveToolFileReference,
+  toolHistoryDefaultOpen, toolCallSummary, resolveToolFileReference, reuseUnchangedMessages,
 } from "./helpers";
 
 describe("storageKey", () => {
@@ -681,5 +681,44 @@ describe("resolveToolFileReference", () => {
       content: [{ type: "text", text: command },
         { type: "tool-call", toolName: "Other", args: { command } }],
     }])).toBe("dm.R");
+  });
+});
+
+// OPT-021 (Plan 184): identical history replacements keep message identity.
+describe("reuseUnchangedMessages", () => {
+  const msg = (id: string, text: string, role: "user" | "assistant" = "assistant") =>
+    ({ id, role, content: [{ type: "text" as const, text }] });
+
+  it("returns the current object for an identical incoming message", () => {
+    const current = [msg("a", "one"), msg("b", "two")];
+    const incoming = [msg("a", "one"), msg("b", "changed")];
+    const result = reuseUnchangedMessages(incoming, current);
+    expect(result[0]).toBe(current[0]);
+    expect(result[1]).toBe(incoming[1]);
+  });
+
+  it("keeps incoming order and ids absent from the current thread", () => {
+    const current = [msg("b", "two")];
+    const incoming = [msg("a", "one"), msg("b", "two")];
+    const result = reuseUnchangedMessages(incoming, current);
+    expect(result.map((m) => m.id)).toEqual(["a", "b"]);
+    expect(result[0]).toBe(incoming[0]);
+    expect(result[1]).toBe(current[0]);
+  });
+
+  it("does not reuse across a role change or a tool result change", () => {
+    const tool = (result?: string) => ({ id: "t", role: "assistant" as const, content: [
+      { type: "tool-call" as const, toolCallId: "c", toolName: "Bash", args: {}, result },
+    ] });
+    expect(reuseUnchangedMessages([msg("a", "x", "user")], [msg("a", "x")])[0]?.role).toBe("user");
+    const current = [tool(undefined)];
+    const incoming = [tool("done")];
+    expect(reuseUnchangedMessages(incoming, current)[0]).toBe(incoming[0]);
+  });
+
+  it("returns the incoming array itself when nothing is reused", () => {
+    const incoming = [msg("a", "one")];
+    expect(reuseUnchangedMessages(incoming, [])).toBe(incoming);
+    expect(reuseUnchangedMessages(incoming, [msg("a", "two")])).toBe(incoming);
   });
 });

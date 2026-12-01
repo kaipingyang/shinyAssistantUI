@@ -17,6 +17,7 @@ import {
 import {
   ThreadPrimitive,
   unstable_useThreadMessageIds,
+  useAui,
   useAuiState,
 } from "@assistant-ui/react";
 import {
@@ -33,9 +34,13 @@ import {
   buildMessageLayout,
   captureMessageAnchor,
   findMessageIndex,
+  messageRenderWeight,
+  planProgressiveFill,
   restoreMessageAnchor,
   selectMessageWindow,
+  takeFillChunk,
   type MessageAnchor,
+  type ProgressiveFill,
 } from "./message-window";
 import {
   JUMP_HIGHLIGHT_MS,
@@ -55,6 +60,20 @@ const FOOTER_CLOSE_DELAY = 200;
 const SMALL_THREAD = 60;
 const TAIL_MOUNTED = 8;
 const noop = () => {};
+const NO_IDS: readonly string[] = [];
+// OPT-021: an idle chunk runs at the latest this long after the previous commit.
+const FILL_IDLE_TIMEOUT = 120;
+
+type IdleHandle = { cancel: () => void };
+// requestIdleCallback with a deadline; a short timer where it is unavailable (jsdom, old Safari).
+const scheduleIdle = (callback: () => void, timeout: number): IdleHandle => {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(() => callback(), { timeout });
+    return { cancel: () => window.cancelIdleCallback(id) };
+  }
+  const id = window.setTimeout(callback, 16);
+  return { cancel: () => window.clearTimeout(id) };
+};
 
 type WindowProps = {
   children: ComponentType;
@@ -113,8 +132,13 @@ const JUMP_HIGHLIGHT_STYLE = {
   borderRadius: 8,
 } as const;
 
+// OPT-021: a deferred row keeps its own element with an estimated height and no content.
+// Releasing it inserts the content INTO this element. Inserting a sibling row into the
+// list instead makes Chromium restyle the list's whole subtree (host Bootstrap's
+// `legend + *` sibling rule turns every child insertion into a parent-subtree
+// invalidation), so each idle chunk would cost as much as the entire mounted page.
 const MessageRow = memo(({
-  id, index, gap, footer, register, highlighted = false,
+  id, index, gap, footer, register, highlighted = false, placeholderHeight,
 }: {
   id: string;
   index: number;
@@ -122,8 +146,27 @@ const MessageRow = memo(({
   footer: MessageFooterState;
   register: (id: string, element: HTMLDivElement | null) => void;
   highlighted?: boolean;
+  /** Set while the row is deferred: total row height (content estimate + gap). */
+  placeholderHeight?: number;
 }) => {
-  const ref = useCallback((element: HTMLDivElement | null) => register(id, element), [id, register]);
+  const deferred = placeholderHeight !== undefined;
+  // Placeholders are not measured: their height is the layout's own estimate.
+  const ref = useCallback(
+    (element: HTMLDivElement | null) => register(id, deferred ? null : element),
+    [id, register, deferred],
+  );
+  if (deferred) {
+    return (
+      <div
+        ref={ref}
+        data-slot="aui_message-placeholder"
+        data-message-id={id}
+        data-message-index={index}
+        aria-hidden="true"
+        style={{ display: "flow-root", boxSizing: "border-box", paddingBottom: gap, height: placeholderHeight }}
+      />
+    );
+  }
   return (
     <div
       ref={ref}
@@ -173,6 +216,29 @@ const MessageWindow = memo(({
   const jumpPagesRef = useRef({ token: 0, pages: 0, waitingLength: -1 });
   const hoverTimerRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<string | null>(null);
+  // OPT-021 bottom-first progressive mount: when `ids` changes (thread open, history
+  // replace, Load older, window-mode switch) the rows that would newly mount form a
+  // batch; only its newest rows (by weight) mount in this commit, older ones are
+  // placeholders released bottom-first in idle-time chunks. Derived-state pattern: the
+  // plan is applied in the same render, before anything mounts (see below windowTop).
+  const aui = useAui();
+  const weightReader = useCallback(() => {
+    let byId: Map<string, number> | null = null;
+    return (id: string) => {
+      if (!byId) {
+        byId = new Map();
+        for (const message of aui.thread().getState().messages) {
+          byId.set(message.id, messageRenderWeight(message as never));
+        }
+      }
+      return byId.get(id) ?? 0;
+    };
+  }, [aui]);
+  const [fill, setFill] = useState<ProgressiveFill & { ids: readonly string[] }>(
+    () => ({ ids: NO_IDS, known: new Set(), deferred: new Set() }),
+  );
+  // Rows mounted (not placeholders) in the last commit.
+  const mountedRef = useRef<ReadonlySet<string>>(new Set());
   const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
   const gaps = useMemo(() => messageRowGaps(kinds, spacing), [kinds, spacing]);
   const layout = useMemo(
@@ -226,20 +292,67 @@ const MessageWindow = memo(({
   const layoutRef = useRef(layout);
   const anchor = layout !== layoutRef.current ? anchorRef.current : null;
   const windowTop = restoreMessageAnchor(layout, anchor) ?? view.top;
+  const overscan = ids.length <= SMALL_THREAD
+    ? Number.POSITIVE_INFINITY : Math.min(300, view.height / 2);
+  let progressive = fill;
+  if (fill.ids !== ids) {
+    const wouldMount = new Set<string>();
+    for (const item of selectMessageWindow(layout, windowTop, view.height, {
+      overscan, tail: TAIL_MOUNTED, pinnedIds: new Set(),
+    })) if (item.type === "message") wouldMount.add(item.id);
+    progressive = {
+      ids,
+      ...planProgressiveFill(fill, ids, weightReader(), undefined,
+        (id) => wouldMount.has(id) && !mountedRef.current.has(id)),
+    };
+    setFill(progressive);
+  }
+  const deferredIds = progressive.deferred;
   const items = useMemo(() => {
     const pinnedIds = new Set(editingIds);
     for (const id of a2uiIds) pinnedIds.add(id);
     if (focusedId) pinnedIds.add(focusedId);
     if (jumpedId) pinnedIds.add(jumpedId);
     // Select the corrected window before React can unmount the reading anchor.
-    if (anchor) pinnedIds.add(anchor.id);
+    // A deferred anchor is a spacer, not a mounted row: keep it deferred (OPT-021).
+    if (anchor && !deferredIds.has(anchor.id)) pinnedIds.add(anchor.id);
     return selectMessageWindow(layout, windowTop, view.height, {
-      overscan: ids.length <= SMALL_THREAD
-        ? Number.POSITIVE_INFINITY : Math.min(300, view.height / 2),
+      overscan,
       tail: TAIL_MOUNTED,
       pinnedIds,
+      deferredIds,
     });
-  }, [layout, windowTop, view.height, ids.length, editingIds, a2uiIds, focusedId, jumpedId, anchor]);
+  }, [layout, windowTop, view.height, overscan, editingIds, a2uiIds, focusedId, jumpedId, anchor, deferredIds]);
+  useLayoutEffect(() => {
+    mountedRef.current = new Set(items.flatMap((item) =>
+      item.type === "message" && !item.deferred ? [item.id] : []));
+  }, [items]);
+  // Window geometry of the latest render, for the idle fill's "would this row mount" test.
+  const windowArgsRef = useRef({ layout, windowTop, height: view.height });
+  windowArgsRef.current = { layout, windowTop, height: view.height };
+
+  useEffect(() => {
+    if (fill.deferred.size === 0 || fill.ids !== ids) return;
+    const handle = scheduleIdle(() => {
+      const { layout: current, windowTop: top, height } = windowArgsRef.current;
+      const candidates = new Set<string>();
+      for (const item of selectMessageWindow(current, top, height, {
+        overscan: current.ids.length <= SMALL_THREAD
+          ? Number.POSITIVE_INFINITY : Math.min(300, height / 2),
+        tail: TAIL_MOUNTED,
+        pinnedIds: new Set(),
+      })) if (item.type === "message") candidates.add(item.id);
+      const released = takeFillChunk(fill.ids, fill.deferred, weightReader(), (id) => candidates.has(id));
+      if (released.size === 0) return;
+      setFill((previous) => {
+        if (previous !== fill) return previous;
+        const deferred = new Set(previous.deferred);
+        for (const id of released) deferred.delete(id);
+        return { ...previous, deferred };
+      });
+    }, FILL_IDLE_TIMEOUT);
+    return () => handle.cancel();
+  }, [fill, ids, weightReader]);
 
   const pinEditing = useCallback((id: string, editing: boolean) => {
     setEditingIds((previous) => {
@@ -491,6 +604,7 @@ const MessageWindow = memo(({
         ref={listRef}
         data-slot="aui_virtualized-messages"
         data-message-count={ids.length}
+        data-progressive-pending={deferredIds.size}
         style={{ display: "flow-root", overflowAnchor: "none" }}
         onFocusCapture={(event) => {
           if (!(event.target instanceof HTMLElement)) return;
@@ -532,6 +646,9 @@ const MessageWindow = memo(({
             footer={footers[item.index] ?? "none"}
             register={register}
             highlighted={item.id === jumpedId}
+            placeholderHeight={item.deferred
+              ? (layout.offsets[item.index + 1] ?? 0) - (layout.offsets[item.index] ?? 0)
+              : undefined}
           />
         ))}
       </div>
