@@ -665,6 +665,17 @@
       tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
       invisible(NULL)
     }
+    # OPT-016: start the current project's kiro-cli + ACP initialize in the
+    # background (after this flush), so the first message skips that cold
+    # start. No ACP session is created, so nothing is written to ~/.kiro.
+    prewarm_kiro <- function(project) {
+      if (is_claude || !isTRUE(kiro_cli_available())) return(invisible(FALSE))
+      if (!is.character(project) || length(project) != 1L || is.na(project) ||
+          !nzchar(project)) return(invisible(FALSE))
+      later::later(function() backend_call("warmup", project), 0.2)
+      invisible(TRUE)
+    }
+    prewarm_kiro(cur_dir())
 
     # The copilot-api / claude-kiro proxy services belong to the Claude CLI
     # (spec 3.1: Claude-only construction stays in the Claude branch).
@@ -1040,6 +1051,7 @@
       if (isTRUE(workspace)) {
         if (identical(nd, cur_dir())) return(invisible(nd))
         workspace_router$select(nd)
+        if (!is_claude) prewarm_kiro(nd)
         send_backend_commands(nd)
         recent <- add_recent(nd)
         ctrl$send_working_dir(nd, as.list(recent))
@@ -1051,6 +1063,7 @@
       if (identical(nd, dir_state$cwd)) return(invisible(nd))   # cwd 未变 → 跳过重连/收藏/推送
       dir_state$cwd <- nd
       backend_call("reset")
+      if (!is_claude) prewarm_kiro(nd)
       # 切目录后重载新项目的 skills/commands 并热更新 slash 菜单(之前只在启动读一次 →
       # 切过去看不到新项目 .claude 的 skills)。
       send_backend_commands(nd)

@@ -37,7 +37,8 @@ test_that("list_kiro_sessions filters by cwd, skips subagents and bad files, new
   expect_identical(ids, c("s-new", "s-mid", "s-old", "s-huge"))
   expect_identical(out[[1]]$title, "Newest \"quoted\" title")
   expect_identical(out[[1]]$preview, "Newest \"quoted\" title")
-  expect_identical(out[[2]]$title, "s-mid")   # null title -> id, like Claude
+  # OPT-017: no title and no transcript prompt -> a label, never the raw id.
+  expect_identical(out[[2]]$title, "Untitled Kiro session")
   expect_identical(out[[2]]$preview, "")
   expect_equal(out[[1]]$createdAt, as.numeric(as.POSIXct("2026-11-03 10:00:00", tz = "UTC")) * 1000 + 500)
   expect_false(out[[1]]$archived)
@@ -212,6 +213,9 @@ new_peer_kiro_adapter <- function(envir = parent.frame(), ...) {
     ...
   ))
   withr::defer(adapter$teardown(), envir = envir)
+  # Never look at the real ~/.kiro: an empty sessions root (no transcripts).
+  withr::local_options(shinyAssistantUI.kiro_sessions_dir = withr::local_tempdir(.local_envir = envir),
+                       .local_envir = envir)
   adapter
 }
 
@@ -426,4 +430,173 @@ test_that("adapter sends the shell steering with session/new per thread (OPT-015
   withr::defer(adapter2$teardown())
   kiro_adapter_turn(adapter2$new_handler(withr::local_tempdir()), "hi", "thread-3")
   expect_null(seen[[1L]][["_meta"]])
+})
+
+# ---- OPT-016 / OPT-017: session files read directly ------------------------------
+
+kiro_v1_line <- function(kind, content, id = NULL) {
+  as.character(jsonlite::toJSON(list(version = "v1", kind = kind,
+    data = list(message_id = id %||% paste0("m-", sample.int(1e6, 1)), content = content)),
+    auto_unbox = TRUE, null = "null"))
+}
+kiro_v1_turn <- function(i) c(
+  kiro_v1_line("Prompt", list(list(kind = "text", data = paste("question", i))), paste0("p", i)),
+  kiro_v1_line("AssistantMessage", list(
+    list(kind = "thinking", data = list(text = "hidden")),
+    list(kind = "text", data = paste("answer", i)),
+    list(kind = "toolUse", data = list(toolUseId = paste0("tu", i), name = "read",
+                                       input = list(path = paste0("f", i, ".txt"))))), paste0("a", i)),
+  kiro_v1_line("ToolResults", list(list(kind = "toolResult", data = list(
+    toolUseId = paste0("tu", i), status = if (i == 2) "error" else "success",
+    content = list(list(kind = "json", data = list(n = i)), list(kind = "text", data = "ok")))))),
+  kiro_v1_line("AssistantMessage", list(list(kind = "text", data = paste("done", i))), paste0("b", i))
+)
+
+kiro_v2_lines <- function() vapply(list(
+  list(id = "u1", payload = list(type = "user", content = "v2 first question")),
+  list(id = "r1", payload = list(type = "assistant", content = "thinking", operationType = "Reasoning")),
+  list(id = "s1", payload = list(type = "assistant", content = "v2 answer", operationType = "Say")),
+  list(id = "c1", payload = list(type = "tool_call", toolCallId = "call-1", toolName = "run_r",
+                                 title = "run_r", args = list(code = "1+1"))),
+  list(id = "x1", payload = list(type = "tool_result", toolCallId = "call-1", content = "[1] 2",
+                                 success = TRUE)),
+  list(id = "t1", payload = list(type = "turn_end"))
+), function(x) as.character(jsonlite::toJSON(x, auto_unbox = TRUE)), "")
+
+make_kiro_store <- function(envir = parent.frame()) {
+  base <- file.path(withr::local_tempdir(.local_envir = envir), "sessions")
+  cli <- file.path(base, "cli")
+  project <- file.path(dirname(base), "proj")
+  dir.create(cli, recursive = TRUE)
+  dir.create(project)
+  w1 <- function(id, updated, title, lines) {
+    writeLines(kiro_header_json(id, project, updated, title = title), file.path(cli, paste0(id, ".json")))
+    con <- file(file.path(cli, paste0(id, ".jsonl")), "wb")
+    if (length(lines)) writeBin(charToRaw(paste0(paste(lines, collapse = "\n"), "\n")), con)
+    close(con)
+  }
+  w1("v1-titled", "2026-11-01T10:00:00Z", "Kiro title", kiro_v1_turn(1))
+  w1("v1-untitled", "2026-11-02T10:00:00Z", NULL, unlist(lapply(1:3, kiro_v1_turn)))
+  w1("v1-empty", "2026-11-09T10:00:00Z", NULL, character())          # never prompted
+  long <- paste(rep("中文 long prompt", 20000), collapse = " ")   # > 64 KB line
+  w1("v1-long", "2026-11-03T10:00:00Z", NULL,
+     kiro_v1_line("Prompt", list(list(kind = "text", data = long)), "pl"))
+  v2 <- function(id, updated, title, lines) {
+    dir <- file.path(base, "hash1", id)
+    dir.create(dir, recursive = TRUE)
+    jsonlite::write_json(list(schemaVersion = "1.0.0", id = id, title = title,
+                              workspacePaths = list(project), createdAt = updated,
+                              lastModifiedAt = updated), file.path(dir, "session.json"),
+                         auto_unbox = TRUE, null = "null")
+    if (length(lines)) writeLines(lines, file.path(dir, "messages.jsonl"))
+  }
+  v2("sess_v2", "2026-11-05T10:00:00Z", "", kiro_v2_lines())
+  v2("sess_unprompted", "2026-11-08T10:00:00Z", "New Session", character())
+  # A v1 session continued by the v2 engine: the newer copy wins.
+  v2("v1-titled", "2026-11-06T10:00:00Z", "Kiro title (continued)", kiro_v2_lines())
+  list(base = base, cli = cli, project = project)
+}
+
+test_that("sessions list both stores, hide unprompted ones and never show raw ids (OPT-016/017)", {
+  fx <- make_kiro_store()
+  out <- list_kiro_sessions(fx$project, root = fx$cli)
+  ids <- vapply(out, `[[`, "", "id")
+  expect_identical(ids, c("v1-titled", "sess_v2", "v1-long", "v1-untitled"))
+  titles <- setNames(vapply(out, `[[`, "", "title"), ids)
+  expect_identical(titles[["v1-titled"]], "Kiro title (continued)")
+  expect_identical(titles[["sess_v2"]], "v2 first question")        # empty title -> prompt
+  expect_identical(titles[["v1-untitled"]], "question 1")
+  expect_lte(nchar(titles[["v1-long"]]), 80L)
+  expect_match(titles[["v1-long"]], "^中文 long prompt")
+  previews <- setNames(vapply(out, `[[`, "", "preview"), ids)
+  expect_identical(previews[["v1-untitled"]], "question 1")
+  expect_lte(nchar(previews[["v1-long"]]), 200L)
+  expect_false(any(ids %in% c("v1-empty", "sess_unprompted")))
+  # The default layout derives the v2 root from `.../sessions/cli` only.
+  expect_true(is.na(.kiro_sessions_v2_root(fx$project)))
+  expect_identical(normalizePath(.kiro_sessions_v2_root(fx$cli)), normalizePath(fx$base))
+})
+
+test_that("the first prompt is read with a bounded prefix", {
+  fx <- make_kiro_store()
+  path <- file.path(fx$cli, "v1-long.jsonl")
+  expect_gt(file.size(path), 65536)
+  prompt <- .kiro_first_prompt(path, "v1", max_bytes = 4096L)
+  expect_match(prompt, "^中文 long prompt")
+  expect_lt(nchar(prompt, type = "bytes"), 4096L)
+  expect_identical(.kiro_first_prompt(file.path(fx$cli, "v1-empty.jsonl")), "")
+})
+
+test_that("history pages come from the v1 transcript, newest first, by byte cursor (OPT-016)", {
+  fx <- make_kiro_store()
+  page <- .kiro_transcript_page("v1-untitled", limit = 2L, root = fx$cli)
+  expect_identical(vapply(page$messages, `[[`, "", "role"), c("user", "assistant"))
+  expect_identical(page$messages[[1]]$content[[1]]$text, "question 3")
+  parts <- page$messages[[2]]$content
+  expect_identical(vapply(parts, `[[`, "", "type"), c("text", "tool-call", "text"))
+  expect_identical(parts[[1]]$text, "answer 3")
+  expect_false(any(grepl("hidden", vapply(parts, function(p) p$text %||% "", ""))))
+  expect_identical(parts[[2]]$toolCallId, "tu3")
+  expect_match(parts[[2]]$result, "\"n\":3")
+  expect_true(page$has_more)
+  older <- .kiro_transcript_page("v1-untitled", cursor = page$cursor, limit = 4L, root = fx$cli)
+  expect_identical(vapply(older$messages, function(m) m$content[[1]]$text %||% "", ""),
+                   c("question 1", "answer 1", "question 2", "answer 2"))
+  failed <- Filter(function(p) identical(p$type, "tool-call"), older$messages[[4]]$content)[[1]]
+  expect_true(failed$isError)
+  expect_false(older$has_more)
+  expect_null(older$cursor)
+  expect_null(.kiro_transcript_page("no-such", root = fx$cli))
+})
+
+test_that("history pages read the v2 transcript (OPT-016)", {
+  fx <- make_kiro_store()
+  page <- .kiro_transcript_page("sess_v2", root = fx$cli)
+  expect_identical(page$store, "v2")
+  expect_identical(vapply(page$messages, `[[`, "", "role"), c("user", "assistant"))
+  parts <- page$messages[[2]]$content
+  expect_identical(parts[[1]]$text, "v2 answer")
+  expect_identical(parts[[2]]$toolName, "run_r")
+  expect_identical(parts[[2]]$result, "[1] 2")
+  expect_false(page$has_more)
+  # The continued v1 session is read from its newer v2 copy.
+  Sys.setFileTime(file.path(fx$cli, "v1-titled.jsonl"), as.POSIXct("2026-01-01", tz = "UTC"))
+  expect_identical(.kiro_transcript_page("v1-titled", root = fx$cli)$store, "v2")
+})
+
+test_that("opening history reads the file and loads the ACP session only on send (OPT-016)", {
+  skip_if_not_installed("processx")
+  skip_if_not_installed("later")
+  fx <- make_kiro_store()
+  withr::local_options(shinyAssistantUI.kiro_sessions_dir = fx$cli)
+  adapter <- kiro_adapter(options = list(
+    command = file.path(R.home("bin"), "Rscript"),
+    args = c("--vanilla", kiro_adapter_peer()),
+    env = c(R_LIBS = paste(.libPaths(), collapse = ":"))
+  ), sessions_root = fx$cli)
+  withr::defer(adapter$teardown())
+  handler <- adapter$new_handler(fx$project)
+  sent <- list()
+  result <- adapter$load_session("v1-untitled", "thread-f", function(messages, cursor = NULL,
+                                                                    has_more = FALSE) {
+    sent[[length(sent) + 1L]] <<- list(messages = messages, cursor = cursor, has_more = has_more)
+  }, limit = 2L, project = fx$project)
+  expect_true(promises::is.promising(result))
+  expect_length(sent, 1L)                      # synchronous, no ACP round trip
+  expect_identical(sent[[1]]$messages[[1]]$content[[1]]$text, "question 3")
+  state <- get("state", environment(attr(handler, "load_session")))
+  expect_null(state$client)                    # nothing spawned to display history
+  # The first send continues the saved session through session/load.
+  turn <- kiro_adapter_turn(handler, "session-id", "thread-f")
+  expect_identical(paste(turn$chunks, collapse = ""), "v1-untitled")
+})
+
+test_that("kiro_adapter warmup starts the project's process without a session (OPT-016)", {
+  adapter <- new_peer_kiro_adapter()
+  project <- withr::local_tempdir()
+  expect_true(adapter$warmup(project))
+  handler <- adapter$handler_for(project)
+  state <- get("state", environment(attr(handler, "load_session")))
+  expect_false(is.null(state$client))
+  expect_length(state$sessions, 0L)
 })

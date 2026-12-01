@@ -19,6 +19,10 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `.claude/skills/shinyassistantui-ide-cases/`（真 RStudio 用例，基于用户级 `~/.claude/skills/rstudio-ide-verify/`）；
   `.kiro/skills/` 是指向它们的符号链接。重的全量测试用 Workbench jobs（`~/.claude/skills/workbench-jobs`）。
 - 契约测试 `tests/testthat/test-contract-*.R` 对 Claude 与 Kiro 双后端各跑一遍；新后端必须过。
+- **Kiro 双引擎（OPT-016）**：kiro-cli 按 `clientInfo.name` 选引擎，本包（`shinyAssistantUI`）得到 v2：会话 `sess_<uuid>`
+  存 `~/.kiro/sessions/<hash>/<id>/`，MCP 就绪是 `_kiro/mcp/status`；终端/其他名字仍是 v1（`cli/<id>.json(l)`、
+  `_kiro.dev/*`）。两种都要支持；无模型探针务必用 `shinyAssistantUI` 作 clientInfo，否则测的是另一个引擎。
+  历史从转录文件显示（`R/kiro-session-files.R`），`session/load` 只在首次发送时懒执行。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
@@ -301,6 +305,11 @@ Claude SDK 的首条提问预览约 200 字，`sessionsToWorkspaceThreads()` 必
 相同目录快照复用已有 thread/custom、项目顺序和消息表引用，避免握手补发再次
 刷新整个列表；真实标题、预览、归档、项目或顺序变化仍按服务端快照更新。
 
+**OPT-008（Plan 182）跳到命中消息**：搜索中点击命中项只记录跳转请求（`srcjs/message-jump.ts`），
+会话打开后在已加载页里按同一归一化找最新的文本命中；找不到才经现有 Load older 通道最多再取 4 页，
+仍无则显示 “Match not in loaded history”。命中行由 `MessageWindow` 固定、滚到视口 25%、复用 OPT-001
+`openEnd` 打开该轮 footer 并高亮 2.5 s。不为搜索新增任何 R 请求或正文索引。门禁 `verify_history_jump.R`。
+
 ### 网页链接与按钮主色分离（Plan 152）
 
 助手/工具 Markdown 和 URL 参数使用 `.aui-web-link[href]`，在 `.aui-root` 内
@@ -354,6 +363,12 @@ stat、PSI avg10、累计计数及采样间增量；旧 v2/v3 帧保持原形状
 不改变 guard/admission/GC，也不修改 canonical diagnostics 日志 schema。
 `verify_memory_breakdown.R` 用已安装 Home 包与小型假 cgroup 验证真实浏览器，
 无需制造实际内存压力、执行清缓存或调用外部模型。
+
+**OPT-007（Plan 181）CPU / 事件循环**：协议默认 **v5**，sample 增加 allowlist 的 `cpu` 对象
+（cpu.stat 计数与按真实 `cpu_captured_at` 的差分、cpu.pressure avg10、`loopLagMs`/`loopLagMaxMs`、
+`admission`）；v2–v4 形状不变。CPU 文件随现有 cgroup 慢采样读取，滞后探针是 guard 自身 tick 的到期偏差，
+不新建定时器（分辨率即 guard 节奏）。CPU PSI 或滞后高时 `allows()` 只拒绝后台操作（warmup 等），
+前台从不看 CPU；CPU/滞后字段不写入冻结的诊断日志。门禁 `verify_cpu_pressure.R`。
 
 ### bslib 与 Tailwind 主色类
 

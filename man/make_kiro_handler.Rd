@@ -14,7 +14,7 @@ make_kiro_handler(
   mcp_servers = NULL,
   pin_tools = NULL,
   steering = NULL,
-  mcp_ready_timeout = 20
+  mcp_ready_timeout = 10
 )
 }
 \arguments{
@@ -52,18 +52,23 @@ text, so it is never prepended to prompts or shown in replayed history.
 \code{NULL} or \code{""} sends nothing.}
 
 \item{mcp_ready_timeout}{Seconds the first turn of a session waits for the
-injected \code{mcp_servers} to report \verb{_kiro.dev/mcp/server_initialized} before
-it sends the prompt (Kiro answers \code{session/new} before stdio servers have
-connected, and a turn started earlier does not see their tools). After the
-wait (or the timeout) the session never waits again. \code{0} disables it.}
+injected \code{mcp_servers} to report ready before it sends the prompt (Kiro
+answers \code{session/new} before stdio servers have connected, and a turn
+started earlier does not see their tools). Readiness is
+\verb{_kiro.dev/mcp/server_initialized} (v1 engine) or a settled server status
+in \verb{_kiro/mcp/status} (v2 engine). After the wait (or the timeout) the
+session never waits again. \code{0} disables it.}
 }
 \value{
 A coroutine handler suitable for \code{\link[=assistantUIServer]{assistantUIServer()}}. Its
 \code{teardown} attribute closes the ACP child process. Further attributes:
 \code{load_session(session_id, thread_id, cwd)} (ACP \code{session/load}; resolves to
 the replayed \code{session/update} payloads and binds the thread to that
-session), \code{commands()} (latest \verb{_kiro.dev/commands/available} command
-list) and \code{set_permission_mode(mode)} (\code{"ask"} or \code{"trust_all"}).
+session), \code{bind_session(session_id, thread_id, cwd)} (bind a thread to a
+saved session without loading it; the first prompt on that thread runs
+\code{session/load} first), \code{prewarm()} (start the process and \code{initialize}
+now, creating no session), \code{commands()} (latest Kiro command list) and
+\code{set_permission_mode(mode)} (\code{"ask"} or \code{"trust_all"}).
 }
 \description{
 Creates an \code{\link[=assistantUIServer]{assistantUIServer()}} handler backed by \verb{kiro-cli acp}. The
