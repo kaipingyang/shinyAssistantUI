@@ -108,8 +108,13 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     invisible(TRUE)
   }
 
-  show_tool <- function(turn, tool, requires_approval =
-                        isTRUE(state$approval) && identical(tool$status, "pending")) {
+  # A card asks for approval only once Kiro actually sends
+  # session/request_permission (on_request), never because a tool_call arrives
+  # with status "pending": Kiro announces many pending calls it never asks about
+  # (trusted reads, tool loading), and a decision clicked before the request
+  # exists has no resolver and is dropped, leaving the later request waiting
+  # forever (real kiro-cli 3.7.1, spec 2.1).
+  show_tool <- function(turn, tool, requires_approval = FALSE) {
     id <- scalar_text(tool$toolCallId)
     if (!nzchar(id)) return(invisible(FALSE))
     card <- turn$tools[[id]]
