@@ -42,3 +42,6 @@ src/**/*.so
 *.log
 *.pid
 **/.claude_session_map*.rds
+
+# Release notes / tutorials (HTML + screenshots), kept local
+/release-notes/
