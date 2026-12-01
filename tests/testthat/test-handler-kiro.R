@@ -138,13 +138,16 @@ test_that("permission requests select allow-once or reject-once without duplicat
   }
 
   approved <- run_decision(TRUE)
-  expect_length(approved$tool_calls, 1L)
-  expect_true(isTRUE(approved$tool_calls[[1L]]$annotations$requiresApproval))
+  # One card (same id): announced without approval, then updated in place when
+  # the permission request arrives.
+  expect_length(unique(vapply(approved$tool_calls, `[[`, "", "id")), 1L)
+  expect_false(isTRUE(approved$tool_calls[[1L]]$annotations$requiresApproval))
+  expect_true(isTRUE(approved$tool_calls[[length(approved$tool_calls)]]$annotations$requiresApproval))
   expect_match(approved$tool_results[[1L]]$result, "permission:allow-once", fixed = TRUE)
   expect_false(approved$tool_results[[1L]]$is_error)
 
   denied <- run_decision(FALSE)
-  expect_length(denied$tool_calls, 1L)
+  expect_length(unique(vapply(denied$tool_calls, `[[`, "", "id")), 1L)
   expect_match(denied$tool_results[[1L]]$result, "permission:reject-once", fixed = TRUE)
   expect_true(denied$tool_results[[1L]]$is_error)
 
@@ -191,7 +194,10 @@ test_that("Stop resolves a pending permission as cancelled", {
   handler <- new_test_kiro_handler()
   never <- function(id) promises::promise(function(resolve, reject) NULL)
   state <- start_kiro_turn(handler, "permission-stop", wait_for_approval = never)
-  expect_true(kiro_pump_until(function() length(state$tool_calls) == 1L))
+  # The permission is pending once a card asks for approval.
+  expect_true(kiro_pump_until(function() any(vapply(state$tool_calls, function(call) {
+    isTRUE(call$annotations$requiresApproval)
+  }, logical(1)))))
   state$cancel()
   wait_kiro_turn(state)
   expect_true(state$done)
@@ -414,4 +420,45 @@ test_that("permission args update the same card without overwriting known keys (
   expect_length(state$tool_calls, 2L)
   mem$peer$prompts[["mem-1"]]()
   wait_kiro_turn(state, 5)
+})
+
+test_that("a pending tool_call asks for approval only when Kiro requests permission (KIRO-REAL-PENDING)", {
+  # Real kiro-cli 3.7.1 announces calls as "pending" that it never asks about
+  # (a trusted read that then fails, tool loading). Marking them for approval
+  # showed buttons whose decision had no resolver yet; a click before the real
+  # permission request was dropped and that request then waited forever.
+  mem <- kiro_memory_client()
+  asked <- character()
+  state <- kiro_memory_turn(mem, wait_for_approval = function(id) {
+    asked <<- c(asked, id)
+    promises::promise_resolve(list(approved = TRUE))
+  })
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = "never-asked",
+                                       title = "Read File", kind = "read", status = "pending",
+                                       rawInput = list(path = "x/mcp.json")))
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call", toolCallId = "asked",
+                                       title = "@r_session/run_r", kind = "other", status = "pending",
+                                       rawInput = list(code = "1 + 1")))
+  expect_length(state$tool_calls, 2L)
+  expect_false(any(vapply(state$tool_calls, function(call) {
+    isTRUE(call$annotations$requiresApproval)
+  }, logical(1))))
+  mem$peer$notify_update("mem-1", list(sessionUpdate = "tool_call_update", toolCallId = "never-asked",
+                                       status = "failed", rawOutput = "ENOENT"))
+  answer <- NULL
+  promises::then(mem$peer$ask("mem-1", list(toolCallId = "asked", title = "@r_session/run_r",
+                                            rawInput = list(code = "1 + 1"))),
+                 function(value) answer <<- value$outcome)
+  expect_true(kiro_pump_until(function() !is.null(answer), 5))
+  expect_identical(asked, "asked")
+  expect_identical(answer$optionId, "allow-once")
+  last <- state$tool_calls[[length(state$tool_calls)]]
+  expect_identical(last$id, "asked")
+  expect_true(isTRUE(last$annotations$requiresApproval))
+  expect_identical(sum(vapply(state$tool_calls, function(call) {
+    isTRUE(call$annotations$requiresApproval)
+  }, logical(1))), 1L)
+  mem$peer$prompts[["mem-1"]]()
+  wait_kiro_turn(state, 5)
+  expect_true(state$done)
 })

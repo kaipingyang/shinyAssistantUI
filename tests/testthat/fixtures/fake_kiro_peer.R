@@ -163,6 +163,23 @@ advance_turn <- function(key) {
   turn <- turns[[key]]
   if (is.null(turn) || now() < turn$next_at) return(invisible(NULL))
   mode <- turn$mode
+  # Real kiro-cli announces a call as "pending" and asks for permission later
+  # (or never). The card must not offer approval before the request exists.
+  if (identical(mode, "late-permission")) {
+    if (!isTRUE(turn$announced)) {
+      update(key, list(
+        sessionUpdate = "tool_call", toolCallId = paste0("tool-", key),
+        title = "Run command", kind = "execute", status = "pending",
+        rawInput = list(command = "printf fixture")
+      ))
+      turn$announced <- TRUE
+      turn$next_at <- now() + 2
+      turns[[key]] <<- turn
+    } else if (!turn$permission_started) {
+      start_permission(key, show_tool = FALSE)
+    }
+    return(invisible(NULL))
+  }
   if (mode %in% c("approve", "deny", "permission-stop", "permission-only",
                   "auto-allow", "missing-approval")) {
     if (!turn$permission_started) {
