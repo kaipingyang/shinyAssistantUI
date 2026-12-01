@@ -14,6 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { NEAR_VIEWPORT_MARGIN, nearestScrollRoot } from "@/viewport-roots";
 
 export const PROGRESSIVE_CHUNK_LINES = 200;
 const MIN_TOTAL_LINES = 400;
@@ -121,13 +122,15 @@ export function useProgressiveChunks(
   const elementsRef = useRef(new Set<Element>());
   useEffect(() => {
     if (complete || typeof IntersectionObserver === "undefined") return;
+    // Plan 180: observe against the scroll container so the margin pre-renders.
+    const first = elementsRef.current.values().next().value ?? null;
     const observer = new IntersectionObserver((entries) => {
       const hits = entries
         .filter((entry) => entry.isIntersecting)
         .map((entry) => Number((entry.target as HTMLElement).dataset.progressiveIndex))
         .filter((index) => Number.isInteger(index));
       if (hits.length) add(hits);
-    }, { rootMargin: "600px 0px" });
+    }, { root: nearestScrollRoot(first), rootMargin: NEAR_VIEWPORT_MARGIN });
     observerRef.current = observer;
     for (const element of elementsRef.current) observer.observe(element);
     return () => {
