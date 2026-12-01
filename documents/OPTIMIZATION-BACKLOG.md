@@ -336,3 +336,12 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 2026-12-01 三次单进程全量运行都在该文件处挂住（单独运行 3/3 通过，HEAD 与改动版相同）。说明它与之前某个测试文件
 存在共享状态（later 循环 / 后台进程 / 全局 option）。在查清前，全量测试一律“每文件一个 load_all 进程 + 每文件超时”
 （`~/pwb_runs/*/run_shard.sh` 模式）。修复后应能单进程跑通 `devtools::test()`。
+
+### OPT-024 RStudio Viewer 全屏按钮　【待定，P3（锦上添花）】
+在插件里加“全屏 / 退出全屏”按钮，R 端调用 `rstudioapi::executeCommand("layoutZoomViewer")` /
+`"layoutEndZoom"`（等同快捷键 Ctrl+Shift+9 / Ctrl+Shift+0）。待确认：后台 Job 进程能否调用 executeCommand；
+状态与用户手动切换不同步时按“切换”处理；非 RStudio Viewer（浏览器、普通 Shiny）时隐藏。门禁用 rstudio-ide-verify
+在真实 rsession 中验证面板放大与恢复。
+
+### OPT-025 Kiro 页面 Performance Orb 浮在发送按钮上　【待定，P2】
+OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽度更明显）。Orb 位置应避开 composer。
