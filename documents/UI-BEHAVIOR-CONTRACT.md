@@ -56,3 +56,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 ## Performance Orb placement (OPT-025, Plan 187; gate `tests/verify/verify_orb_clearance.R`)
 
 1. The Orb sits in the panel's bottom-right corner. When the composer footer (status panels, composer, toolbar, send button, meta line) or the visible scroll-to-bottom button reaches that corner, the Orb moves above it with an 8 px gap; it never covers a composer control at any width (checked at 1280 and 420 px, empty thread and after a turn, Claude and Kiro).
+
+## RStudio Viewer fullscreen (OPT-024, Plan 188; gate `tests/verify/verify_viewer_fullscreen.R`, real RStudio)
+
+1. Shown only when the addin page is in the RStudio Viewer pane (Background Job app, or the foreground gadget with `viewer = "pane"`) and rstudioapi is available; never in a browser/dialog viewer, a plain Shiny app or a generic widget.
+2. Lives in the sidebar header next to the collapse button (next to the expand button when the sidebar is collapsed), never near the composer.
+3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). The label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen".

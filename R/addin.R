@@ -225,7 +225,11 @@
                               memory_sampler = NULL,
                               diagnostics = NULL,
                               launch_contract = NULL,
-                              backend = "claude") {
+                              backend = "claude",
+                              viewer_pane = NULL) {
+  # OPT-024: `viewer_pane` = the page is shown in the RStudio Viewer pane. NULL (the
+  # Background Job app, always opened with rstudioapi::viewer()) means "when RStudio
+  # is available"; the foreground gadget passes viewer == "pane".
   # Spec addin-backend-decoupling 3.1: the same shell serves Claude (default,
   # unchanged) and Kiro. Claude-only construction stays in the Claude branch.
   backend <- match.arg(backend, c("claude", "kiro"))
@@ -778,6 +782,9 @@
       ui_addons$claudeKiro <- claude_kiro_plugin$config()
     }
     if (!is.null(kiro_cli_service)) ui_addons$kiroCli <- kiro_cli_service$config()
+    if (.addin_viewer_zoom_available(viewer_pane %||% native_picker)) {
+      ui_addons$viewerZoom <- .bind_viewer_zoom(session, "chat_input")
+    }
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }
@@ -2244,6 +2251,7 @@ claude_workspace_addin <- function(
     launch_contract = launch_contract
   )
   if (!is_claude) app_args$backend <- backend
+  app_args$viewer_pane <- in_rstudio && identical(viewer, "pane")
   app <- do.call(.claude_chat_app, app_args)
   # The foreground app pinned the layout in this (long-lived) session; release
   # it when the gadget ends so later launches follow layout.json.
