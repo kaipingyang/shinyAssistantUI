@@ -36,6 +36,7 @@
 | 20 | kiro-cli 版本门禁（OPT-022）：无 v3 引擎不开始对话、不退回 v2、旧历史仍可看；每天至多一次更新检查；“以后再说”按版本记住；升级先确认、后台运行、成功后重启 Kiro、失败给终端命令 | 新 | test-kiro-cli-version / test-kiro-addin（OPT-022 两项）/ kiro-cli-addon.test.tsx / verify_kiro_cli_version（假 kiro-cli，绝不真升级） | 仅 Kiro | `.kiro_cli_probe`、`kiro/cli-update.json` |
 | 21 | 浅色可读与后端文案（Plan 186）：系统/RStudio/宿主 bslib 深色时 widget 仍为浅色且文字可读（`dark_mode` TRUE/"auto" 暂解析为浅色）；Kiro 界面不出现 "Claude"（审批 "Deny & tell Kiro…"）；≈420 px 侧栏展开时 composer 工具条换行不重叠、无横向滚动 | 新 | test-ui-polish / ui-polish.test.tsx / verify_ui_polish / verify_theme | 需要（agent_label） | `ui_capabilities$agent_label`、`resolveColorScheme` |
 | 22 | Performance Orb 不压 composer（OPT-025）：默认右下角；composer 页脚（输入框、工具条、发送、meta 行）或可见的回到底部按钮伸到角落时，Orb 移到其上方 8 px；1280/420 px、空线程与回合后都不相交 | 新 | performance-orb-clearance.test.tsx / verify_orb_clearance | 共用（外壳） | `orbBottomOffset` |
+| 23 | RStudio Viewer 全屏按钮（OPT-024）：仅在 Viewer 窗格（后台 Job / 前台 pane）且有 rstudioapi 时显示；侧栏标题栏；Fullscreen=layoutZoomViewer（Ctrl+Shift+9），Exit=layoutEndZoom（Ctrl+Shift+0）；后台 Job 中生效；Viewer 在 Sidebar 也生效 | 新 | test-addin-viewer-zoom / viewer-zoom-addon.test.tsx / verify_viewer_fullscreen（真实 RStudio）/ verify_orb_clearance（非 RStudio 隐藏） | 共用（外壳） | `.addin_viewer_zoom`、addon `viewerZoom` |
 
 **复测分层**
 - Tier 1（每个触及插件或 handler 的 PR）：#1 #5 #6 #10 #11 #12 的门禁 + 流式时延门禁。

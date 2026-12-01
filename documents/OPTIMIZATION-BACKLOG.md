@@ -352,11 +352,27 @@ OPT-009 白屏门禁发现：打开 50 条重内容首页（每轮 400 行 Write
 - 注意：`test-diagnostics-isolated.R` 等会用 callr 子进程 `library(shinyAssistantUI)` 加载**已安装**包；
   若别的进程同时在 `R CMD INSTALL`，这些用例会偶发失败，与本项无关。
 
-### OPT-024 RStudio Viewer 全屏按钮　【待定，P3（锦上添花）】
+### OPT-024 RStudio Viewer 全屏按钮　【完成，P3（锦上添花）；Plan 188】
 在插件里加“全屏 / 退出全屏”按钮，R 端调用 `rstudioapi::executeCommand("layoutZoomViewer")` /
 `"layoutEndZoom"`（等同快捷键 Ctrl+Shift+9 / Ctrl+Shift+0）。待确认：后台 Job 进程能否调用 executeCommand；
 状态与用户手动切换不同步时按“切换”处理；非 RStudio Viewer（浏览器、普通 Shiny）时隐藏。门禁用 rstudio-ide-verify
 在真实 rsession 中验证面板放大与恢复。
+- 真实 RStudio（2026.10.1，私有配置）确认：两个命令 id 存在；View > Panes 菜单显示 Zoom Viewer = **Ctrl+Shift+9**、
+  Show All Panes = **Ctrl+Shift+0**。Viewer iframe 673×523 → 1479×829 → 恢复原尺寸；`layoutZoomViewer` 本身也是切换。
+  后台 Job 里调用两者都生效（rstudioapi 经 IPC 交给主会话执行，与 `navigateToFile` 同路）。未知命令也返回 NULL，
+  所以只能回报 R 层错误。Viewer 移到 Sidebar（`panes$sidebar`）时 `layoutZoomViewer` 仍把它放大到全宽并可恢复
+  （`layoutZoomSidebar` 效果相同），无需判断区域、不读写用户布局偏好。
+- 实现：`R/addin-viewer-zoom.R`（`.addin_viewer_zoom()` 动作→命令、错误返回不抛；调用前删除过期的 IPC 应答文件，
+  同 `.addin_rstudio_dialog()`）；插件内部 addon `viewerZoom`（输入 `chat_input_viewer_zoom` {action, requestId}，
+  回执 `chat_input:viewer-zoom-result`）。只在 Viewer 窗格显示：后台 Job 应用（总由 `rstudioapi::viewer()` 打开）
+  在 rstudioapi 可用时；前台 gadget 仅 `viewer = "pane"`；dialog/browser、普通 Shiny、通用 widget 不显示。
+  前端 `viewer-zoom-addon.ts` + `ViewerZoomButton`：侧栏标题栏折叠按钮旁（侧栏折叠时在左上角展开按钮旁），远离 composer；
+  状态以成功回执为准，8 s 未回执提示但迟到的成功仍生效；确认放大后窗口缩回放大前尺寸（用户按 Ctrl+Shift+0 或点了别的
+  窗格）则自动回到“Fullscreen”。已知限制：从 Viewer “在新窗口打开”后按钮仍显示，作用于 RStudio 的 Viewer 窗格。
+- 验证：testthat `test-addin-viewer-zoom.R`（mock rstudioapi / 执行器）；vitest `viewer-zoom-addon.test.tsx`（8）；
+  真实 IDE 门禁 `tests/verify/verify_viewer_fullscreen.R` 12/12（控制台启动 Claude 插件 Job、点按钮、IDE DOM 断言放大
+  与恢复、菜单快捷键一致、0 console 错误）；`verify_orb_clearance.R` 断言非 RStudio 不显示按钮。注意：无头 Chromium
+  中 IDE 标签页若在后台会被节流，Job 的 IPC 与布局要几十秒后才生效，门禁每次点击前把 IDE 标签页置前（测试夹具问题）。
 
 ### OPT-025 Kiro 页面 Performance Orb 浮在发送按钮上　【完成，P2；Plan 187】
 OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽度更明显）。Orb 位置应避开 composer。
