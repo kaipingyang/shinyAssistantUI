@@ -102,6 +102,8 @@ export interface ShinyConfigCtx {
   workspaceMentions: WorkspaceMentionState;
   searchWorkspace: (query: string) => void;
   readingHistory?: boolean;
+  /** OPT-012: the pending history request waits for a large index build. */
+  historyIndexing?: boolean;
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
@@ -225,6 +227,7 @@ export const ShinyConfigContext = createContext<ShinyConfigCtx>({
   workspaceMentions: { enabled: false, query: "", items: [], loading: false },
   searchWorkspace: () => {},
   readingHistory: false,
+  historyIndexing: false,
   historyHasMore: false,
   loadingOlder: false,
   loadOlderHistory: () => {},

@@ -482,7 +482,22 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 };
 
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
-  const { readingHistory, historyHasMore, loadingOlder } = useShinyConfig();
+  const { readingHistory, historyIndexing, historyHasMore, loadingOlder } = useShinyConfig();
+  if (readingHistory && historyIndexing) {
+    // OPT-012: a large first index build is progress, not an error; the
+    // history arrives automatically when the server finishes.
+    return (
+      <div
+        data-slot="aui_history_indexing"
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex items-center justify-center gap-2 py-3 text-sm"
+      >
+        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <span>Indexing large conversation history…</span>
+      </div>
+    );
+  }
   if (readingHistory) {
     return (
       <div
