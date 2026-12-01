@@ -21,6 +21,7 @@ import { useOpeningFile } from "@/hooks/use-opening-file";
 import { isAwayFromNativeBottom } from "@/viewport-bottom";
 import { isLazyToolResultDescriptor, useLazyToolResult } from "@/lazy-tool-result";
 import { useLazyFullText } from "@/lazy-full-text";
+import { NEAR_VIEWPORT_MARGIN, threadScrollRoot } from "@/viewport-roots";
 
 // Plan 179: lazy arguments / full results load only once the card is near the
 // viewport (sticky: never unloads). Without IntersectionObserver, load at once.
@@ -31,7 +32,7 @@ function useNearViewport(ref: RefObject<HTMLElement | null>, enabled: boolean): 
     if (!enabled || near || !element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-    }, { rootMargin: "600px 0px" });
+    }, { root: threadScrollRoot(element), rootMargin: NEAR_VIEWPORT_MARGIN });
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref, enabled, near]);

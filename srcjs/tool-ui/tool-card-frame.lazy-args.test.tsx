@@ -144,6 +144,15 @@ describe("ToolCardFrame full-fetch results", () => {
     const request = view.send.mock.calls[0][0];
     expect(request.toolCallId).toBe("html-1::full");
     act(() => view.client.accept({ ...request, text: html, nextOffset: html.length, done: true }));
+    // OPT-006: the sandboxed iframe itself mounts only once its slot is near the viewport.
+    expect(view.container.querySelector("[data-html-frame-slot]")).not.toBeNull();
+    act(() => {
+      for (const entry of [...observed]) {
+        if (!(entry.element as HTMLElement).hasAttribute("data-html-frame-slot")) continue;
+        entry.callback([{ isIntersecting: true, target: entry.element } as IntersectionObserverEntry],
+          entry.observer as IntersectionObserver);
+      }
+    });
     expect(view.container.querySelector("iframe.aui-html-sandbox")).not.toBeNull();
   });
 
