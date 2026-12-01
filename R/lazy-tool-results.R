@@ -7,7 +7,10 @@
     threshold_bytes = getOption("shinyAssistantUI.lazy_tool_result_threshold_bytes", 64 * 1024),
     chunk_bytes = getOption("shinyAssistantUI.lazy_tool_result_chunk_bytes", 64 * 1024),
     max_entries = getOption("shinyAssistantUI.lazy_tool_result_max_entries", 128L),
-    max_total_bytes = getOption("shinyAssistantUI.lazy_tool_result_max_total_bytes", 128 * 1024^2)) {
+    max_total_bytes = getOption("shinyAssistantUI.lazy_tool_result_max_total_bytes", 128 * 1024^2),
+    prefix = "result-") {
+  if (!is.character(prefix) || length(prefix) != 1L || is.na(prefix) ||
+      !grepl("^[a-z]+-$", prefix)) prefix <- "result-"
   threshold_bytes <- suppressWarnings(as.numeric(threshold_bytes)[[1L]])
   chunk_bytes <- suppressWarnings(as.integer(chunk_bytes)[[1L]])
   max_entries <- suppressWarnings(as.integer(max_entries)[[1L]])
@@ -119,7 +122,7 @@
     source_bytes <- suppressWarnings(as.numeric(source_bytes %||% size)[[1L]])
     if (!is.finite(source_bytes) || source_bytes < size) source_bytes <- size
 
-    candidate_path <- tempfile("result-", tmpdir = root)
+    candidate_path <- tempfile(prefix, tmpdir = root)
     con <- file(candidate_path, open = "wb")
     wrote <- FALSE
     tryCatch({
@@ -241,4 +244,126 @@
     put = put, read_chunk = read_chunk, cleanup = cleanup,
     snapshot = snapshot, limits = limits
   )
+}
+
+# ---- OPT-005 (Plan 179): lazy tool arguments and full-fetch results ---------------
+
+.lazy_tool_full_result_types <- c("html", "table", "image")
+
+.lazy_tool_text_bytes <- function(text) {
+  if (!is.character(text) || length(text) != 1L || is.na(text)) return(NA_real_)
+  as.numeric(nchar(enc2utf8(text), type = "bytes"))
+}
+
+# Bounded preview of a long string argument: first `max_lines` lines, <= max_bytes.
+.lazy_tool_args_preview_text <- function(text, max_lines = 200L, max_bytes = 8192) {
+  lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  head_text <- paste(utils::head(lines, max_lines), collapse = "\n")
+  .claude_utf8_prefix_bytes(head_text, max_bytes)
+}
+
+.lazy_tool_args_preview <- function(args, max_bytes = 8192) {
+  if (!is.list(args)) return(args)
+  for (name in names(args)) {
+    value <- args[[name]]
+    if (is.character(value) && length(value) == 1L && !is.na(value) &&
+        nchar(value, type = "bytes") > 512) {
+      args[[name]] <- .lazy_tool_args_preview_text(value, max_bytes = max_bytes)
+    } else if (is.list(value) && .claude_tool_result_size_bytes(value) > max_bytes) {
+      # Nested structures (MultiEdit edits, questions) are dropped from the preview;
+      # the complete value arrives with the lazy descriptor.
+      args[[name]] <- NULL
+    }
+  }
+  args
+}
+
+# Interactive question tools render their arguments as the form itself; never lazy.
+.lazy_tool_args_exempt <- function(tool_name) {
+  is.character(tool_name) && length(tool_name) == 1L && !is.na(tool_name) &&
+    (identical(tool_name, "AskUserQuestion") || grepl("AskUser|ask_user", tool_name))
+}
+
+# Returns NULL when the arguments are small; otherwise a bounded preview and a
+# descriptor for the complete JSON argument text (owner `<tool_call_id>::args`).
+.lazy_tool_args_part <- function(args, args_text, store, thread_id, tool_call_id) {
+  if (is.null(store) || !is.list(args)) return(NULL)
+  if (!is.character(args_text) || length(args_text) != 1L || is.na(args_text)) {
+    args_text <- tryCatch(
+      as.character(jsonlite::toJSON(args, auto_unbox = TRUE, pretty = FALSE)),
+      error = function(e) NA_character_
+    )
+  }
+  args_text <- as.character(args_text)
+  if (!is.finite(.lazy_tool_text_bytes(args_text))) return(NULL)
+  # The store applies its own size threshold and returns NULL below it.
+  descriptor <- tryCatch(
+    store$put(args_text, thread_id, paste0(tool_call_id, "::args")),
+    error = function(e) NULL
+  )
+  if (is.null(descriptor)) return(NULL)
+  preview <- .lazy_tool_args_preview(args)
+  list(
+    args = preview,
+    argsText = as.character(jsonlite::toJSON(preview, auto_unbox = TRUE, pretty = FALSE)),
+    descriptor = descriptor
+  )
+}
+
+# html/table/image results must be complete to render: store large ones for a
+# single full fetch (owner `<tool_call_id>::full`). Others keep their path.
+.lazy_tool_full_result <- function(result, result_type, store, thread_id, tool_call_id,
+                                   source_bytes = NULL) {
+  if (is.null(store) || !(result_type %in% .lazy_tool_full_result_types)) return(NULL)
+  if (!is.character(result) || length(result) != 1L || is.na(result)) return(NULL)
+  tryCatch(
+    store$put(result, thread_id, paste0(tool_call_id, "::full"), source_bytes = source_bytes),
+    error = function(e) NULL
+  )
+}
+
+# One history/proactive tool-call part: bounded result (progressive lazy text,
+# full-fetch descriptor or inline preview) and lazy arguments.
+.prepare_lazy_tool_part <- function(part, thread_id, input_id, lazy_store, full_store) {
+  if (!is.list(part) || !identical(part$type, "tool-call") ||
+      !is.character(part$toolCallId) || length(part$toolCallId) != 1L) return(part)
+  artifact <- if (is.list(part$artifact)) part$artifact else list()
+  scoped <- FALSE
+  result_type <- as.character(artifact$resultType %||% "auto")[[1L]]
+  progressive_type <- !(result_type %in% c("html", "image", "file", "table"))
+  source_bytes <- tryCatch(
+    .claude_tool_result_source_bytes(part$result),
+    error = function(e) NA_real_
+  )
+  ui_result <- tryCatch(
+    .claude_ui_tool_result(part$result),
+    error = function(e) "[UI preview unavailable because the tool result could not be bounded safely.]"
+  )
+  descriptor <- if (progressive_type) tryCatch(
+    lazy_store$put(ui_result, thread_id, part$toolCallId, source_bytes = source_bytes),
+    error = function(e) NULL
+  ) else .lazy_tool_full_result(
+    ui_result, result_type, full_store, thread_id, part$toolCallId, source_bytes = source_bytes
+  )
+  if (!is.null(descriptor)) {
+    scoped <- TRUE
+    part$result <- descriptor
+  } else {
+    part$result <- ui_result
+  }
+  lazy_args <- if (is.list(part$args) && !.lazy_tool_args_exempt(part$toolName)) .lazy_tool_args_part(
+    part$args, part$argsText, full_store, thread_id, part$toolCallId
+  ) else NULL
+  if (!is.null(lazy_args)) {
+    scoped <- TRUE
+    part$args <- lazy_args$args
+    part$argsText <- lazy_args$argsText
+    artifact$lazyArgs <- lazy_args$descriptor
+  }
+  if (scoped) {
+    artifact$inputId <- input_id
+    artifact$threadId <- thread_id
+    part$artifact <- artifact
+  }
+  part
 }

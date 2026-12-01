@@ -2,7 +2,7 @@
 // 缩进 + 决策记忆。ShinyToolFallback(默认审批体)和各 per-tool 交互组件(如 AskUserQuestion)
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
-import { useState, useEffect, useLayoutEffect, useRef, type ReactNode, type UIEvent } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { ShinyToolResult } from "@/shiny-tool-result";
@@ -20,6 +20,34 @@ import {
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { isAwayFromNativeBottom } from "@/viewport-bottom";
 import { isLazyToolResultDescriptor, useLazyToolResult } from "@/lazy-tool-result";
+import { useLazyFullText } from "@/lazy-full-text";
+
+// Plan 179: lazy arguments / full results load only once the card is near the
+// viewport (sticky: never unloads). Without IntersectionObserver, load at once.
+function useNearViewport(ref: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const element = ref.current;
+    if (!enabled || near || !element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+    }, { rootMargin: "600px 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, enabled, near]);
+  return near;
+}
+
+const parseArgsObject = (text: string | null): Record<string, unknown> | undefined => {
+  if (text === null) return undefined;
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 // annotations.icon(lucide 名)→ 组件,对齐 v0.1.0 的 per-tool 图标。
 const TOOL_ICONS: Record<string, LucideIcon> = {
@@ -202,7 +230,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   })();
 
   return {
-    toolName, toolCallId, args, displayArgs, argsText, result, status, timing, ann, registryKey,
+    toolName, toolCallId, args, displayArgs, decisionOpts, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, decide, depth, open, setOpen,
     displayTitle, resultType, resultLang, isError, isServerTool, filePath, ToolIcon, iconName,
   };
@@ -213,7 +241,7 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 // 工具卡外壳:头部(图标/server badge/文件路径)+ 折叠 chrome(参数 + 结果)+ 审批区
 // (pending && needsApproval && 未决策 时显示 meta + 传入的 approvalBody)+ 决策指示。
 export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approvalBody?: ReactNode }) {
-  const { onOpenFile, lazyToolResults } = useShinyConfig();
+  const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
   const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
   const {
     toolName, displayArgs, argsText, result, status, timing, ann, registryKey,
@@ -231,6 +259,30 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     card.toolCallId,
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  // Plan 179 (OPT-005): large args / html-table-image results arrive as descriptors.
+  const lazyArgsDescriptor = isLazyToolResultDescriptor(ann?.lazyArgs) &&
+    ann.lazyArgs.toolCallId === `${card.toolCallId}::args`
+    ? ann.lazyArgs
+    : undefined;
+  const fullResultDescriptor = isLazyToolResultDescriptor(result) &&
+    result.toolCallId === `${card.toolCallId}::full`
+    ? result
+    : undefined;
+  const nearViewport = useNearViewport(rootRef, !!(lazyArgsDescriptor || fullResultDescriptor));
+  const lazyArgs = useLazyFullText(lazyFullText, lazyArgsDescriptor, open && nearViewport);
+  const fullResult = useLazyFullText(lazyFullText, fullResultDescriptor, open && nearViewport);
+  const fullArgs = useMemo(() => parseArgsObject(lazyArgs.text), [lazyArgs.text]);
+  const viewArgs = (() => {
+    if (!fullArgs) return displayArgs;
+    const opts = card.decisionOpts;
+    if (opts?.answers) return { ...fullArgs, answers: opts.answers };
+    if (opts?.updatedInput) return { ...fullArgs, ...opts.updatedInput };
+    return fullArgs;
+  })();
+  const argsView = resolveToolView(
+    toolName, viewArgs, fullArgs ? lazyArgs.text ?? argsText : argsText, ann,
+  );
+  const argsPending = !!lazyArgsDescriptor && !fullArgs;
   const pointerRegionRef = useRef<string | null>(null);
   const upwardIntentRegionsRef = useRef(new Set<string>());
   const regionTarget = (target: EventTarget | null): HTMLElement | null =>
@@ -421,11 +473,25 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       <ToolFallback.Root open={open} onOpenChange={setOpen}>
         <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} />
         <ToolFallback.Content>
-          <ToolArgsView
-            view={resolveToolView(toolName, displayArgs, argsText, ann)}
-            isRunning={ann?.argsStreaming === true}
-            progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
-          />
+          {lazyArgsDescriptor && argsPending && (
+            <p
+              data-lazy-args={lazyArgs.error ? "error" : "loading"}
+              role={lazyArgs.error ? "alert" : undefined}
+              className={(lazyArgs.error ? "text-destructive" : "text-muted-foreground") + " text-xs"}
+            >
+              {lazyArgs.error
+                ? `Full arguments unavailable (${lazyArgs.error}). Showing a preview.`
+                : `Loading full arguments (${Math.round(lazyArgsDescriptor.originalBytes / 1024)} KB)…`}
+            </p>
+          )}
+          {!(argsPending && argsView.kind === "diff") && (
+            <ToolArgsView
+              key={fullArgs ? "full-args" : "args"}
+              view={argsView}
+              isRunning={ann?.argsStreaming === true}
+              progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
+            />
+          )}
 
           {!pending && (
             <div className="aui-shiny-tool-result">
@@ -435,7 +501,25 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                 data-tool-scroll-region="result"
                 className="mt-1 max-h-96 overflow-auto overscroll-contain"
               >
-                {lazyDescriptor ? (
+                {fullResultDescriptor ? (
+                  <div data-lazy-full-result={fullResultDescriptor.handle}>
+                    {fullResult.text !== null ? (
+                      <ShinyToolResult
+                        result={fullResult.text}
+                        resultType={resultType}
+                        resultLang={resultLang}
+                        isError={isError}
+                        annotations={ann}
+                      />
+                    ) : fullResult.error ? (
+                      <p role="alert" className="text-destructive text-xs">{fullResult.error}</p>
+                    ) : (
+                      <p data-lazy-result-loading className="text-muted-foreground text-xs">
+                        Loading {Math.round(fullResultDescriptor.originalBytes / 1024)} KB result…
+                      </p>
+                    )}
+                  </div>
+                ) : lazyDescriptor ? (
                   <div
                     data-lazy-tool-result={lazyDescriptor.handle}
                     className="flex flex-col gap-1 [&_pre]:whitespace-pre [&_pre]:leading-4"
