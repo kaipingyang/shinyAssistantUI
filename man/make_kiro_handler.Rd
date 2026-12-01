@@ -11,7 +11,10 @@ make_kiro_handler(
   env = NULL,
   approval = TRUE,
   client_factory = .acp_client,
-  mcp_servers = NULL
+  mcp_servers = NULL,
+  pin_tools = NULL,
+  steering = NULL,
+  mcp_ready_timeout = 20
 )
 }
 \arguments{
@@ -32,6 +35,27 @@ approval. When \code{FALSE}, requests select Kiro's \code{allow_once} option.}
 \code{session/load}, already in ACP shape (\code{list(name, command, args, env = list(list(name, value)))} for stdio). Either a list, or a
 \verb{function(thread_id)} returning one (per-thread environment, e.g. a thread
 id for routing). Defaults to none.}
+
+\item{pin_tools}{Optional character vector of MCP tool ids
+(\code{"server::tool"}, e.g. \code{"r_session::run_r"}) that Kiro must keep in the
+model's tool list instead of deferring them behind its tool search
+(Kiro 3.7 defers every MCP tool by default, so the model has to load a tool
+before it can call it). Sent once per ACP process in \code{initialize} as
+\code{clientCapabilities._meta.kiro.settings.toolSearch.neverDefer}; does not
+change the user's Kiro settings. Defaults to none.}
+
+\item{steering}{Optional short instructions for the model, as one string or
+a \verb{function(thread_id)} returning one. Sent with \code{session/new} and
+\code{session/load} as a Kiro client steering document
+(\verb{_meta.kiro.steering}, inclusion \code{"always"}) — session context, not user
+text, so it is never prepended to prompts or shown in replayed history.
+\code{NULL} or \code{""} sends nothing.}
+
+\item{mcp_ready_timeout}{Seconds the first turn of a session waits for the
+injected \code{mcp_servers} to report \verb{_kiro.dev/mcp/server_initialized} before
+it sends the prompt (Kiro answers \code{session/new} before stdio servers have
+connected, and a turn started earlier does not see their tools). After the
+wait (or the timeout) the session never waits again. \code{0} disables it.}
 }
 \value{
 A coroutine handler suitable for \code{\link[=assistantUIServer]{assistantUIServer()}}. Its
