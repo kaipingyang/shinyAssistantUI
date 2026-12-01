@@ -85,6 +85,10 @@ run_addin_session_independence <- function() {
         record, auto_unbox = TRUE, null = "null"
       )), ""), file.path(transcript_dir, paste0(sid, ".jsonl")))
     }
+    # Since e2f622b the addin defaults to the Kiro backend, which needs a
+    # claude-kiro proxy that this isolated HOME does not have; the fake CLI is
+    # wired directly, so select the proxy-free backend explicitly.
+    stopifnot(shinyAssistantUI:::.write_addin_backend("copilot"))
     settings <- shinyAssistantUI:::.write_addin_settings(list(autoStartCopilotApi = FALSE))
     stopifnot(identical(settings$autoStartCopilotApi, FALSE))
     app <- shinyAssistantUI:::.claude_chat_app(
