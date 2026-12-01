@@ -1,4 +1,4 @@
-import { useEffect, forwardRef, lazy, Suspense, type ReactNode } from "react";
+import { useEffect, useState, forwardRef, lazy, Suspense, type ReactNode } from "react";
 import { AssistantRuntimeProvider, AssistantModalPrimitive } from "@assistant-ui/react";
 
 // Build-time flag (vite define, default false). When false, the devtools dynamic import below
@@ -23,6 +23,7 @@ import { ArtifactPanel } from "./artifact-panel";
 import { registerApprovalHandler, unregisterApprovalHandler } from "./approval-registry";
 import { ShinyConfigContext } from "./shiny-config-context";
 import { PerformanceOrb } from "./performance-orb";
+import { MessageJumpContext, createMessageJumpStore } from "./message-jump";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
 // @assistant-ui/react-devtools 的浮层 modal,便于迁移期检查 ExternalStore 运行时/消息 parts。
@@ -67,6 +68,8 @@ StableToolGroup.displayName = "StableToolGroup";
 
 export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const rt = useShinyRuntime(inputId, config);
+  // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
+  const [jumpStore] = useState(createMessageJumpStore);
 
   useEffect(() => {
     registerApprovalHandler(inputId, rt.sendToolApproval);
@@ -258,6 +261,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   return (
     <AssistantRuntimeProvider runtime={rt.runtime}>
       <ShinyConfigContext.Provider value={cfgValue}>
+        <MessageJumpContext.Provider value={jumpStore}>
         <div className="aui-root flex h-full min-h-0">
           {showThreadList && (
             <ThreadSidebar collapsed={sidebar.collapsed} onToggle={sidebar.toggle}>
@@ -291,6 +295,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             </div>
           )}
         </div>
+        </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />
       </ShinyConfigContext.Provider>
     </AssistantRuntimeProvider>

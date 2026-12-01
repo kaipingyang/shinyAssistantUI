@@ -37,6 +37,16 @@ import {
   selectMessageWindow,
   type MessageAnchor,
 } from "./message-window";
+import {
+  JUMP_HIGHLIGHT_MS,
+  JUMP_MAX_OLDER_PAGES,
+  JUMP_NOTICE_MS,
+  JUMP_TIMEOUT_MS,
+  MessageJumpContext,
+  findJumpTarget,
+  useMessageJumpRequest,
+} from "@/message-jump";
+import { useShinyConfig } from "@/shiny-config-context";
 
 export const MESSAGE_GAP = COMFORTABLE_MESSAGE_SPACING.turn;
 // Plan 172: hover intent avoids footer flicker while the pointer crosses rows.
@@ -96,14 +106,22 @@ export const scrollViewportInstant = (viewport: HTMLDivElement, top: number) => 
   viewport.style.scrollBehavior = previous;
 };
 
+// OPT-008: brief outline on the jump target (inline so the host CSS cannot drop it).
+const JUMP_HIGHLIGHT_STYLE = {
+  outline: "2px solid var(--aui-link-color, #2563EB)",
+  outlineOffset: 4,
+  borderRadius: 8,
+} as const;
+
 const MessageRow = memo(({
-  id, index, gap, footer, register,
+  id, index, gap, footer, register, highlighted = false,
 }: {
   id: string;
   index: number;
   gap: number;
   footer: MessageFooterState;
   register: (id: string, element: HTMLDivElement | null) => void;
+  highlighted?: boolean;
 }) => {
   const ref = useCallback((element: HTMLDivElement | null) => register(id, element), [id, register]);
   return (
@@ -113,7 +131,10 @@ const MessageRow = memo(({
       data-message-id={id}
       data-message-index={index}
       data-footer={footer}
-      style={{ display: "flow-root", paddingBottom: gap }}
+      data-jump-highlight={highlighted ? "true" : undefined}
+      style={highlighted
+        ? { display: "flow-root", paddingBottom: gap, ...JUMP_HIGHLIGHT_STYLE }
+        : { display: "flow-root", paddingBottom: gap }}
     >
       <MessageFooterContext.Provider value={footer}>
         <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
@@ -124,9 +145,9 @@ const MessageRow = memo(({
 MessageRow.displayName = "VirtualizedMessageRow";
 
 const MessageWindow = memo(({
-  ids, kindSignature, running, children: Message, viewportRef, followingRef,
+  ids, kindSignature, running, threadId, children: Message, viewportRef, followingRef,
   onScrollCorrection = noop, onVisibleMessageChange = noop, spacing = COMFORTABLE_MESSAGE_SPACING,
-}: WindowProps & { ids: readonly string[]; kindSignature: string; running: boolean }) => {
+}: WindowProps & { ids: readonly string[]; kindSignature: string; running: boolean; threadId: string }) => {
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef(new Map<string, HTMLDivElement>());
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -139,6 +160,17 @@ const MessageWindow = memo(({
   const [a2uiIds, setA2uiIds] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [hoveredEndId, setHoveredEndId] = useState<string | null>(null);
+  // OPT-008 jump target: pinned, scrolled into view, its turn footer opened and
+  // highlighted for JUMP_HIGHLIGHT_MS.
+  const [jumpedId, setJumpedId] = useState<string | null>(null);
+  const [jumpNotice, setJumpNotice] = useState(false);
+  const jumpStore = useContext(MessageJumpContext);
+  const jumpRequest = useMessageJumpRequest(threadId);
+  const jumpQuery = jumpRequest?.query ?? null;
+  const jumpTargetId = useAuiState((s) =>
+    jumpQuery === null ? null : findJumpTarget(s.thread.messages, jumpQuery));
+  const { historyHasMore, loadingOlder, loadOlderHistory } = useShinyConfig();
+  const jumpPagesRef = useRef({ token: 0, pages: 0, waitingLength: -1 });
   const hoverTimerRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<string | null>(null);
   const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
@@ -155,9 +187,14 @@ const MessageWindow = memo(({
       return index === undefined ? null : hoverableTurnEnd(kinds, index);
     };
     const hovered = hoveredEndId === null ? undefined : layout.indexById.get(hoveredEndId);
-    return hovered !== undefined && hoverableTurnEnd(kinds, hovered) === hovered
-      ? hovered : endOf(focusedId);
-  }, [running, hoveredEndId, focusedId, layout, kinds]);
+    if (hovered !== undefined && hoverableTurnEnd(kinds, hovered) === hovered) return hovered;
+    const focused = endOf(focusedId);
+    if (focused !== null) return focused;
+    // A jumped-to user prompt opens the footer of the turn that answers it.
+    const jumped = jumpedId === null ? undefined : layout.indexById.get(jumpedId);
+    if (jumped === undefined) return null;
+    return hoverableTurnEnd(kinds, kinds[jumped] === "user" ? jumped + 1 : jumped);
+  }, [running, hoveredEndId, focusedId, jumpedId, layout, kinds]);
   const footers = useMemo(() => messageFooterStates(kinds, openEnd), [kinds, openEnd]);
   // While an earlier footer is open, its growth keeps the reading anchor instead of
   // re-pinning the bottom, so the hovered turn does not move under the pointer.
@@ -193,6 +230,7 @@ const MessageWindow = memo(({
     const pinnedIds = new Set(editingIds);
     for (const id of a2uiIds) pinnedIds.add(id);
     if (focusedId) pinnedIds.add(focusedId);
+    if (jumpedId) pinnedIds.add(jumpedId);
     // Select the corrected window before React can unmount the reading anchor.
     if (anchor) pinnedIds.add(anchor.id);
     return selectMessageWindow(layout, windowTop, view.height, {
@@ -201,7 +239,7 @@ const MessageWindow = memo(({
       tail: TAIL_MOUNTED,
       pinnedIds,
     });
-  }, [layout, windowTop, view.height, ids.length, editingIds, a2uiIds, focusedId, anchor]);
+  }, [layout, windowTop, view.height, ids.length, editingIds, a2uiIds, focusedId, jumpedId, anchor]);
 
   const pinEditing = useCallback((id: string, editing: boolean) => {
     setEditingIds((previous) => {
@@ -295,6 +333,50 @@ const MessageWindow = memo(({
     return changed;
   }, []);
 
+  // OPT-008: resolve a pending jump against loaded messages; request a bounded
+  // number of older pages through the existing pager; otherwise report a miss.
+  useEffect(() => {
+    if (!jumpRequest || !jumpStore) return;
+    const { token } = jumpRequest;
+    if (jumpPagesRef.current.token !== token) {
+      jumpPagesRef.current = { token, pages: 0, waitingLength: -1 };
+    }
+    const pages = jumpPagesRef.current;
+    if (jumpTargetId !== null && layout.indexById.has(jumpTargetId)) {
+      jumpStore.settle(threadId, token);
+      followingRef.current = false;
+      setJumpNotice(false);
+      setJumpedId(jumpTargetId);
+      return;
+    }
+    if (loadingOlder || pages.waitingLength === ids.length) return;
+    pages.waitingLength = -1;
+    if (historyHasMore && loadOlderHistory && pages.pages < JUMP_MAX_OLDER_PAGES) {
+      pages.pages += 1;
+      pages.waitingLength = ids.length;
+      followingRef.current = false;
+      loadOlderHistory();
+      return;
+    }
+    jumpStore.settle(threadId, token);
+    setJumpNotice(true);
+  }, [jumpRequest, jumpStore, jumpTargetId, layout, ids.length, historyHasMore, loadingOlder,
+    loadOlderHistory, threadId, followingRef]);
+  // A page that never arrives must not strand the request.
+  useEffect(() => {
+    if (!jumpRequest || !jumpStore) return;
+    const { token } = jumpRequest;
+    const timer = window.setTimeout(() => {
+      if (jumpStore.settle(threadId, token)) setJumpNotice(true);
+    }, Math.max(0, Math.min(JUMP_TIMEOUT_MS, jumpRequest.deadline - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [jumpRequest, jumpStore, threadId]);
+  useEffect(() => {
+    if (!jumpNotice) return;
+    const timer = window.setTimeout(() => setJumpNotice(false), JUMP_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [jumpNotice]);
+
   useLayoutEffect(() => {
     layoutRef.current = layout;
     for (const id of heightsRef.current.keys()) {
@@ -306,6 +388,37 @@ const MessageWindow = memo(({
   useLayoutEffect(() => {
     measureRows();
   }, [items, measureRows]);
+
+  // OPT-008: place the jump target ~25% from the top; re-place for a few frames
+  // while row heights above it settle, then let the highlight/footer expire.
+  useEffect(() => {
+    if (jumpedId === null) return;
+    let frame: number | null = null;
+    let attempts = 0;
+    const place = () => {
+      frame = null;
+      const viewport = viewportRef.current;
+      const list = listRef.current;
+      const index = layoutRef.current.indexById.get(jumpedId);
+      if (!viewport || !list || index === undefined) return;
+      const listTop = list.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top + viewport.scrollTop;
+      const top = listTop + (layoutRef.current.offsets[index] ?? 0);
+      const target = Math.max(0, top - viewport.clientHeight * 0.25);
+      followingRef.current = false;
+      scrollViewportInstant(viewport, target);
+      anchorRef.current = captureMessageAnchor(layoutRef.current, target - listTop);
+      updateViewport();
+      attempts += 1;
+      if (attempts < 3) frame = window.requestAnimationFrame(place);
+    };
+    place();
+    const timer = window.setTimeout(() => setJumpedId(null), JUMP_HIGHLIGHT_MS);
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [jumpedId, viewportRef, followingRef, updateViewport]);
 
   // Ancestor DOM refs are attached after child layout effects.
   useEffect(() => {
@@ -397,6 +510,12 @@ const MessageWindow = memo(({
           setFocusedId(null);
         }}
       >
+        {jumpNotice && (
+          <div data-slot="aui_jump_notice" role="status" aria-live="polite"
+            style={{ position: "sticky", top: 8, height: 0, zIndex: 20, display: "flex", justifyContent: "center" }}>
+            <span className="bg-popover text-muted-foreground rounded-full border px-3 py-1 text-xs shadow-sm">Match not in loaded history</span>
+          </div>
+        )}
         {items.map((item) => item.type === "spacer" ? (
           <div
             key={`spacer-${item.id}`}
@@ -412,6 +531,7 @@ const MessageWindow = memo(({
             gap={gaps[item.index] ?? 0}
             footer={footers[item.index] ?? "none"}
             register={register}
+            highlighted={item.id === jumpedId}
           />
         ))}
       </div>
@@ -435,6 +555,7 @@ export const VirtualizedMessages = memo((props: WindowProps) => {
       ids={ids}
       kindSignature={kindSignature}
       running={running}
+      threadId={threadId}
     />
   );
 });

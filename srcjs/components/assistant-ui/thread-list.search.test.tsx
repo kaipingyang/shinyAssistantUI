@@ -6,6 +6,7 @@ import { AssistantRuntimeProvider, useExternalStoreRuntime } from "@assistant-ui
 import type { ExternalStoreThreadData, ThreadMessageLike } from "@assistant-ui/core";
 import { ShinyConfigContext, type ShinyConfigCtx } from "../../shiny-config-context";
 import { ThreadList } from "./thread-list";
+import { MessageJumpContext, createMessageJumpStore } from "../../message-jump";
 
 const baseContext: ShinyConfigCtx = {
   tools: [], commands: [], actionItems: [], showTimestamps: false,
@@ -253,5 +254,18 @@ describe("history sidebar search", () => {
     await waitFor(() => expect(ids(one)).toEqual(["gamma"]));
     expect(ids(two)).toEqual(["alpha", "beta", "gamma"]);
     expect((within(two).getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("OPT-008 search hit records a message jump", () => {
+  it("clicking a hit while searching requests a jump for that thread; plain clicks do not", async () => {
+    const store = createMessageJumpStore();
+    const view = render(<MessageJumpContext.Provider value={store}><Harness threads={threads} /></MessageJumpContext.Provider>);
+    fireEvent.click(view.container.querySelector("[data-thread-id=gamma] [data-slot=aui_thread-list-item-trigger]")!);
+    expect(store.current("gamma")).toBeNull();
+    fireEvent.change(view.getByRole("searchbox"), { target: { value: "  Needle [A.*] " } });
+    await waitFor(() => expect(ids(view.container)).toEqual(["beta"]));
+    fireEvent.click(view.container.querySelector("[data-thread-id=beta] [data-slot=aui_thread-list-item-trigger]")!);
+    expect(store.current("beta")?.query).toBe("needle [a.*]");
   });
 });

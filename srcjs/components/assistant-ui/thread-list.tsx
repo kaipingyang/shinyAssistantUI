@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useShinyConfig } from "@/shiny-config-context";
 import { createThreadSearchIndex, matchThreadSearch, normalizeThreadSearch } from "@/thread-search";
+import { MessageJumpContext } from "@/message-jump";
 import {
   groupWorkspaceThreads,
   projectForThread,
@@ -32,9 +33,11 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  createContext,
   forwardRef,
   Fragment,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useId,
@@ -44,6 +47,15 @@ import {
   type ComponentPropsWithoutRef,
   type FC,
 } from "react";
+
+// OPT-008: the active (deferred) search query, so a clicked hit can request a
+// jump to the matching message once its session opens.
+const ThreadSearchQueryContext = createContext("");
+const useJumpOnOpen = (threadId: string) => {
+  const query = useContext(ThreadSearchQueryContext);
+  const store = useContext(MessageJumpContext);
+  return () => { if (query && store) store.request(threadId, query); };
+};
 
 export const ThreadList: FC = () => {
   const { workspaceMode } = useShinyConfig();
@@ -136,6 +148,7 @@ export const ThreadList: FC = () => {
         data-slot="aui_thread-list-outer-scroll-content"
         className={cn("min-w-0", workspaceMode && "pe-3")}
       >
+        <ThreadSearchQueryContext.Provider value={deferredQuery}>
         <ThreadListRoot>
           {workspaceMode ? (
             <button
@@ -162,6 +175,7 @@ export const ThreadList: FC = () => {
             </p>
           )}
         </ThreadListRoot>
+        </ThreadSearchQueryContext.Provider>
       </div>
       </div>
     </div>
@@ -226,13 +240,14 @@ const ArchivedThreadListItems: FC<{ collapseRevision: number; search: ThreadSear
 
 const ArchivedThreadListItem: FC = () => {
   const id = useAuiState((s) => s.threadListItem.id);
+  const requestJump = useJumpOnOpen(id);
   return (
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-archived-item"
       data-thread-id={id}
       className="group hover:bg-accent focus-visible:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm outline-none"
     >
-      <ThreadListItemPrimitive.Trigger className="aui-thread-list-item-trigger min-w-0 flex-1 truncate text-start">
+      <ThreadListItemPrimitive.Trigger onClick={requestJump} className="aui-thread-list-item-trigger min-w-0 flex-1 truncate text-start">
         <ThreadListItemPrimitive.Title />
       </ThreadListItemPrimitive.Trigger>
       <ThreadListItemPrimitive.Unarchive asChild>
@@ -657,6 +672,7 @@ export const ThreadListItem: FC = () => {
   const { onRename } = useShinyConfig();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState("");
+  const requestJump = useJumpOnOpen(id);
   const startRename = () => { setDraft(title ?? ""); setRenaming(true); };
   const commitRename = () => { if (draft.trim()) onRename(id, draft); setRenaming(false); };
 
@@ -683,6 +699,7 @@ export const ThreadListItem: FC = () => {
       ) : (
         <ThreadListItemPrimitive.Trigger
           data-slot="aui_thread-list-item-trigger"
+          onClick={requestJump}
           className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-[3px]"
         >
           <span
