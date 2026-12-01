@@ -1,4 +1,4 @@
-# shinyAssistantUI (development version)
+# shinyAssistantUI 0.5.7.9025
 
 - **Performance Orb 不再压住发送按钮**：输入框伸到右下角时（窄 Viewer，或 Kiro / Claude 页面有对话后），Orb 自动移到输入框上方；宽布局仍在右下角。
 - **Viewer 全屏按钮**：插件在 RStudio Viewer 窗格中时，侧栏顶部折叠按钮旁新增 “Fullscreen / Exit fullscreen”，等同 RStudio 的 Zoom Viewer（Ctrl+Shift+9）与 Show All Panes（Ctrl+Shift+0）；Viewer 放在 Sidebar 时同样有效。浏览器、对话框模式和普通 Shiny 应用中不显示。
