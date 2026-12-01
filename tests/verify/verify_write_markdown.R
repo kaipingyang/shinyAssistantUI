@@ -1,4 +1,8 @@
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+# OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
+# Chrome) on any exit, so the bounded runner no longer reports LEAK.
+source("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
+register_owned_process_cleanup()
 project <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
 port <- 9642L
 unlink(c("/tmp/aui-write-md.out", "/tmp/aui-write-md.err"))
@@ -185,6 +189,7 @@ chk("no browser console/runtime errors", length(console_errors) == 0,
     if (length(console_errors)) paste(console_errors, collapse = " | ") else "0 errors")
 
 try(browser$close(), silent = TRUE)
+invisible(.cleanup_runner_owned_descendants())
 try(app$kill(), silent = TRUE)
 if (length(failures)) stop("verification failed: ", paste(failures, collapse = ", "))
 cat("WRITE_MARKDOWN_VERIFY_DONE\n")

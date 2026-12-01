@@ -30,6 +30,9 @@ ui <- assistantUIPage(
   div(style = "width: 660px;", assistantUIOutput("chat", height = "82vh"))
 )
 server <- function(input, output, session) {
-  assistantUIServer("chat", handler = handler)
+  # OPT-009: the file-path button renders only when the host can open files
+  # (by design); the fixture records the request instead of opening anything.
+  assistantUIServer("chat", handler = handler,
+                    on_open_file = function(path, line = NULL, ...) invisible(TRUE))
 }
 shinyApp(ui, server)
