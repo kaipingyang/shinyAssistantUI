@@ -139,11 +139,12 @@ shinyAssistantUI::claude_addin()               # dialog, rooted at the active pr
 shinyAssistantUI::claude_addin(viewer = "pane") # dock in the Viewer pane
 ```
 
-- **Full-height chat in the RStudio Sidebar**: newer RStudio versions have a *Sidebar*, a
-  full-height pane on the left. Open the command palette (`Ctrl+Shift+P`), search for
-  "Sidebar" and move the **Viewer** into it; the addin (which runs as a Background Job and is
-  shown in the Viewer) then appears there at full height and the Console stays free. This is
-  a one-time layout change in RStudio, not an addin setting. The Viewer's
+- **Full-height chat in the RStudio Sidebar** (RStudio 2026.10+): run **Show/Hide Sidebar**
+  from the command palette (`Ctrl+Shift+P`), click **Configure Panes…** in the empty Sidebar
+  (or *Tools → Global Options → Pane Layout*), tick **Viewer** in the *Sidebar* column and press
+  OK. The addin (a Background Job shown in the Viewer) then appears there at full height and the
+  Console stays free. This is a one-time RStudio layout change, not an addin setting. The
+  Sidebar starts narrow: drag its splitter wider or collapse the addin's history list. The
   **Fullscreen / Exit fullscreen** button keeps working there.
 - **Project-rooted & agentic**: launches at the active RStudio project (`cwd`), so Claude's
   `Read`/`Edit`/`Bash`/`Grep` tools operate on your real files.
