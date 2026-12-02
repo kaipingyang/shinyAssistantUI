@@ -130,3 +130,70 @@ describe("KiroCliNotice", () => {
     expect(slot(container, "aui_kiro_cli_upgrade")!.textContent).toBe("Try again");
   });
 });
+
+// Plan 189: install kiro-cli and set the Kiro API key from the notice.
+describe("kiro-cli onboarding notice", () => {
+  const CMD = "curl -fsSL https://cli.kiro.dev/install | bash";
+
+  it("parses the new states and keeps only http(s) setup URLs", () => {
+    expect(parseKiroCliState({ status: "missing", command: CMD })).toEqual({ status: "missing", command: CMD });
+    expect(parseKiroCliState({ status: "auth", url: "https://x.test/p/1/", starting: true }))
+      .toEqual({ status: "auth", url: "https://x.test/p/1/", starting: true });
+    expect(parseKiroCliState({ status: "auth", url: "javascript:alert(1)" })).toEqual({ status: "auth" });
+    expect(parseKiroCliState({ status: "failed", kind: "install" })?.kind).toBe("install");
+  });
+
+  it("missing: confirm shows the command and the ~/.bashrc / ~/.local/bin warning, then installs", () => {
+    const act = vi.fn();
+    const { container } = render(<KiroCliNotice state={{ status: "missing", command: CMD }} act={act} />);
+    expect(container.textContent).toContain("Kiro CLI (kiro-cli) is not installed.");
+    fireEvent.click(slot(container, "aui_kiro_cli_install")!);
+    expect(act).not.toHaveBeenCalled();
+    expect(slot(container, "aui_kiro_cli_install_command")!.textContent).toBe(CMD);
+    expect(slot(container, "aui_kiro_cli_install_warning")!.textContent)
+      .toBe("The installer may change ~/.bashrc and add files to ~/.local/bin.");
+    expect(slot(container, "aui_kiro_cli_confirm")!.textContent).toBe("Install now");
+    fireEvent.click(slot(container, "aui_kiro_cli_confirm")!);
+    expect(act).toHaveBeenCalledWith("install");
+  });
+
+  it("missing without a command: instructions and Check again only", () => {
+    const act = vi.fn();
+    const { container } = render(<KiroCliNotice state={{ status: "missing" }} act={act} />);
+    expect(slot(container, "aui_kiro_cli_install")).toBeNull();
+    expect(container.textContent).toContain("Install it from a terminal");
+    fireEvent.click(slot(container, "aui_kiro_cli_recheck")!);
+    expect(act).toHaveBeenCalledWith("recheck");
+  });
+
+  it("install failure shows the output and the command; Try again re-confirms", () => {
+    const act = vi.fn();
+    const { container } = render(
+      <KiroCliNotice state={{ status: "failed", kind: "install", message: "curl: (6)", command: CMD }} act={act} />,
+    );
+    expect(container.textContent).toContain("Could not install kiro-cli.");
+    expect(slot(container, "aui_kiro_cli_command")!.textContent).toBe(CMD);
+    expect(slot(container, "aui_kiro_cli_upgrade")).toBeNull();
+    fireEvent.click(slot(container, "aui_kiro_cli_install")!);
+    expect(slot(container, "aui_kiro_cli_notice")!.dataset.confirming).toBe("true");
+  });
+
+  it("auth: Set Kiro API key, then a link to the setup page", () => {
+    const act = vi.fn();
+    const { container, rerender } = render(<KiroCliNotice state={{ status: "auth" }} act={act} />);
+    expect(container.textContent).toContain("Kiro needs an API key");
+    fireEvent.click(slot(container, "aui_kiro_cli_set_key")!);
+    expect(act).toHaveBeenCalledWith("set_key");
+    rerender(<KiroCliNotice state={{ status: "auth", starting: true }} act={act} />);
+    expect(slot(container, "aui_kiro_cli_set_key")).toBeNull();
+    expect(container.textContent).toContain("Opening the setup page");
+    rerender(<KiroCliNotice state={{ status: "auth", url: "https://x.test/p/1/" }} act={act} />);
+    const link = slot(container, "aui_kiro_cli_setup_link") as HTMLAnchorElement;
+    expect(link.href).toBe("https://x.test/p/1/");
+    expect(link.target).toBe("_blank");
+    rerender(<KiroCliNotice state={{ status: "key_saved" }} act={act} />);
+    expect(container.textContent).toContain("Send your message again");
+    fireEvent.click(slot(container, "aui_kiro_cli_dismiss")!);
+    expect(act).toHaveBeenLastCalledWith("dismiss");
+  });
+});
