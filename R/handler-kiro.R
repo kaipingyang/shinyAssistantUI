@@ -8,7 +8,8 @@
 #' @param command ACP executable. Defaults to `kiro-cli`.
 #' @param args Arguments passed to `command`. Defaults to `acp`.
 #' @param cwd Working directory used by the ACP process and new sessions.
-#' @param env Optional environment entries passed to the ACP process.
+#' @param env Optional environment entries passed to the ACP process, or a
+#'   function returning them, called each time the ACP process is started.
 #' @param approval Whether Kiro permission requests should wait for widget
 #'   approval. When `FALSE`, requests select Kiro's `allow_once` option.
 #' @param client_factory ACP client constructor. This is injectable for tests.
@@ -364,7 +365,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     state$client <- client_factory(
       command = command,
       args = args,
-      env = env,
+      env = if (is.function(env)) env() else env,
       wd = cwd,
       on_notification = on_notification,
       on_request = on_request,

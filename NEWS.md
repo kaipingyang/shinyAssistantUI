@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.7.9027
+
+- **Kiro Chat 能用 `~/.bashrc` 里的 Kiro API key**：R 会话的环境里没有 `KIRO_API_KEY` 时（例如 key 是在 Workbench 会话启动后才用安装器写进 `~/.bashrc` 的），插件启动 `kiro-cli acp` 时按 claude-kiro 的同一规则从 `~/.bashrc` 读取 key 传给 kiro-cli（最后一行生效，只认字面值，不记录、不显示），不再报 “Authentication required. Not logged in”。环境里已有 key 或调用方在 `options$env` 中指定时不变。
+- `make_kiro_handler(env = )` 也接受函数，每次启动 ACP 进程时调用。
+
 # shinyAssistantUI 0.5.7.9026
 
 - **claude-kiro 安装器不再中途关闭**：装好 claude-kiro 后，插件不再丢掉安装器进程，安装器保持打开，用户可以继续在第 2 步粘贴 Kiro API key（此前安装器会在粘贴 key 时被回收，页面“没有反应”，key 也没保存）。插件页面刷新也不会关闭它。

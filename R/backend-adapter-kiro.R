@@ -450,7 +450,8 @@ kiro_adapter <- function(options = list(), sessions_root = NULL) {
       command = opts$command %||% "kiro-cli",
       args = opts$args %||% .kiro_default_acp_args(opts$command %||% "kiro-cli"),
       cwd = project %||% getwd(),
-      env = opts$env,
+      # The ~/.bashrc key fallback is read when kiro-cli starts (field report 2026-12-02).
+      env = local({ base <- opts$env; function() .kiro_child_env(base) }),
       approval = !identical(mode, "trust_all"),
       client_factory = opts$client_factory %||% .acp_client,
       mcp_servers = acp_servers,
