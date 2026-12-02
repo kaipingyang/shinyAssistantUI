@@ -24,7 +24,8 @@ make_kiro_handler(
 
 \item{cwd}{Working directory used by the ACP process and new sessions.}
 
-\item{env}{Optional environment entries passed to the ACP process.}
+\item{env}{Optional environment entries passed to the ACP process, or a
+function returning them, called each time the ACP process is started.}
 
 \item{approval}{Whether Kiro permission requests should wait for widget
 approval. When \code{FALSE}, requests select Kiro's \code{allow_once} option.}
