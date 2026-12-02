@@ -5,7 +5,7 @@
 
 Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript frontend.
 
-## ⚡ 2026-12-01 增补（截至 0.5.7.9025）—— 先读这节
+## ⚡ 2026-12-01 增补（截至 0.5.7.9028）—— 先读这节
 
 - **后端解耦**（spec `.claude/specs/addin-backend-decoupling/`，全部完成）：插件外壳经 S3 适配器
   （`R/backend-adapter*.R`，`new_backend_adapter()`/`claude_adapter()`/`kiro_adapter()`）访问后端；
@@ -32,6 +32,15 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `kiro-cli update --non-interactive`（CLI 自述 update 从不提示；该 flag 为兼容旧版保留）。前端 addon
   `config$addons$kiroCli`、消息 `<id>:kiro-cli-status`、输入 `<id>_kiro_cli_action`。测试/门禁只用假 kiro-cli，
   **绝不跑真实 `kiro-cli update`**；带假 kiro-cli 的门禁脚本须应答 `--version` / `acp --help` / `update --check`。
+- **claude-kiro 安装器（9026–9028）**：安装器句柄存进进程级 `.claude_kiro_installer_store`（callr 句柄被 GC 回收会杀子进程，
+  曾在用户粘贴 key 时关掉安装器）；安装器打开期间 launcher 变 current 或 `~/.bashrc`/`~/.Renviron` 变化时重试 Kiro 代理。
+  入口：Settings “claude-kiro setup”（Kiro 后端常驻）、代理失败时 “Open setup”，共用 `openClaudeKiroInstaller()`。
+  `inst/claude-kiro/` 必须与 Z 盘团队仓库 `zzz_tools/Rspace/setup-claude-kiro` 逐字节一致（`test-claude-kiro-copy.R`）：
+  **先改团队原版并提交，再 `bash tools/sync-claude-kiro.sh sync`**，不要只改包内副本。真实门禁 `verify_claude_kiro_new_user.R`
+  （临时 HOME，key 只在进程内读取、从不打印）。
+- **Kiro key 兜底（9027，`R/kiro-api-key.R`）**：Workbench 会话只在启动时继承 `~/.bashrc` 环境；R 环境没有 `KIRO_API_KEY` 时，
+  适配器按 claude-kiro 规则（最后一行、只认字面值）从 `~/.bashrc` 读 key，仅传给 `kiro-cli acp`；`make_kiro_handler(env=)` 可为函数。
+
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 

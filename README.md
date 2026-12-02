@@ -139,6 +139,10 @@ shinyAssistantUI::claude_addin()               # dialog, rooted at the active pr
 shinyAssistantUI::claude_addin(viewer = "pane") # dock in the Viewer pane
 ```
 
+- **Fullscreen in RStudio**: when the addin runs in the RStudio Viewer, the button next to the
+  sidebar's collapse button (**Fullscreen**) zooms the Viewer to the whole RStudio window
+  (`layoutZoomViewer`, Ctrl+Shift+9) and **Exit fullscreen** restores the layout
+  (`layoutEndZoom`, Ctrl+Shift+0). It is not shown in a browser or dialog viewer.
 - **Full-height chat in the RStudio Sidebar** (RStudio 2026.10+): run **Show/Hide Sidebar**
   from the command palette (`Ctrl+Shift+P`), click **Configure Panes…** in the empty Sidebar
   (or *Tools → Global Options → Pane Layout*), tick **Viewer** in the *Sidebar* column and press
@@ -200,8 +204,19 @@ shinyAssistantUI::claude_addin(viewer = "pane") # dock in the Viewer pane
   `claude-kiro --stop-proxy`) and passes the proxy settings in the single `--settings` value,
   together with Strict mode. The Kiro API key stays in the proxy and is cleared from Claude Code's
   environment. When claude-kiro is missing or outdated, a notice offers to open the bundled
-  installer app. **Settings → Model backend** switches to copilot-api (being retired); the choice
-  is stored in `~/.claude_addin/backend.json` and connected sessions reconnect on their next turn.
+  installer app; it is also always available as **Settings → claude-kiro setup** (Kiro backend)
+  and as **Open setup** next to Retry when the Kiro proxy is not ready (e.g. no Kiro API key).
+  The installer stays open until you close it (page reloads do not close it), and while it is
+  open a newly installed claude-kiro or a saved key retries the proxy, so the chat works without
+  reloading. **Settings → Model backend** switches to copilot-api (being retired); the choice
+  is stored in `~/.shinyassistantui/shared/backend.json` (`~/.claude_addin/backend.json` until the
+  storage migration has run) and connected sessions reconnect on their next turn.
+- **Kiro Chat / Kiro Workspace** (`kiro_addin()`, `kiro_workspace_addin()`) run `kiro-cli acp`
+  and need a kiro-cli with the v3 engine (3.0+; the addin checks and offers the upgrade). Kiro
+  needs either `kiro-cli login` or a Kiro API key: `KIRO_API_KEY` in the environment, or — when
+  the R session does not have it, e.g. the key was added after the Workbench session started —
+  the `export KIRO_API_KEY=...` line of `~/.bashrc`, read with claude-kiro's rules (last line
+  wins, literal values only) and passed only to kiro-cli.
 - Requires [`ClaudeAgentSDK`](https://github.com/kaipingyang/ClaudeAgentSDK) `>= 0.2.5.9001`
   and a working `claude` CLI. Update both packages and restart the existing addin Background
   Job: an already-running R process does not reload either package automatically.

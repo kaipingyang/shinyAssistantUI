@@ -31,9 +31,11 @@ shiny::runApp("<path to>/setup-claude-kiro/app.R")
 Then follow the page:
 
 1. **Install / repair / upgrade** — installs Claude Code (if missing), `claude-kiro`
-   and the kiro.rs proxy. Safe to click again at any time.
+   and the kiro.rs proxy. Safe to click again at any time. A step that fails does not
+   stop the others; the live log ends with the steps that did not complete.
 2. **Your Kiro API key** — create one at <https://app.kiro.dev/settings/api-keys>,
-   paste it, **Save key**.
+   paste it, **Save key**. When a key is already saved the page only says so; use
+   **Replace it with a new key…** to change it.
 3. **End-to-end test** — runs by itself once everything else is ready.
 
 Without R, the same steps run in a terminal: `bash setup.sh` (interactive), or
