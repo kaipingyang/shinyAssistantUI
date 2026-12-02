@@ -10,10 +10,21 @@
 #   day, cached in `kiro/cli-update.json`; "Later" is kept per offered version.
 # - Upgrade: `kiro-cli update --non-interactive` in the background (processx,
 #   polled with later, bounded), then re-probe and restart the Kiro processes.
-# A missing CLI is left to the existing "kiro-cli was not found" notice.
+# - Plan 189: a missing CLI offers "Install kiro-cli" (the official installer,
+#   run only after the user confirms); an ACP authentication error offers
+#   "Set Kiro API key" (the shipped claude-kiro installer, Part 2).
 
 .kiro_cli_min_major <- 3L
 .kiro_cli_update_command <- "kiro-cli update"
+.kiro_cli_default_install_command <- "curl -fsSL https://cli.kiro.dev/install | bash"
+
+# The install command shown and run by "Install kiro-cli"; an empty value turns
+# the button off (instructions only).
+.kiro_cli_install_command <- function() {
+  value <- getOption("shinyAssistantUI.kiro_cli_install_command",
+                     .kiro_cli_default_install_command)
+  if (is.character(value) && length(value) == 1L && !is.na(value)) trimws(value) else ""
+}
 .kiro_cli_probe_cache <- new.env(parent = emptyenv())
 
 .kiro_cli_probe_reset <- function() {
@@ -178,10 +189,11 @@
   }, error = function(e) FALSE))
 }
 
-.kiro_cli_output_tail <- function(result, limit = 400L) {
+.kiro_cli_output_tail <- function(result, limit = 400L,
+                                  empty = "kiro-cli update exited without output.") {
   text <- trimws(paste(c(result$stderr, result$stdout), collapse = "\n"))
   text <- gsub("\033\\[[0-9;]*[A-Za-z]", "", text)
-  if (!nzchar(text)) text <- "kiro-cli update exited without output."
+  if (!nzchar(text)) text <- empty
   if (nchar(text) > limit) text <- paste0("…", substr(text, nchar(text) - limit + 1L, nchar(text)))
   text
 }
@@ -198,8 +210,20 @@
                                   check_interval = 86400,
                                   check_delay = 2,
                                   check_timeout = 60,
-                                  update_timeout = 600) {
+                                  update_timeout = 600,
+                                  install_command = .kiro_cli_install_command(),
+                                  install_timeout = 600,
+                                  launch_installer = function(on_ready, on_error) {
+                                    .claude_kiro_launch_installer(on_ready, on_error)
+                                  },
+                                  installer_store = .claude_kiro_installer_store,
+                                  key_files = .claude_kiro_key_files,
+                                  watch_interval = 5) {
   if (is.null(probe)) probe <- function(force = FALSE) .kiro_cli_probe(command, force = force)
+  if (!is.character(install_command) || length(install_command) != 1L || is.na(install_command)) {
+    install_command <- ""
+  }
+  store <- installer_store
   state <- new.env(parent = emptyenv())
   state$subscribers <- list()
   state$serial <- 0L
@@ -208,6 +232,10 @@
   state$checking <- FALSE
   state$disposed <- FALSE
   state$last_status <- NULL
+  state$auth <- FALSE           # Plan 189: Kiro answered "not logged in"
+  state$launching <- FALSE      # installer starting for "Set Kiro API key"
+  state$watching <- FALSE
+  state$key_sig <- NULL
 
   # A CLI that became supported outside the addin (upgraded in a terminal, seen
   # through the path + mtime cache) restarts the Kiro processes once: handlers
@@ -216,7 +244,7 @@
     p <- tryCatch(probe(force = force), error = function(e) list(status = "missing"))
     previous <- state$last_status
     state$last_status <- p$status
-    if (isTRUE(notice_transition) && identical(previous, "unsupported") &&
+    if (isTRUE(notice_transition) && isTRUE(previous %in% c("unsupported", "missing")) &&
         identical(p$status, "supported") && is.null(state$process)) {
       restart()
     }
@@ -233,9 +261,24 @@
     latest
   }
 
+  installer_running <- function() {
+    !is.null(store$handle) && isTRUE(tryCatch(store$handle$alive(), error = function(e) FALSE))
+  }
+
   view <- function() {
     if (!is.null(state$transient)) return(state$transient)
     p <- safe_probe()
+    if (identical(p$status, "missing")) {
+      v <- list(status = "missing")
+      if (nzchar(install_command)) v$command <- install_command
+      return(v)
+    }
+    if (identical(p$status, "supported") && isTRUE(state$auth)) {
+      v <- list(status = "auth")
+      if (isTRUE(state$launching)) v$starting <- TRUE
+      if (installer_running() && is.character(store$url)) v$url <- store$url
+      return(v)
+    }
     if (identical(p$status, "unsupported")) {
       return(list(status = "unsupported", current = if (is.na(p$version)) NULL else p$version,
                   command = .kiro_cli_update_command))
@@ -312,7 +355,7 @@
           message <- if (isTRUE(result$timeout)) {
             sprintf("kiro-cli update did not finish within %s seconds.", format(update_timeout))
           } else .kiro_cli_output_tail(result)
-          state$transient <- list(status = "failed", message = message,
+          state$transient <- list(status = "failed", kind = "upgrade", message = message,
                                   command = .kiro_cli_update_command)
           return(publish())
         }
@@ -327,7 +370,7 @@
         .kiro_cli_write_state(state_path, saved)
         if (!identical(after$status, "supported")) {
           state$transient <- list(
-            status = "failed",
+            status = "failed", kind = "upgrade",
             message = paste0("kiro-cli was updated but still lacks the v3 engine (current ",
                              if (is.na(after$version)) "unknown" else after$version, ")."),
             command = .kiro_cli_update_command)
@@ -337,7 +380,7 @@
         state$transient <- list(status = "upgraded", current = after$version)
         publish()
       }), error = function(e) {
-        state$transient <- list(status = "failed", message = conditionMessage(e),
+        state$transient <- list(status = "failed", kind = "upgrade", message = conditionMessage(e),
                                 command = .kiro_cli_update_command)
         NULL
       })
@@ -346,11 +389,116 @@
     invisible(NULL)
   }
 
+  # Plan 189: "Install kiro-cli" runs the official installer in the background,
+  # only after the user confirmed the command shown in the notice.
+  install_failed <- function(message) {
+    list(status = "failed", kind = "install", message = message, command = install_command)
+  }
+  install <- function() {
+    if (!is.null(state$process) || !nzchar(install_command)) return(publish())
+    if (!identical(safe_probe()$status, "missing")) return(publish())
+    state$transient <- list(status = "installing", command = install_command)
+    publish()
+    shell <- unname(Sys.which("bash"))
+    if (!nzchar(shell)) shell <- "/bin/bash"
+    handle <- tryCatch(run_async(shell, c("-c", install_command), timeout = install_timeout,
+      on_done = function(result) {
+        state$process <- NULL
+        if (state$disposed) return(invisible(NULL))
+        ok <- identical(as.integer(result$status), 0L) && !isTRUE(result$timeout)
+        if (!ok) {
+          message <- if (isTRUE(result$timeout)) {
+            sprintf("The installer did not finish within %s seconds.", format(install_timeout))
+          } else .kiro_cli_output_tail(result, empty = "The installer exited without output.")
+          state$transient <- install_failed(message)
+          return(publish())
+        }
+        .kiro_cli_probe_reset()
+        .kiro_acp_args_cache_reset()
+        .kiro_cli_use_local_bin(command)
+        after <- safe_probe(force = TRUE, notice_transition = FALSE)
+        if (!identical(after$status, "supported")) {
+          state$transient <- install_failed(if (identical(after$status, "missing")) {
+            "The installer finished, but kiro-cli was not found (looked on PATH and in ~/.local/bin)."
+          } else {
+            paste0("The installed kiro-cli lacks the v3 engine (current ",
+                   if (is.na(after$version)) "unknown" else after$version, ").")
+          })
+          return(publish())
+        }
+        restart()
+        state$transient <- list(status = "installed", current = after$version)
+        publish()
+      }), error = function(e) {
+        state$transient <- install_failed(conditionMessage(e))
+        NULL
+      })
+    if (identical(state$transient$status, "installing")) state$process <- handle else publish()
+    invisible(NULL)
+  }
+
+  # Plan 189: "Set Kiro API key" opens the shipped installer (Part 2 writes the
+  # `export KIRO_API_KEY=` line of ~/.bashrc); a changed key file restarts the
+  # Kiro processes, which read the key when they start (R/kiro-api-key.R).
+  key_signature <- function() {
+    files <- tryCatch(key_files(), error = function(e) character())
+    unname(as.numeric(suppressWarnings(file.mtime(files))))
+  }
+  watch <- function() {
+    if (state$disposed) { state$watching <- FALSE; return(invisible(NULL)) }
+    if (!identical(key_signature(), state$key_sig)) {
+      state$watching <- FALSE
+      state$auth <- FALSE
+      restart()
+      state$transient <- list(status = "key_saved")
+      return(publish())
+    }
+    if (!installer_running()) { state$watching <- FALSE; return(invisible(NULL)) }
+    schedule(watch, watch_interval)
+  }
+  start_watch <- function() {
+    if (isTRUE(state$watching)) return(invisible(NULL))
+    state$watching <- TRUE
+    schedule(watch, watch_interval)
+  }
+  set_key <- function() {
+    if (is.null(state$key_sig) || !isTRUE(state$watching)) state$key_sig <- key_signature()
+    if (installer_running()) { start_watch(); return(publish()) }
+    if (isTRUE(state$launching)) return(publish())
+    state$launching <- TRUE
+    state$transient <- NULL
+    publish()
+    handle <- tryCatch(launch_installer(
+      on_ready = function(url) {
+        if (state$disposed) return(invisible(NULL))
+        state$launching <- FALSE
+        store$url <- as.character(url)[[1L]]
+        start_watch()
+        publish()
+      },
+      on_error = function(message) {
+        if (state$disposed) return(invisible(NULL))
+        state$launching <- FALSE
+        store$handle <- NULL
+        store$url <- NULL
+        state$transient <- list(status = "failed", kind = "key", message = as.character(message))
+        publish()
+      }), error = function(e) {
+        state$launching <- FALSE
+        state$transient <- list(status = "failed", kind = "key", message = conditionMessage(e))
+        NULL
+      })
+    if (!is.null(handle) && is.null(state$transient)) store$handle <- handle
+    publish()
+  }
+
   action <- function(name, ...) {
     if (state$disposed || !is.character(name) || length(name) != 1L) return(invisible(NULL))
     switch(name,
       ready = NULL,
       upgrade = return(upgrade()),
+      install = return(install()),
+      set_key = return(set_key()),
       later = {
         current <- view()
         if (identical(current$status, "update")) {
@@ -360,7 +508,12 @@
         }
       },
       dismiss = {
-        if (!identical(state$transient$status, "upgrading")) state$transient <- NULL
+        busy <- isTRUE(state$transient$status %in% c("upgrading", "installing"))
+        if (!is.null(state$transient)) {
+          if (!busy) state$transient <- NULL
+        } else if (isTRUE(state$auth)) {
+          state$auth <- FALSE
+        }
       },
       recheck = {
         if (is.null(state$process)) state$transient <- NULL
@@ -413,6 +566,11 @@
       invisible(NULL)
     },
     action = action,
+    report_auth = function() {
+      if (state$disposed) return(invisible(NULL))
+      state$auth <- TRUE
+      publish()
+    },
     subscribe = subscribe,
     bind = bind,
     running = function() state$process,

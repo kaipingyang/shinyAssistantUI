@@ -394,3 +394,9 @@ RStudio 2026.10.1 已有 Sidebar 区域（命令 `layoutZoomSidebar` / `layoutZo
 
 2026-12-02 真实 RStudio 2026.10.1 核实：命令面板与 Sidebar 有关的只有 Show/Hide Sidebar、Move Sidebar Location Left/Right、Zoom Sidebar（Ctrl+Alt+Shift+F10）、Adjust Sidebar Splitter，**没有“把 Viewer 放进 Sidebar”的命令**；做法是空 Sidebar 的 Configure Panes…（= Tools → Global Options → Pane Layout）在 *Sidebar on Left* 列勾选 Viewer。已写入 README 与更新教程（含截图，`~/pwb_runs/sidebar-shot/shots.R` 可重拍）。注意：Sidebar 默认约 400 px，插件历史列表展开时聊天区很窄（约 170 px），建议拖宽或收起历史列表；可考虑 Viewer 宽度 < 480 px 时默认收起插件历史列表。
 MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 claude-kiro 代理作为其 Anthropic baseURL（均未实测）。
+
+### OPT-027 Kiro 新用户上手：安装 kiro-cli、设置 Kiro API key　【完成，P1；Plan 189；0.5.7.9029】
+2026-12-02 实习生反馈：没装 kiro-cli 时打开 Kiro Chat 无提示，发送后才在 Background Job 报 “not found”；
+没有 key 时只见 `ACP error -32000: Authentication required`。方案：kiro-cli 提示条新增 missing（确认后后台执行官方
+`curl -fsSL https://cli.kiro.dev/install | bash`，`~/.local/bin` 兜底解析）与 auth（打开包内安装器第 2 部分写
+`~/.bashrc`，保存后重启 Kiro 进程）两种状态；不自动执行、不显示 key。key 读取兜底已在 9027 完成。

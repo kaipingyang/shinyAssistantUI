@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.7.9029
+
+- **Kiro Chat 帮新用户装好 kiro-cli**：没装 kiro-cli 时，打开 Kiro Chat 就提示 “Kiro CLI (kiro-cli) is not installed.” 并提供 **Install kiro-cli**。点击后先确认（显示要执行的官方命令 `curl -fsSL https://cli.kiro.dev/install | bash`，并提示会修改 `~/.bashrc`、向 `~/.local/bin` 添加文件），确认后在后台安装，装好即可聊天，不用刷新。可用 `options(shinyAssistantUI.kiro_cli_install_command = "")` 关闭安装按钮（只显示说明）。
+- **找得到 `~/.local/bin` 里的 kiro-cli**：R 会话的 PATH 里没有 `~/.local/bin` 时（常见于会话启动后才安装），插件也能找到 kiro-cli，不再误报 “not found”。
+- **没有 Kiro API key 时给出入口**：Kiro 返回 “Authentication required” 时，提示条显示 **Set Kiro API key**，打开包内安装器的第 2 部分填写 key；保存后插件自动重启 Kiro，重发消息即可。聊天里的错误也附上了这一步提示。
+
 # shinyAssistantUI 0.5.7.9028
 
 - **claude-kiro 安装器（随包副本同步团队版本）**：

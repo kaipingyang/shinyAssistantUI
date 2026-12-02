@@ -212,11 +212,17 @@ shinyAssistantUI::claude_addin(viewer = "pane") # dock in the Viewer pane
   is stored in `~/.shinyassistantui/shared/backend.json` (`~/.claude_addin/backend.json` until the
   storage migration has run) and connected sessions reconnect on their next turn.
 - **Kiro Chat / Kiro Workspace** (`kiro_addin()`, `kiro_workspace_addin()`) run `kiro-cli acp`
-  and need a kiro-cli with the v3 engine (3.0+; the addin checks and offers the upgrade). Kiro
+  and need a kiro-cli with the v3 engine (3.0+; the addin checks and offers the upgrade). Without
+  kiro-cli the addin offers **Install kiro-cli**, which runs the official installer
+  (`curl -fsSL https://cli.kiro.dev/install | bash`) only after you confirm it; it finds kiro-cli in
+  `~/.local/bin` even when the R session's PATH lacks it. Set
+  `options(shinyAssistantUI.kiro_cli_install_command = "")` to show instructions only. Kiro
   needs either `kiro-cli login` or a Kiro API key: `KIRO_API_KEY` in the environment, or — when
   the R session does not have it, e.g. the key was added after the Workbench session started —
   the `export KIRO_API_KEY=...` line of `~/.bashrc`, read with claude-kiro's rules (last line
-  wins, literal values only) and passed only to kiro-cli.
+  wins, literal values only) and passed only to kiro-cli. When Kiro answers "Authentication
+  required", the notice offers **Set Kiro API key** (the bundled installer's key step); Kiro
+  restarts once the key is saved.
 - Requires [`ClaudeAgentSDK`](https://github.com/kaipingyang/ClaudeAgentSDK) `>= 0.2.5.9001`
   and a working `claude` CLI. Update both packages and restart the existing addin Background
   Job: an already-running R process does not reload either package automatically.

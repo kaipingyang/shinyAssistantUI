@@ -88,6 +88,13 @@ handle_message <- function(m) {
     return(invisible(NULL))
   }
   if (identical(method, "session/new")) {
+    # Plan 189: FAKE_KIRO_REQUIRE_KEY=1 answers like a kiro-cli without a key.
+    if (identical(Sys.getenv("FAKE_KIRO_REQUIRE_KEY"), "1") && !nzchar(Sys.getenv("KIRO_API_KEY"))) {
+      send(list(jsonrpc = "2.0", id = m$id, error = list(code = -32000L, message = paste(
+        "Authentication required. Not logged in. Set the KIRO_API_KEY environment",
+        "variable or run kiro-cli login first."))))
+      return(invisible(NULL))
+    }
     sessions <<- sessions + 1L
     sid <- paste0("session-", sessions)
     session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),

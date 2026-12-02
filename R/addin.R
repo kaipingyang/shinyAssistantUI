@@ -492,7 +492,11 @@
       adapter, project_for,
       cli_available = kiro_cli_available, command = kiro_command,
       permission_mode = kiro_options$permission_mode,
-      cli_gate = kiro_cli_gate
+      cli_gate = kiro_cli_gate,
+      # Plan 189: "not logged in" -> the "Set Kiro API key" notice.
+      on_auth_error = function() {
+        if (!is.null(kiro_cli_service)) kiro_cli_service$report_auth()
+      }
     )
     # Plan 176: the composer switch persists to kiro/settings.json.
     handler <- .kiro_persist_permission_mode(handler)
