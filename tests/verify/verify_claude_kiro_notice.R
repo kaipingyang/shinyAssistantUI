@@ -1,6 +1,9 @@
 #!/usr/bin/env Rscript
 # Gate (AUI_KIRO_STATUS=outdated|missing): claude-kiro notice -> Upgrade/Install opens the shipped installer app in a
 # new tab (opened at click time, then navigated) -> Later hides the notice.
+# AUI_KIRO_STATUS=current-flow: Install -> the launcher turns current while the app
+# runs gc() every second -> the installer must stay alive (field report 2026-12-02)
+# -> Settings "claude-kiro setup" reopens that same installer.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
@@ -11,11 +14,16 @@ main <- function() {
   cleanup <- make_verification_cleanup(function() browser, function() app, character())
   on.exit(cleanup(), add = TRUE)
   status <- Sys.getenv("AUI_KIRO_STATUS", "outdated")
-  stopifnot(status %in% c("outdated", "missing"))
-  app <- callr::r_bg(function(root, port, status) {
-    setwd(root); Sys.setenv(AUI_KIRO_STATUS = status)
+  stopifnot(status %in% c("outdated", "missing", "current-flow"))
+  flow <- identical(status, "current-flow")
+  status_file <- tempfile("kiro-status-")
+  writeLines(if (flow) "missing" else status, status_file)
+  if (flow) status <- "missing"
+  app <- callr::r_bg(function(root, port, status, status_file, flow) {
+    setwd(root); Sys.setenv(AUI_KIRO_STATUS = status, AUI_KIRO_STATUS_FILE = status_file)
+    if (flow) Sys.setenv(AUI_KIRO_GC = "1")
     shiny::runApp("tests/verify/claude_kiro_notice_app.R", host = "127.0.0.1", port = port, launch.browser = FALSE)
-  }, args = list(root = root, port = port, status = status), supervise = TRUE)
+  }, args = list(root = root, port = port, status = status, status_file = status_file, flow = flow), supervise = TRUE)
   for (i in 1:300) { if (!app$is_alive() || tryCatch({ readLines(sprintf("http://127.0.0.1:%d/", port), warn = FALSE); TRUE }, error = function(e) FALSE)) break; Sys.sleep(0.1) }
   browser <- ChromoteSession$new(width = 1000, height = 760)
   errors <- list()
@@ -57,6 +65,32 @@ main <- function() {
   record("pre-opened tab navigated to the installer", nzchar(url) && identical(tab_url, url))
   page <- tryCatch(paste(readLines(url, warn = FALSE), collapse = "\n"), error = function(e) "")
   record("installer page is the setup-claude-kiro app", grepl("claude-kiro", page, ignore.case = TRUE))
+  if (flow) {
+    alive <- function() isTRUE(tryCatch(nzchar(paste(readLines(url, warn = FALSE), collapse = "")),
+                                         error = function(e) FALSE))
+    writeLines("current", status_file)
+    record("notice hides once claude-kiro is current",
+           wait_for("!document.querySelector('[data-slot=aui_claude_kiro_notice]')", 15))
+    Sys.sleep(5)    # several watch ticks and gc() runs
+    record("installer survives gc after the launcher turned current", alive())
+    click("button[aria-label=Settings]")
+    record("Settings shows claude-kiro setup",
+           wait_for("!!document.querySelector('[data-slot=aui_claude_kiro_setup] button')", 10))
+    before2 <- vapply(browser$parent$Target$getTargets()$targetInfos, function(t) t$targetId, "")
+    click("[data-slot=aui_claude_kiro_setup] button")
+    record("Settings reopens the same installer",
+           wait_for(sprintf("document.querySelector('[data-slot=aui_claude_kiro_link]')?.href===%s",
+                            toJSON(url, auto_unbox = TRUE)), 20))
+    t <- Sys.time() + 20; tab2 <- ""
+    while (Sys.time() < t) {
+      infos <- browser$parent$Target$getTargets()$targetInfos
+      new <- Filter(function(x) identical(x$type, "page") && !(x$targetId %in% before2), infos)
+      if (length(new) && identical(new[[1]]$url, url)) { tab2 <- new[[1]]$url; break }
+      Sys.sleep(0.25)
+    }
+    record("Settings click navigated a new tab to the installer", identical(tab2, url))
+    click("button[aria-label=Settings]")
+  }
   click("[data-slot=aui_claude_kiro_dismiss]")
   record("Later hides the notice",
          wait_for("!document.querySelector('[data-slot=aui_claude_kiro_notice]')", 10))

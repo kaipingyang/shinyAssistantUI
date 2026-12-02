@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.7.9026
+
+- **claude-kiro 安装器不再中途关闭**：装好 claude-kiro 后，插件不再丢掉安装器进程，安装器保持打开，用户可以继续在第 2 步粘贴 Kiro API key（此前安装器会在粘贴 key 时被回收，页面“没有反应”，key 也没保存）。插件页面刷新也不会关闭它。
+- **保存 key 后自动重连 Kiro 代理**：安装器打开期间，claude-kiro 装好或 `~/.bashrc` / `~/.Renviron` 中的 key 变化时自动重试 Kiro 代理，不需要再点 Retry。
+- **随时可以打开安装器**：Settings 中 Model backend 为 Kiro 时常驻 “claude-kiro setup” 按钮（安装、升级、设置 API key、端到端测试）；Kiro 代理未就绪时，状态栏 Retry 旁新增 “Open setup”。
+
 # shinyAssistantUI 0.5.7.9025
 
 - **Performance Orb 不再压住发送按钮**：输入框伸到右下角时（窄 Viewer，或 Kiro / Claude 页面有对话后），Orb 自动移到输入框上方；宽布局仍在右下角。

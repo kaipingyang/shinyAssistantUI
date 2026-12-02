@@ -48,6 +48,7 @@ new_kiro_plugin <- function(status_seq, launch = NULL) {
   calls$launch <- 0L
   calls$sent <- list()
   plugin <- .new_claude_kiro_addin_plugin(
+    installer_store = new.env(parent = emptyenv()), key_files = function() character(),
     status = function() {
       calls$status <- calls$status + 1L
       list(status = status_seq[[min(calls$status, length(status_seq))]])
@@ -205,4 +206,103 @@ test_that("installer URL prefers rserver-url, then translateLocalUrl, then local
     .claude_kiro_public_url(5555, rserver_url = function(port) NULL,
                             translate = function(u) stop("no rstudio")),
     "http://127.0.0.1:5555/")
+})
+
+# Field report 2026-12-02: the installer installed claude-kiro, then the addin
+# dropped its handle (launcher "current"); GC killed the installer while the user
+# was pasting the API key, and nothing retried the Kiro proxy afterwards.
+new_watch_plugin <- function(status_seq, key_dir, store = new.env(parent = emptyenv())) {
+  calls <- new.env()
+  calls$status <- 0L
+  calls$launch <- 0L
+  calls$retries <- 0L
+  calls$alive <- TRUE
+  calls$killed <- 0L
+  calls$sent <- list()
+  calls$tick <- NULL
+  plugin <- .new_claude_kiro_addin_plugin(
+    status = function() {
+      calls$status <- calls$status + 1L
+      list(status = status_seq[[min(calls$status, length(status_seq))]])
+    },
+    launch_installer = function(on_ready, on_error) {
+      calls$launch <- calls$launch + 1L
+      on_ready("https://example.test/p/abcd/")
+      list(alive = function() calls$alive, kill = function() calls$killed <- calls$killed + 1L)
+    },
+    schedule = function(fn, delay) calls$tick <- fn,
+    on_launcher_current = function() calls$retries <- calls$retries + 1L,
+    key_files = function() file.path(key_dir, c(".bashrc", ".Renviron")),
+    installer_store = store
+  )
+  list(plugin = plugin, calls = calls, store = store)
+}
+
+test_that("the installer stays tracked after claude-kiro becomes current, and a saved key retries the proxy", {
+  key_dir <- withr::local_tempdir()
+  k <- new_watch_plugin(list("missing", "missing", "current"), key_dir)
+  shiny::testServer(function(input, output, session) {
+    k$plugin$bind(session, "chat_input")
+  }, {
+    session$sendCustomMessage <- function(type, message) {
+      k$calls$sent[[length(k$calls$sent) + 1L]] <- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_claude_kiro_action = list(action = "upgrade", requestId = "i", ts = 1))
+    session$flushReact()
+    expect_identical(tail(k$calls$sent, 1L)[[1L]]$message$status, "installer")
+    # Part 1 done: the launcher is current -> notice hides, proxy retried once,
+    # but the installer handle is kept (the user still has to paste the key).
+    k$calls$tick()
+    expect_identical(tail(k$calls$sent, 1L)[[1L]]$message$status, "hidden")
+    expect_identical(k$calls$retries, 1L)
+    expect_false(is.null(k$store$handle))
+    expect_identical(k$store$url, "https://example.test/p/abcd/")
+    # Nothing changed -> no further retries.
+    k$calls$tick()
+    expect_identical(k$calls$retries, 1L)
+    # Part 2: the installer writes the key -> proxy retried again.
+    writeLines("export KIRO_API_KEY='ksk_test'", file.path(key_dir, ".bashrc"))
+    Sys.setFileTime(file.path(key_dir, ".bashrc"), Sys.time() + 5)
+    k$calls$tick()
+    expect_identical(k$calls$retries, 2L)
+    # The user closes the installer: handle released, watching stops.
+    k$calls$alive <- FALSE
+    tick <- k$calls$tick
+    k$calls$tick <- NULL
+    tick()
+    expect_null(k$store$handle)
+    expect_null(k$calls$tick)
+    expect_identical(tail(k$calls$sent, 1L)[[1L]]$message$status, "hidden")
+  })
+})
+
+test_that("a running installer is reused after the addin page reloads and is not killed on dispose", {
+  key_dir <- withr::local_tempdir()
+  store <- new.env(parent = emptyenv())
+  first <- new_watch_plugin(list("current"), key_dir, store)
+  shiny::testServer(function(input, output, session) first$plugin$bind(session, "chat_input"), {
+    session$sendCustomMessage <- function(type, message) invisible(NULL)
+    session$flushReact()
+    session$setInputs(chat_input_claude_kiro_action = list(action = "upgrade", requestId = "a", ts = 1))
+    session$flushReact()
+  })
+  expect_identical(first$calls$launch, 1L)
+  first$plugin$dispose()
+  expect_identical(first$calls$killed, 0L)
+  expect_false(is.null(store$handle))
+
+  second <- new_watch_plugin(list("current"), key_dir, store)
+  shiny::testServer(function(input, output, session) second$plugin$bind(session, "chat_input"), {
+    session$sendCustomMessage <- function(type, message) {
+      second$calls$sent[[length(second$calls$sent) + 1L]] <- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_claude_kiro_action = list(action = "upgrade", requestId = "b", ts = 1))
+    session$flushReact()
+    last <- tail(second$calls$sent, 1L)[[1L]]$message
+    expect_identical(last$status, "installer")
+    expect_identical(last$url, "https://example.test/p/abcd/")
+  })
+  expect_identical(second$calls$launch, 0L)
 })

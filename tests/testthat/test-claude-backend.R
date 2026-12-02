@@ -236,6 +236,7 @@ test_that("claude-kiro notice carries the backend, hides on copilot, and switche
   backend <- "kiro"; switched <- character()
   k <- new.env(); k$sent <- list()
   plugin <- .new_claude_kiro_addin_plugin(
+    installer_store = new.env(parent = emptyenv()), key_files = function() character(),
     status = function() list(status = "missing"),
     backend = function() backend,
     set_backend = function(value) { switched <<- c(switched, value); backend <<- value; TRUE },
@@ -260,6 +261,7 @@ test_that("claude-kiro notice carries the backend, hides on copilot, and switche
 test_that("a finished install tells the addin so the Kiro proxy can start", {
   st <- "missing"; ready <- 0L; queue <- list()
   plugin <- .new_claude_kiro_addin_plugin(
+    installer_store = new.env(parent = emptyenv()), key_files = function() character(),
     status = function() list(status = st),
     launch_installer = function(on_ready, on_error) { on_ready("http://x/"); list(alive = function() TRUE, kill = function() NULL) },
     on_launcher_current = function() ready <<- ready + 1L,
@@ -279,6 +281,7 @@ test_that("a backend switch in one session reaches every open session", {
   backend <- "kiro"
   registry <- new.env(parent = emptyenv())
   make <- function() .new_claude_kiro_addin_plugin(
+    installer_store = new.env(parent = emptyenv()), key_files = function() character(),
     status = function() list(status = "current"),
     backend = function() backend,
     set_backend = function(value) { backend <<- value; TRUE },

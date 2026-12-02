@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDownIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
+import { openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { RunROutputReviewToggle } from "@/components/assistant-ui/run-r-review-panel";
 import type {
@@ -329,6 +330,30 @@ export function BackendSelect() {
   );
 }
 
+// Addin only: a permanent way back into the claude-kiro installer (install,
+// upgrade, Kiro API key, end-to-end test), whatever the launcher state.
+export function ClaudeKiroSetupButton() {
+  const { claudeKiro } = useShinyConfig();
+  if (!claudeKiro || claudeKiro.state?.backend !== "kiro") return null;
+  const busy = claudeKiro.state?.status === "opening";
+  return (
+    <div
+      className="aui-claude-kiro-setup mt-2 flex items-center justify-between gap-2 text-xs"
+      data-slot="aui_claude_kiro_setup"
+    >
+      <span className="text-muted-foreground">Install, upgrade or set the Kiro API key</span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => openClaudeKiroInstaller(claudeKiro.act)}
+        className="shrink-0 rounded border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-50"
+      >
+        {busy ? "Opening…" : "claude-kiro setup"}
+      </button>
+    </div>
+  );
+}
+
 export function CopilotAutoStartToggle() {
   const { autoStartCopilotApi, setAutoStartCopilotApi, claudeKiro } = useShinyConfig();
   if (autoStartCopilotApi === undefined || !setAutoStartCopilotApi) return null;
@@ -523,6 +548,7 @@ export function SidebarSettings() {
           <RunROutputReviewToggle />
           <ShowClaudeEditsInRStudioToggle />
           <BackendSelect />
+          <ClaudeKiroSetupButton />
           <CopilotAutoStartToggle />
           <DiagnosticsControls />
           <MemoryMonitorControl />
