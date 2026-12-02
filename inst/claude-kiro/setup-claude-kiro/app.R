@@ -261,8 +261,12 @@ ui <- page_sidebar(
               span(class = "spinner-border spinner-border-sm me-2"), "Checking…")),
         conditionalPanel("output.key_state == 'done'",
           div(class = "alert alert-success mb-2",
-              ico("✔"), " A key is saved. To replace it, paste a new one in Step 2.")),
+              ico("✔"), " A Kiro API key is saved — nothing to do here. ",
+              actionLink("replace_key", "Replace it with a new key…"))),
 
+        # Steps 1-2 only when a key is still needed, or on "Replace it…": with a
+        # key already saved, a form asking for one was taken as "the key is missing".
+        conditionalPanel("output.key_form_open",
         div(class = "border rounded p-3 mb-3",
           h6(class = "fw-bold", "Step 1 — Create a key on the Kiro website"),
           tags$ol(class = "small mb-2 ps-3",
@@ -290,6 +294,7 @@ ui <- page_sidebar(
             ico("⚠"), " Before sharing your ", tags$code(".bashrc"), " with anyone, remove that line."),
           passwordInput("api_key", NULL, placeholder = "ksk_…", width = "100%"),
           input_task_button("btn_key", "💾 Save key")
+        )
         )
       )
     ),
@@ -363,7 +368,8 @@ server <- function(input, output, session) {
     checking = TRUE,
     log = character(0),
     proc = NULL,          # running install or smoke test
-    proc_kind = NULL
+    proc_kind = NULL,
+    replace_key = FALSE   # Part 2 form opened on purpose although a key is saved
   )
 
   append_log <- function(lines) {
@@ -775,6 +781,16 @@ server <- function(input, output, session) {
     if (!length(st) || st == "CHECKING") "checking" else if (st == "DONE") "done" else "todo"
   })
   outputOptions(output, "key_state", suspendWhenHidden = FALSE)
+  # Open while a key is needed; a re-check (CHECKING) keeps the last answer so
+  # the form does not vanish under the user while they type.
+  key_needed <- reactiveVal(FALSE)
+  observe({
+    st <- rv$status$state[rv$status$id == "api_key"]
+    if (length(st) == 1L && st != "CHECKING") key_needed(st != "DONE")
+  })
+  output$key_form_open <- reactive(isTRUE(rv$replace_key) || key_needed())
+  outputOptions(output, "key_form_open", suspendWhenHidden = FALSE)
+  observeEvent(input$replace_key, rv$replace_key <- !isTRUE(rv$replace_key))
 
   observeEvent(input$btn_key, {
     key <- trimws(input$api_key)
@@ -788,6 +804,7 @@ server <- function(input, output, session) {
     append_log(c("── Saving Kiro API key ──", grep("^STATUS\\|", res$lines, value = TRUE, invert = TRUE)))
     if (res$ok) {
       showNotification("Key saved.", type = "message")
+      rv$replace_key <- FALSE
       auto_smoke_tried <<- FALSE     # a new key gets its own end-to-end test
       start_check(c("api_key", "smoke"))
     } else {

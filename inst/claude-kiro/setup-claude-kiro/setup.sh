@@ -67,7 +67,10 @@ EOF
 
 cmd_install() {
   echo "── Running setup (idempotent) ──"
-  local step rc
+  local step rc failed=""
+  # A failed step does not stop the others: e.g. a Claude Code download that
+  # fails must not leave an old claude-kiro in place (it looked like the
+  # claude-kiro step itself never worked).
   for step in $INSTALL_STEPS; do
     printf '\n▶ %s\n' "$step"
     "do_$step" | _render
@@ -75,14 +78,17 @@ cmd_install() {
     # raw STATUS line right after each step, so the GUI can update step by step
     "check_$step" 2>/dev/null || true
     if [ "$rc" != 0 ]; then
-      echo ""
-      echo "${C_RED}✗ Step '$step' did not complete.${C_OFF} Fix the error above, then re-run:"
-      echo "  ./setup.sh install     (completed steps are skipped)"
-      return 1
+      echo "${C_RED}✗ Step '$step' did not complete${C_OFF} — continuing with the other steps."
+      failed="$failed $step"
     fi
   done
   echo ""
   cmd_check
+  if [ -n "$failed" ]; then
+    echo "${C_RED}✗ Not completed:${failed}.${C_OFF} Fix the errors above, then re-run:"
+    echo "  ./setup.sh install     (completed steps are skipped)"
+    return 1
+  fi
 }
 
 cmd_interactive() {

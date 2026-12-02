@@ -64,7 +64,7 @@ main <- function() {
   value <- function(code, s = browser) s$Runtime$evaluate(code, returnByValue = TRUE)$result$value
   wait_for <- function(code, secs, s = browser) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(tryCatch(value(code, s), error = function(e) FALSE))) return(TRUE); Sys.sleep(0.25) }; FALSE }
   click <- function(sel, s = browser) {
-    p <- value(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()", toJSON(sel, auto_unbox = TRUE)), s)
+    p <- value(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return null;e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()", toJSON(sel, auto_unbox = TRUE)), s)
     if (is.null(p)) stop("missing ", sel)
     s$Input$dispatchMouseEvent(type = "mousePressed", x = p$x, y = p$y, button = "left", clickCount = 1L)
     s$Input$dispatchMouseEvent(type = "mouseReleased", x = p$x, y = p$y, button = "left", clickCount = 1L)
