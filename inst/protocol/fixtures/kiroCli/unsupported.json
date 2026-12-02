@@ -1,0 +1,5 @@
+{
+  "status": "unsupported",
+  "current": "2.9.0",
+  "command": "kiro-cli update"
+}
