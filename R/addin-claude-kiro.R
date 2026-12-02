@@ -118,6 +118,13 @@
   list(alive = function() proc$is_alive(), kill = function() try(proc$kill(), silent = TRUE))
 }
 
+# One installer per R process (the addin's Background Job). The handle lives here,
+# not in a session: callr kills a process whose handle is garbage collected, so a
+# dropped handle used to close the installer while the user was pasting the key.
+.claude_kiro_installer_store <- new.env(parent = emptyenv())
+
+.claude_kiro_key_files <- function() path.expand(c("~/.bashrc", "~/.Renviron"))
+
 # Addin-only binding. UI states: hidden | missing | outdated | opening | installer | failed.
 # "missing" (no ~/.local/bin/claude-kiro) offers the same installer to install it.
 .new_claude_kiro_addin_plugin <- function(
@@ -130,15 +137,18 @@
     backend = function() "kiro",
     set_backend = NULL,
     on_launcher_current = NULL,
-    registry = NULL) {
+    registry = NULL,
+    key_files = .claude_kiro_key_files,
+    installer_store = .claude_kiro_installer_store) {
   # Open sessions of one addin app share `registry`, so a backend switch in one
   # session is shown in all of them.
   if (is.null(registry)) registry <- new.env(parent = emptyenv())
   key <- paste0("kiro-", .diagnostics_hex_token() %||% as.character(stats::runif(1)))
   state <- new.env(parent = emptyenv())
   state$dismissed <- FALSE
-  state$installer <- NULL
-  state$installer_url <- NULL
+  store <- installer_store
+  state$watching <- FALSE
+  state$setup_sig <- NULL
   state$request_id <- NULL
   state$session <- NULL
   state$input_id <- NULL
@@ -150,11 +160,11 @@
   }
   current_backend <- function() tryCatch(as.character(backend())[[1L]], error = function(e) "kiro")
   view <- function(launcher = safe_status()) {
-    if (!identical(current_backend(), "kiro") && is.null(state$installer)) return(list(status = "hidden"))
-    if (state$dismissed && is.null(state$installer)) return(list(status = "hidden"))
+    if (!identical(current_backend(), "kiro") && is.null(store$handle)) return(list(status = "hidden"))
+    if (state$dismissed && is.null(store$handle)) return(list(status = "hidden"))
     if (identical(launcher, "current")) return(list(status = "hidden"))
     if (identical(launcher, "missing")) return(list(status = "missing"))
-    if (!identical(launcher, "outdated") && is.null(state$installer)) {
+    if (!identical(launcher, "outdated") && is.null(store$handle)) {
       return(list(status = "hidden"))
     }
     list(status = "outdated")
@@ -174,35 +184,58 @@
   }
 
   installer_running <- function() {
-    !is.null(state$installer) && isTRUE(tryCatch(state$installer$alive(), error = function(e) FALSE))
+    !is.null(store$handle) && isTRUE(tryCatch(store$handle$alive(), error = function(e) FALSE))
   }
 
-  # While the installer is open, look again every few seconds so the notice
-  # disappears by itself once the upgrade is done.
+  # What the installer changes: the launcher, and the files holding the Kiro API key.
+  setup_signature <- function(launcher) {
+    files <- tryCatch(key_files(), error = function(e) character())
+    list(launcher = launcher,
+         keys = unname(as.numeric(suppressWarnings(file.mtime(files)))))
+  }
+  setup_changed <- function() {
+    if (is.function(on_launcher_current)) tryCatch(on_launcher_current(), error = function(e) NULL)
+  }
+  # While the installer is open, look again every few seconds: hide the notice
+  # once the launcher is current, and retry the Kiro proxy whenever the launcher
+  # or the key changes (the key is pasted after the install). The installer
+  # stays open until the user closes it.
   watch <- function() {
-    if (state$disposed || is.null(state$installer)) return(invisible(NULL))
-    if (identical(safe_status(), "current")) {
-      state$installer <- NULL
-      state$installer_url <- NULL
-      publish(list(status = "hidden"))
-      if (is.function(on_launcher_current)) tryCatch(on_launcher_current(), error = function(e) NULL)
+    if (state$disposed || is.null(store$handle)) {
+      state$watching <- FALSE
       return(invisible(NULL))
+    }
+    launcher <- safe_status()
+    sig <- setup_signature(launcher)
+    changed <- !identical(sig, state$setup_sig)
+    state$setup_sig <- sig
+    if (changed && identical(launcher, "current")) {
+      publish(list(status = "hidden"))
+      setup_changed()
     }
     if (!installer_running()) {
-      state$installer <- NULL
-      state$installer_url <- NULL
-      publish(view())
+      store$handle <- NULL
+      store$url <- NULL
+      state$watching <- FALSE
+      if (!changed) publish(view(launcher))
       return(invisible(NULL))
     }
+    schedule(watch, recheck_interval)
+  }
+  start_watch <- function() {
+    if (state$watching) return(invisible(NULL))
+    state$watching <- TRUE
     schedule(watch, recheck_interval)
   }
 
   upgrade <- function(request_id) {
     state$request_id <- request_id
+    state$setup_sig <- setup_signature(safe_status())
     if (installer_running()) {
+      start_watch()
       # Reuse it: ready, or still starting (its on_ready will publish the URL).
-      publish(if (!is.null(state$installer_url)) {
-        list(status = "installer", url = state$installer_url)
+      publish(if (!is.null(store$url)) {
+        list(status = "installer", url = store$url)
       } else list(status = "opening"))
       return(invisible(NULL))
     }
@@ -211,14 +244,14 @@
     handle <- tryCatch(launch_installer(
       on_ready = function(url) {
         if (state$disposed) return(invisible(NULL))
-        state$installer_url <- url
+        store$url <- url
         publish(list(status = "installer", url = url))
-        if (!started) { started <<- TRUE; schedule(watch, recheck_interval) }
+        if (!started) { started <<- TRUE; start_watch() }
       },
       on_error = function(message) {
         if (state$disposed) return(invisible(NULL))
-        state$installer <- NULL
-        state$installer_url <- NULL
+        store$handle <- NULL
+        store$url <- NULL
         publish(list(status = "failed", message = as.character(message)))
       }
     ), error = function(e) {
@@ -226,7 +259,7 @@
       NULL
     })
     if (!is.null(handle) && identical(state$latest$status, "failed")) handle <- NULL
-    if (!is.null(handle)) state$installer <- handle
+    if (!is.null(handle)) store$handle <- handle
     invisible(NULL)
   }
 
@@ -245,8 +278,8 @@
         recheck = {
           launcher <- safe_status()
           publish(if (!identical(launcher, "current") && installer_running() &&
-                        !is.null(state$installer_url)) {
-            list(status = "installer", url = state$installer_url)
+                        !is.null(store$url)) {
+            list(status = "installer", url = store$url)
           } else view(launcher))
         },
         dismiss = {
@@ -279,15 +312,15 @@
     bind = bind,
     refresh = function() {
       if (state$disposed) return(invisible(NULL))
-      publish(if (installer_running() && !is.null(state$installer_url)) {
-        list(status = "installer", url = state$installer_url)
+      publish(if (installer_running() && !is.null(store$url)) {
+        list(status = "installer", url = store$url)
       } else view())
     },
     dispose = function() {
       if (exists(key, envir = registry, inherits = FALSE)) rm(list = key, envir = registry)
       state$disposed <- TRUE
-      if (!is.null(state$installer)) state$installer$kill()
-      state$installer <- NULL
+      # The installer outlives this page (a reload must not close it); it ends
+      # with the Background Job, or when the user closes it.
       invisible(NULL)
     }
   )

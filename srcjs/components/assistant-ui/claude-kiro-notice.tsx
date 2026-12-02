@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, type FC } from "react";
 import type { ClaudeKiroAction, ClaudeKiroState } from "../../claude-kiro-addon";
 
 export type ClaudeKiroNoticeProps = {
@@ -11,37 +11,46 @@ let requestCounter = 0;
 
 // The installer URL arrives after a round trip to R, too late for the click's
 // user activation, so the tab is opened at click time and pointed at the
-// installer when the URL comes back.
+// installer when the URL comes back. The pending tab is module-level so any
+// entry point (notice, Settings, proxy status) can open it while the notice —
+// always mounted when the addon exists — resolves it.
+let pending: { id: string; win: Window | null } | null = null;
+
+export function openClaudeKiroInstaller(
+  act: (action: ClaudeKiroAction, extra?: Record<string, unknown>) => void,
+  openWindow: () => Window | null = () => window.open("", "_blank"),
+): void {
+  requestCounter += 1;
+  const id = `kiro-${Date.now()}-${requestCounter}`;
+  // A tab from an earlier click that has not been pointed anywhere yet is reused.
+  let win: Window | null = pending?.win && !pending.win.closed ? pending.win : null;
+  if (!win) { try { win = openWindow(); } catch { win = null; } }
+  // Keep the handle but cut the link back to this page (like rel="noopener").
+  if (win) { try { win.opener = null; } catch { /* cross-origin */ } }
+  pending = { id, win };
+  act("upgrade", { requestId: id });
+}
+
+/** Test hook. */
+export function resetClaudeKiroInstallerPending(): void { pending = null; }
+
 export const ClaudeKiroNotice: FC<ClaudeKiroNoticeProps> = ({
   state, act, openWindow = () => window.open("", "_blank"),
 }) => {
-  const pending = useRef<{ id: string; win: Window | null } | null>(null);
-
   useEffect(() => {
-    const p = pending.current;
+    const p = pending;
     if (!p || !state || state.requestId !== p.id) return;
     if (state.status === "installer" && state.url) {
       if (p.win && !p.win.closed) p.win.location.href = state.url;
-      pending.current = null;
+      pending = null;
     } else if (state.status === "failed" || state.status === "hidden") {
       if (p.win && !p.win.closed) p.win.close();
-      pending.current = null;
+      pending = null;
     }
   }, [state]);
 
   if (!state || state.status === "hidden" || !act) return null;
-  const upgrade = () => {
-    requestCounter += 1;
-    const id = `kiro-${Date.now()}-${requestCounter}`;
-    // A tab from an earlier click that has not been pointed anywhere yet is reused.
-    let win: Window | null = pending.current?.win && !pending.current.win.closed
-      ? pending.current.win : null;
-    if (!win) { try { win = openWindow(); } catch { win = null; } }
-    // Keep the handle but cut the link back to this page (like rel="noopener").
-    if (win) { try { win.opener = null; } catch { /* cross-origin */ } }
-    pending.current = { id, win };
-    act("upgrade", { requestId: id });
-  };
+  const upgrade = () => openClaudeKiroInstaller(act, openWindow);
   const busy = state.status === "opening";
   return (
     <div
