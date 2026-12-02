@@ -6,9 +6,9 @@ import {
   parseClaudeKiroAddon,
   parseClaudeKiroState,
 } from "./claude-kiro-addon";
-import { ClaudeKiroNotice } from "./components/assistant-ui/claude-kiro-notice";
+import { ClaudeKiroNotice, resetClaudeKiroInstallerPending } from "./components/assistant-ui/claude-kiro-notice";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); resetClaudeKiroInstallerPending(); });
 
 describe("claude-kiro addon parsing", () => {
   it("accepts only known states and http(s) URLs", () => {

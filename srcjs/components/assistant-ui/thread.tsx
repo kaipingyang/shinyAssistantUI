@@ -1,7 +1,7 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
-import { ClaudeKiroNotice } from "./claude-kiro-notice";
+import { ClaudeKiroNotice, openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ShinyKiroCliNotice } from "./kiro-cli-notice";
 import type { CopilotServiceState } from "@/copilot-service-addon";
 import { formatMessageTime } from "@/helpers";
@@ -754,10 +754,10 @@ export function serviceStatusLabel(state: CopilotServiceState): string {
   return labels[state.status];
 }
 
-const ShinyServiceStatus: FC = () => {
+export const ShinyServiceStatus: FC = () => {
   const {
     serviceState, pendingServiceSubmissions, retryService,
-    cancelPendingServiceSubmissions,
+    cancelPendingServiceSubmissions, claudeKiro,
   } = useShinyConfig();
   if (!serviceState || serviceState.status === "ready") return null;
   const title = serviceStatusLabel(serviceState);
@@ -786,6 +786,16 @@ const ShinyServiceStatus: FC = () => {
           </span>
         ) : null}
       </span>
+      {serviceState.status === "failed" && serviceState.label === "Kiro proxy" && claudeKiro ? (
+        <button
+          type="button"
+          data-slot="aui_service_open_setup"
+          onClick={() => openClaudeKiroInstaller(claudeKiro.act)}
+          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
+        >
+          Open setup
+        </button>
+      ) : null}
       {serviceState.status === "failed" && retryService ? (
         <button
           type="button"
