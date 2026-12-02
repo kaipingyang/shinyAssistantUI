@@ -139,7 +139,8 @@ check_claude_kiro() {
     _status claude_kiro TODO "claude-kiro not installed in $LOCAL_BIN"
     return 1
   fi
-  if cmp -s "$SHARED_CLAUDE_KIRO" "$CLAUDE_KIRO"; then
+  # sha256sum is one of the checked prerequisites; cmp is not always installed.
+  if [ "$(sha256sum < "$SHARED_CLAUDE_KIRO")" = "$(sha256sum < "$CLAUDE_KIRO")" ]; then
     _status claude_kiro DONE "claude-kiro installed and up to date"
     return 0
   fi

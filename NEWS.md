@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9028
+
+- **claude-kiro 安装器（随包副本同步团队版本）**：
+  - “Install / repair / upgrade” 某一步失败时不再中止，继续执行其余步骤，最后列出未完成的步骤。此前例如 Claude Code 下载失败或 `~/.claude.json` 损坏会让 claude-kiro 永远停在旧版本，那一行一直显示感叹号。
+  - 判断 claude-kiro 是否最新改用 `sha256sum`（前置检查已保证存在），不再依赖未必安装的 `cmp`。
+  - 第 2 部分：已有 Kiro API key 时只显示“已保存”，填写表单收起，点 “Replace it with a new key…” 才展开，避免误以为还需要填 key。
+
 # shinyAssistantUI 0.5.7.9027
 
 - **Kiro Chat 能用 `~/.bashrc` 里的 Kiro API key**：R 会话的环境里没有 `KIRO_API_KEY` 时（例如 key 是在 Workbench 会话启动后才用安装器写进 `~/.bashrc` 的），插件启动 `kiro-cli acp` 时按 claude-kiro 的同一规则从 `~/.bashrc` 读取 key 传给 kiro-cli（最后一行生效，只认字面值，不记录、不显示），不再报 “Authentication required. Not logged in”。环境里已有 key 或调用方在 `options$env` 中指定时不变。
