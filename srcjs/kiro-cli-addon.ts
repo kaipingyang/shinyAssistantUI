@@ -10,7 +10,9 @@ declare const Shiny: {
 };
 
 export type KiroCliStatus =
-  | "hidden" | "unsupported" | "update" | "upgrading" | "upgraded" | "failed";
+  | "hidden" | "unsupported" | "update" | "upgrading" | "upgraded" | "failed"
+  // Plan 189: install kiro-cli; Kiro API key after an authentication error.
+  | "missing" | "installing" | "installed" | "auth" | "key_saved";
 
 export type KiroCliState = {
   status: KiroCliStatus;
@@ -18,12 +20,20 @@ export type KiroCliState = {
   latest?: string;
   message?: string;
   command?: string;
+  /** failed: which action failed ("upgrade" | "install" | "key"). */
+  kind?: string;
+  /** auth: the installer page, once it is running. */
+  url?: string;
+  /** auth: the installer is starting. */
+  starting?: boolean;
 };
 
-export type KiroCliAction = "ready" | "upgrade" | "later" | "dismiss" | "recheck";
+export type KiroCliAction =
+  | "ready" | "upgrade" | "later" | "dismiss" | "recheck" | "install" | "set_key";
 
 const STATUSES: readonly KiroCliStatus[] = [
   "hidden", "unsupported", "update", "upgrading", "upgraded", "failed",
+  "missing", "installing", "installed", "auth", "key_saved",
 ];
 
 const str = (value: unknown): string | undefined =>
@@ -34,10 +44,13 @@ export function parseKiroCliState(value: unknown): KiroCliState | undefined {
   const raw = value as Record<string, unknown>;
   if (!STATUSES.includes(raw.status as KiroCliStatus)) return undefined;
   const state: KiroCliState = { status: raw.status as KiroCliStatus };
-  for (const key of ["current", "latest", "message", "command"] as const) {
+  for (const key of ["current", "latest", "message", "command", "kind"] as const) {
     const v = str(raw[key]);
     if (v !== undefined) state[key] = v;
   }
+  const url = str(raw.url);
+  if (url && /^https?:\/\//.test(url)) state.url = url;
+  if (raw.starting === true) state.starting = true;
   return state;
 }
 

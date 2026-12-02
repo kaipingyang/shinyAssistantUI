@@ -39,13 +39,14 @@ test_that("parsers read versions and update-check output", {
                    list(available = FALSE, current = NULL, latest = NULL))
 })
 
-test_that("missing kiro-cli: probe says missing, gate stays silent", {
+test_that("missing kiro-cli: probe says missing, gate stays silent, notice offers install", {
   kiro_cli_reset()
   probe <- .kiro_cli_probe(file.path(tempdir(), "nope", "kiro-cli"))
   expect_identical(probe$status, "missing")
   svc <- new_test_service(file.path(tempdir(), "nope", "kiro-cli"))
   expect_null(svc$gate())
-  expect_identical(svc$view()$status, "hidden")
+  # Plan 189: shown as "missing" (install offer) instead of hidden.
+  expect_identical(svc$view()$status, "missing")
 })
 
 test_that("a kiro-cli without --agent-engine is unsupported and blocks turns", {

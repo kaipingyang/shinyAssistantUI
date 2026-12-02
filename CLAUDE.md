@@ -5,7 +5,7 @@
 
 Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript frontend.
 
-## ⚡ 2026-12-01 增补（截至 0.5.7.9028）—— 先读这节
+## ⚡ 2026-12-01 增补（截至 0.5.7.9029）—— 先读这节
 
 - **后端解耦**（spec `.claude/specs/addin-backend-decoupling/`，全部完成）：插件外壳经 S3 适配器
   （`R/backend-adapter*.R`，`new_backend_adapter()`/`claude_adapter()`/`kiro_adapter()`）访问后端；
@@ -40,6 +40,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   （临时 HOME，key 只在进程内读取、从不打印）。
 - **Kiro key 兜底（9027，`R/kiro-api-key.R`）**：Workbench 会话只在启动时继承 `~/.bashrc` 环境；R 环境没有 `KIRO_API_KEY` 时，
   适配器按 claude-kiro 规则（最后一行、只认字面值）从 `~/.bashrc` 读 key，仅传给 `kiro-cli acp`；`make_kiro_handler(env=)` 可为函数。
+- **Kiro 上手（9029，Plan 189 / OPT-027）**：kiro-cli 服务新增 `missing`（Install kiro-cli，确认后后台跑
+  `.kiro_cli_install_command()`，option 置空则只给说明）、`installing/installed`、`auth`（`.kiro_is_auth_error` 识别
+  ACP -32000，`.kiro_shell_handler(on_auth_error=)` 上报；Set Kiro API key 复用 claude-kiro 安装器与进程级 store，
+  key 文件变化后 restart）、`key_saved`；failed 带 `kind`（upgrade/install/key）。`.kiro_cli_available()` 找不到时用
+  `.kiro_cli_use_local_bin()` 把 `~/.local/bin` 加进本进程 PATH。门禁 `verify_kiro_onboarding.R`（假 CLI、假安装脚本、假 key）。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

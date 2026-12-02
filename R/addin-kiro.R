@@ -24,14 +24,43 @@
     return(file.exists(command) && !dir.exists(command) &&
              isTRUE(file.access(command, 1L) == 0L))
   }
-  nzchar(Sys.which(command))
+  if (nzchar(Sys.which(command))) return(TRUE)
+  # Plan 189: the official installer puts kiro-cli in ~/.local/bin, which the R
+  # session's PATH often lacks (it comes from the login shell at session start).
+  .kiro_cli_use_local_bin(command) && nzchar(Sys.which(command))
 }
+
+# Prepends ~/.local/bin to this process's PATH when `command` is only found there.
+.kiro_cli_use_local_bin <- function(command = "kiro-cli", home = Sys.getenv("HOME", unset = "~")) {
+  if (!is.character(command) || length(command) != 1L || is.na(command) || !nzchar(command) ||
+      grepl("/", command, fixed = TRUE) || grepl("\\", command, fixed = TRUE)) return(FALSE)
+  dir <- file.path(path.expand(home), ".local", "bin")
+  candidate <- file.path(dir, command)
+  if (!file.exists(candidate) || dir.exists(candidate) || !isTRUE(file.access(candidate, 1L) == 0L)) {
+    return(FALSE)
+  }
+  path <- Sys.getenv("PATH")
+  parts <- strsplit(path, .Platform$path.sep, fixed = TRUE)[[1L]]
+  if (!dir %in% parts) Sys.setenv(PATH = paste(c(dir, parts), collapse = .Platform$path.sep))
+  TRUE
+}
+
+# Plan 189: kiro-cli's "not logged in" answer (ACP -32000).
+.kiro_is_auth_error <- function(text) {
+  is.character(text) && length(text) == 1L && !is.na(text) &&
+    grepl("-32000", text, fixed = TRUE) &&
+    grepl("Authentication required|Not logged in", text, ignore.case = TRUE)
+}
+
+.kiro_auth_hint <- paste0(
+  "Kiro needs an API key: click \"Set Kiro API key\" above (or run `kiro-cli login` ",
+  "in a terminal), then send the message again."
+)
 
 .kiro_cli_missing_message <- function(command = "kiro-cli") {
   paste0(
-    "Kiro CLI (`", basename(command), "`) was not found. Install Kiro CLI, ",
-    "sign in with `kiro-cli login`, make sure it is on PATH, then send the ",
-    "message again."
+    "Kiro CLI (`", basename(command), "`) was not found. Click \"Install kiro-cli\" ",
+    "above (or install it from a terminal), then send the message again."
   )
 }
 
@@ -59,7 +88,8 @@
                                 cli_available = function() TRUE,
                                 command = "kiro-cli",
                                 permission_mode = "ask",
-                                cli_gate = function() NULL) {
+                                cli_gate = function() NULL,
+                                on_auth_error = NULL) {
   state <- new.env(parent = emptyenv())
   state$mode <- if (identical(permission_mode, "trust_all")) "trust_all" else "ask"
 
@@ -75,6 +105,16 @@
     if (is.character(blocked) && length(blocked) == 1L && nzchar(blocked)) {
       if (is.function(on_error)) on_error(blocked)
       return(invisible(NULL))
+    }
+    # Plan 189: an authentication error shows the "Set Kiro API key" notice.
+    if (is.function(on_error) && is.function(on_auth_error)) {
+      args$on_error <- function(message, ...) {
+        if (.kiro_is_auth_error(message)) {
+          tryCatch(on_auth_error(), error = function(e) NULL)
+          message <- paste0(message, "\n\n", .kiro_auth_hint)
+        }
+        on_error(message, ...)
+      }
     }
     target <- project_for(thread_id, project)
     inner <- adapter$handler_for(target)

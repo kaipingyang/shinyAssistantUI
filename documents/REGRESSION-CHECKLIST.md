@@ -39,6 +39,7 @@
 | 23 | RStudio Viewer 全屏按钮（OPT-024）：仅在 Viewer 窗格（后台 Job / 前台 pane）且有 rstudioapi 时显示；侧栏标题栏；Fullscreen=layoutZoomViewer（Ctrl+Shift+9），Exit=layoutEndZoom（Ctrl+Shift+0）；后台 Job 中生效；Viewer 在 Sidebar 也生效 | 新 | test-addin-viewer-zoom / viewer-zoom-addon.test.tsx / verify_viewer_fullscreen（真实 RStudio）/ verify_orb_clearance（非 RStudio 隐藏） | 共用（外壳） | `.addin_viewer_zoom`、addon `viewerZoom` |
 | 24 | claude-kiro 安装器（2026-12-02 用户反馈）：装好 claude-kiro 后安装器不被关闭（句柄由进程级 store 持有，GC/页面刷新不杀），用户可继续粘贴 Kiro API key；安装器打开期间 launcher 变 current 或 key 文件变化时自动重试 Kiro 代理；Settings（Kiro 后端）常驻 “claude-kiro setup”，代理失败时 Retry 旁有 “Open setup”，均复用同一安装器 | 1 | test-addin-claude-kiro / test-claude-backend / backend-select.test.tsx / claude-kiro-addon.test.tsx / verify_claude_kiro_notice（AUI_KIRO_STATUS=outdated / missing / current-flow）/ verify_claude_kiro_new_user（真实：临时 HOME 无 key → Open setup → 安装器填 key → 不刷新即就绪并真实回复） | 仅 Claude（Kiro 后端代理） | `.claude_kiro_installer_store`、`openClaudeKiroInstaller` |
 | 25 | Kiro key 兜底（9027，同事反馈）：R 环境没有 `KIRO_API_KEY` 时，Kiro 适配器按 claude-kiro 规则从 `~/.bashrc` 读 key（最后一行、只认字面值，`$`/反引号跳过），仅传给 `kiro-cli acp`，不记录不显示；环境已有 key 或 `options$env` 指定时不变 | 1 | test-kiro-api-key / 真实：`~/pwb_runs/qsim/sim_kiro_key.R`（临时 HOME、未登录、key 只在 .bashrc → 有回复） | 仅 Kiro | `.kiro_child_env`、`make_kiro_handler(env = function)` |
+| 26 | Kiro 上手（Plan 189）：没装 kiro-cli 时提示条 missing + Install kiro-cli，确认态原样显示安装命令并提示会改 `~/.bashrc`/`~/.local/bin`，确认后才执行；装到 `~/.local/bin` 且不在 PATH 也能找到并可聊天；认证错误（ACP -32000）显示 Set Kiro API key → 安装器第 2 部分 → 保存后重启 Kiro、重发成功；option 置空只给说明 | 新 | test-kiro-onboarding / kiro-cli-addon.test.tsx / verify_kiro_onboarding / 真实：`~/pwb_runs/qsim/real_install.R`（临时 HOME 真装） | 仅 Kiro | `.new_kiro_cli_service`、`.kiro_cli_use_local_bin`、`.kiro_is_auth_error` |
 
 **复测分层**
 - Tier 1（每个触及插件或 handler 的 PR）：#1 #5 #6 #10 #11 #12 的门禁 + 流式时延门禁。
@@ -73,3 +74,4 @@
 - 2026-12-01 9025 发布前：verify_viewer_fullscreen.R 断言 12/12，但 rsession 退出慢偶被 runner 判 SUPERVISOR_LEAK（进程随后自行退出）。
 - 2026-12-02 0.5.7.9026：#24 新增。用户反馈粘贴 Kiro API key 时安装器“没有反应”、之后再也打不开：launcher 变 current 后插件丢掉 callr 句柄，GC 杀掉安装器进程；且没有常驻入口。门禁 `verify_claude_kiro_notice.R` 新增 current-flow 模式（夹具每秒 gc）。
 - 2026-12-02 0.5.7.9027/9028：#25 新增（同事 key 只在 .bashrc，kiro-cli 报 Authentication required）；#24 增补：安装器失败不中断、sha256sum 比对、已有 key 收起表单（团队原版改后同步）。
+- 2026-12-02 0.5.7.9029：#26 新增（Plan 189）。真实安装验证：临时 HOME 中插件代码执行官方命令 4 s 装好 3.8.1（supported），`.bashrc` 被加一行 PATH，与确认提示一致。
