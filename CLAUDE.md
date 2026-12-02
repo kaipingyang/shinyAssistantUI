@@ -45,6 +45,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   ACP -32000，`.kiro_shell_handler(on_auth_error=)` 上报；Set Kiro API key 复用 claude-kiro 安装器与进程级 store，
   key 文件变化后 restart）、`key_saved`；failed 带 `kind`（upgrade/install/key）。`.kiro_cli_available()` 找不到时用
   `.kiro_cli_use_local_bin()` 把 `~/.local/bin` 加进本进程 PATH。门禁 `verify_kiro_onboarding.R`（假 CLI、假安装脚本、假 key）。
+- **协议清单与共享样例（OPT-028）**：`inst/protocol/manifest.json` 列出全部 R→JS 消息（`<id>:name`）、JS→R 输入
+  （`<id>_name`）和 addon（`config$addons$key`）。**新增/改名/删除任何消息、输入或 addon 后**：`Rscript tools/protocol.R update`
+  （保留已写的 note），给新条目写 note；`check` 核对。`inst/protocol/fixtures/<addon>/*.json` 是 R 真实代码生成的 addon 状态
+  （`tests/testthat/helper-protocol-fixtures.R`），改了状态结构后 `Rscript tools/protocol.R fixtures` 重新生成。
+  `test-protocol-manifest.R` 与 `srcjs/protocol-manifest.test.ts` 两边各自核对；新 addon 样例目录要在 JS 测试里登记解析函数。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

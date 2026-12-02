@@ -1,0 +1,6 @@
+{
+  "status": "failed",
+  "kind": "upgrade",
+  "message": "permission denied",
+  "command": "kiro-cli update"
+}

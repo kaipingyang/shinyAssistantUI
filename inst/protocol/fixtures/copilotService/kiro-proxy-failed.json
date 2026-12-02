@@ -1,0 +1,6 @@
+{
+  "status": "failed",
+  "autoStart": true,
+  "label": "Kiro proxy",
+  "message": "claude-kiro is not installed. Install it to use Kiro models."
+}
