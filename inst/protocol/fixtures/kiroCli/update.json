@@ -1,0 +1,6 @@
+{
+  "status": "update",
+  "current": "3.7.1",
+  "latest": "3.8.0",
+  "command": "kiro-cli update"
+}

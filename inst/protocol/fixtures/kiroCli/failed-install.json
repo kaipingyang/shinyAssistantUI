@@ -1,0 +1,6 @@
+{
+  "status": "failed",
+  "kind": "install",
+  "message": "curl: (6) Could not resolve host: cli.kiro.dev",
+  "command": "curl -fsSL https://cli.kiro.dev/install | bash"
+}

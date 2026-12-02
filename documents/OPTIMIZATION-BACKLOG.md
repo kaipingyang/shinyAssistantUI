@@ -400,3 +400,9 @@ MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 cla
 没有 key 时只见 `ACP error -32000: Authentication required`。方案：kiro-cli 提示条新增 missing（确认后后台执行官方
 `curl -fsSL https://cli.kiro.dev/install | bash`，`~/.local/bin` 兜底解析）与 auth（打开包内安装器第 2 部分写
 `~/.bashrc`，保存后重启 Kiro 进程）两种状态；不自动执行、不显示 key。key 读取兜底已在 9027 完成。
+
+### OPT-028 R↔JS 协议清单与共享样例　【完成，P2】
+借鉴 shinyreact 的 surface manifest / shared fixtures，不引入依赖。`inst/protocol/manifest.json`（51 消息、44 输入、9 addon，
+附 JS 文件归属与 note）+ `tools/protocol.R`（update / check / fixtures）；`inst/protocol/fixtures/` 15 个由 R 真实代码生成的 addon
+状态（kiroCli 11、claudeKiro 3、copilotService 2）。R 与 JS 测试双向核对名字、样例逐字一致、解析不丢字段；反向测试确认能检出单边新增。
+顺带发现：`diagnosticsExport` addon 由 R 发送但前端从不读取（导出走 export-support-bundle 动作），清单标为 r_only，可择机删除。
