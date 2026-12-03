@@ -46,7 +46,10 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { Button } from "@/components/ui/button";
 import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-panel";
 import { cn } from "@/lib/utils";
-import { isAwayFromNativeBottom, nativeBottomDistance, STREAMING_BOTTOM_TOLERANCE } from "@/viewport-bottom";
+import {
+  followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
+  STREAMING_BOTTOM_TOLERANCE,
+} from "@/viewport-bottom";
 
 export { isAwayFromNativeBottom };
 import {
@@ -253,6 +256,11 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   const previousSubmissionRevisionRef = useRef(submissionRevision);
   const pointerActiveRef = useRef(false);
   const upwardWheelRef = useRef(false);
+  // Plan 190: tool cards read the follow intent (approval reveal).
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    return viewport ? registerViewportFollowing(viewport, followingRef) : undefined;
+  }, []);
   // 内容溢出（需翻页）时才显示顶部"当前提问"小框，短对话不占布局。
   const [overflowing, setOverflowing] = useState(false);
 
@@ -350,7 +358,8 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     const frame = window.requestAnimationFrame(() => {
       const current = viewportRef.current;
       if (!current || !followingRef.current) return;
-      scrollViewportToBottomInstant(current);
+      // Plan 190: the bottom, unless that would hide a pending approval.
+      scrollViewportInstant(current, followTargetScrollTop(current));
       previousMetricsRef.current = readViewportMetrics(current);
     });
     return () => window.cancelAnimationFrame(frame);
