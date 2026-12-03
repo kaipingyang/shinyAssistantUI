@@ -1,3 +1,4 @@
+import { followTargetScrollTop } from "@/viewport-bottom";
 import { classifyCanonicalPart } from "@/a2ui/protocol";
 "use client";
 
@@ -409,7 +410,7 @@ const MessageWindow = memo(({
       viewport.getBoundingClientRect().top + viewport.scrollTop;
     const restored = restoreMessageAnchor(layoutRef.current, anchorRef.current);
     const target = followingRef.current && !footerHoldRef.current
-      ? viewport.scrollHeight - viewport.clientHeight
+      ? followTargetScrollTop(viewport)
       : restored === null ? viewport.scrollTop : listTop + restored;
     if (Math.abs(viewport.scrollTop - Math.max(0, target)) > 0.5) {
       scrollViewportInstant(viewport, target);

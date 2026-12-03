@@ -18,7 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useOpeningFile } from "@/hooks/use-opening-file";
-import { isAwayFromNativeBottom } from "@/viewport-bottom";
+import { followTargetScrollTop, isAwayFromNativeBottom, isViewportFollowing } from "@/viewport-bottom";
 import { isLazyToolResultDescriptor, useLazyToolResult } from "@/lazy-tool-result";
 import { useLazyFullText } from "@/lazy-full-text";
 import { NEAR_VIEWPORT_MARGIN, threadScrollRoot } from "@/viewport-roots";
@@ -406,13 +406,23 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     // Native bottom, same rule as the thread's follow logic: assistant-ui >= 0.15.30
     // counts the sticky footer as "at bottom", which would pull a reader down.
     const outer = rootRef.current?.closest<HTMLElement>("[data-slot=aui_thread-viewport]");
-    const atNativeBottom = outer ? !isAwayFromNativeBottom(outer) : false;
-    if (justOpened) approvalWasFollowingRef.current = atNativeBottom;
-    if (!((justOpened && atNativeBottom) || (justSettled && approvalWasFollowingRef.current))) return;
-    if (!scrollToBottom) return;
-    const scroll = scrollToBottom;
+    // Plan 190: the thread's follow intent (cleared only by scrolling up); the 8 px
+    // native-bottom rule is the fallback outside the thread (it lags while streaming).
+    const following = outer
+      ? (isViewportFollowing(outer) ?? !isAwayFromNativeBottom(outer))
+      : false;
+    if (justOpened) approvalWasFollowingRef.current = following;
+    if (!((justOpened && following) || (justSettled && approvalWasFollowingRef.current))) return;
+    if (!outer) {
+      if (!scrollToBottom) return;
+      const scroll = scrollToBottom;
+      const fallback = window.setTimeout(() => scroll({ behavior: "smooth" }), 50);
+      return () => window.clearTimeout(fallback);
+    }
+    // Reveal: the bottom, capped so the approval block stays below the sticky
+    // question header when cards keep arriving after it (followTargetScrollTop).
     const id = window.setTimeout(() => {
-      scroll({ behavior: "smooth" });
+      outer.scrollTo({ top: followTargetScrollTop(outer), behavior: "smooth" });
     }, 50);
     return () => window.clearTimeout(id);
   }, [showApproval, decision, scrollToBottom]);
