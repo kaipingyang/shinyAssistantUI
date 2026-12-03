@@ -751,13 +751,6 @@
       "messages": [],
       "inputs": [],
       "note": "Launch facts for the diagnostics monitor (read at startup only)."
-    },
-    "diagnosticsExport": {
-      "js": [],
-      "messages": [],
-      "inputs": [],
-      "r_only": true,
-      "note": "Sent by R but not read by JS: the support bundle export is the 'export-support-bundle' action item. Kept for compatibility; candidate for removal."
     }
   },
   "r_non_input_literals": {

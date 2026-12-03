@@ -405,4 +405,4 @@ MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 cla
 借鉴 shinyreact 的 surface manifest / shared fixtures，不引入依赖。`inst/protocol/manifest.json`（51 消息、44 输入、9 addon，
 附 JS 文件归属与 note）+ `tools/protocol.R`（update / check / fixtures）；`inst/protocol/fixtures/` 15 个由 R 真实代码生成的 addon
 状态（kiroCli 11、claudeKiro 3、copilotService 2）。R 与 JS 测试双向核对名字、样例逐字一致、解析不丢字段；反向测试确认能检出单边新增。
-顺带发现：`diagnosticsExport` addon 由 R 发送但前端从不读取（导出走 export-support-bundle 动作），清单标为 r_only，可择机删除。
+顺带发现：`diagnosticsExport` addon 由 R 发送但前端从不读取（导出走 export-support-bundle 动作）；2026-12-03 已删除该配置行（`export_capability` 本身保留，它决定是否提供导出动作）。
