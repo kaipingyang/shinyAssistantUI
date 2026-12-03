@@ -406,3 +406,10 @@ MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 cla
 附 JS 文件归属与 note）+ `tools/protocol.R`（update / check / fixtures）；`inst/protocol/fixtures/` 15 个由 R 真实代码生成的 addon
 状态（kiroCli 11、claudeKiro 3、copilotService 2）。R 与 JS 测试双向核对名字、样例逐字一致、解析不丢字段；反向测试确认能检出单边新增。
 顺带发现：`diagnosticsExport` addon 由 R 发送但前端从不读取（导出走 export-support-bundle 动作）；2026-12-03 已删除该配置行（`export_capability` 本身保留，它决定是否提供导出动作）。
+
+### OPT-029 审批框被跟随推出视野（老顽疾）　【完成，P1；Plan 190；0.5.7.9030】
+根因：官方“卡片内审批”依赖其 autoScroll，我们为单一滚动所有者关闭了它（cfd1867），自建的揭示是一次性滚动 + 8 px 判断；
+审批卡下方继续追加内容（并行子代理、其他工具）时，跟随到底部把审批推到置顶提问栏下。修复：`viewport-bottom.ts` 的
+`followTargetScrollTop()` 在有 `.aui-shiny-approval` 时封顶，线程跟随、虚拟列表 correctScroll、工具卡揭示三处共用；揭示改看
+线程真实跟随意图（`registerViewportFollowing`），不再用 8 px 判断。备选的“审批条停靠输入框上方”暂不做。
+遗留：读者在顶部附近时锚点恢复偶有约 40 px 微移（与本修复无关，9029 同样存在），可另查。

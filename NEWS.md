@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.7.9030
+
+- **审批框不再被挤出视野**：审批卡下面还在不断追加内容时（并行的子代理、其他工具卡），跟随到底部会把 Approve / Deny 推到顶部、藏在置顶的“当前提问”栏下面，用户得往回翻才能找到。现在有审批等待时，跟随只滚到“审批框刚好在置顶栏下方”为止，下面的新内容由 ↓ 按钮提示；做出决定后恢复正常跟随。真实 Claude 的“卡片先出现、随后转为审批”也同样可靠显示。用户主动往上翻时不受影响。
+
 # shinyAssistantUI 0.5.7.9029
 
 - **Kiro Chat 帮新用户装好 kiro-cli**：没装 kiro-cli 时，打开 Kiro Chat 就提示 “Kiro CLI (kiro-cli) is not installed.” 并提供 **Install kiro-cli**。点击后先确认（显示要执行的官方命令 `curl -fsSL https://cli.kiro.dev/install | bash`，并提示会修改 `~/.bashrc`、向 `~/.local/bin` 添加文件），确认后在后台安装，装好即可聊天，不用刷新。可用 `options(shinyAssistantUI.kiro_cli_install_command = "")` 关闭安装按钮（只显示说明）。

@@ -9,6 +9,7 @@ This file records user-visible behavior that fixes and refactors must preserve. 
 3. If the viewport was already following the bottom, every streamed text/tool/status update remains visible as content grows. Layout growth alone must not disable follow mode.
 4. If the user deliberately scrolls upward while a response is streaming, preserve that reading position and do not pull the viewport back down.
 5. Clicking the existing down arrow or manually returning to the bottom re-enables follow mode.
+6. (Plan 190) While an approval is pending and the viewport is following, the follow target is capped so the approval block stays just below the sticky current-question header; content appended after the approval card must not push it out of view. The down arrow shows that more content is below. After the decision, normal bottom follow resumes. A reader who scrolled up is not moved.
 
 ## Claude checklist
 
