@@ -820,7 +820,6 @@
       captured_diagnostics = captured_diagnostics,
       launch_kind = if (!is.null(lifecycle_nonce)) "job" else "foreground"
     )
-    ui_addons$diagnosticsExport <- export_capability
     attr(server_handler, "ui_addons") <- ui_addons
 
     # Created eagerly per browser session (as before), through the adapter.
