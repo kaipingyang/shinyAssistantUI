@@ -1111,12 +1111,11 @@ assistantUIServer <- function(id, handler,
         session$sendCustomMessage(paste0(input_id, ":proactive-messages"), payload)
       },
       on_proactive_task = function(task_id, kind, description = NULL, status = NULL,
-                                   tool_name = NULL, summary = NULL) {
+                                   tool_name = NULL, summary = NULL, ...) {
         session$sendCustomMessage(
           paste0(input_id, ":task"),
-          list(taskId = task_id, kind = kind, description = description,
-               status = status, toolName = tool_name, summary = summary,
-               threadId = thread_id, runId = NULL)
+          .task_message_payload(task_id, kind, description, status, tool_name, summary,
+                                thread_id, run_id = NULL, ...)
         )
       },
       on_proactive_rate_limit = function(status = NULL, resets_at = NULL,
@@ -1145,11 +1144,12 @@ assistantUIServer <- function(id, handler,
       },
       # #2 子agent/Task 进度:kind = "started" | "progress" | "notification"。
       on_task = function(task_id, kind, description = NULL, status = NULL,
-                         tool_name = NULL, summary = NULL) {
-        session$sendCustomMessage(paste0(input_id, ":task"),
-                                  list(taskId = task_id, kind = kind, description = description,
-                                       status = status, toolName = tool_name, summary = summary,
-                                       threadId = thread_id, runId = run_id))
+                         tool_name = NULL, summary = NULL, ...) {
+        session$sendCustomMessage(
+          paste0(input_id, ":task"),
+          .task_message_payload(task_id, kind, description, status, tool_name, summary,
+                                thread_id, run_id = run_id, ...)
+        )
       },
       # #3 限流告警。
       on_rate_limit = function(status = NULL, resets_at = NULL, utilization = NULL, type = NULL) {
@@ -1656,7 +1656,8 @@ assistantUIServer <- function(id, handler,
   # permit queue lets different threads progress cooperatively up to the effective
   # limit (forced to 1 for handlers without the explicit concurrency capability).
   execute_run <- function(thread_id, run_id, msg_text, is_reload, attachments,
-                          ide_context, project = NULL, continuation_kind = NULL) {
+                          ide_context, project = NULL, continuation_kind = NULL,
+                          resume_interrupted = FALSE) {
     run_project <- project %||% working_dir
     if (!is.null(run_id) && !is.null(run_project) && length(run_project) &&
         !is.na(run_project[[1L]]) && nzchar(as.character(run_project[[1L]]))) {
@@ -1727,7 +1728,8 @@ assistantUIServer <- function(id, handler,
       register_cancel   = register_cancel,
       ide_context       = ide_context,
       project           = project,
-      continuation_kind = continuation_kind
+      continuation_kind = continuation_kind,
+      resume_interrupted = isTRUE(resume_interrupted)
     )
     handler_params <- names(formals(handler))
     if ("ui_owner" %in% handler_params ||
@@ -2077,7 +2079,8 @@ assistantUIServer <- function(id, handler,
       msg$attachments %||% list(),
       ide_context,
       msg$project,
-      normalize_continuation_kind(msg$continuationKind)
+      normalize_continuation_kind(msg$continuationKind),
+      isTRUE(msg$resumeInterrupted)
     )
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
@@ -2388,4 +2391,23 @@ assistantUIServer <- function(id, handler,
     )
   }
   FALSE
+}
+
+# `<id>:task` payload. Plan 191 adds the task tree (`parentTaskId`,
+# `ownedBySubagent`, `taskType`, `subagentType`) and `tasks` for kind
+# "snapshot" (the CLI's list of everything running in the background).
+.task_message_payload <- function(task_id, kind, description = NULL, status = NULL,
+                                  tool_name = NULL, summary = NULL, thread_id = NULL,
+                                  run_id = NULL, task_type = NULL, parent_task_id = NULL,
+                                  owned_by_subagent = NULL, subagent_type = NULL,
+                                  tasks = NULL, ...) {
+  payload <- list(taskId = task_id, kind = kind, description = description,
+                  status = status, toolName = tool_name, summary = summary,
+                  threadId = thread_id, runId = run_id)
+  if (!is.null(task_type)) payload$taskType <- task_type
+  if (!is.null(parent_task_id)) payload$parentTaskId <- parent_task_id
+  if (isTRUE(owned_by_subagent)) payload$ownedBySubagent <- TRUE
+  if (!is.null(subagent_type)) payload$subagentType <- subagent_type
+  if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
+  payload
 }

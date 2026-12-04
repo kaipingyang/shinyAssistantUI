@@ -280,7 +280,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType)"
     },
     "thinking": {
       "direction": "r_to_js",

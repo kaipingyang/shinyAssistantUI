@@ -133,19 +133,19 @@ export const RunROutputReviewToggle: FC = () => {
   if (!bridge) return null;
   const saving = pendingEnabled !== undefined;
   return (
-    <label className="aui-run-r-review-toggle mt-3 flex cursor-pointer items-start gap-2 text-xs"
+    <label className="aui-run-r-review-toggle flex cursor-pointer items-start gap-2 text-xs"
       data-slot="aui_run_r_review_toggle">
       <input
         type="checkbox"
-        className="mt-0.5"
+        className="mt-0.5 shrink-0"
         checked={saving ? pendingEnabled : enabled}
         disabled={saving}
         aria-busy={saving}
         onChange={(event) => bridge.setEnabled(event.target.checked)}
       />
-      <span className="flex flex-col">
+      <span className="flex min-w-0 flex-col">
         <span className="text-foreground font-medium">Review R output before sending to {agentLabel}</span>
-        <span className="text-muted-foreground">
+        <span className="text-muted-foreground text-[11px] leading-4">
           Recommended. When off, run_r and Run in Console output is shared immediately.
         </span>
       </span>

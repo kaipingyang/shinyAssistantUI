@@ -192,6 +192,7 @@ export type ProactiveMessagesPayload = {
 
 export interface ShinyBridge {
   sendUserMessage: (text: string, threadId: string, attachments?: AttachmentData[], ideContext?: IdeContextPolicy, quote?: QuoteInfo, runId?: string, submissionId?: string, project?: string, continuationKind?: AutoContinueKind) => void;
+  markResumeInterrupted: (threadId: string) => void;
   reserveIdeContext: (submissionId: string, threadId: string, selectionVisible: boolean, project?: string) => void;
   cancelReservedSubmissions: (submissionIds: string[]) => void;
   sendReload: (text: string, threadId: string, runId?: string, project?: string, attachments?: AttachmentData[], quote?: QuoteInfo) => void;
@@ -252,7 +253,7 @@ export interface ShinyBridge {
   onLoadThread: (handler: (data: HistoryLoadPayload) => void) => void;
   onUsage: (handler: (data: { threadId?: string; costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number }) => void) => void;
   onStateSnapshot: (handler: (data: { threadId?: string; state?: unknown }) => void) => void;
-  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string }) => void) => void;
+  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
   onRateLimit: (handler: (data: { threadId?: string; status?: string; resetsAt?: string; utilization?: number; type?: string }) => void) => void;
   onStatus: (handler: (data: { threadId?: string; status: string; text?: string }) => void) => void;
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
@@ -450,11 +451,18 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     if (consoleResultHandler) consoleResultHandler(d);
     else bufferedConsoleResult = d;
   });
+  // Plan 191: the user agreed to continue an interrupted turn; the next message
+  // sent on that thread carries resumeInterrupted (one shot).
+  const resumeInterruptedThreads = new Set<string>();
   return {
+    markResumeInterrupted(threadId) {
+      if (threadId) resumeInterruptedThreads.add(threadId);
+    },
     sendUserMessage(text, threadId, attachments, ideContext, quote, runId, submissionId, project, continuationKind) {
+      const resumeInterrupted = resumeInterruptedThreads.delete(threadId);
       Shiny.setInputValue(
         inputId,
-        { text, threadId, attachments: attachments ?? [], ...(ideContext && { ideContext }), ...(quote && { quote }), ...(runId && { runId }), ...(submissionId && { submissionId }), ...(project && { project }), ...(continuationKind && { continuationKind }), ts: Date.now() },
+        { text, threadId, attachments: attachments ?? [], ...(ideContext && { ideContext }), ...(quote && { quote }), ...(runId && { runId }), ...(submissionId && { submissionId }), ...(project && { project }), ...(continuationKind && { continuationKind }), ...(resumeInterrupted && { resumeInterrupted: true }), ts: Date.now() },
         { priority: "event" }
       );
     },

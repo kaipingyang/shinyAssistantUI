@@ -1676,6 +1676,72 @@ make_ellmer_session_loader <- function(store) {
 
 # Coordinate every consumer of one Claude SDK message queue. Only the named
 
+# Plan 191: one mapping from Claude task messages to the `on_task` callback for
+# both the foreground turn and idle routes. Besides started/progress/
+# notification/updated it forwards the task tree (`parent_task_id`: a shell
+# started by a sub-agent) and the CLI's authoritative `background_tasks_changed`
+# snapshot (kind "snapshot"; an empty list means nothing runs in the background).
+.claude_task_event <- function(message) {
+  scalar <- function(value) {
+    if (is.null(value) || !length(value) || is.list(value)) return(NULL)
+    value <- value[[1L]]
+    if (is.na(value) || !nzchar(as.character(value))) NULL else as.character(value)
+  }
+  data <- message$data
+  if (!is.list(data)) data <- list()
+  if (inherits(message, "TaskStartedMessage")) {
+    task_type <- scalar(message$task_type %||% data$task_type)
+    return(list(
+      task_id = message$task_id, kind = "started",
+      description = message$description, tool_name = task_type,
+      task_type = task_type,
+      parent_task_id = scalar(data$parent_task_id),
+      owned_by_subagent = isTRUE(data$owned_by_subagent),
+      subagent_type = scalar(data$subagent_type)
+    ))
+  }
+  if (inherits(message, "TaskProgressMessage")) {
+    return(list(task_id = message$task_id, kind = "progress",
+                description = message$description, tool_name = message$last_tool_name))
+  }
+  if (inherits(message, "TaskNotificationMessage")) {
+    return(list(task_id = message$task_id, kind = "notification",
+                status = message$status, summary = message$summary))
+  }
+  if (inherits(message, "TaskUpdatedMessage")) {
+    patch <- message$patch %||% list()
+    return(list(task_id = message$task_id, kind = "updated",
+                status = message$status %||% patch$status,
+                description = patch$description %||% patch$prompt))
+  }
+  if (inherits(message, "SystemMessage") &&
+      identical(message$subtype, "background_tasks_changed")) {
+    tasks <- data$tasks
+    if (!is.list(tasks)) tasks <- list()
+    tasks <- Filter(Negate(is.null), lapply(tasks, function(task) {
+      if (!is.list(task) || is.null(scalar(task$task_id))) return(NULL)
+      list(
+        taskId = scalar(task$task_id),
+        taskType = scalar(task$task_type),
+        subagentType = scalar(task$subagent_type),
+        description = scalar(task$description),
+        parentTaskId = scalar(task$parent_task_id)
+      )
+    }))
+    return(list(task_id = "", kind = "snapshot", tasks = tasks))
+  }
+  NULL
+}
+
+# Older `on_task` callbacks accept only the original arguments.
+.claude_call_task <- function(callback, event) {
+  if (!is.function(callback) || is.null(event)) return(invisible(NULL))
+  params <- names(formals(callback))
+  extra <- event[-(1:2)]
+  if (!"..." %in% params) extra <- extra[names(extra) %in% params]
+  do.call(callback, c(list(event$task_id, event$kind), extra))
+}
+
 .claude_task_is_terminal <- function(message) {
   if (inherits(message, "TaskNotificationMessage")) return(TRUE)
   if (!inherits(message, "TaskUpdatedMessage")) return(FALSE)
@@ -3255,6 +3321,21 @@ make_ellmer_session_loader <- function(store) {
   kind
 }
 
+# Resuming a session that was killed mid-turn makes the CLI run its own
+# bookkeeping turn first (e.g. "background agents didn't finish"): a success
+# Result with no model turns, no API time and no text, emitted before the CLI
+# receives the user's message. It is not the user's turn terminal (Plan 191).
+.claude_result_is_prelude <- function(message, activity_seen) {
+  if (isTRUE(activity_seen) || !inherits(message, "ResultMessage")) return(FALSE)
+  if (isTRUE(message$is_error) || !identical(message$subtype, "success")) return(FALSE)
+  zero <- function(value) {
+    is.numeric(value) && length(value) == 1L && !is.na(value) && value == 0
+  }
+  text <- message$result
+  empty <- is.null(text) || (is.character(text) && all(is.na(text) | !nzchar(trimws(text))))
+  zero(message$num_turns) && zero(message$duration_api_ms) && empty
+}
+
 .claude_terminal_kind <- function(thinking_seen, visible_text_seen,
                                   structured_tool_seen, stop_reason,
                                   result_text = "") {
@@ -4149,20 +4230,8 @@ make_claude_handler <- function(options       = NULL,
         safely(route$on_tool_result, result$tool_use_id,
                .claude_ui_tool_result(result$result), is_error = result$is_error)
       }
-    } else if (inherits(message, "TaskStartedMessage")) {
-      safely(route$on_task, message$task_id, "started",
-             description = message$description, tool_name = message$task_type)
-    } else if (inherits(message, "TaskProgressMessage")) {
-      safely(route$on_task, message$task_id, "progress",
-             description = message$description, tool_name = message$last_tool_name)
-    } else if (inherits(message, "TaskNotificationMessage")) {
-      safely(route$on_task, message$task_id, "notification",
-             status = message$status, summary = message$summary)
-    } else if (inherits(message, "TaskUpdatedMessage")) {
-      patch <- message$patch %||% list()
-      safely(route$on_task, message$task_id, "updated",
-             status = message$status %||% patch$status,
-             description = patch$description %||% patch$prompt)
+    } else if (!is.null(task_event <- .claude_task_event(message))) {
+      safely(.claude_call_task, route$on_task, task_event)
     } else if (inherits(message, "RateLimitEvent")) {
       info <- message$rate_limit_info %||% list()
       safely(route$on_rate_limit, status = info$status, resets_at = info$resets_at,
@@ -5292,7 +5361,7 @@ make_claude_handler <- function(options       = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
     on_diagnostics = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
-    continuation_kind = NULL,
+    continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
   ) {
     cancel_requested <- FALSE
@@ -5396,6 +5465,7 @@ make_claude_handler <- function(options       = NULL,
     sent_to_cli <- FALSE
     send_completed <- FALSE
     terminal_result <- NULL
+    turn_activity_seen <- FALSE
     closed <- FALSE
     handed_off <- FALSE
     cold <- FALSE
@@ -5581,6 +5651,7 @@ make_claude_handler <- function(options       = NULL,
       text_sections <- .attachment_text_sections(Filter(function(a) !.att_is_pdf(a), atts))
       full_message <- message
       if (nzchar(text_sections)) full_message <- paste0(text_sections, "\n\n", message)
+      full_message <- .append_resume_context(full_message, resume_interrupted)
       full_message <- .append_ide_context(full_message, ide_context)
 
       if (finish_cancelled_before_send()) return(FALSE)
@@ -5806,6 +5877,14 @@ make_claude_handler <- function(options       = NULL,
 
     process_message <- function(msg) {
       route$background_tasks$observe(msg, foreground = TRUE)
+      # Only a freshly resumed connection runs the CLI bookkeeping turn first.
+      if (isTRUE(cold) && .claude_result_is_prelude(msg, turn_activity_seen)) {
+        persist_session(thread_id, msg$session_id)
+        return("continue")
+      }
+      if (!.claude_passive_message(msg) && !inherits(msg, "ResultMessage")) {
+        turn_activity_seen <<- TRUE
+      }
       if (inherits(msg, "StreamEvent")) {
         evt   <- msg$event
         etype <- evt[["type"]]
@@ -6332,24 +6411,8 @@ make_claude_handler <- function(options       = NULL,
         return("done")
 
       # #2 子agent/Task 进度(system 子类型消息)。
-      } else if (inherits(msg, "TaskStartedMessage")) {
-        if (!is.null(on_task)) on_task(msg$task_id, "started",
-                                       description = msg$description, tool_name = msg$task_type)
-      } else if (inherits(msg, "TaskProgressMessage")) {
-        if (!is.null(on_task)) on_task(msg$task_id, "progress",
-                                       description = msg$description, tool_name = msg$last_tool_name)
-      } else if (inherits(msg, "TaskNotificationMessage")) {
-        if (!is.null(on_task)) on_task(msg$task_id, "notification",
-                                       status = msg$status, summary = msg$summary)
-      } else if (inherits(msg, "TaskUpdatedMessage")) {
-        # 部分子agent的终态只经 task_updated 的 patch到达(无单独 notification)。
-        # patch 里可能带 status/description,尽力提取,收尾进度卡。
-        if (!is.null(on_task)) {
-          patch <- msg$patch %||% list()
-          on_task(msg$task_id, "updated",
-                  status = msg$status %||% patch$status,
-                  description = patch$description %||% patch$prompt)
-        }
+      } else if (!is.null(task_event <- .claude_task_event(msg))) {
+        if (!is.null(on_task)) .claude_call_task(on_task, task_event)
 
       # #3 限流告警。
       } else if (inherits(msg, "RateLimitEvent")) {
@@ -6607,7 +6670,7 @@ make_claude_handler <- function(options       = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
     on_diagnostics = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
-    continuation_kind = NULL,
+    continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
   ) {
     turn <- new_foreground_turn(
@@ -6624,6 +6687,7 @@ make_claude_handler <- function(options       = NULL,
       on_commands = on_commands, on_warming = on_warming, on_run_phase = on_run_phase,
       on_diagnostics = on_diagnostics, ide_context = ide_context, project = project,
       run_id = run_id,       continuation_kind = continuation_kind, ui_owner = ui_owner,
+      resume_interrupted = resume_interrupted,
       register_cancel = register_cancel
     )
     if (is.null(turn)) return(invisible(NULL))
@@ -7265,9 +7329,29 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
 
 .strip_ide_context_suffix <- function(text) {
   if (!is.character(text) || length(text) != 1L) return(text)
-  marker <- regexpr(.IDE_CONTEXT_MARKER, text, fixed = TRUE)[[1L]]
-  if (marker < 1L) return(text)
-  substr(text, 1L, marker - 1L)
+  markers <- c(
+    regexpr(.IDE_CONTEXT_MARKER, text, fixed = TRUE)[[1L]],
+    regexpr(.RESUME_CONTEXT_MARKER, text, fixed = TRUE)[[1L]]
+  )
+  markers <- markers[markers > 0L]
+  if (!length(markers)) return(text)
+  substr(text, 1L, min(markers) - 1L)
+}
+
+# Plan 191: the user agreed to continue a turn that stopped unexpectedly (the
+# Claude Code process ended mid-turn). Like the IDE context, this suffix is sent
+# only to Claude Code and stripped when history is restored.
+.RESUME_CONTEXT_MARKER <- "\n\n<resume_context source=\"shinyAssistantUI\" version=\"1\">"
+.RESUME_CONTEXT_TEXT <- paste(
+  "The previous turn stopped unexpectedly: the Claude Code process ended while it was",
+  "still working (it was not stopped by the user). Check the tool results that already",
+  "completed, do not repeat completed tool calls, and continue from where it stopped.",
+  "If background agents did not finish, you can continue them with SendMessage."
+)
+
+.append_resume_context <- function(message, resume_interrupted) {
+  if (!isTRUE(resume_interrupted)) return(message)
+  paste0(message, .RESUME_CONTEXT_MARKER, "\n", .RESUME_CONTEXT_TEXT, "\n</resume_context>")
 }
 
 # Claude Code 在 resume/hook/命令等场景会以 user 轮次把合成系统通知写进 transcript
@@ -7381,7 +7465,16 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (!nzchar(trimws(text))) next
       # resume/hook 时 CLI 以 user 轮次写入的合成系统通知（如孤儿任务 <task-notification>）
       # 不是用户真实输入，跳过而非渲染为 user 气泡。
-      if (!compact_summary && .is_synthetic_system_user_text(text)) next
+      if (!compact_summary && .is_synthetic_system_user_text(text)) {
+        # Plan 191: the user stopped the previous turn themselves; it is not an
+        # unexpected interruption, so the resume prompt must not be offered.
+        n_result <- length(result)
+        if (n_result && identical(result[[n_result]]$role, "assistant") &&
+            grepl("^\\[Request interrupted by user", trimws(text))) {
+          result[[n_result]]$metadata$custom$userStopped <- TRUE
+        }
+        next
+      }
       entry <- list(
         id      = paste0("h-", m$uuid),
         role    = if (compact_summary) "assistant" else "user",
@@ -7393,6 +7486,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       result[[length(result) + 1L]] <- entry
     } else if (identical(m$type, "assistant")) {
       raw   <- m$message$content
+      if (.claude_is_no_response_placeholder(m)) next
       parts <- list()
       if (is.character(raw) && nzchar(raw)) {
         parts[[1L]] <- list(type = "text", text = raw)
@@ -7452,13 +7546,34 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         }
       }
       if (!length(parts)) next
-      result[[length(result) + 1L]] <- list(
+      entry <- list(
         id      = paste0("h-", m$uuid),
         role    = "assistant",
         content = parts,
         status  = list(type = "complete", reason = "stop")
       )
+      # Plan 191: when the transcript ends here, the browser offers to continue
+      # the interrupted turn and shows when it stopped.
+      ended_at <- m$timestamp
+      if (identical(parts[[length(parts)]]$type, "tool-call") &&
+          is.character(ended_at) && length(ended_at) == 1L && !is.na(ended_at)) {
+        entry$metadata <- list(custom = list(endedAt = ended_at))
+      }
+      result[[length(result) + 1L]] <- entry
     }
   }
   result
+}
+
+# The CLI writes this assistant entry itself when it repairs a transcript that
+# ended mid-turn; it is not a reply from the model.
+.claude_is_no_response_placeholder <- function(m) {
+  model <- m$message$model
+  if (!identical(model, "<synthetic>")) return(FALSE)
+  raw <- m$message$content
+  text <- if (is.character(raw)) raw else if (is.list(raw)) {
+    paste(vapply(raw, function(b) if (is.list(b)) b[["text"]] %||% "" else "", character(1)),
+          collapse = "")
+  } else ""
+  identical(trimws(text), "No response requested.")
 }
