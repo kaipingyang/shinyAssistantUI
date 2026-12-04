@@ -12,7 +12,8 @@ import type {
 import type { DiagnosticsSettingsCategory } from "./diagnostics-settings-addon";
 import type { PerformanceOrbController } from "./performance-orb";
 import type { ChecklistSnapshot } from "./checklist-reducer";
-import type { MonitoredTask } from "./task-monitor";
+import type { BackgroundActivity, MonitoredTask } from "./task-monitor";
+import type { InterruptedTurn } from "./interrupted-turn";
 import type { LazyToolResultClient } from "./lazy-tool-result";
 import type { LazyFullTextClient } from "./lazy-full-text";
 import type { FileReferenceView } from "./file-reference";
@@ -175,6 +176,12 @@ export interface ShinyConfigCtx {
   /** Empty-state welcome greeting (default "How can I help you today?"). */
   welcomeMessage?: string;
   stopTask?: (taskId: string) => void;
+  /** Plan 191: background agents/shells for the activity bar (tree + recent). */
+  backgroundActivity?: (now: number) => BackgroundActivity;
+  /** Plan 191: restored history stopped mid-turn; resumed only after the user agrees. */
+  interruptedTurn?: InterruptedTurn | null;
+  resumeInterruptedTurn?: () => void;
+  dismissInterruptedTurn?: () => void;
   forkThread?: () => void;
   /** 侧栏折叠且展开按钮浮在主面板左上角时为真 → 顶部"当前提问"框需左侧留白避让按钮 */
   sidebarCollapsed?: boolean;

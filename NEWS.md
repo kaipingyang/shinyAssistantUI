@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.7.9032
+
+- **中途被打断的会话能接着做**：Claude Code 进程在一轮中途结束（例如会话被杀）后，再打开这个会话，输入框上方会提示 “The previous reply stopped at 12:31 before it finished (last step: Bash)”。点 **Continue from where it stopped**，或直接输入“继续 / continue”，才会让 Claude 从中断处接着做（会告诉它这是意外中断、不要重复已完成的工具调用）；发别的消息或点 Dismiss 则不续接。只想看历史时不会自动开始运行。
+- **修复恢复会话时误报 “did not produce a user-visible response”**：恢复中途被杀的会话时，Claude Code 会先跑一个自己的内部回合，插件之前把它当成了用户这一轮的结束，随即补发 “Please provide the final user-visible response”。现在会等真正的回复。
+- **后台活动栏**：后台子代理和 shell 不再一张张卡片堆在消息区下方，改为输入框下方一行汇总（如 “2 agents · 3 shells running”），点击在输入框上方展开详情：子代理开的 shell 缩进在它下面，子代理在等自己的 shell 时显示 “waiting on 2 shells”，每项可单独 Stop，下面列出最近完成的任务和摘要。用 SendMessage 继续已停止的子代理时，它会重新显示为运行中（之前会看不到）。
+- **思考过程和工具调用之间不再多出一行空白**：思考块后面紧跟工具卡时，间距和“工具卡 → 思考块”一致；后面是正文时保留原来的间隔。原因是 Bootstrap 自带的同名 `.mb-4`（带 `!important`）把思考块下边距撑到了 24 px。
+- **Settings 重新排版**：每一项都是“标题 → 一行说明 → 占满整行的控件”，复选框统一为“勾选框 + 标题 + 说明”，并按 Permissions / Model / R and RStudio / Appearance / Diagnostics 分组（没有内容的分组自动隐藏）。Kiro 后端的 “claude-kiro setup” 不再挤在一行里把说明文字折成好几行。“Show Claude edits in RStudio”“Enable R console tool”“Automatically start copilot-api” 补上了说明。
+
 # shinyAssistantUI 0.5.7.9031
 
 - **前端依赖升级（只升补丁/小版本，界面与功能不变）**：`@assistant-ui/react` 0.15.38（core 0.3.38、store 0.3.25、tap 0.9.27）、`react-lexical` 0.2.25、`react-generative-ui` 0.1.12、`@base-ui/react` 1.9.0、tailwindcss 4.3.5 等。按回归清单与优化清单逐项对比：升级前通过的浏览器门禁全部仍通过，前端测试 979/979。Lexical、React、Vite 的大一点的升级单独进行。

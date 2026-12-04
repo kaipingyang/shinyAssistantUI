@@ -413,3 +413,18 @@ MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 cla
 `followTargetScrollTop()` 在有 `.aui-shiny-approval` 时封顶，线程跟随、虚拟列表 correctScroll、工具卡揭示三处共用；揭示改看
 线程真实跟随意图（`registerViewportFollowing`），不再用 8 px 判断。备选的“审批条停靠输入框上方”暂不做。
 遗留：读者在顶部附近时锚点恢复偶有约 40 px 微移（与本修复无关，9029 同样存在），可另查。
+
+### OPT-030 中途被杀的会话：恢复回合误判 + 用户同意后续接　【完成，P1；Plan 191；0.5.7.9032】
+ERP_TEST 真实反馈：主进程跑完一个 Bash 后被杀，打开插件说“继续”先出现空回复保护提示。真实 CLI 2.1.336 探针：中断会话恢复时，
+在接收用户消息之前先发 stopped 通知和一条 `Result(num_turns=0, duration_api_ms=0, result="")`（正常会话恢复没有），插件把它当作本轮终态。
+修复：`.claude_result_is_prelude()`——本轮还没有任何活动时，这种 Result 不结束本轮。续接：历史转换给末尾停在工具调用的助手消息标
+`endedAt`，用户主动停止标 `userStopped`，隐藏 CLI 合成的 “No response requested.”；前端 `detectInterruptedTurn` 显示提示条，按钮或
+输入“继续/continue”才经 `markResumeInterrupted` 发出 `resumeInterrupted`，R 端附加 `<resume_context>` 后缀（只发给 Claude，历史剥掉）。
+CLI 本体的 `resume_interrupted_turn` 在 SDK 模式不触发；不做自动续接（用户只想看历史时不应开始跑工具）。
+
+### OPT-031 后台活动栏：子代理/子 shell 层级 + CLI 快照　【完成，P1；Plan 191；0.5.7.9032】
+原平铺任务卡：看不到 SendMessage 继续的子代理（归并规则“结束即不再复活”，恢复时先收到 stopped），子代理开的 shell 与主进程 shell
+平铺无法区分，且多张卡挤占消息区。改为输入框下方一行汇总 + 上方浮层（层级：子代理 → 它的 shell；主 shell；最近完成 ≤5）。
+R 端 `.claude_task_event()` 统一前台/空闲两条路由，`TaskStarted` 转发 `parent_task_id/owned_by_subagent/subagent_type/task_type`，
+处理 CLI 的 `background_tasks_changed`（当前全部后台任务的权威快照；之前被当作状态行丢弃）。前端：started 可复活已结束任务；
+快照新增/刷新任务，之前在快照里、之后消失的标 ended；前台任务不受快照影响；进度描述存为 activity，不覆盖任务名。

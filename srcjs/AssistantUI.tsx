@@ -188,6 +188,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     warmingLabel: config?.warming_label as string | undefined,
     welcomeMessage: config?.welcome_message as string | undefined,
     stopTask: rt.stopTask,
+    // Plan 191: background activity bar and the interrupted-turn notice.
+    backgroundActivity: rt.backgroundActivity,
+    interruptedTurn: rt.interruptedTurn,
+    resumeInterruptedTurn: rt.resumeInterruptedTurn,
+    dismissInterruptedTurn: rt.dismissInterruptedTurn,
     forkThread: rt.forkThread,
     // 折叠时主面板左上角浮着展开按钮 → 让"当前提问"框左侧留白，二者并排不重叠
     sidebarCollapsed: showThreadList && sidebar.collapsed,

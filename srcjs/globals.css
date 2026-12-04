@@ -376,3 +376,20 @@
 }
 [data-slot="aui_a2ui_surface"] [data-aui="button"]:hover { filter: brightness(0.96); }
 [data-slot="aui_a2ui_surface"] [data-aui="divider"] { border: 0; border-top: 1px solid var(--color-border); }
+
+/* Plan 191: a reasoning block keeps its gap only before answer text. Before a
+   tool card it uses the tool spacing, and at the end of a message (the tool
+   card follows as the next message) it adds nothing: the message gap applies.
+   !important: Bootstrap ships its own `.mb-4{margin-bottom:1.5rem!important}`. */
+.aui-root [data-slot="aui_chain-of-thought"] > [data-slot="reasoning-root"]:not(:last-child) {
+  margin-bottom: 0.5rem !important;
+}
+
+.aui-root [data-slot="aui_assistant-message-content"] > [data-slot="aui_chain-of-thought"]:last-child > [data-slot="reasoning-root"]:last-child {
+  margin-bottom: 0 !important;
+}
+
+/* Settings: a section whose rows all render nothing (capability absent) hides. */
+.aui-root .aui-settings-section:not(:has(> :not(.aui-settings-section-title))) {
+  display: none;
+}
