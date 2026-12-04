@@ -61,6 +61,14 @@ visible_js <- paste0("(()=>{const btn=", approve_btn, ";if(!btn)return -1;",
   "const top=h?Math.max(vr.top,h.getBoundingClientRect().bottom):vr.top;",
   "return (br.top>=top-1&&br.bottom<=bottom+1)?1:0})()")
 scroll_top <- "document.querySelector('[data-slot=aui_thread-viewport]').scrollTop"
+# The row the reader is looking at: first message row whose bottom is below the
+# visible top (under the sticky header). Returns {id, top} or null.
+reading_row <- paste0("(()=>{const v=document.querySelector('[data-slot=aui_thread-viewport]');",
+  "const h=document.querySelector('[data-slot=aui_current_question]');const vr=v.getBoundingClientRect();",
+  "const top=h?Math.max(vr.top,h.getBoundingClientRect().bottom):vr.top;",
+  "const r=[...document.querySelectorAll('[data-slot=aui_message-slot]')].find(e=>e.getBoundingClientRect().bottom>top+4);",
+  "return r?{id:r.getAttribute('data-message-id'),top:Math.round(r.getBoundingClientRect().top)}:null})()")
+row_top <- function(id) ev(sprintf("(()=>{const id=%s;const r=[...document.querySelectorAll('[data-message-id]')].find(e=>e.getAttribute('data-message-id')===id);return r?Math.round(r.getBoundingClientRect().top):null})()", jsonlite::toJSON(id, auto_unbox = TRUE)))
 
 run_scenario <- function(name, reader_scrolls_up = FALSE) {
   send(name)
@@ -75,6 +83,7 @@ run_scenario <- function(name, reader_scrolls_up = FALSE) {
   appeared <- waitf(sprintf("(%s)>=0", visible_js), 30)
   t0 <- Sys.time()
   top_at_appear <- ev(scroll_top)
+  reading <- ev(reading_row)
   samples <- c(); first_visible <- NA_real_
   while (as.numeric(difftime(Sys.time(), t0, units = "secs")) < 5.5) {
     v <- ev(visible_js)
@@ -84,6 +93,7 @@ run_scenario <- function(name, reader_scrolls_up = FALSE) {
     Sys.sleep(0.15)
   }
   top_end <- ev(scroll_top)
+  reading_end <- if (is.list(reading)) row_top(reading$id) else NULL
   # Settle the approval like a user: scroll it into view if needed, move the
   # mouse there and click (the pointer then rests over the thread).
   pos <- ev(sprintf("(()=>{const b=%s;if(!b)return null;b.scrollIntoView({block:'nearest',behavior:'instant'});const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()", approve_btn))
@@ -98,7 +108,8 @@ run_scenario <- function(name, reader_scrolls_up = FALSE) {
   list(appeared = appeared, first_visible = first_visible,
        stays = length(after) > 0 && all(after == 1),
        hidden_samples = sum(after != 1), samples = length(after),
-       top_at_appear = top_at_appear, top_end = top_end)
+       top_at_appear = top_at_appear, top_end = top_end,
+       reading_top = if (is.list(reading)) reading$top else NULL, reading_end = reading_end)
 }
 
 rounds <- as.integer(Sys.getenv("AUI_APPROVAL_ROUNDS", "1"))
@@ -136,11 +147,13 @@ for (s in c("s5", "s6")) {
 b$Emulation$setDeviceMetricsOverride(width = 1000, height = 700, deviceScaleFactor = 1, mobile = FALSE)
 Sys.sleep(0.5)
 r <- run_scenario("s4", reader_scrolls_up = TRUE)
-# A small anchor-restore nudge (< 80 px) predates Plan 190 (also on 0.5.7.9029);
-# what must not happen is a jump down to the approval / the bottom.
+# What the reader sees must not move: scrollTop alone can change when content is
+# inserted above (e.g. the sticky question header appears) and the anchor keeps the
+# text in place, so the check follows the row the reader was looking at.
 chk("s4: reader who scrolled up is not pulled down",
-    is.numeric(r$top_at_appear) && is.numeric(r$top_end) && r$top_end <= r$top_at_appear + 80,
-    sprintf("(scrollTop %s -> %s)", format(r$top_at_appear), format(r$top_end)))
+    is.numeric(r$reading_top) && is.numeric(r$reading_end) && abs(r$reading_end - r$reading_top) <= 4,
+    sprintf("(reading row top %s -> %s; scrollTop %s -> %s)", format(r$reading_top), format(r$reading_end),
+            format(r$top_at_appear), format(r$top_end)))
 all_errs <- c(errs, vapply(window_errors(), function(e) e$message %||% "", ""))
 chk("0 console / window errors", length(all_errs) == 0L, paste(head(all_errs, 3), collapse = ","))
 if (length(fail)) stop("FAILED: ", paste(fail, collapse = ", "))

@@ -181,7 +181,7 @@ chk("every active task has its own Stop", isTRUE(value(paste0(
 # gate 是 Bash 工具（requiresApproval → 强制展开）；当前 resolver 将 command 渲染为 bash code view。
 chk("Bash tool args render as highlighted code", wait_for("!!document.querySelector('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash] [data-syntax-highlighter=prism]')", 8))
 chk("Bash code view shows the command", isTRUE(value(
-  "(document.querySelector('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash]')?.textContent||'').includes('ls')")))
+  "([...document.querySelectorAll('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash]')].at(-1)?.textContent||'').includes('ls')")))
 value("(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));if(b)b.click();return !!b})()")
 # task-read 的真实 terminal 只移除自己；task-tests 继续运行。latest 只显示 task-read 一项。
 chk("one terminal event removes only its own active card", wait_for(paste0(
