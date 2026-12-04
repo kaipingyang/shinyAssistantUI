@@ -21,22 +21,27 @@ repro_handler <- function(message, thread_id, on_chunk, on_done,
     on_tool_call("gate-tool", "Bash",
                  args = list(command = "ls"),
                  annotations = list(requiresApproval = TRUE, title = "finish run"))
-    promises::then(wait_for_approval("gate-tool"), function(d) {
-      on_tool_result("gate-tool", "ok", is_error = FALSE)
-      if (!is.null(on_task))
-        on_task("task-read", "notification", description = "Inspect repository",
-                status = "completed", tool_name = "Read")
-      later::later(function() {
-        on_chunk("background turn done")
-        on_done()
+    # The handler contract: return a promise that settles when the turn ends. A
+    # plain NULL ends the run at once and the server drops its approval resolvers
+    # (release_run_ownership), so the later Approve would reach nothing.
+    return(promises::promise(function(resolve, reject) {
+      promises::then(wait_for_approval("gate-tool"), function(d) {
+        on_tool_result("gate-tool", "ok", is_error = FALSE)
+        if (!is.null(on_task))
+          on_task("task-read", "notification", description = "Inspect repository",
+                  status = "completed", tool_name = "Read")
         later::later(function() {
-          if (!is.null(on_task))
-            on_task("task-tests", "updated", description = "Run test suite",
-                    status = "killed", tool_name = "Bash")
-        }, 1.5)
-      }, 0.7)
-    })
-    return(invisible(NULL))
+          on_chunk("background turn done")
+          on_done()
+          resolve(NULL)
+          later::later(function() {
+            if (!is.null(on_task))
+              on_task("task-tests", "updated", description = "Run test suite",
+                      status = "killed", tool_name = "Bash")
+          }, 1.5)
+        }, 0.7)
+      }, onRejected = function(e) reject(e))
+    }))
   }
   if (grepl("editdiff", message, fixed = TRUE)) {
     # Edit 工具 → 工具卡应自动渲染 git 式 diff（old_string→new_string）

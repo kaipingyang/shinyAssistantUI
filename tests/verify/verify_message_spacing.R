@@ -228,10 +228,13 @@ main <- function() {
     }
     check("hover while streaming opens no earlier footer",
           all(vapply(samples, `[[`, 0, "earlierFooters") == 0))
-    # A sample can land between a streamed paragraph (~42px) and the next follow frame
-    # (same on HEAD); losing follow mode would accumulate far beyond one paragraph.
+    # A sample can land between streamed paragraphs (~42px each) and the next follow
+    # frame; under load two paragraphs can arrive in one frame (84px), the next sample
+    # is back at 0 (same on 0.5.7.9029). Losing follow mode accumulates hundreds of px,
+    # so the check is: never more than ~3 paragraphs behind, usually at most one.
+    to_bottom <- vapply(samples, `[[`, 0, "toBottom")
     check("hover while streaming keeps following the bottom",
-          max(vapply(samples, `[[`, 0, "toBottom")) <= 60,
+          max(to_bottom) <= 130 && stats::median(to_bottom) <= 60,
           paste(round(vapply(samples, `[[`, 0, "toBottom")), collapse = ","))
     check("stream finished", wait_for("document.body.innerText.includes('STREAM_40') && !document.querySelector('.aui-composer-cancel')", 20))
     Sys.sleep(0.8)
