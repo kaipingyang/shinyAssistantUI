@@ -218,7 +218,8 @@ check(
 )
 ev("clearInterval(window.__warmTurnTimer);true")
 warm_turn_statuses <- jsonlite::fromJSON(ev("JSON.stringify(window.__warmTurnStatuses||[])"))
-check("warm same-thread turn shows request sending", any(grepl("Sending request", warm_turn_statuses, fixed = TRUE)))
+check("warm same-thread turn shows request sending", any(grepl("Sending request", warm_turn_statuses, fixed = TRUE)),
+      paste(utils::head(unique(warm_turn_statuses), 5), collapse = " | "))
 check("warm same-thread turn does not claim CLI startup", !any(grepl("Starting Claude Code", warm_turn_statuses, fixed = TRUE)))
 check("immediate warm turn does not claim a run-slot wait", !any(grepl("Waiting for an available run slot", warm_turn_statuses, fixed = TRUE)))
 check(
@@ -270,7 +271,9 @@ check("next non-task turn auto-hides completed checklist", wait_until("!document
 
 # Enhanced current-session SDK task card and duplicate-stop guard.
 ev("document.getElementById('task_start').click()")
-check("task monitor card rendered", wait_until("!!document.querySelector('#chat [data-task-id=browser-task]')"))
+check("task monitor card rendered", wait_until("(()=>{const b=document.querySelector('#chat [data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return !!document.querySelector('#chat [data-task-id=browser-task]')})()"))  # Plan 191: opens the activity panel
+ev("(()=>{const b=document.querySelector('#chat [data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return true})()")  # Plan 191
+Sys.sleep(0.3)
 ev("document.querySelector('#chat [data-stop-task=browser-task]').click()")
 Sys.sleep(0.3)
 check("task stop enters stopping state", identical(ev("document.querySelector('#chat [data-stop-task=browser-task]').innerText"), "Stopping…"))

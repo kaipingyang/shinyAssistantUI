@@ -63,3 +63,18 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. Shown only when the addin page is in the RStudio Viewer pane (Background Job app, or the foreground gadget with `viewer = "pane"`) and rstudioapi is available; never in a browser/dialog viewer, a plain Shiny app or a generic widget.
 2. Lives in the sidebar header next to the collapse button (next to the expand button when the sidebar is collapsed), never near the composer.
 3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). The label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen".
+
+## Background activity and interrupted turns (Plan 191; gates `verify_background_activity.R`, `verify_interrupted_resume.R`)
+
+1. Background agents and shells are summarized in one line under the composer ("2 agents · 3 shells running · 1 just finished"); the line is absent when nothing runs and nothing finished in the last minute. Task cards are not stacked in the message area.
+2. Clicking the line opens a panel above the composer that overlays the thread without moving the composer or the scroll position; Escape, an outside click, or a second click close it; in a short pane the panel scrolls inside the window.
+3. A shell started by a sub-agent is nested under that agent. An agent reported completed while its own shells still run is shown as "waiting on N shells" and has no Stop of its own; every running task has Stop / Retry Stop.
+4. A task that starts again (SendMessage to a stopped agent, or an agent woken by its shell) is running again. A task listed in an earlier CLI background snapshot and missing from the next one is ended. Foreground tasks are never ended by a snapshot.
+5. A restored conversation whose last turn stopped after a tool call (not stopped by the user) shows a notice above the composer. Nothing is sent until the user clicks "Continue from where it stopped" or sends a short continue message ("继续", "continue"); any other message is sent normally and the notice disappears. The resume instruction is sent to Claude only and never shown in history.
+6. A reasoning block followed by a tool card is separated by the same gap as a tool card followed by a reasoning block (no blank line); before answer text it keeps its larger gap. Bootstrap's `.mb-4 !important` must not decide this spacing (gate `verify_reasoning_spacing.R`).
+
+## Settings panel (Plan 191 polish; screenshots `tests/verify/shoot_settings.R`)
+
+1. Every setting is a title, one muted description line, then the control across the full width; checkboxes put the box left of the title and description. Labels never wrap into a narrow column beside a control.
+2. Settings are grouped (Permissions, Model, R and RStudio, Appearance, Diagnostics); a group with no available setting is hidden.
+3. Descriptions state what the setting really does; existing `data-slot` and `aria-label` names stay stable for gates.

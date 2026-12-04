@@ -1,0 +1,125 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BackgroundActivityBar, formatElapsed, summarizeActivity } from "./background-activity";
+import { InterruptedTurnNotice } from "./interrupted-turn-notice";
+import { createTaskMonitorState, reduceTaskMonitorEvent, selectBackgroundActivity } from "@/task-monitor";
+
+afterEach(() => cleanup());
+
+const T = "thread-1";
+function sample() {
+  let s = createTaskMonitorState();
+  const add = (taskId: string, extra: Record<string, unknown>, at: number) => {
+    s = reduceTaskMonitorEvent(s, { threadId: T, taskId, kind: "started", ...extra }, at);
+  };
+  add("agent-a", { taskType: "local_agent", description: "Prototype A: lazy data in teal", subagentType: "general-purpose" }, 0);
+  add("agent-b", { taskType: "local_agent", description: "Prototype B: own shell over teal" }, 1_000);
+  add("sh-1", { taskType: "local_bash", description: "drive.js current_r1", parentTaskId: "agent-b", ownedBySubagent: true }, 2_000);
+  add("sh-2", { taskType: "local_bash", description: "until [ -s out/result.json ]; do sleep 5; done", parentTaskId: "agent-b", ownedBySubagent: true }, 3_000);
+  add("sh-main", { taskType: "local_bash", description: "Rerun end-to-end test" }, 4_000);
+  s = reduceTaskMonitorEvent(s, { threadId: T, taskId: "agent-b", kind: "notification", status: "completed" }, 5_000);
+  s = reduceTaskMonitorEvent(s, { threadId: T, taskId: "agent-a", kind: "progress", toolName: "Bash" }, 6_000);
+  return s;
+}
+
+describe("BackgroundActivityBar", () => {
+  it("summarizes running agents and shells and hides when idle", () => {
+    const activity = selectBackgroundActivity(sample(), T, 10_000);
+    expect(summarizeActivity(activity)).toBe("2 agents · 3 shells running");
+    const empty = selectBackgroundActivity(createTaskMonitorState(), T, 10_000);
+    const view = render(<BackgroundActivityBar activity={empty} now={10_000} />);
+    expect(view.container.innerHTML).toBe("");
+  });
+
+  it("opens a panel above the composer with agents, their shells and main shells", () => {
+    const stop = vi.fn();
+    const activity = selectBackgroundActivity(sample(), T, 70_000);
+    const view = render(<BackgroundActivityBar activity={activity} now={70_000} onStop={stop} />);
+    const bar = view.container.querySelector('[data-slot="aui_background_activity"]') as HTMLButtonElement;
+    expect(bar.getAttribute("aria-expanded")).toBe("false");
+    expect(view.container.querySelector('[data-slot="aui_background_panel"]')).toBeNull();
+    act(() => bar.click());
+    const panel = view.container.querySelector('[data-slot="aui_background_panel"]')!;
+    expect(panel.getAttribute("role")).toBe("dialog");
+    const rows = [...panel.querySelectorAll('[data-slot="aui_task_card"]')].map((row) => [
+      row.getAttribute("data-task-id"), row.getAttribute("data-task-depth"),
+    ]);
+    expect(rows).toEqual([["agent-a", "0"], ["agent-b", "0"], ["sh-1", "1"], ["sh-2", "1"], ["sh-main", "0"]]);
+    const agentB = panel.querySelector('[data-task-id="agent-b"] [data-slot="aui_task_card"]')!;
+    expect(agentB.textContent).toContain("waiting on 2 shells");
+    // A waiting agent has no Stop of its own; its shells and running tasks do.
+    expect(agentB.querySelector('[data-slot="aui_task_stop"]')).toBeNull();
+    const agentA = panel.querySelector('[data-task-id="agent-a"]')!;
+    expect(agentA.textContent).toContain("latest: Bash");
+    expect(agentA.textContent).toContain("general-purpose");
+    const longShell = panel.querySelector('[data-task-id="sh-2"] [title]')!;
+    expect(longShell.getAttribute("title")).toContain("until [ -s out/result.json ]");
+    act(() => (panel.querySelector('[data-stop-task="sh-main"]') as HTMLButtonElement).click());
+    expect(stop).toHaveBeenCalledWith("sh-main");
+  });
+
+  it("closes on Escape, on an outside click and on a second click", () => {
+    const activity = selectBackgroundActivity(sample(), T, 10_000);
+    const view = render(<div><span data-testid="outside">x</span><BackgroundActivityBar activity={activity} now={10_000} /></div>);
+    const bar = () => view.container.querySelector('[data-slot="aui_background_activity"]') as HTMLButtonElement;
+    const panel = () => view.container.querySelector('[data-slot="aui_background_panel"]');
+    act(() => bar().click());
+    expect(panel()).not.toBeNull();
+    act(() => { fireEvent.keyDown(document, { key: "Escape" }); });
+    expect(panel()).toBeNull();
+    act(() => bar().click());
+    act(() => { fireEvent.pointerDown(view.getByTestId("outside")); });
+    expect(panel()).toBeNull();
+    act(() => bar().click());
+    act(() => bar().click());
+    expect(panel()).toBeNull();
+  });
+
+  it("lists recently finished tasks with their summary", () => {
+    let s = createTaskMonitorState();
+    s = reduceTaskMonitorEvent(s, { threadId: T, taskId: "t1", kind: "started", taskType: "local_bash", description: "Replace n_distinct" }, 0);
+    s = reduceTaskMonitorEvent(s, { threadId: T, taskId: "t1", kind: "notification", status: "completed", summary: "Distinct-count query is 4x faster" }, 1_000);
+    const activity = selectBackgroundActivity(s, T, 2_000);
+    expect(summarizeActivity(activity)).toBe("1 just finished");
+    const view = render(<BackgroundActivityBar activity={activity} now={2_000} defaultOpen />);
+    const recent = view.container.querySelector('[data-slot="aui_task_recent"]')!;
+    expect(recent.getAttribute("data-task-status")).toBe("completed");
+    expect(recent.textContent).toContain("Distinct-count query is 4x faster");
+    expect(view.container.textContent).toContain("Nothing is running in the background.");
+  });
+
+  it("formats elapsed time", () => {
+    expect(formatElapsed(27_400)).toBe("27s");
+    expect(formatElapsed(12 * 60_000 + 3_000)).toBe("12m 3s");
+    expect(formatElapsed(65 * 60_000)).toBe("1h 5m");
+  });
+});
+
+describe("InterruptedTurnNotice", () => {
+  it("shows when the reply stopped and resumes only on click", () => {
+    const resume = vi.fn();
+    const dismiss = vi.fn();
+    const view = render(
+      <InterruptedTurnNotice
+        turn={{ messageId: "h-a1", toolName: "Bash", endedAt: "2026-12-04T12:31:06Z" }}
+        onResume={resume}
+        onDismiss={dismiss}
+      />,
+    );
+    const notice = view.container.querySelector('[data-slot="aui_interrupted_turn"]')!;
+    expect(notice.textContent).toContain("stopped");
+    expect(notice.textContent).toContain("last step: Bash");
+    expect(notice.textContent).toContain("Nothing runs until you choose");
+    expect(resume).not.toHaveBeenCalled();
+    act(() => (view.container.querySelector('[data-slot="aui_interrupted_turn_resume"]') as HTMLButtonElement).click());
+    expect(resume).toHaveBeenCalledTimes(1);
+    act(() => (view.container.querySelector('[data-slot="aui_interrupted_turn_dismiss"]') as HTMLButtonElement).click());
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders nothing without an interrupted turn", () => {
+    const view = render(<InterruptedTurnNotice turn={null} onResume={() => {}} />);
+    expect(view.container.innerHTML).toBe("");
+  });
+});

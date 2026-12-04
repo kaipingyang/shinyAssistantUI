@@ -96,8 +96,13 @@ async def main(url: str) -> None:
                 '[aria-label^="Agent working: Agent"]'
             ).first
             task = page.locator('[data-slot="aui_task_card"][data-task-active="true"]').first
+            bar = page.locator('[data-slot="aui_background_activity"]').first
             await bash.wait_for(timeout=15000)
             await agent.wait_for(timeout=15000)
+            # Plan 191: tasks are listed in the activity panel above the composer.
+            await bar.wait_for(timeout=15000)
+            if await bar.get_attribute("aria-expanded") == "false":
+                await bar.click()
             await task.wait_for(timeout=15000)
 
             check("Bash running wording is explicit", await bash.count() == 1)

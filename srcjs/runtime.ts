@@ -74,8 +74,10 @@ import {
   failTaskStop,
   reduceTaskMonitorEvent,
   requestTaskStop,
+  selectBackgroundActivity,
   selectThreadTaskMonitor,
 } from "./task-monitor";
+import { detectInterruptedTurn, isContinueText, type InterruptedTurn } from "./interrupted-turn";
 import {
   normalizeAssistantTextSize,
   type AssistantTextSize,
@@ -1008,6 +1010,18 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     : runningThreads.has(currentThreadId);
   const isRunWaiting = usesRunStateProtocol &&
     (runPhase === "queued" || runPhase === "connecting");
+  // Plan 191: restored history that stopped mid-turn (the process ended).
+  const [dismissedInterrupted, setDismissedInterrupted] = useState<Record<string, string>>({});
+  const currentThreadMessages = messagesMap[currentThreadId];
+  const interruptedCandidate = useMemo(
+    () => detectInterruptedTurn(currentThreadMessages as never),
+    [currentThreadMessages],
+  );
+  const interruptedTurn: InterruptedTurn | null = interruptedCandidate && !isRunning && !isRunWaiting &&
+    dismissedInterrupted[currentThreadId] !== interruptedCandidate.messageId
+    ? interruptedCandidate : null;
+  const interruptedTurnRef = useRef<InterruptedTurn | null>(null);
+  interruptedTurnRef.current = interruptedTurn;
   const setThreadRunning = useCallback((threadId: string, running: boolean) => {
     setRunningThreads((previous) => {
       const next = new Set(previous);
@@ -1849,6 +1863,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         status: d.status,
         toolName: d.toolName,
         summary: d.summary,
+        taskType: d.taskType,
+        parentTaskId: d.parentTaskId,
+        ownedBySubagent: d.ownedBySubagent,
+        subagentType: d.subagentType,
+        tasks: d.tasks,
       }));
       const activeRunId = activeTaskRunIdsRef.current[tid];
       if (
@@ -2999,6 +3018,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       }
 
       setSubmissionRevision((revision) => revision + 1);
+      // Plan 191: typing "continue" while the interrupted-turn notice shows is consent.
+      if (interruptedTurnRef.current && isContinueText(text)) {
+        bridge.current.markResumeInterrupted(currentThreadId);
+      }
 
       // 发给 R 的文本：把 /commandName → cmd.prompt 展开
       // （chip directiveText = "/commandName"，R 需要收到实际 prompt）
@@ -3168,6 +3191,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
   }, [inputId, commands, actionItems, startRun, requestIdeContextFor, capabilityContract.ide, workspaceMode, projectForThreadId]);
   deliverTextRef.current = deliverText;
+
+  const resumeInterruptedTurn = useCallback(() => {
+    const threadId = currentThreadIdRef.current;
+    if (!interruptedTurnRef.current) return;
+    bridge.current.markResumeInterrupted(threadId);
+    deliverTextRef.current?.("Continue from where it stopped.", threadId);
+  }, []);
+  const dismissInterruptedTurn = useCallback(() => {
+    const threadId = currentThreadIdRef.current;
+    const turn = interruptedTurnRef.current;
+    if (!turn) return;
+    setDismissedInterrupted((previous) => ({ ...previous, [threadId]: turn.messageId }));
+  }, []);
 
   // 入队:AI 运行中时把消息排队,当前 run 结束后自动发送(见 onDone flush)。
   const enqueueMessage = useCallback((text: string) => {
@@ -4158,6 +4194,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     warming: warmingThreads.has(currentThreadId),                        // 每线程冷启动
     warmingResuming: warmingResumingThreads.has(currentThreadId),        // 该冷启动是否为"恢复历史"
     stopTask,
+    backgroundActivity: (now: number) => selectBackgroundActivity(taskMonitorState, currentThreadId, now),
+    interruptedTurn,
+    resumeInterruptedTurn,
+    dismissInterruptedTurn,
     forkThread: () => invokeAction({ id: "fork", label: "Fork conversation" }),                    // #6
   };
 }

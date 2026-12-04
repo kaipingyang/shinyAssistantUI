@@ -46,6 +46,8 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { Button } from "@/components/ui/button";
 import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-panel";
 import { cn } from "@/lib/utils";
+import { ShinyBackgroundActivity } from "./background-activity";
+import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
 import {
   followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
   STREAMING_BOTTOM_TOLERANCE,
@@ -474,6 +476,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
           >
             <ThreadScrollToBottom visible={awayFromBottom} onClick={followSubmittedTurn} />
             <ShinyStatusPanels />
+            <ShinyInterruptedTurnNotice />
             <ShinyServiceStatus />
             <ShinyClaudeKiroNotice />
             <ShinyKiroCliNotice />
@@ -481,8 +484,9 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <RunROutputReviewPanel />
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}
             <ThreadFollowupSuggestions />
-            <div data-slot="aui_composer-stack" className="flex flex-col gap-1">
+            <div data-slot="aui_composer-stack" className="relative flex flex-col gap-1">
               <Composer />
+              <ShinyBackgroundActivity />
               <ShinyComposerMetaFooter />
             </div>
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
@@ -956,18 +960,9 @@ const ShinyChecklistPanel: FC = () => {
 };
 
 export const ShinyStatusPanels: FC = () => {
-  const { rateLimit, tasks, recentTasks, statusText, stopTask } = useShinyConfig();
-  const activeTasks = tasks ?? [];
-  const hasActiveTasks = activeTasks.length > 0;
-  const [taskNow, setTaskNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!hasActiveTasks) return undefined;
-    setTaskNow(Date.now());
-    const interval = window.setInterval(() => setTaskNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, [hasActiveTasks]);
-  const latestActivity = recentTasks?.[0];
-  const hasAny = rateLimit || activeTasks.length > 0 || latestActivity || statusText;
+  // Plan 191: background tasks moved to the activity bar under the composer.
+  const { rateLimit, statusText } = useShinyConfig();
+  const hasAny = rateLimit || statusText;
   if (!hasAny) return null;
   return (
     <div className="aui-sdk-panels flex flex-col gap-2">
@@ -979,52 +974,6 @@ export const ShinyStatusPanels: FC = () => {
           <span>⚠️ Rate limited{rateLimit.type ? ` (${rateLimit.type})` : ""}</span>
           {typeof rateLimit.utilization === "number" && <span>· {Math.round(rateLimit.utilization)}% used</span>}
           {rateLimit.resetsAt && <span>· resets {rateLimit.resetsAt}</span>}
-        </div>
-      )}
-      {activeTasks.map((task) => (
-        <div
-          key={task.taskId}
-          data-slot="aui_task_card"
-          data-task-id={task.taskId}
-          data-task-active="true"
-          className="aui-task-card flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
-        >
-          <span className="animate-pulse">⚙️</span>
-          <span className="flex-1 truncate">
-            {task.description || task.summary || `Subagent ${task.taskId.slice(0, 6)}`}
-            {task.toolName ? <span className="text-muted-foreground"> · {task.toolName}</span> : null}
-            {task.status ? <span className="text-muted-foreground"> · {task.stopping ? "stopping" : task.status}</span> : null}
-            <span className="text-muted-foreground"> · {Math.max(0, Math.floor((taskNow - task.startedAt) / 1000))}s</span>
-            {task.stopError && (
-              <span className="block text-xs text-destructive" data-task-stop-error>
-                {task.stopError}
-              </span>
-            )}
-          </span>
-          {stopTask && (
-            <button
-              type="button"
-              data-slot="aui_task_stop"
-              data-stop-task={task.taskId}
-              disabled={task.stopping}
-              onClick={() => stopTask(task.taskId)}
-              className="rounded px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 disabled:cursor-wait disabled:opacity-60"
-            >
-              {task.stopping ? "Stopping…" : task.stopError ? "Retry Stop" : "Stop"}
-            </button>
-          )}
-        </div>
-      ))}
-      {latestActivity && (
-        <div data-slot="aui_task_recent" className="flex px-1 text-[11px] text-muted-foreground">
-          <span
-            key={latestActivity.taskId}
-            data-task-id={latestActivity.taskId}
-            data-task-status={latestActivity.status}
-            className="min-w-0 truncate rounded border px-1.5 py-0.5"
-          >
-            {latestActivity.description || latestActivity.summary || latestActivity.taskId.slice(0, 6)} · {latestActivity.status}
-          </span>
         </div>
       )}
       {statusText && (

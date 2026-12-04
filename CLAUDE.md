@@ -50,6 +50,13 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   （保留已写的 note），给新条目写 note；`check` 核对。`inst/protocol/fixtures/<addon>/*.json` 是 R 真实代码生成的 addon 状态
   （`tests/testthat/helper-protocol-fixtures.R`），改了状态结构后 `Rscript tools/protocol.R fixtures` 重新生成。
   `test-protocol-manifest.R` 与 `srcjs/protocol-manifest.test.ts` 两边各自核对；新 addon 样例目录要在 JS 测试里登记解析函数。
+- **中断续接与后台活动栏（Plan 191，9032）**：恢复中途被杀的会话时 CLI 先发自己的 `Result(num_turns=0, duration_api_ms=0, result="")`，
+  `.claude_result_is_prelude()` 让它不结束本轮（本轮已有活动后不再适用）。历史转换给停在工具调用的末条助手消息标 `metadata.custom.endedAt`、
+  用户主动停止标 `userStopped`，并隐藏 `<synthetic>` 的 “No response requested.”；前端提示条只在用户点按钮或输入“继续/continue”时经
+  `bridge.markResumeInterrupted()` 发 `resumeInterrupted`，R 端 `.append_resume_context()` 加 `<resume_context>` 后缀（`.strip_ide_context_suffix`
+  一并剥掉）。任务事件统一走 `.claude_task_event()`（含 CLI `background_tasks_changed` 快照，kind `snapshot`）；前端 `selectBackgroundActivity`
+  产出层级，`started` 可复活已结束任务。任务行只在输入框下方活动栏的浮层里（`aui_background_activity` → `aui_background_panel`），
+  门禁要先点开活动栏再找 `aui_task_card`。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

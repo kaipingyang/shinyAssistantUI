@@ -267,6 +267,7 @@ run_long_task_lifecycle_verification <- function() {
     js("[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Approve'&&!b.disabled).click(); true")
   }
   stop_sidecar <- function(label) {
+    js("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return true})()")  # Plan 191: tasks live in the activity panel
     check(paste(label, "sidecar exists"), "!!document.querySelector('[data-stop-task=sidecar]:not([disabled])')")
     js("document.querySelector('[data-stop-task=sidecar]').click(); true")
     check(paste(label, "Stop rejection permits retry"),

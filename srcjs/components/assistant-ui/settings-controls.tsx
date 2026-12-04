@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDownIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { openClaudeKiroInstaller } from "./claude-kiro-notice";
@@ -148,6 +148,83 @@ export function ModelPickerDialog() {
   );
 }
 
+// ── Settings layout (Plan 191 polish) ───────────────────────────────────────
+// One pattern for every row: title, one muted line of description, then the
+// control across the full width. Checkboxes put the box left of title +
+// description. Rows are grouped in sections; a section without rows hides.
+const SELECT_CLASS =
+  "border-input bg-background text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none focus:ring-1 focus:ring-ring disabled:opacity-60";
+
+function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="aui-settings-section space-y-3"
+      data-settings-section={title}>
+      <h3 className="aui-settings-section-title text-muted-foreground text-[10px] font-semibold uppercase tracking-wide">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function SettingField({ label, htmlFor, description, children, className, slot }: {
+  label: ReactNode;
+  htmlFor?: string;
+  description?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  slot?: string;
+}) {
+  return (
+    <div className={className ? `space-y-1.5 ${className}` : "space-y-1.5"} data-slot={slot}>
+      <div>
+        {htmlFor
+          ? <label className="text-foreground block text-xs font-medium" htmlFor={htmlFor}>{label}</label>
+          : <span className="text-foreground block text-xs font-medium">{label}</span>}
+        {description && (
+          <p className="text-muted-foreground mt-0.5 text-[11px] leading-4">{description}</p>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SettingCheck({ checked, onChange, label, description, className, slot, ariaLabel, disabled, extra }: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: ReactNode;
+  description?: ReactNode;
+  className?: string;
+  slot?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  extra?: Record<string, string>;
+}) {
+  return (
+    <label
+      className={`flex cursor-pointer items-start gap-2 text-xs ${className ?? ""}`}
+      data-slot={slot}
+      {...extra}
+    >
+      <input
+        type="checkbox"
+        className="mt-0.5 shrink-0"
+        aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-foreground font-medium">{label}</span>
+        {description && (
+          <span className="text-muted-foreground text-[11px] leading-4">{description}</span>
+        )}
+      </span>
+    </label>
+  );
+}
+
 // Plan 45:新会话默认权限模式(持久化偏好,和 composer 内联的"本会话即时切换"不同)。
 function DefaultModeControl() {
   const { permissionMode, defaultPermissionMode, setDefaultPermissionMode, modeVisibility } = useShinyConfig();
@@ -156,18 +233,13 @@ function DefaultModeControl() {
   const opts = visibleModeOptions(permissionMode.options, modeVisibility, defaultPermissionMode);
   const selected = permissionMode.options.find((o) => o.value === defaultPermissionMode);
   return (
-    <div className="aui-default-mode space-y-1.5">
-      <div>
-        <label className="text-foreground text-xs font-medium" htmlFor={selectId}>New-conversation default</label>
-        <p className="text-muted-foreground mt-0.5 text-[11px] leading-4">
-          {selected?.description ?? "Permission mode new conversations start in."}
-        </p>
-      </div>
+    <SettingField className="aui-default-mode" label="New-conversation default" htmlFor={selectId}
+      description={selected?.description ?? "Permission mode new conversations start in."}>
       <select
         id={selectId}
         aria-label="Default permission mode"
         data-slot="aui_default_permission_mode"
-        className="border-input bg-background text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+        className={SELECT_CLASS}
         value={defaultPermissionMode}
         onChange={(e) => setDefaultPermissionMode(e.target.value)}
       >
@@ -175,7 +247,7 @@ function DefaultModeControl() {
           <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
         ))}
       </select>
-    </div>
+    </SettingField>
   );
 }
 
@@ -184,26 +256,45 @@ function ModeVisibilityControl() {
   const { modeVisibility, setModeVisibility } = useShinyConfig();
   if (!modeVisibility || !setModeVisibility) return null;
   const row = (label: string, key: "showBypass" | "showYolo") => (
-    <label className="flex cursor-pointer items-center gap-2 text-xs" data-mode-vis={key}>
-      <input
-        type="checkbox"
-        checked={modeVisibility[key]}
-        onChange={(e) => setModeVisibility({ ...modeVisibility, [key]: e.target.checked })}
-      />
-      <span>{label}</span>
-    </label>
+    <SettingCheck
+      checked={modeVisibility[key]}
+      onChange={(value) => setModeVisibility({ ...modeVisibility, [key]: value })}
+      label={label}
+      extra={{ "data-mode-vis": key }}
+    />
   );
   return (
-    <div className="aui-mode-visibility mt-3 space-y-1.5">
-      <div>
-        <span className="text-foreground text-xs font-medium">Available modes</span>
-        <p className="text-muted-foreground mt-0.5 text-[11px] leading-4">
-          Show these risky modes in the mode selector.
-        </p>
+    <SettingField className="aui-mode-visibility" label="Available modes"
+      description="Show these risky modes in the mode selector.">
+      <div className="space-y-1.5">
+        {row("Show Bypass", "showBypass")}
+        {row("Show YOLO", "showYolo")}
       </div>
-      {row("Show Bypass", "showBypass")}
-      {row("Show YOLO", "showYolo")}
-    </div>
+    </SettingField>
+  );
+}
+
+function SettingsThinkingControl() {
+  const { thinking } = useShinyConfig();
+  const selectId = useId();
+  if (!thinking) return null;
+  const selected = thinking.options.find((o) => o.value === thinking.value);
+  return (
+    <SettingField className="aui-thinking-mode" label="Thinking" htmlFor={selectId}
+      description={selected?.description ?? "How much the assistant thinks before responding."}>
+      <select
+        id={selectId}
+        aria-label="Thinking level"
+        className={SELECT_CLASS}
+        value={thinking.value}
+        title={selected?.description}
+        onChange={(event) => thinking.setValue(event.target.value)}
+      >
+        {thinking.options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </SettingField>
   );
 }
 
@@ -213,25 +304,20 @@ function ComposerDensityControl() {
   const selectId = useId();
   if (composerDensity === undefined || !setComposerDensity) return null;
   return (
-    <div className="aui-composer-density mt-3 space-y-1.5">
-      <div>
-        <label htmlFor={selectId} className="text-foreground text-xs font-medium">Composer height</label>
-        <p className="text-muted-foreground mt-0.5 text-[11px] leading-4">
-          Compact keeps a flat single-line input (grows as you type).
-        </p>
-      </div>
+    <SettingField className="aui-composer-density" label="Composer height" htmlFor={selectId}
+      description="Compact keeps a flat single-line input (grows as you type).">
       <select
         id={selectId}
         aria-label="Composer height"
         data-slot="aui_composer_density"
-        className="border-input bg-background text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+        className={SELECT_CLASS}
         value={composerDensity}
         onChange={(e) => setComposerDensity(e.target.value === "compact" ? "compact" : "comfortable")}
       >
         <option value="comfortable">Comfortable</option>
         <option value="compact">Compact</option>
       </select>
-    </div>
+    </SettingField>
   );
 }
 
@@ -240,20 +326,13 @@ function AssistantTextSizeControl() {
   const selectId = useId();
   if (assistantTextSize === undefined || !setAssistantTextSize) return null;
   return (
-    <div className="aui-assistant-text-size mt-3 space-y-1.5">
-      <div>
-        <label htmlFor={selectId} className="text-foreground text-xs font-medium">
-          Assistant text size
-        </label>
-        <p className="text-muted-foreground mt-0.5 text-[11px] leading-4">
-          Smaller text shows more of each response on compact screens.
-        </p>
-      </div>
+    <SettingField className="aui-assistant-text-size" label="Assistant text size" htmlFor={selectId}
+      description="Smaller text shows more of each response on compact screens.">
       <select
         id={selectId}
         aria-label="Assistant text size"
         data-slot="aui_assistant_text_size"
-        className="border-input bg-background text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+        className={SELECT_CLASS}
         value={assistantTextSize}
         onChange={(event) => setAssistantTextSize(event.target.value as AssistantTextSize)}
       >
@@ -261,72 +340,62 @@ function AssistantTextSizeControl() {
         <option value="compact">Medium</option>
         <option value="medium">Default</option>
       </select>
-    </div>
+    </SettingField>
   );
 }
 
 // Plan 45:run_r MCP 工具开关(默认开;关掉后 Claude 无法在你的 R 会话执行代码)。
 function RunRToggle() {
   const { runREnabled, setRunREnabled } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   if (runREnabled === undefined || !setRunREnabled) return null;
   return (
-    <label className="aui-run-r-toggle mt-3 flex cursor-pointer items-center gap-2 text-xs" data-slot="aui_run_r_toggle">
-      <input
-        type="checkbox"
-        checked={runREnabled}
-        onChange={(e) => setRunREnabled(e.target.checked)}
-      />
-      <span className="text-foreground font-medium">Enable R console tool (run_r)</span>
-    </label>
+    <SettingCheck
+      className="aui-run-r-toggle"
+      slot="aui_run_r_toggle"
+      checked={runREnabled}
+      onChange={setRunREnabled}
+      label="Enable R console tool (run_r)"
+      description={`Lets ${agentLabel} run code in your R session.`}
+    />
   );
 }
 
 function ShowClaudeEditsInRStudioToggle() {
-  const {
-    showClaudeEditsInRStudio,
-    setShowClaudeEditsInRStudio,
-  } = useShinyConfig();
+  const { showClaudeEditsInRStudio, setShowClaudeEditsInRStudio } = useShinyConfig();
   const agentLabel = useAgentLabel();
-  if (showClaudeEditsInRStudio === undefined || !setShowClaudeEditsInRStudio) {
-    return null;
-  }
+  if (showClaudeEditsInRStudio === undefined || !setShowClaudeEditsInRStudio) return null;
   return (
-    <label
-      className="aui-show-claude-edits-in-rstudio mt-3 flex cursor-pointer items-center gap-2 text-xs"
-      data-slot="aui_show_claude_edits_in_rstudio"
-    >
-      <input
-        type="checkbox"
-        checked={showClaudeEditsInRStudio}
-        onChange={(event) => setShowClaudeEditsInRStudio(event.target.checked)}
-      />
-      <span className="text-foreground font-medium">
-        Show {agentLabel} edits in RStudio
-      </span>
-    </label>
+    <SettingCheck
+      className="aui-show-claude-edits-in-rstudio"
+      slot="aui_show_claude_edits_in_rstudio"
+      checked={showClaudeEditsInRStudio}
+      onChange={setShowClaudeEditsInRStudio}
+      label={`Show ${agentLabel} edits in RStudio`}
+      description="List the files each reply edits in the RStudio Markers pane (click to jump)."
+    />
   );
 }
 
 // Addin only: which service runs the Claude models.
 export function BackendSelect() {
   const { claudeKiro } = useShinyConfig();
+  const selectId = useId();
   const backend = claudeKiro?.state?.backend;
   if (!claudeKiro || !backend) return null;
   return (
-    <label
-      className="aui-backend-select mt-3 flex items-center justify-between gap-2 text-xs"
-      data-slot="aui_backend_select"
-    >
-      <span className="text-foreground font-medium">Model backend</span>
+    <SettingField className="aui-backend-select" slot="aui_backend_select" label="Model backend"
+      htmlFor={selectId} description="The service that runs the Claude models.">
       <select
+        id={selectId}
         value={backend}
         onChange={(event) => claudeKiro.act("set_backend", { value: event.target.value })}
-        className="rounded border bg-background px-1 py-0.5 text-xs"
+        className={SELECT_CLASS}
       >
         <option value="kiro">Kiro (claude-kiro)</option>
         <option value="copilot">copilot-api</option>
       </select>
-    </label>
+    </SettingField>
   );
 }
 
@@ -337,20 +406,17 @@ export function ClaudeKiroSetupButton() {
   if (!claudeKiro || claudeKiro.state?.backend !== "kiro") return null;
   const busy = claudeKiro.state?.status === "opening";
   return (
-    <div
-      className="aui-claude-kiro-setup mt-2 flex items-center justify-between gap-2 text-xs"
-      data-slot="aui_claude_kiro_setup"
-    >
-      <span className="text-muted-foreground">Install, upgrade or set the Kiro API key</span>
+    <SettingField className="aui-claude-kiro-setup" slot="aui_claude_kiro_setup" label="Kiro proxy"
+      description="Install, upgrade or set the Kiro API key.">
       <button
         type="button"
         disabled={busy}
         onClick={() => openClaudeKiroInstaller(claudeKiro.act)}
-        className="shrink-0 rounded border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-50"
+        className="hover:bg-accent h-8 w-full rounded-md border px-2 text-xs disabled:opacity-50"
       >
         {busy ? "Opening…" : "claude-kiro setup"}
       </button>
-    </div>
+    </SettingField>
   );
 }
 
@@ -359,17 +425,14 @@ export function CopilotAutoStartToggle() {
   if (autoStartCopilotApi === undefined || !setAutoStartCopilotApi) return null;
   if (claudeKiro?.state?.backend === "kiro") return null;
   return (
-    <label
-      className="aui-copilot-auto-start mt-3 flex cursor-pointer items-center gap-2 text-xs"
-      data-slot="aui_copilot_auto_start"
-    >
-      <input
-        type="checkbox"
-        checked={autoStartCopilotApi}
-        onChange={(event) => setAutoStartCopilotApi(event.target.checked)}
-      />
-      <span className="text-foreground font-medium">Automatically start copilot-api</span>
-    </label>
+    <SettingCheck
+      className="aui-copilot-auto-start"
+      slot="aui_copilot_auto_start"
+      checked={autoStartCopilotApi}
+      onChange={setAutoStartCopilotApi}
+      label="Automatically start copilot-api"
+      description="Start the local copilot-api proxy when it is not running."
+    />
   );
 }
 
@@ -392,40 +455,41 @@ function DiagnosticsControls() {
   if (!diagnosticsLogging && showPerformanceOrb === undefined) return null;
   const startup = diagnosticsLogging?.writerStartup;
   const restartNeeded = diagnosticsLogging && diagnosticsLogging.desired !== diagnosticsLogging.launchEnabled;
+  const logStatus = diagnosticsLogging && (
+    diagnosticsLogging.saving ? "Saving…" : diagnosticsLogging.saveFailed ? "Setting was not saved." :
+      startup === "failed" ? "Logging could not start for this browser session." :
+      restartNeeded && diagnosticsLogging.environmentOverride === "none" ? `Restart ${diagnosticsLogging.launchKind === "job" ? "Background Job" : "the addin"} to apply this change.` :
+      diagnosticsLogging.launchEnabled ? "Logging started for this process." : "Logging was not requested for this process.");
   return (
-    <div className="aui-diagnostics-settings mt-3 border-t pt-3" data-slot="aui_diagnostics_settings">
+    <div className="aui-diagnostics-settings space-y-3" data-slot="aui_diagnostics_settings">
       {diagnosticsLogging && (
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" aria-label="Save diagnostic logs"
+        <div>
+          <SettingCheck
+            ariaLabel="Save diagnostic logs"
             checked={diagnosticsLogging.desired}
             disabled={diagnosticsLogging.saving || diagnosticsLogging.environmentOverride !== "none"}
-            onChange={(event) => diagnosticsLogging.setEnabled(event.target.checked)} />
-          <span className="text-foreground font-medium">Save diagnostic logs</span>
-        </label>
-      )}
-      {diagnosticsLogging && (
-        <p className="text-muted-foreground mt-1 text-[10px] leading-4" role={diagnosticsLogging.saveFailed ? "alert" : undefined}>
-          {diagnosticsLogging.saving ? "Saving…" : diagnosticsLogging.saveFailed ? "Setting was not saved." :
-            startup === "failed" ? "Logging could not start for this browser session." :
-            restartNeeded && diagnosticsLogging.environmentOverride === "none" ? `Restart ${diagnosticsLogging.launchKind === "job" ? "Background Job" : "the addin"} to apply this change.` :
-            diagnosticsLogging.launchEnabled ? "Logging started for this process." : "Logging was not requested for this process."}
-        </p>
-      )}
-      {diagnosticsLogging && diagnosticsLogging.environmentOverride !== "none" && (
-        <p className="text-muted-foreground mt-1 text-[10px] leading-4">
-          SHINYASSISTANTUI_DIAGNOSTICS controls startup for this process.
-        </p>
+            onChange={(value) => diagnosticsLogging.setEnabled(value)}
+            label="Save diagnostic logs"
+            description={
+              <span role={diagnosticsLogging.saveFailed ? "alert" : undefined}>{logStatus}</span>
+            }
+          />
+          {diagnosticsLogging.environmentOverride !== "none" && (
+            <p className="text-muted-foreground mt-1 ps-5 text-[11px] leading-4">
+              SHINYASSISTANTUI_DIAGNOSTICS controls startup for this process.
+            </p>
+          )}
+        </div>
       )}
       {showPerformanceOrb !== undefined && setShowPerformanceOrb && (
-        <label className="mt-2 flex items-center gap-2 text-xs">
-          <input type="checkbox" aria-label="Show Performance Orb" checked={showPerformanceOrb}
-            onChange={(event) => setShowPerformanceOrb(event.target.checked)} />
-          <span className="text-foreground font-medium">Show Performance Orb</span>
-        </label>
+        <SettingCheck
+          ariaLabel="Show Performance Orb"
+          checked={showPerformanceOrb}
+          onChange={setShowPerformanceOrb}
+          label="Show Performance Orb"
+          description="Aggregate performance only; no prompts, paths, IDs, or error text."
+        />
       )}
-      <p className="text-muted-foreground mt-1 text-[10px] leading-4">
-        Aggregate performance only; no prompts, paths, IDs, or error text.
-      </p>
     </div>
   );
 }
@@ -448,27 +512,27 @@ function MemoryMonitorControl() {
     recovering: "Recovering", disabled: "Disabled", unknown: "Unknown",
   }[state];
   return (
-    <div className="aui-memory-monitor mt-3 border-t pt-3" data-slot="aui_memory_monitor">
+    <div className="aui-memory-monitor" data-slot="aui_memory_monitor">
       <button type="button" aria-label="Memory monitor" aria-expanded={expanded} aria-controls={contentId}
-        className="hover:bg-accent flex w-full items-center justify-between rounded px-1 py-1 text-left"
+        className="hover:bg-accent -mx-1 flex w-[calc(100%+0.5rem)] items-center justify-between rounded px-1 py-1 text-left"
         onClick={() => setExpanded((value) => !value)}>
         <span><span className="text-foreground block text-xs font-medium">Memory monitor</span>
-          <span className="text-muted-foreground block text-[10px] leading-4">Frozen latest guard snapshot</span></span>
-        <ChevronDownIcon aria-hidden="true" className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+          <span className="text-muted-foreground block text-[11px] leading-4">Frozen latest guard snapshot</span></span>
+        <ChevronDownIcon aria-hidden="true" className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
       </button>
       {expanded && (
-        <div id={contentId} data-slot="aui_memory_monitor_content" className="mt-2 space-y-2 px-1">
+        <div id={contentId} data-slot="aui_memory_monitor_content" className="mt-2 space-y-2">
           <div className="flex items-center justify-between text-[11px]"><span className="text-muted-foreground">Guard state</span>
             <span className="text-foreground font-medium" data-memory-state={state}>{stateLabel}</span></div>
           <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
             <span className="bg-muted rounded px-2 py-1">PSS {formatMemoryBytes(latest?.pssBytes)}</span>
             <span className="bg-muted rounded px-2 py-1">RSS {formatMemoryBytes(latest?.rssBytes)}</span>
           </div>
-          {latest && <p className="text-muted-foreground text-[10px] leading-4 tabular-nums">
+          {latest && <p className="text-muted-foreground text-[11px] leading-4 tabular-nums">
             PSS soft {formatMemoryBytes(latest.softPssBytes)} · hard {formatMemoryBytes(latest.hardPssBytes)}<br />
             RSS soft {formatMemoryBytes(latest.softRssBytes)} · hard {formatMemoryBytes(latest.hardRssBytes)}
           </p>}
-          <p className="text-muted-foreground text-[10px] leading-4">One snapshot per opening. No history, prompts, paths, IDs, or error text.</p>
+          <p className="text-muted-foreground text-[11px] leading-4">One snapshot per opening. No history, prompts, paths, IDs, or error text.</p>
         </div>
       )}
     </div>
@@ -539,20 +603,32 @@ export function SidebarSettings() {
               <XIcon className="size-3.5" />
             </button>
           </div>
-          <DefaultModeControl />
-          <ModeVisibilityControl />
-          <ThinkingControl />
-          <ComposerDensityControl />
-          <AssistantTextSizeControl />
-          <RunRToggle />
-          <RunROutputReviewToggle />
-          <ShowClaudeEditsInRStudioToggle />
-          <BackendSelect />
-          <ClaudeKiroSetupButton />
-          <CopilotAutoStartToggle />
-          <DiagnosticsControls />
-          <MemoryMonitorControl />
-          <p className="text-muted-foreground mt-3 text-[10px] leading-4">
+          <div className="space-y-4">
+            <SettingsSection title="Permissions">
+              <DefaultModeControl />
+              <ModeVisibilityControl />
+            </SettingsSection>
+            <SettingsSection title="Model">
+              <SettingsThinkingControl />
+              <BackendSelect />
+              <ClaudeKiroSetupButton />
+              <CopilotAutoStartToggle />
+            </SettingsSection>
+            <SettingsSection title="R and RStudio">
+              <RunRToggle />
+              <RunROutputReviewToggle />
+              <ShowClaudeEditsInRStudioToggle />
+            </SettingsSection>
+            <SettingsSection title="Appearance">
+              <ComposerDensityControl />
+              <AssistantTextSizeControl />
+            </SettingsSection>
+            <SettingsSection title="Diagnostics">
+              <DiagnosticsControls />
+              <MemoryMonitorControl />
+            </SettingsSection>
+          </div>
+          <p className="text-muted-foreground mt-4 text-[11px] leading-4">
             Settings apply only after backend confirmation.
           </p>
         </div>
