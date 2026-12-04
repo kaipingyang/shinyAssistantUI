@@ -62,13 +62,13 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 `shiny-tool-fallback.tsx` 等）。`srcjs/AssistantUI.legacy.tsx` 是**死代码**，live 树**不 import 它**
 （CI 硬约束：`srcjs` 内不得出现 legacy import）。
 
-**关键依赖实际版本（以 package.json 为准）**：`@assistant-ui/react` 0.15.23、`react-lexical` 0.2.15、
-`react-markdown` 0.14.18、`react-generative-ui` 0.0.22、`react-devtools` 1.2.22、
-`lexical`/host peers 0.51.0、`react`/`react-dom` 19.2.7、`radix-ui` ^1.6.1、`vite` ^5.4.21。
+**关键依赖实际版本（截至 9031，以 package.json 为准）**：`@assistant-ui/react` 0.15.38（core 0.3.38 / store 0.3.25 / tap 0.9.27）、`react-lexical` 0.2.25、
+`react-markdown` 0.14.26、`react-generative-ui` 0.1.12、`react-devtools` 1.2.28、`@base-ui/react` 1.9.0、tailwindcss 4.3.5、
+`lexical`/host peers 0.51.0、`react`/`react-dom` 19.2.7、`radix-ui` ^1.6.1、`vite` ^5.4.21、vitest 4.1.12。
 构建为**单 IIFE**（`vite.config.mts` `lib.formats:["iife"]` +
 `inlineDynamicImports:true`）→ **无法代码分割**，减体积只能靠 tree-shaking / 少 import 重物。
 
-**测试规模**：JS **63 文件 / 740 用例**；R `testthat` **87 个 `test-*.R` / 3,538 断言**
+**测试规模**：JS **85 文件 / 979 用例**（9031）；R `testthat` **87 个 `test-*.R` / 3,538 断言**
 （另有 1 个既有 On CRAN skip）。`tests/verify/` 有 40+ 真实 chromote 脚本（见下）。
 
 **bundle 分析**：`npm run build` 产出 `inst/www/bundle-stats.html`（rollup-plugin-visualizer，gitignore）——
@@ -182,7 +182,7 @@ Key packages:
 
 ### Version constraints
 
-Node.js on this server is 18.x. Vite 6+ requires Node 20+, so pin:
+构建用 Node 24（`~/.nvm/versions/node/v24.15.0`）。Vite 仍固定 5.x：升 Vite 6/7 属于大版本，需单独立项并跑全量门禁，不随常规依赖升级：
 ```json
 "vite": "^5.4.21",
 "@vitejs/plugin-react": "^4.7.0"
