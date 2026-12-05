@@ -114,6 +114,9 @@ import {
 const RUN_SCOPED_TRANSIENT_STATUSES = new Set([
   "thinking_tokens",
   "requesting",
+  // Every CLI turn starts with a system init, also background wake-ups after
+  // the reply finished; it must not stay as "Initializing…" (Plan 192 polish).
+  "init",
 ]);
 
 const BROWSER_INACTIVE_THREAD_WINDOWS = 8;
@@ -4195,6 +4198,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     warmingResuming: warmingResumingThreads.has(currentThreadId),        // 该冷启动是否为"恢复历史"
     stopTask,
     backgroundActivity: (now: number) => selectBackgroundActivity(taskMonitorState, currentThreadId, now),
+    // Plan 192: what Quit addin would stop, across all threads.
+    activeReplyCount: usesRunStateProtocol
+      ? Object.values(runPhaseMap).filter((phase) => phase === "running" || phase === "connecting" || phase === "queued").length
+      : runningThreads.size,
+    backgroundTaskCount: Object.keys(taskMonitorState.byThread)
+      .reduce((count, threadId) => count + selectThreadTaskMonitor(taskMonitorState, threadId).active.length, 0),
+    // Plan 192: the project of the current thread (absolute path), shown under the composer.
+    currentProject: projectForThreadId(currentThreadId) || workingDir || undefined,
     interruptedTurn,
     resumeInterruptedTurn,
     dismissInterruptedTurn,

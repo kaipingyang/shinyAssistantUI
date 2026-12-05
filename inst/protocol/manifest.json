@@ -37,6 +37,13 @@
       ],
       "note": ""
     },
+    "addin-quit-result": {
+      "direction": "r_to_js",
+      "js": [
+        "addin-quit-addon.ts"
+      ],
+      "note": "Ack of Quit addin {requestId, ok}; R stops the app right after (Plan 192)."
+    },
     "artifact": {
       "direction": "r_to_js",
       "js": [
@@ -396,6 +403,13 @@
       ],
       "note": ""
     },
+    "addin_quit": {
+      "direction": "js_to_r",
+      "js": [
+        "addin-quit-addon.ts"
+      ],
+      "note": "Quit addin request {requestId} (Background Job only, Plan 192)."
+    },
     "archive_session": {
       "direction": "js_to_r",
       "js": [
@@ -671,6 +685,16 @@
     }
   },
   "addons": {
+    "addinQuit": {
+      "js": "addin-quit-addon.ts",
+      "messages": [
+        "addin-quit-result"
+      ],
+      "inputs": [
+        "addin_quit"
+      ],
+      "note": "Quit addin: stop the Background Job app after a confirmation (Plan 192; job mode only)."
+    },
     "claudeKiro": {
       "js": "claude-kiro-addon.ts",
       "messages": [
@@ -693,6 +717,25 @@
       ],
       "note": "Claude addin: copilot-api / Kiro proxy status banner (label 'Kiro proxy' on the Kiro backend). {version: 1, state}."
     },
+    "diagnosticsLaunch": {
+      "js": "runtime.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Launch facts for the diagnostics monitor (read at startup only)."
+    },
+    "diagnosticsSettings": {
+      "js": "diagnostics-settings-addon.ts",
+      "messages": [
+        "diagnostics-settings-bind",
+        "diagnostics-settings-canonical",
+        "diagnostics-settings-result"
+      ],
+      "inputs": [
+        "diagnostics_setting",
+        "diagnostics_settings_ready"
+      ],
+      "note": "Settings: diagnostics logging."
+    },
     "kiroCli": {
       "js": "kiro-cli-addon.ts",
       "messages": [
@@ -702,16 +745,6 @@
         "kiro_cli_action"
       ],
       "note": "Kiro addin: kiro-cli v3 gate, update offer, install (Plan 189) and Kiro API key. {version: 1, state}."
-    },
-    "viewerZoom": {
-      "js": "viewer-zoom-addon.ts",
-      "messages": [
-        "viewer-zoom-result"
-      ],
-      "inputs": [
-        "viewer_zoom"
-      ],
-      "note": "RStudio Viewer Fullscreen / Exit fullscreen (OPT-024)."
     },
     "memoryMonitor": {
       "js": "memory-monitor-addon.ts",
@@ -733,24 +766,15 @@
       ],
       "note": "run_r output review before it is sent to the agent (Plan 163)."
     },
-    "diagnosticsSettings": {
-      "js": "diagnostics-settings-addon.ts",
+    "viewerZoom": {
+      "js": "viewer-zoom-addon.ts",
       "messages": [
-        "diagnostics-settings-bind",
-        "diagnostics-settings-canonical",
-        "diagnostics-settings-result"
+        "viewer-zoom-result"
       ],
       "inputs": [
-        "diagnostics_setting",
-        "diagnostics_settings_ready"
+        "viewer_zoom"
       ],
-      "note": "Settings: diagnostics logging."
-    },
-    "diagnosticsLaunch": {
-      "js": "runtime.ts",
-      "messages": [],
-      "inputs": [],
-      "note": "Launch facts for the diagnostics monitor (read at startup only)."
+      "note": "RStudio Viewer Fullscreen / Exit fullscreen (OPT-024)."
     }
   },
   "r_non_input_literals": {

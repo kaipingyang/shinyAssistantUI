@@ -57,6 +57,9 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   一并剥掉）。任务事件统一走 `.claude_task_event()`（含 CLI `background_tasks_changed` 快照，kind `snapshot`）；前端 `selectBackgroundActivity`
   产出层级，`started` 可复活已结束任务。任务行只在输入框下方活动栏的浮层里（`aui_background_activity` → `aui_background_panel`），
   门禁要先点开活动栏再找 `aui_task_card`。
+- **Quit addin 与项目路径（Plan 192，9033）**：仅 Background Job（lifecycle nonce 存在）声明 addon `addinQuit`，`.bind_addin_quit()`
+  先回执 `<id>:addin-quit-result` 再 `later` 延迟 `stopApp()`；Kiro 代理（kiro-rs）按设计常驻，不随退出停止。会启动插件的门禁
+  要用临时 HOME（避免拉起真实 claude-kiro 代理）。输入框下方状态行的路径来自 runtime `currentProject`（当前会话项目 || workingDir）。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

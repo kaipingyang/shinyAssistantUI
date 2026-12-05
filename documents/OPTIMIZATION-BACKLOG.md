@@ -428,3 +428,18 @@ CLI 本体的 `resume_interrupted_turn` 在 SDK 模式不触发；不做自动�
 R 端 `.claude_task_event()` 统一前台/空闲两条路由，`TaskStarted` 转发 `parent_task_id/owned_by_subagent/subagent_type/task_type`，
 处理 CLI 的 `background_tasks_changed`（当前全部后台任务的权威快照；之前被当作状态行丢弃）。前端：started 可复活已结束任务；
 快照新增/刷新任务，之前在快照里、之后消失的标 ended；前台任务不受快照影响；进度描述存为 activity，不覆盖任务名。
+
+### OPT-032 Quit addin：真正结束 Background Job　【完成，P2；Plan 192；0.5.7.9033】
+关掉 Viewer 只结束浏览器会话，Job 继续运行是有意的（复用秒开、后台任务跑完），但缺少退出入口；RStudio Jobs 面板停止是直接终止进程。
+`R/addin-quit.R` `.bind_addin_quit()`（仅 lifecycle nonce 存在即 Job 模式声明 addon `addinQuit`）：回执后 `later` 延迟 `stopApp()`，
+runApp 返回、Job 记 completed。前端 `addin-quit-addon.ts` + `QuitAddinButton`（全屏按钮旁，确认框列出进行中的回复/后台任务数）
++ `AddinStoppedScreen`。Kiro 代理按设计常驻，不随退出停止。可选的“空闲自动退出”未做，需要时再加（默认关闭）。
+
+### OPT-033 输入框下方显示项目绝对路径　【完成，P2；Plan 192；0.5.7.9033】
+状态行左侧与 git 分支并列（Claude Code / Codex / Kiro 的习惯位置；输入框上方已有中断提示、checklist、文件引用条）。
+文件夹名始终可见、上级路径截断，title 完整路径，点击复制。runtime `currentProject` = 当前会话项目 || workingDir。
+
+### OPT-034 窄窗口下 Kiro 提示条文字被挤成一词一行　【完成，P3；Plan 192；0.5.7.9033】
+侧栏展开且主区很窄（≈180 px）时，ShinyServiceStatus / claude-kiro 提示条为单行 flex，按钮占位后正文列极窄。
+改为可换行布局（正文占满一行、按钮另起一行右对齐），与 Settings 的统一排版一致。截图：verify_addin_quit 的 39-path-narrow。
+修复：`.aui-notice-text`（flex 基准与最小宽度都封顶为“整行减图标”，按钮换到下一行），服务状态 / claude-kiro / kiro-cli / 中断续接四个提示条共用；verify_addin_quit 在 420 px 下检查正文与图标同行且宽度可读。

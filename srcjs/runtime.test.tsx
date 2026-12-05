@@ -1236,6 +1236,9 @@ describe("useShinyRuntime — onError / thinking", () => {
     expect(result.current.statusText).toBeNull();
     await fireR("status", { threadId, status: "requesting" });
     expect(result.current.statusText).toBeNull();
+    // The CLI starts every turn (also background wake-ups) with a system init.
+    await fireR("status", { threadId, status: "init" });
+    expect(result.current.statusText).toBeNull();
 
     await fireR("status", { threadId, status: "working", text: "Background task ready" });
     expect(result.current.statusText).toBe("Background task ready");
