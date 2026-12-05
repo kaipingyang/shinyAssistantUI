@@ -255,16 +255,16 @@ browser$Emulation$setDeviceMetricsOverride(
 )
 Sys.sleep(0.4)
 check(
-  "short viewport constrains Settings inside the sidebar",
-  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]');const s=document.querySelector('[data-slot=aui_thread_sidebar]');if(!d||!s)return false;const dr=d.getBoundingClientRect(),sr=s.getBoundingClientRect();return dr.top>=sr.top-1&&dr.bottom<=sr.bottom+1&&dr.height>100})()"))
+  "short viewport constrains Settings inside the widget",
+  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]');const s=document.querySelector('.aui-root');if(!d||!s)return false;const dr=d.getBoundingClientRect(),sr=s.getBoundingClientRect();return dr.top>=sr.top-1&&dr.bottom<=sr.bottom+1&&dr.height>100})()"))
 )
 check(
   "short Settings panel has real internal vertical overflow",
-  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]');const y=getComputedStyle(d).overflowY;return (y==='auto'||y==='scroll')&&getComputedStyle(d).overscrollBehaviorY==='contain'&&d.scrollHeight>d.clientHeight+1})()"))
+  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_body]');const y=getComputedStyle(d).overflowY;return (y==='auto'||y==='scroll')&&getComputedStyle(d).overscrollBehaviorY==='contain'&&d.scrollHeight>d.clientHeight+1})()"))
 )
 check(
   "Settings scrollbar moves to the final controls",
-  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]');d.scrollTop=d.scrollHeight;return d.scrollTop>0})()"))
+  isTRUE(evaluate("(()=>{const d=document.querySelector('[data-slot=aui_settings_body]');d.scrollTop=d.scrollHeight;return d.scrollTop>0})()"))
 )
 check(
   "sticky Settings header and close control remain visible after scroll",

@@ -468,4 +468,5 @@ test-addin-copilot 对真实 copilot-api 脚本的依赖）。用户侧：恢复
 用户 2026-12-05：功能持续堆进 Settings 不好；设计理念“简约，同时复杂功能容易被发现”。方向（ASCII 示意图已确认）：
 状态行小标签 = 入口（摘要，点开快速浮层，浮层“Open in panel”进抽屉）；右侧检查器抽屉（Activity / MCP / Context / Performance / Artifacts 标签）；
 Settings 改为左侧分类的设置页且只放偏好；宽屏推开、窄屏覆盖。第一步（9036）：抽屉框架 + Activity + Performance。
-后续：Settings 设置页（移出内存监视器等实时内容）；MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。
+第二步（9037）：Settings 改为左侧分类的设置页，内存监视器移到 Performance 标签。
+后续：MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。

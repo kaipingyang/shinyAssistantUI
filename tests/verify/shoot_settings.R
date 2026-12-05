@@ -21,13 +21,14 @@ b <- NULL
 cleanup <- make_verification_cleanup(function() b, function() app)
 on.exit(cleanup(), add = TRUE)
 for (i in 1:200) { if (!app$is_alive() || tryCatch({ readLines(sprintf("http://127.0.0.1:%d/", port), warn = FALSE); TRUE }, error = function(e) FALSE)) break; Sys.sleep(0.1) }
-b <- ChromoteSession$new(width = 1100, height = 900)
+b <- ChromoteSession$new(width = 1100, height = 760)
+b$Emulation$setDeviceMetricsOverride(width = as.integer(Sys.getenv("AUI_SHOT_WIDTH", "1100")), height = 760, deviceScaleFactor = 1, mobile = FALSE)
 ev <- function(js) tryCatch(b$Runtime$evaluate(js, returnByValue = TRUE)$result$value, error = function(e) NULL)
 waitf <- function(js, secs = 15) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(ev(js))) return(TRUE); Sys.sleep(0.1) }; FALSE }
 b$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); b$Page$loadEventFired()
 waitf("!!document.querySelector('button[aria-label=Settings]')", 30)
 shoot <- function(name) {
-  ev("document.querySelector('[data-slot=aui_settings_dialog]')?.scrollTo(0,0)")
+  ev("document.querySelector('[data-slot=aui_settings_body]')?.scrollTo(0,0)")
   r <- ev("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]').getBoundingClientRect();return {x:d.left,y:d.top,w:d.width,h:d.height}})()")
   png <- b$Page$captureScreenshot(format = "png", clip = list(x = r$x, y = r$y, width = r$w, height = r$h, scale = 1))$data
   writeBin(jsonlite::base64_dec(png), file.path(shots, paste0(name, ".png")))
@@ -39,7 +40,7 @@ shoot(paste0("30-settings-", fixture))
 if (!identical(fixture, "full")) ev("(()=>{const s=document.querySelector('[data-slot=aui_backend_select] select');if(!s)return false;s.value='copilot';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
 Sys.sleep(1.5)
 if (identical(fixture, "full")) {
-  ev("document.querySelector('[data-slot=aui_settings_dialog]').scrollTo(0, 99999)")
+  ev("document.querySelector('[data-slot=aui_settings_body]').scrollTo(0, 99999)")
   Sys.sleep(0.3)
   r <- ev("(()=>{const d=document.querySelector('[data-slot=aui_settings_dialog]').getBoundingClientRect();return {x:d.left,y:d.top,w:d.width,h:d.height}})()")
   png <- b$Page$captureScreenshot(format = "png", clip = list(x = r$x, y = r$y, width = r$w, height = r$h, scale = 1))$data

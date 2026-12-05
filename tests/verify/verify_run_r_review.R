@@ -310,10 +310,14 @@ main <- function() {
   stopifnot(isTRUE(value("document.querySelector('[data-slot=aui_run_r_review_toggle] input').checked")))
   click("[data-slot=aui_run_r_review_toggle] input")
   wait("document.querySelector('[data-slot=aui_run_r_review_toggle] input').checked === false")
-  settings_file <- file.path(fake_home, ".claude_addin", "run_r_output_review.json")
+  # A fresh HOME uses the new storage layout (9035); older layouts kept the file
+  # under ~/.claude_addin.
+  settings_candidates <- c(file.path(fake_home, ".shinyassistantui", "shared", "run_r_output_review.json"),
+                           file.path(fake_home, ".claude_addin", "run_r_output_review.json"))
   deadline <- Sys.time() + 10
-  while (!file.exists(settings_file) && Sys.time() < deadline) Sys.sleep(0.1)
-  stopifnot(identical(fromJSON(settings_file)$enabled, FALSE))
+  while (!any(file.exists(settings_candidates)) && Sys.time() < deadline) Sys.sleep(0.1)
+  settings_file <- settings_candidates[file.exists(settings_candidates)][1]
+  stopifnot(!is.na(settings_file), identical(fromJSON(settings_file)$enabled, FALSE))
   shot("settings-review-off")
   id <- call_run_r(mcp, "print('shared directly')")
   msg <- await_rpc(mcp, id, 15)
