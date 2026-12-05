@@ -8,7 +8,8 @@ handler <- function(message, on_chunk, on_done, on_task, ...) {
   step <- trimws(message)
   if (identical(step, "launch")) {
     on_task("agent-a", "started", description = "Prototype A: lazy data in teal",
-            tool_name = "local_agent", task_type = "local_agent", subagent_type = "general-purpose")
+            tool_name = "local_agent", task_type = "local_agent", subagent_type = "general-purpose",
+            tool_use_id = "toolu_agent_a")
     on_task("agent-b", "started", description = "Prototype B: own shell over teal",
             tool_name = "local_agent", task_type = "local_agent")
     on_task("sh-b1", "started", description = "drive.js current_r1 (MODE=current PORT=8651)",
@@ -52,6 +53,15 @@ handler <- function(message, on_chunk, on_done, on_task, ...) {
     on_task("agent-a", "notification", status = "completed", summary = "Prototype A: 4x faster filter panel")
     on_task("", "snapshot", tasks = list())
     on_chunk("All background work finished.")
+  } else if (identical(step, "talk")) {
+    # Plan 198: forwarded sub-agent text for agent A (two turns).
+    on_task("", "output", tool_use_id = "toolu_agent_a",
+            text = "Reading the teal module list.\nFound 12 modules; 3 load data eagerly.")
+    on_task("", "output", tool_use_id = "toolu_agent_a",
+            text = "Switching tm_data to lazy loading cut startup from 8.1 s to 2.0 s.")
+    # Text for an unknown Agent call is ignored.
+    on_task("", "output", tool_use_id = "toolu_unknown", text = "STRAY_SUBAGENT_TEXT")
+    on_chunk("Agent A reported progress.")
   } else if (identical(step, "long")) {
     # Plan 196: a long reply, so the reading position can be checked when the
     # inspector drawer pushes the chat column narrower.

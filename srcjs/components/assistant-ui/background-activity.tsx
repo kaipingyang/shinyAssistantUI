@@ -36,9 +36,42 @@ type RowProps = {
   depth?: number;
   waitingOn?: number;
   onStop?: (taskId: string) => void;
+  /** Plan 198: offer the sub-agent's forwarded text (inspector only). */
+  showOutput?: boolean;
 };
 
-const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop }) => {
+/** Plan 198: a sub-agent's forwarded text, collapsed to its last line until opened. */
+export const TaskOutput: FC<{ task: MonitoredTask; now: number }> = ({ task, now }) => {
+  const [open, setOpen] = useState(false);
+  const preRef = useRef<HTMLPreElement>(null);
+  const output = task.output;
+  useEffect(() => {
+    if (open && preRef.current) preRef.current.scrollTop = preRef.current.scrollHeight;
+  }, [open, output]);
+  if (!output) return null;
+  const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
+  const lastLine = lines[lines.length - 1] ?? "";
+  return (
+    <div data-slot="aui_task_output_root" data-task-id={task.taskId} className="mt-0.5">
+      <button type="button" data-slot="aui_task_output_toggle" aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full min-w-0 items-center gap-1 rounded text-left text-xs text-muted-foreground hover:text-foreground">
+        {open ? <ChevronUpIcon className="size-3 shrink-0" /> : <ChevronDownIcon className="size-3 shrink-0" />}
+        <span className="shrink-0">Output</span>
+        {task.outputAt != null && <span className="shrink-0 opacity-70">· {formatElapsed(now - task.outputAt)} ago</span>}
+        {!open && <span className="min-w-0 flex-1 truncate opacity-80" data-slot="aui_task_output_preview">— {lastLine}</span>}
+      </button>
+      {open && (
+        <pre ref={preRef} data-slot="aui_task_output"
+          className="!mx-0 !mb-0 !mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 !font-sans !text-xs leading-5 text-foreground">
+          {output}
+        </pre>
+      )}
+    </div>
+  );
+};
+
+const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop, showOutput = false }) => {
   const agent = isAgentTask(task);
   const Icon = agent ? BotIcon : TerminalIcon;
   const label = taskLabel(task);
@@ -77,6 +110,7 @@ const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop }) => {
         {task.stopError && (
           <span className="block text-xs text-destructive" data-task-stop-error>{task.stopError}</span>
         )}
+        {showOutput && <TaskOutput task={task} now={now} />}
       </span>
       {stoppable && (
         <button
@@ -94,9 +128,9 @@ const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop }) => {
   );
 };
 
-const AgentBlock: FC<{ group: AgentGroup; now: number; onStop?: (taskId: string) => void }> = ({ group, now, onStop }) => (
+const AgentBlock: FC<{ group: AgentGroup; now: number; onStop?: (taskId: string) => void; showOutput?: boolean }> = ({ group, now, onStop, showOutput }) => (
   <div data-slot="aui_task_group" data-task-id={group.task.taskId}>
-    <TaskRow task={group.task} now={now} onStop={onStop}
+    <TaskRow task={group.task} now={now} onStop={onStop} showOutput={showOutput}
              waitingOn={group.waiting ? group.children.length : undefined} />
     {group.children.map((child) => (
       <TaskRow key={child.taskId} task={child} now={now} depth={1} onStop={onStop} />
@@ -106,12 +140,12 @@ const AgentBlock: FC<{ group: AgentGroup; now: number; onStop?: (taskId: string)
 
 
 /** Plan 196: the activity list, shared by the composer popover and the inspector drawer. */
-export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: number; onStop?: (taskId: string) => void }> = ({ activity, now, onStop }) => {
+export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: number; onStop?: (taskId: string) => void; showOutput?: boolean }> = ({ activity, now, onStop, showOutput = false }) => {
   const running = activity.counts.agents + activity.counts.shells > 0;
   return (
     <>
       {activity.agents.map((group) => (
-        <AgentBlock key={group.task.taskId} group={group} now={now} onStop={onStop} />
+        <AgentBlock key={group.task.taskId} group={group} now={now} onStop={onStop} showOutput={showOutput} />
       ))}
       {activity.shells.map((task) => (
         <TaskRow key={task.taskId} task={task} now={now} onStop={onStop} />
@@ -138,6 +172,7 @@ export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: num
               {task.summary && task.summary !== task.description && (
                 <span className="block truncate opacity-80" title={task.summary}>{task.summary}</span>
               )}
+              {showOutput && <TaskOutput task={task} now={now} />}
             </div>
           ))}
         </div>
@@ -252,7 +287,7 @@ export const ShinyActivityTab: FC = () => {
   }
   return (
     <div data-slot="aui_activity_tab">
-      <BackgroundActivityList activity={activity} now={now} onStop={stopTask} />
+      <BackgroundActivityList activity={activity} now={now} onStop={stopTask} showOutput />
     </div>
   );
 };

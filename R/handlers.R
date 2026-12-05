@@ -1697,7 +1697,9 @@ make_ellmer_session_loader <- function(store) {
       task_type = task_type,
       parent_task_id = scalar(data$parent_task_id),
       owned_by_subagent = isTRUE(data$owned_by_subagent),
-      subagent_type = scalar(data$subagent_type)
+      subagent_type = scalar(data$subagent_type),
+      # Plan 198: links forwarded sub-agent text (parent_tool_use_id) to this task.
+      tool_use_id = scalar(message$tool_use_id %||% data$tool_use_id)
     ))
   }
   if (inherits(message, "TaskProgressMessage")) {
@@ -1734,6 +1736,38 @@ make_ellmer_session_loader <- function(store) {
 }
 
 # Older `on_task` callbacks accept only the original arguments.
+# Plan 198: with `forward_subagent_text = TRUE` the CLI forwards a sub-agent's
+# own text as an AssistantMessage whose parent_tool_use_id is the Agent call.
+# It never belongs in the chat; it becomes an `output` task event keyed by that
+# tool use id (the frontend maps it to the task that call started).
+.SUBAGENT_OUTPUT_MAX_CHARS <- 4000L
+.claude_subagent_text_event <- function(message) {
+  if (!inherits(message, "AssistantMessage")) return(NULL)
+  parent <- message$parent_tool_use_id
+  if (is.null(parent) || !length(parent) || is.list(parent) || is.na(parent[[1L]]) ||
+      !nzchar(as.character(parent[[1L]]))) return(NULL)
+  texts <- vapply(message$content %||% list(), function(block) {
+    if (inherits(block, "TextBlock") && is.character(block$text) && length(block$text) == 1L &&
+        !is.na(block$text)) block$text else ""
+  }, character(1))
+  text <- trimws(paste(texts[nzchar(texts)], collapse = "\n\n"))
+  if (!nzchar(text)) return(NULL)
+  if (nchar(text) > .SUBAGENT_OUTPUT_MAX_CHARS) {
+    text <- paste0("\u2026", substring(text, nchar(text) - .SUBAGENT_OUTPUT_MAX_CHARS + 2L))
+  }
+  list(task_id = "", kind = "output", tool_use_id = as.character(parent[[1L]]), text = text)
+}
+
+# Plan 198: forward sub-agent text so the Activity tab can show it live
+# (option `shinyAssistantUI.forward_subagent_text = FALSE` turns it off).
+.claude_forward_subagent_text <- function(options) {
+  if (isTRUE(getOption("shinyAssistantUI.forward_subagent_text", TRUE)) &&
+      "forward_subagent_text" %in% names(options) && !isTRUE(options$forward_subagent_text)) {
+    options$forward_subagent_text <- TRUE
+  }
+  options
+}
+
 .claude_call_task <- function(callback, event) {
   if (!is.function(callback) || is.null(event)) return(invisible(NULL))
   params <- names(formals(callback))
@@ -3662,6 +3696,7 @@ make_claude_handler <- function(options       = NULL,
       include_partial_messages    = TRUE
     )
   }
+  options <- .claude_forward_subagent_text(options)
 
   # UI 暴露 Claude Code 支持的四种 permission mode。bypassPermissions 会
   # 跳过所有工具确认，因此描述中明确标示其风险。
@@ -4232,6 +4267,8 @@ make_claude_handler <- function(options       = NULL,
       }
     } else if (!is.null(task_event <- .claude_task_event(message))) {
       safely(.claude_call_task, route$on_task, task_event)
+    } else if (!is.null(subagent_text <- .claude_subagent_text_event(message))) {
+      safely(.claude_call_task, route$on_task, subagent_text)
     } else if (inherits(message, "RateLimitEvent")) {
       info <- message$rate_limit_info %||% list()
       safely(route$on_rate_limit, status = info$status, resets_at = info$resets_at,
@@ -4964,6 +5001,21 @@ make_claude_handler <- function(options       = NULL,
     err <- function(msg) send_action_result(msg, "error")
     if (id %in% c("compact", "resume") && !memory_guard_admits(id)) {
       err(memory_guard_block_message(id))
+      return(invisible(NULL))
+    }
+    if (identical(id, "context_view")) {
+      # Plan 199: inspector Context tab (structured, not markdown).
+      tryCatch(.claude_run_context_view(cl, ok, err), error = function(error) err(conditionMessage(error)))
+      return(invisible(NULL))
+    }
+    mcp_action <- .claude_mcp_action(id)
+    if (!is.null(mcp_action)) {
+      # Plan 197: inspector MCP tab (status / reconnect / enable / disable).
+      tryCatch(
+        .claude_run_mcp_action(mcp_action, cl, ok, err,
+                               progress = function(msg) send_action_result(msg, "progress")),
+        error = function(error) err(conditionMessage(error))
+      )
       return(invisible(NULL))
     }
     tryCatch({
@@ -6015,7 +6067,11 @@ make_claude_handler <- function(options       = NULL,
         assistant_parented <- !is.null(assistant_parent) &&
           length(assistant_parent) > 0L && !is.na(assistant_parent[[1L]]) &&
           nzchar(as.character(assistant_parent[[1L]]))
-        if (assistant_parented) return("continue")
+        if (assistant_parented) {
+          subagent_text <- .claude_subagent_text_event(msg)
+          if (!is.null(subagent_text) && !is.null(on_task)) .claude_call_task(on_task, subagent_text)
+          return("continue")
+        }
         assistant_stop_reason <<- msg$stop_reason %||% assistant_stop_reason
         assistant_text_so_far <- ""
         message_resolves_post_tool <- FALSE
@@ -6827,7 +6883,11 @@ make_claude_handler <- function(options       = NULL,
       options = model_options
     ),
     # OPT-019: backend agent name for user-facing text.
-    agent_label = "Claude"
+    agent_label = "Claude",
+    # Plan 197: the inspector's MCP tab (actions mcp_status / mcp_reconnect / mcp_toggle).
+    mcp = list(version = 1L),
+    # Plan 199: the inspector's Context tab (action context_view).
+    context_view = list(version = 1L)
   )
   # 预热:提前 get_client(连接 CLI 子进程并缓存),使该线程首条消息不再冷启动。
   attr(handler_fn, "warmup") <- function(thread_id, project = NULL) {

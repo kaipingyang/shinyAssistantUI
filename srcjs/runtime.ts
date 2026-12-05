@@ -1,5 +1,7 @@
 // useShinyRuntime — ExternalStoreRuntime + 多线程 + localStorage 持久化
 
+import { useMcpStatus, type McpActionResult } from "./mcp-status";
+import { useContextView } from "./context-view";
 import { useRef, useCallback, useState, useEffect, useMemo, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -1570,6 +1572,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const modelPendingRef = useRef<Record<string, ModelPending>>({});
   const modelRequestsRef = useRef(new Map<string, { threadId: string; requested: string }>());
   const makeActionRequestId = () => `action-${Date.now()}-${++actionRequestSeq.current}`;
+  // Plan 197: the MCP result consumer, read by the action-result handler below.
+  const mcpConsumeRef = useRef<(result: McpActionResult) => boolean>(() => false);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const deliverTextRef  = useRef<((text: string, threadId: string, project?: string, sendText?: string, continuationKind?: AutoContinueKind) => void) | null>(null);
   // 正在 streaming 的 threadId 集合（含后台并发 run）。用于：
@@ -1695,6 +1699,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
     // ── 注册 :action-result（permission 静默状态 / 普通动作 ack）───────────────
     bridge.current.onActionResult((result) => {
+      if (mcpConsumeRef.current(result)) return;
       const requestId = result.requestId;
       const permissionRequest = requestId
         ? permissionRequestsRef.current.get(requestId)
@@ -1892,6 +1897,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         parentTaskId: d.parentTaskId,
         ownedBySubagent: d.ownedBySubagent,
         subagentType: d.subagentType,
+        toolUseId: d.toolUseId,
+        text: d.text,
         tasks: d.tasks,
       }));
       const activeRunId = activeTaskRunIdsRef.current[tid];
@@ -3997,6 +4004,33 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       }
     : undefined;
 
+  // Plan 197: MCP status for the inspector (Claude backend only).
+  const mcpCapable = useMemo(() => {
+    const caps = config?.ui_capabilities as Record<string, unknown> | undefined;
+    const raw = caps?.mcp as { version?: unknown } | undefined;
+    return raw?.version === 1;
+  }, [config]);
+  const sendMcpAction = useCallback((actionId: string, threadId: string,
+    options: { requestId: string; silent: boolean }) => {
+    bridge.current.sendAction(actionId, threadId, options, projectForThreadId(threadId));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const makeMcpRequestId = useCallback(() => makeActionRequestId(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { api: mcp, consume: consumeMcp } = useMcpStatus({
+    enabled: mcpCapable, threadId: currentThreadId, isRunning,
+    turnKey: messagesMap[currentThreadId]?.length ?? 0,
+    send: sendMcpAction, makeRequestId: makeMcpRequestId,
+  });
+  // Plan 199: structured context usage for the inspector's Context tab.
+  const contextViewCapable = useMemo(() => {
+    const caps = config?.ui_capabilities as Record<string, unknown> | undefined;
+    return (caps?.context_view as { version?: unknown } | undefined)?.version === 1;
+  }, [config]);
+  const { api: contextView, consume: consumeContextView } = useContextView({
+    enabled: contextViewCapable, threadId: currentThreadId,
+    dispatch: sendMcpAction, makeRequestId: makeMcpRequestId,
+  });
+  mcpConsumeRef.current = (result) => consumeMcp(result) || consumeContextView(result);
+
   const currentPermissionPending = permissionPending[currentThreadId];
   // The saved default (a Claude setting) applies only when the current backend
   // offers it; otherwise e.g. Kiro's persisted ask / trust_all would be hidden.
@@ -4088,7 +4122,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     renameThread, openFile, enqueueMessage,
     fileOpeningEnabled, fileReferences,
     runInConsole, consoleRunEnabled,
-    invokeAction, permissionMode, thinking, model,
+    invokeAction, permissionMode, thinking, model, mcp, contextView,
     blockingAction: blockingActions[currentThreadId],
     ideContext: capabilityContract.ide ? ideContext : undefined,
     selectionVisible,

@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9038
+
+- **检查器新增 MCP 标签（UI 重构第三步）**：输入框下方状态行出现 **MCP 3/4**（已连接/已启用；有服务器失败时变琥珀色，每轮回答结束后自动刷新）。点开浮层看各服务器状态与失败原因，**Open in panel →** 进右侧检查器的 MCP 标签，可对单个服务器 **Reconnect**、**Enable / Disable**，不用再重开会话。服务器配置（可能含令牌）不会发到浏览器。目前仅 Claude 后端。
+- **子代理实时输出（第四步）**：子代理（Agent 工具）自己写的文字现在会实时转发到检查器的 Activity 标签：每个子代理显示 “Output · 3s ago — 最后一行”，点开看完整内容，结束后在 Recently finished 里保留。这些文字不会混进聊天。
+- **Context 标签（第五步）**：状态行新增上下文圆环和百分比（来自本轮用量）；浮层显示已用/上限和按类别的堆叠条，检查器 Context 标签列出各类别（系统提示、工具、消息、空闲等）、消息构成、记忆文件（只显示文件名）和自动压缩阈值。
+- **Artifacts 并入检查器（第六步）**：不再单独占用右侧 45% 的面板；新 artifact 会打开检查器的 Artifacts 标签（比其他标签宽），多个 artifact 可切换，× 关闭。状态行的 **N artifacts** 可随时重新打开。状态行的各个入口统一为同一字号和样式。
+
 # shinyAssistantUI 0.5.7.9037
 
 - **设置改为分类设置页（UI 重构第二步）**：Settings 不再是侧栏里一长串控件，而是一个居中的设置窗口：左侧是分类目录（Permissions / Model / R and RStudio / Appearance / Diagnostics，只显示有内容的分类），点分类跳到对应位置，滚动时目录高亮跟随；窄窗口时目录变成顶部标签。设置页只放偏好；原来的 “Memory monitor” 实时内存信息移到右侧检查器的 Performance 标签，设置里保留一个 **Open the Performance panel →** 链接。Performance 标签新增守护阈值一行（PSS/RSS 的 soft/hard 上限）。

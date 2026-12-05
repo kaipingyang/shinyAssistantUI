@@ -435,7 +435,9 @@ describe("copilot-api service state", () => {
 
     expect(row).not.toBeNull();
     expect(ready?.parentElement).toBe(row);
-    expect(usage?.parentElement).toBe(row);
+    // Plans 197–200: usage sits with the other status entries on the right.
+    expect(usage?.parentElement?.getAttribute("data-slot")).toBe("aui_composer_meta_status");
+    expect(usage?.parentElement?.parentElement).toBe(row);
     expect(row?.textContent).toContain("copilot-api is ready");
     expect(row?.textContent).toContain("$1.4781 · 78,022 tokens · 1 turn · 7.5s");
   });

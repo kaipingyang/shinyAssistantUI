@@ -22,6 +22,10 @@ export type TaskMonitorEvent = {
   tasks?: SnapshotTask[];
   // What a running task is doing now (TaskProgress description).
   activity?: string;
+  // Plan 198: the Agent tool call that started the task, and forwarded
+  // sub-agent text (kind "output", matched by toolUseId).
+  toolUseId?: string;
+  text?: string;
 };
 
 export type MonitoredTask = Omit<TaskMonitorEvent, "tasks"> & {
@@ -29,6 +33,9 @@ export type MonitoredTask = Omit<TaskMonitorEvent, "tasks"> & {
   updatedAt: number;
   stopping: boolean;
   stopError?: string;
+  // Plan 198: the sub-agent's latest forwarded text (bounded).
+  output?: string;
+  outputAt?: number;
   // Seen in a CLI background snapshot: leaving a later snapshot ends it.
   inSnapshot?: boolean;
 };
@@ -71,6 +78,7 @@ export function reduceTaskMonitorEvent(
   now = Date.now(),
 ): TaskMonitorState {
   if (event.kind === "snapshot") return reduceSnapshot(state, event, now);
+  if (event.kind === "output") return reduceOutput(state, event, now);
   if (!event.threadId || !event.taskId) return state;
   const previousThread = state.byThread[event.threadId] ?? {};
   const previous = previousThread[event.taskId];
@@ -106,13 +114,37 @@ export function reduceTaskMonitorEvent(
     parentTaskId: event.parentTaskId ?? previous?.parentTaskId,
     ownedBySubagent: event.ownedBySubagent ?? previous?.ownedBySubagent,
     subagentType: event.subagentType ?? previous?.subagentType,
+    toolUseId: event.toolUseId ?? previous?.toolUseId,
   };
+  delete task.text;
   if (isTerminal(status)) delete task.stopError;
   const nextThread = boundedThread(
     { ...previousThread, [event.taskId]: task },
     state.maxRecentTerminal,
   );
   return { ...state, byThread: { ...state.byThread, [event.threadId]: nextThread } };
+}
+
+export const SUBAGENT_OUTPUT_MAX_CHARS = 4000;
+
+// Plan 198: forwarded sub-agent text goes to the task its Agent call started.
+// Each forwarded message is one complete assistant turn of the sub-agent, so
+// turns are appended (newest last) and the result is bounded.
+function reduceOutput(state: TaskMonitorState, event: TaskMonitorEvent, now: number): TaskMonitorState {
+  const text = event.text?.trim();
+  if (!event.threadId || !event.toolUseId || !text) return state;
+  const thread = state.byThread[event.threadId];
+  const task = thread && Object.values(thread).find((candidate) => candidate.toolUseId === event.toolUseId);
+  if (!task) return state;
+  let output = task.output ? `${task.output}\n\n${text}` : text;
+  if (output.length > SUBAGENT_OUTPUT_MAX_CHARS) output = `…${output.slice(-(SUBAGENT_OUTPUT_MAX_CHARS - 1))}`;
+  return {
+    ...state,
+    byThread: {
+      ...state.byThread,
+      [event.threadId]: { ...thread, [task.taskId]: { ...task, output, outputAt: now } },
+    },
+  };
 }
 
 // The CLI lists everything still running in the background after each change.

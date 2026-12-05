@@ -440,3 +440,19 @@
 [data-slot="aui_assistant-message-content"] .aui-reasoning-text-content > :not(:last-child) {
   margin-block-end: 1.1428em !important;
 }
+
+/* Plan 200 (OPT-038 step 6): one style for every status-line entry under the
+   composer (MCP, context ring, artifacts). Bootstrap's reboot gives <button> an
+   unlayered `font-size: inherit` that beats Tailwind's text-xs. */
+.aui-root .aui-status-entry {
+  font-size: 0.75rem !important;
+  line-height: 1rem !important;
+  white-space: nowrap;
+}
+/* Section headings inside the inspector drawer (Bootstrap sizes h4 at 1.5rem). */
+.aui-root [data-slot="aui_inspector"] h4 {
+  font-size: 11px !important;
+  line-height: 1rem !important;
+  font-weight: 500 !important;
+  margin: 0 0 0.25rem !important;
+}
