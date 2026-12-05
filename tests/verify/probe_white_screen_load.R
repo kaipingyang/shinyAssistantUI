@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Batch 4 probe 2: time-to-visible for the real addin on a project with a very large
-# session (demo-project). Read-only use of ~/.claude; prewarm off; no prompt is sent.
+# session (set AUI_WHITE_PROJECT). Read-only use of ~/.claude; prewarm off; no prompt is sent.
 # Measures first HTTP byte, widget mount and history rendering on load and on reload,
 # and whether the R process answers HTTP while the history is being opened.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
@@ -8,7 +8,8 @@ source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {
   root <- normalizePath(".")
-  project <- Sys.getenv("AUI_WHITE_PROJECT", "/data/shared/projects/demo-project")
+  project <- Sys.getenv("AUI_WHITE_PROJECT")
+  if (!nzchar(project)) stop("set AUI_WHITE_PROJECT to a project with a very large session")
   out <- file.path(root, ".kiro/verification-evidence", paste0("white-load-", format(Sys.time(), "%Y%m%d-%H%M%S")))
   dir.create(out, recursive = TRUE)
   port <- httpuv::randomPort()

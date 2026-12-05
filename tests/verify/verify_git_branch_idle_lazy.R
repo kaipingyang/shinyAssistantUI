@@ -1,25 +1,17 @@
-.libPaths(c(
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4",
-  "/opt/R/site-library",
-  .libPaths()
-))
+.libPaths(c(Sys.getenv("R_LIBS_USER"), strsplit(Sys.getenv("AUI_EXTRA_LIBS"), ":", fixed = TRUE)[[1]], .libPaths()))
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
 })
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project <- normalizePath("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI", winslash = "/")
+project <- normalizePath(".", winslash = "/")  # run from the package root
 port <- httpuv::randomPort()
 stdout_log <- tempfile("branch-idle-browser-", fileext = ".out")
 stderr_log <- tempfile("branch-idle-browser-", fileext = ".err")
 app <- callr::r_bg(
   function(project, port) {
-    .libPaths(c(
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4",
-  "/opt/R/site-library",
-  .libPaths()
-))
+    .libPaths(c(Sys.getenv("R_LIBS_USER"), strsplit(Sys.getenv("AUI_EXTRA_LIBS"), ":", fixed = TRUE)[[1]], .libPaths()))
     setwd(project)
     suppressPackageStartupMessages(library(shiny))
     shiny::runApp(

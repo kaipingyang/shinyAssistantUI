@@ -15,7 +15,10 @@ dest=$dest_root/setup-claude-kiro
 
 [[ -d $source_dir ]] || { echo "team folder not reachable: $source_dir" >&2; exit 2; }
 
-hashes() { (cd "$1" && find . -type f -printf '%P\n' | LC_ALL=C sort | while read -r f; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"; done); }
+# Team-internal documents (they name internal hosts) are not shipped in the
+# public package; the installer does not read them.
+excluded='^(QUICKSTART_zh\.md)$'
+hashes() { (cd "$1" && find . -type f -printf '%P\n' | grep -vE "$excluded" | LC_ALL=C sort | while read -r f; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"; done); }
 
 case "${1:-check}" in
   check)
@@ -42,6 +45,7 @@ case "${1:-check}" in
     done | sort -u)
     tmp=$(mktemp -d "$dest_root.tmp.XXXXXX")
     cp -a "$source_dir" "$tmp/setup-claude-kiro"
+    (cd "$tmp/setup-claude-kiro" && find . -type f -printf '%P\n' | grep -E "$excluded" | while read -r f; do rm -f -- "$f"; done)
     python3 - "$tmp/setup-claude-kiro" "$source_dir" "$commit" "$dirty" "$history" > "$tmp/SOURCE.json" <<'PY'
 import hashlib, json, os, sys
 root, source, commit, dirty, history = sys.argv[1:6]

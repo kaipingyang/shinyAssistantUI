@@ -4,7 +4,6 @@
   "dirty": false,
   "files": {
     "MANUAL_zh.md": "69e1a3ff87ca0b7ac63a0d8004f1296e277d9ec211e6f330cb86655aab80d455",
-    "QUICKSTART_zh.md": "4eceb363c050efe220cf8d8930ef30b5ebd0c719c6a04109225d5606589505e4",
     "README.md": "b698134e3695f5fc2dfdb30ef5e4df6af099983f9a6284548c7fd13e55355181",
     "app.R": "a475961d2ab705dbeb7865a11b464a473d9c1c264a5f912b47339af2eed09a42",
     "bin/claude-kiro": "88872d1000e7118471c3ce8f89d30cab505c8252d0ebe4f2d4e9033b2dc9940d",
