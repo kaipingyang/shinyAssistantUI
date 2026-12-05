@@ -47,6 +47,10 @@ import { Button } from "@/components/ui/button";
 import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-panel";
 import { cn } from "@/lib/utils";
 import { ShinyBackgroundActivity } from "./background-activity";
+import { ShinyMcpStatus } from "./mcp-status";
+import { ShinyContextStatus } from "./context-view";
+import { ArtifactsStatusEntry } from "./artifacts-tab";
+import { useInspector } from "../../inspector";
 import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
 import {
   followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
@@ -1096,11 +1100,18 @@ const ShinyProjectPathFooter: FC = () => {
   return <ProjectPathFooter path={currentProject} />;
 };
 
+const ShinyArtifactsStatus: FC = () => {
+  const { artifactCount } = useShinyConfig();
+  const inspector = useInspector();
+  if (!inspector || !artifactCount) return null;
+  return <ArtifactsStatusEntry count={artifactCount} onOpen={() => inspector.openTab("artifacts")} />;
+};
+
 const ShinyComposerMetaFooter: FC = () => {
-  const { serviceState, usage, gitBranch, currentProject } = useShinyConfig();
+  const { serviceState, usage, gitBranch, currentProject, mcp, artifactCount } = useShinyConfig();
   const showsReady = serviceState?.status === "ready";
   const showsUsage = Boolean(usage && (usage.costUsd != null || usage.tokens != null));
-  if (!showsReady && !showsUsage && !gitBranch && !currentProject) return null;
+  if (!showsReady && !showsUsage && !gitBranch && !currentProject && !mcp && !artifactCount) return null;
   return (
     <div
       data-slot="aui_composer_meta_footer"
@@ -1112,7 +1123,12 @@ const ShinyComposerMetaFooter: FC = () => {
         <ShinyGitBranchFooter />
       </div>
       <ShinyServiceReadyLine />
-      <ShinyUsageFooter />
+      <div className="ms-auto flex shrink-0 items-center gap-2" data-slot="aui_composer_meta_status">
+        <ShinyArtifactsStatus />
+        <ShinyMcpStatus />
+        <ShinyContextStatus />
+        <ShinyUsageFooter />
+      </div>
     </div>
   );
 };
