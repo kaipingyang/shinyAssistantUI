@@ -109,6 +109,9 @@ export interface ShinyConfigCtx {
   readingHistory?: boolean;
   /** OPT-012: the pending history request waits for a large index build. */
   historyIndexing?: boolean;
+  /** Plan 193: the initial history request outlived its wait; offer Retry. */
+  historyStalled?: boolean;
+  retryHistory?: () => void;
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;

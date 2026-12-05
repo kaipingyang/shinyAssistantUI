@@ -434,3 +434,58 @@ test_that("a late indexed page is routed to its own thread and request id", {
     expect_identical(status[[1L]]$message$status, "history-indexing")
   })
 })
+
+
+test_that("Plan 193: a large transcript reports history-reading before the blocking index request", {
+  path <- tempfile(fileext = ".jsonl")
+  root <- tempfile("plan193-reading-")
+  on.exit(unlink(c(path, root), recursive = TRUE, force = TRUE), add = TRUE)
+  opt012_write(path, 1)
+  withr::local_options(
+    shinyAssistantUI.history_index_dir = root,
+    shinyAssistantUI.history_index_wait = 0,
+    # Treat the small fixture as "large" for this check.
+    shinyAssistantUI.history_index_background_bytes = 1
+  )
+  state <- new.env()
+  state$requests <- 0L
+  state$scheduled <- list()
+  state$ready <- TRUE
+  events <- character()
+  opt012_pending_loader(path, state)
+  local_mocked_bindings(
+    .request_claude_history_index = function(path, cache_root, sdk_version, background = TRUE) {
+      events <<- c(events, "request")
+      list(state = "ready", index = .load_claude_history_index(path, cache_root, sdk_version))
+    }
+  )
+  loader <- make_claude_session_loader(tempfile(fileext = ".rds"))
+  pages <- list()
+  .call_history_callback(loader, list(
+    session_id = "s", thread_id = "t",
+    send_thread = function(messages, ...) pages[[length(pages) + 1L]] <<- messages,
+    on_status = function(status, text = NULL) events <<- c(events, status)
+  ))
+  expect_identical(events[1:2], c("history-reading", "request"))
+  expect_length(pages, 1L)
+})
+
+test_that("Plan 193: a small transcript does not report history-reading", {
+  path <- tempfile(fileext = ".jsonl")
+  root <- tempfile("plan193-small-")
+  on.exit(unlink(c(path, root), recursive = TRUE, force = TRUE), add = TRUE)
+  opt012_write(path, 1)
+  withr::local_options(shinyAssistantUI.history_index_dir = root)
+  state <- new.env()
+  state$requests <- 0L
+  state$scheduled <- list()
+  state$ready <- TRUE
+  opt012_pending_loader(path, state)
+  loader <- make_claude_session_loader(tempfile(fileext = ".rds"))
+  statuses <- character()
+  .call_history_callback(loader, list(
+    session_id = "s", thread_id = "t", send_thread = function(...) NULL,
+    on_status = function(status, text = NULL) statuses <<- c(statuses, status)
+  ))
+  expect_false("history-reading" %in% statuses)
+})
