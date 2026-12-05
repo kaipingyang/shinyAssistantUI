@@ -44,6 +44,8 @@ test_that("the claude-kiro copy is up to date with the team folder", {
   skip_if(!dir.exists(source), "team folder not reachable")
   copy <- claude_kiro_hashes(claude_kiro_copy_dir())
   upstream <- claude_kiro_hashes(source)
+  # Team-internal documents are not shipped (tools/sync-claude-kiro.sh `excluded`).
+  upstream <- upstream[!names(upstream) %in% "QUICKSTART_zh.md"]
   changed <- union(setdiff(names(upstream), names(copy)),
                    names(upstream)[names(upstream) %in% names(copy) &
                                      upstream != copy[names(upstream)]])
