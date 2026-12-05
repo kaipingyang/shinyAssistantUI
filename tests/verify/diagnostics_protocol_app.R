@@ -6,7 +6,8 @@ suppressPackageStartupMessages({
 mode <- Sys.getenv("SAU_DIAGNOSTICS_MODE", "disabled")
 root <- Sys.getenv("SAU_DIAGNOSTICS_ROOT", "")
 stopifnot(mode %in% c("disabled", "enabled"), nzchar(root))
-expected_root <- file.path(path.expand("~"), ".claude_addin", "diagnostics")
+# A fresh HOME uses the new storage layout (9035): ~/.shinyassistantui/diagnostics.
+expected_root <- shinyAssistantUI:::.aui_storage_path("diagnostics")
 stopifnot(identical(normalizePath(expected_root, winslash = "/", mustWork = FALSE),
                     normalizePath(root, winslash = "/", mustWork = FALSE)))
 cat("installed=", normalizePath(find.package("shinyAssistantUI"), winslash = "/"), "\n", sep = "")
