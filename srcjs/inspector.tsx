@@ -1,0 +1,188 @@
+"use client";
+
+// Plan 196: the right-hand inspector drawer. Status-line entries (activity bar,
+// Performance Orb, later MCP / Context) open it on a tab. Wide widgets push the
+// chat aside (the drawer sits next to it, the composer stays usable); narrow
+// ones (RStudio Viewer pane) get it on top of the chat, full width when tiny.
+import {
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type FC, type ReactNode, type RefObject,
+} from "react";
+import { XIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export type InspectorTab = "activity" | "performance";
+export type InspectorMode = "push" | "overlay" | "full";
+
+export const INSPECTOR_WIDTH = 360;
+export const PUSH_MIN_WIDTH = 840;   // chat keeps >= ~480 px next to the drawer
+export const FULL_MAX_WIDTH = 520;   // below this the drawer covers the whole widget
+
+export function inspectorModeFor(width: number): InspectorMode {
+  if (width >= PUSH_MIN_WIDTH) return "push";
+  if (width >= FULL_MAX_WIDTH) return "overlay";
+  return "full";
+}
+
+export type InspectorApi = {
+  open: boolean;
+  tab: InspectorTab;
+  available: InspectorTab[];
+  openTab: (tab: InspectorTab) => void;
+  close: () => void;
+};
+
+const InspectorContext = createContext<InspectorApi | null>(null);
+export const InspectorProvider = InspectorContext.Provider;
+/** Null outside the widget root (plain components, tests). */
+export const useInspector = () => useContext(InspectorContext);
+
+export function useInspectorState(available: InspectorTab[]): InspectorApi {
+  const [state, setState] = useState<{ open: boolean; tab: InspectorTab }>({ open: false, tab: "activity" });
+  const key = available.join(",");
+  const availableList = useMemo(() => available, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openTab = useCallback((tab: InspectorTab) => setState({ open: true, tab }), []);
+  const close = useCallback(() => setState((previous) => ({ ...previous, open: false })), []);
+  const tab = availableList.includes(state.tab) ? state.tab : (availableList[0] ?? "activity");
+  return { open: state.open && availableList.length > 0, tab, available: availableList, openTab, close };
+}
+
+export function useInspectorMode(rootRef: RefObject<HTMLElement | null>): InspectorMode {
+  const [mode, setMode] = useState<InspectorMode>("push");
+  useLayoutEffect(() => {
+    const element = rootRef.current;
+    if (!element) return undefined;
+    const update = () => setMode(inspectorModeFor(element.getBoundingClientRect().width));
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [rootRef]);
+  return mode;
+}
+
+// ── keep the reader's place when the chat column changes width ───────────────
+type ReadingAnchor = { id: string; top: number } | { bottom: true } | null;
+
+function captureReadingAnchor(root: HTMLElement | null): ReadingAnchor {
+  const viewport = root?.querySelector<HTMLElement>("[data-slot=aui_thread-viewport]");
+  if (!viewport) return null;
+  if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 4) return { bottom: true };
+  const header = root?.querySelector<HTMLElement>("[data-slot=aui_current_question]");
+  const top = Math.max(viewport.getBoundingClientRect().top, header?.getBoundingClientRect().bottom ?? 0);
+  const row = [...viewport.querySelectorAll<HTMLElement>("[data-slot=aui_message-slot]")]
+    .find((element) => element.getBoundingClientRect().bottom > top + 4);
+  const id = row?.getAttribute("data-message-id");
+  return row && id ? { id, top: row.getBoundingClientRect().top } : null;
+}
+
+function restoreReadingAnchor(root: HTMLElement | null, anchor: ReadingAnchor) {
+  const viewport = root?.querySelector<HTMLElement>("[data-slot=aui_thread-viewport]");
+  if (!viewport || !anchor) return;
+  if ("bottom" in anchor) {
+    viewport.scrollTop = viewport.scrollHeight;
+    return;
+  }
+  const row = [...viewport.querySelectorAll<HTMLElement>("[data-message-id]")]
+    .find((element) => element.getAttribute("data-message-id") === anchor.id);
+  if (row) viewport.scrollTop += row.getBoundingClientRect().top - anchor.top;
+}
+
+/**
+ * Pushing the drawer in or out re-wraps every message. Capture the row the
+ * reader is looking at before the change and put it back after layout settles
+ * (two frames: the virtual list remeasures after the first).
+ */
+export function useReadingAnchorOnResize(rootRef: RefObject<HTMLElement | null>, layoutKey: string) {
+  const anchor = useRef<ReadingAnchor>(null);
+  const previousKey = useRef(layoutKey);
+  // Captured during render of the new key, before the DOM changes.
+  if (previousKey.current !== layoutKey) {
+    anchor.current = captureReadingAnchor(rootRef.current);
+    previousKey.current = layoutKey;
+  }
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    if (!saved) return undefined;
+    anchor.current = null;
+    restoreReadingAnchor(rootRef.current, saved);
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      restoreReadingAnchor(rootRef.current, saved);
+      second = requestAnimationFrame(() => restoreReadingAnchor(rootRef.current, saved));
+    });
+    return () => { cancelAnimationFrame(first); if (second) cancelAnimationFrame(second); };
+  }, [layoutKey, rootRef]);
+}
+
+const LABELS: Record<InspectorTab, string> = { activity: "Activity", performance: "Performance" };
+
+export const InspectorDrawer: FC<{
+  api: InspectorApi;
+  mode: InspectorMode;
+  render: (tab: InspectorTab) => ReactNode;
+}> = ({ api, mode, render }) => {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!api.open) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) api.close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [api]);
+  if (!api.open) return null;
+  return (
+    <aside
+      ref={panelRef}
+      role="complementary"
+      aria-label="Inspector"
+      data-slot="aui_inspector"
+      data-mode={mode}
+      data-tab={api.tab}
+      className={cn(
+        "aui-inspector bg-background flex min-h-0 flex-col border-s border-border",
+        mode === "push" && "relative shrink-0",
+        mode === "overlay" && "absolute inset-y-0 end-0 z-40 shadow-2xl",
+        mode === "full" && "absolute inset-0 z-40",
+      )}
+      style={mode === "full" ? undefined : { width: INSPECTOR_WIDTH }}
+    >
+      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Inspector tabs">
+        {api.available.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={api.tab === tab}
+            data-slot="aui_inspector_tab"
+            data-tab={tab}
+            onClick={() => api.openTab(tab)}
+            className={cn(
+              "rounded-md px-2 py-1 text-xs",
+              api.tab === tab ? "bg-muted text-foreground font-medium" : "text-muted-foreground hover:bg-muted/60",
+            )}
+          >
+            {LABELS[tab]}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-label="Close inspector"
+          data-slot="aui_inspector_close"
+          onClick={api.close}
+          className="text-muted-foreground hover:bg-muted ms-auto rounded-md p-1"
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2" role="tabpanel" data-slot="aui_inspector_body">
+        {render(api.tab)}
+      </div>
+    </aside>
+  );
+};

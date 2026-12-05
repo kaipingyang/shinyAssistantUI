@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FC } from "react";
 import { BotIcon, ChevronDownIcon, ChevronUpIcon, TerminalIcon } from "lucide-react";
 import type { AgentGroup, BackgroundActivity, MonitoredTask } from "../../task-monitor";
 import { useShinyConfig } from "../../shiny-config-context";
+import { useInspector } from "../../inspector";
 import { cn } from "@/lib/utils";
 
 export function formatElapsed(ms: number): string {
@@ -103,16 +104,60 @@ const AgentBlock: FC<{ group: AgentGroup; now: number; onStop?: (taskId: string)
   </div>
 );
 
+
+/** Plan 196: the activity list, shared by the composer popover and the inspector drawer. */
+export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: number; onStop?: (taskId: string) => void }> = ({ activity, now, onStop }) => {
+  const running = activity.counts.agents + activity.counts.shells > 0;
+  return (
+    <>
+      {activity.agents.map((group) => (
+        <AgentBlock key={group.task.taskId} group={group} now={now} onStop={onStop} />
+      ))}
+      {activity.shells.map((task) => (
+        <TaskRow key={task.taskId} task={task} now={now} onStop={onStop} />
+      ))}
+      {!running && (
+        <div className="px-2 py-1.5 text-xs text-muted-foreground">Nothing is running in the background.</div>
+      )}
+      {activity.recent.length > 0 && (
+        <div className="mt-1 border-t border-border pt-1" data-slot="aui_task_recent_list">
+          <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Recently finished
+          </div>
+          {activity.recent.map((task) => (
+            <div
+              key={task.taskId}
+              data-slot="aui_task_recent"
+              data-task-id={task.taskId}
+              data-task-status={task.status}
+              className="px-2 py-1 text-xs text-muted-foreground"
+            >
+              <span className="block truncate" title={taskLabel(task)}>
+                {taskLabel(task)} · {task.status}
+              </span>
+              {task.summary && task.summary !== task.description && (
+                <span className="block truncate opacity-80" title={task.summary}>{task.summary}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+};
+
 export type BackgroundActivityBarProps = {
   activity: BackgroundActivity;
   now: number;
   onStop?: (taskId: string) => void;
   defaultOpen?: boolean;
+  /** Plan 196: open the same list in the inspector drawer. */
+  onOpenPanel?: () => void;
 };
 
 // Plan 191: one line under the composer ("2 agents · 3 shells running"); the
 // details open in a panel above the composer, without moving the layout.
-export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity, now, onStop, defaultOpen = false }) => {
+export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity, now, onStop, defaultOpen = false, onOpenPanel }) => {
   const [open, setOpen] = useState(defaultOpen);
   const rootRef = useRef<HTMLDivElement>(null);
   const visible = activity.visible;
@@ -145,37 +190,13 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
           data-slot="aui_background_panel"
           className="aui-background-panel absolute inset-x-0 bottom-full z-30 mb-2 max-h-[50vh] overflow-y-auto rounded-xl border border-border bg-background p-2 shadow-lg"
         >
-          {activity.agents.map((group) => (
-            <AgentBlock key={group.task.taskId} group={group} now={now} onStop={onStop} />
-          ))}
-          {activity.shells.map((task) => (
-            <TaskRow key={task.taskId} task={task} now={now} onStop={onStop} />
-          ))}
-          {!running && (
-            <div className="px-2 py-1.5 text-xs text-muted-foreground">Nothing is running in the background.</div>
-          )}
-          {activity.recent.length > 0 && (
-            <div className="mt-1 border-t border-border pt-1" data-slot="aui_task_recent_list">
-              <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Recently finished
-              </div>
-              {activity.recent.map((task) => (
-                <div
-                  key={task.taskId}
-                  data-slot="aui_task_recent"
-                  data-task-id={task.taskId}
-                  data-task-status={task.status}
-                  className="px-2 py-1 text-xs text-muted-foreground"
-                >
-                  <span className="block truncate" title={taskLabel(task)}>
-                    {taskLabel(task)} · {task.status}
-                  </span>
-                  {task.summary && task.summary !== task.description && (
-                    <span className="block truncate opacity-80" title={task.summary}>{task.summary}</span>
-                  )}
-                </div>
-              ))}
-            </div>
+          <BackgroundActivityList activity={activity} now={now} onStop={onStop} />
+          {onOpenPanel && (
+            <button type="button" data-slot="aui_background_open_panel"
+              onClick={() => { setOpen(false); onOpenPanel(); }}
+              className="mt-1 w-full rounded-md px-2 py-1 text-left text-xs text-primary hover:bg-muted/60">
+              Open in panel →
+            </button>
           )}
         </div>
       )}
@@ -209,6 +230,29 @@ export const ShinyBackgroundActivity: FC = () => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, [visible]);
+  const inspector = useInspector();
   if (!activity) return null;
-  return <BackgroundActivityBar activity={activity} now={now} onStop={stopTask} />;
+  return (
+    <BackgroundActivityBar activity={activity} now={now} onStop={stopTask}
+      onOpenPanel={inspector ? () => inspector.openTab("activity") : undefined} />
+  );
+};
+
+/** Plan 196: the Activity tab of the inspector drawer. */
+export const ShinyActivityTab: FC = () => {
+  const { backgroundActivity, stopTask } = useShinyConfig();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const activity = backgroundActivity?.(now);
+  if (!activity) {
+    return <div className="px-2 py-1.5 text-xs text-muted-foreground">No background activity.</div>;
+  }
+  return (
+    <div data-slot="aui_activity_tab">
+      <BackgroundActivityList activity={activity} now={now} onStop={stopTask} />
+    </div>
+  );
 };

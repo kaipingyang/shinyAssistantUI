@@ -463,3 +463,9 @@ history-reading 状态在无更新请求时被接收；R 端 > 16 MB 的会话�
 `.aui_storage_ctx()`：覆盖根不在 HOME 下时旧目录 = `<root>/.legacy-claude_addin`；`.aui_layout_effective()`：无旧目录即视为新布局
 （pin 与路径解析用它，迁移仍写 layout.json 防止旧版本日后建目录导致回退）；`setup-isolate-home.R` 全测试临时 HOME（暴露并修复
 test-addin-copilot 对真实 copilot-api 脚本的依赖）。用户侧：恢复 MIGRATED.txt，删除迁移前旧诊断（88 MB，迁移设计不搬诊断/日志）。
+
+### OPT-038 UI 重构：状态行入口 + 右侧检查器抽屉 + 分类设置页　【进行中，P1；Plan 196 起】
+用户 2026-12-05：功能持续堆进 Settings 不好；设计理念“简约，同时复杂功能容易被发现”。方向（ASCII 示意图已确认）：
+状态行小标签 = 入口（摘要，点开快速浮层，浮层“Open in panel”进抽屉）；右侧检查器抽屉（Activity / MCP / Context / Performance / Artifacts 标签）；
+Settings 改为左侧分类的设置页且只放偏好；宽屏推开、窄屏覆盖。第一步（9036）：抽屉框架 + Activity + Performance。
+后续：Settings 设置页（移出内存监视器等实时内容）；MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。

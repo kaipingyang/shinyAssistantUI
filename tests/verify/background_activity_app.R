@@ -52,6 +52,10 @@ handler <- function(message, on_chunk, on_done, on_task, ...) {
     on_task("agent-a", "notification", status = "completed", summary = "Prototype A: 4x faster filter panel")
     on_task("", "snapshot", tasks = list())
     on_chunk("All background work finished.")
+  } else if (identical(step, "long")) {
+    # Plan 196: a long reply, so the reading position can be checked when the
+    # inspector drawer pushes the chat column narrower.
+    on_chunk(paste(sprintf("Paragraph %02d: %s", 1:40, strrep("some wrapped text ", 12)), collapse = "\n\n"))
   } else {
     on_chunk(paste("Echo:", step))
   }

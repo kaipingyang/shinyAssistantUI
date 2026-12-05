@@ -386,16 +386,126 @@ function useComposerClearance(orbRef: { current: HTMLDivElement | null }): numbe
   return bottom;
 }
 
+
+/** Plan 196: the Performance details, shared by the Orb popover and the inspector drawer. */
+export function PerformanceDetails({ state, memoryMonitor, activity, showTitle = true }: {
+  state: PerformanceOrbSnapshot;
+  memoryMonitor?: PerformanceOrbMemory;
+  activity: string;
+  /** The drawer tab already says Performance. */
+  showTitle?: boolean;
+}) {
+  const agentLabel = useAgentLabel();
+
+  const memory = memoryMonitor?.sample;
+  const session = memory?.session;
+  const rawCurrent = memory && (session ? session.currentAvailable : memory.cgroupCurrentBytes > 0)
+    ? memory.cgroupCurrentBytes : null;
+  const limitKind = session?.limitKind ?? (memory?.cgroupLimited ? "limited" : "unknown");
+  const rawLimit = limitKind === "limited" ? memory?.cgroupMaxBytes : null;
+  const cgroupPercent = rawCurrent != null && rawLimit != null && rawLimit > 0
+    ? Math.round(rawCurrent / rawLimit * 100)
+    : null;
+  const cgroupHeadroom = rawCurrent != null && rawLimit != null
+    ? Math.max(0, rawLimit - rawCurrent)
+    : null;
+  const workingSet = rawCurrent != null && session?.inactiveFileBytes != null && session.inactiveFileBytes <= rawCurrent
+    ? rawCurrent - session.inactiveFileBytes : null;
+  return (
+    <>
+
+      {showTitle && <p className="font-medium">Performance</p>}
+      <p data-slot="aui_performance_activity">Chat {activity}</p>
+      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_backend_memory">
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-medium">Backend memory</p>
+          <button type="button" aria-label="Refresh backend memory"
+            onClick={() => memoryMonitor?.refresh?.()}
+            disabled={!memoryMonitor?.refresh || memoryMonitor.refreshing}
+            className="border-border text-muted-foreground hover:text-foreground rounded border px-1.5 py-0.5 text-[10px] disabled:opacity-50">
+            {memoryMonitor?.refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+        <p className="text-muted-foreground text-[10px]">Refresh reads the latest background sample.</p>
+        <SnapshotTime label="Refreshed" timestamp={memoryMonitor?.receivedAt}
+          slot="aui_memory_refresh_time" age={false} />
+        <SnapshotTime label="Process sampled" timestamp={memory?.sampledAt}
+          slot="aui_memory_sample_time" />
+        <p data-slot="aui_process_guard">Plugin guard {guardLabel(memoryMonitor?.state, memory)}</p>
+        <p className="text-muted-foreground text-[10px]">Guard follows plugin process PSS/RSS, not whole-session health.</p>
+        <p>PSS {formatBytes(memory?.pssBytes)} · RSS {formatBytes(memory?.rssBytes)}</p>
+        <p title={`Addin R process plus the ${agentLabel} CLI it spawned. Shared pages are counted once per process, so this is an upper bound.`}>
+          Process tree {formatBytes(memory?.treeRssBytes)}
+          {typeof memory?.treeProcessCount === "number" && memory.treeProcessCount > 0
+            ? ` · ${memory.treeProcessCount} procs` : ""}
+        </p>
+        <SnapshotTime label="Tree sampled" timestamp={memory?.treeSampledAt}
+          slot="aui_memory_tree_time" />
+      </div>
+      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_session_memory">
+        <p className="font-medium">Session memory</p>
+        <SnapshotTime label="Session sampled" timestamp={memory?.cgroupSampledAt}
+          slot="aui_memory_cgroup_time" />
+        <p data-slot="aui_session_working_set" data-bytes={workingSet ?? undefined}
+          title="Raw total minus inactive file pages. An estimate, not process RSS or guaranteed reclaimable memory.">
+          Working set estimate {formatSessionBytes(workingSet)}
+        </p>
+        <p data-slot="aui_session_anon" data-bytes={session?.anonBytes ?? undefined}>Anon {formatSessionBytes(session?.anonBytes)}</p>
+        <p data-slot="aui_session_file" data-bytes={session?.fileBytes ?? undefined}>File pages {formatSessionBytes(session?.fileBytes)}</p>
+        <p data-slot="aui_session_inactive_file" data-bytes={session?.inactiveFileBytes ?? undefined}>Inactive file {formatSessionBytes(session?.inactiveFileBytes)}</p>
+        <p data-slot="aui_session_shmem" data-bytes={session?.shmemBytes ?? undefined}>Shmem {formatSessionBytes(session?.shmemBytes)}</p>
+        <p data-slot="aui_session_dirty" data-dirty-bytes={session?.dirtyFileBytes ?? undefined}
+          data-writeback-bytes={session?.writebackFileBytes ?? undefined}>
+          Dirty {formatSessionBytes(session?.dirtyFileBytes)} · Writeback {formatSessionBytes(session?.writebackFileBytes)}
+        </p>
+        <p data-slot="aui_session_raw_usage" data-bytes={rawCurrent ?? undefined} data-limit-bytes={rawLimit ?? undefined}>
+          Raw total (includes cache) {formatSessionBytes(rawCurrent)} / {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(rawLimit)}{cgroupPercent == null ? "" : ` (${cgroupPercent}%)`}
+        </p>
+        <p>Raw headroom (before reclaim) {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(cgroupHeadroom)}</p>
+        <p className="text-muted-foreground text-[10px]">Raw headroom is not an allocation budget. Not all file pages are reclaimable; file pages include shmem.</p>
+        <SessionCounter label="Limit hits" slot="aui_session_limit_events" total={session?.limitEvents}
+          delta={session?.limitEventsDelta} intervalMs={session?.intervalMs} />
+        <SessionCounter label="OOM events" slot="aui_session_oom_events" total={session?.oomEvents}
+          delta={session?.oomEventsDelta} intervalMs={session?.intervalMs} />
+        <SessionCounter label="OOM kills" slot="aui_session_oom_kills" total={session?.oomKillEvents}
+          delta={session?.oomKillEventsDelta} intervalMs={session?.intervalMs} />
+        <p data-slot="aui_session_stalls" data-some={session?.psiSomeAvg10 ?? undefined}
+          data-full={session?.psiFullAvg10 ?? undefined}
+          title="10-second moving averages of memory-stalled time. Some: at least one task; full: all non-idle tasks.">
+          Memory stalls (PSI avg10) some {formatPercent(session?.psiSomeAvg10)} · full {formatPercent(session?.psiFullAvg10)}
+        </p>
+      </div>
+      <BackendCpu cpu={memory?.cpu} />
+      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_browser_performance">
+        <p className="font-medium">Browser UI</p>
+        <p>Frame p95 {state.p95IntervalMs == null ? "Waiting" : `${state.p95IntervalMs.toFixed(1)} ms`}</p>
+        <p>Jank {state.jankCount} · Long tasks <span data-slot="aui_long_tasks"
+          data-state={state.longTaskState}
+          data-count={state.longTaskState === "supported" ? state.longTaskCount : undefined}>
+          {state.longTaskState === "supported" ? state.longTaskCount : titleState(state.longTaskState)}
+        </span></p>
+        <p className="text-muted-foreground text-[10px]">Latest {MAX_FRAME_SAMPLES} frames · long tasks while open.</p>
+        <p>Page JS heap {state.heapState === "supported" ? formatBytes(state.pageJsHeapBytes) : state.heapState}</p>
+      </div>
+      <p className="text-muted-foreground mt-2 text-[10px]">Privacy-filtered metrics only. No prompts, paths, IDs, or error text.</p>
+    </>
+  );
+}
+
 export function PerformanceOrb({
   controller,
   memoryMonitor,
   activity = "Idle",
+  detailsInDrawer = false,
+  onOpenPanel,
 }: {
   controller: PerformanceOrbController;
   memoryMonitor?: PerformanceOrbMemory;
   activity?: string;
+  /** Plan 196: the drawer shows the details; the Orb keeps only its button. */
+  detailsInDrawer?: boolean;
+  onOpenPanel?: () => void;
 }) {
-  const agentLabel = useAgentLabel();
   const [state, setState] = useState(controller.snapshot);
   const orbRef = useRef<HTMLDivElement>(null);
   const orbBottom = useComposerClearance(orbRef);
@@ -446,101 +556,47 @@ export function PerformanceOrb({
         className="border-border bg-background text-foreground size-9 rounded-full border text-xs shadow">
         <span aria-hidden="true">◉</span>
       </button>
-      {state.expanded && (() => {
-        const memory = memoryMonitor?.sample;
-        const session = memory?.session;
-        const rawCurrent = memory && (session ? session.currentAvailable : memory.cgroupCurrentBytes > 0)
-          ? memory.cgroupCurrentBytes : null;
-        const limitKind = session?.limitKind ?? (memory?.cgroupLimited ? "limited" : "unknown");
-        const rawLimit = limitKind === "limited" ? memory?.cgroupMaxBytes : null;
-        const cgroupPercent = rawCurrent != null && rawLimit != null && rawLimit > 0
-          ? Math.round(rawCurrent / rawLimit * 100)
-          : null;
-        const cgroupHeadroom = rawCurrent != null && rawLimit != null
-          ? Math.max(0, rawLimit - rawCurrent)
-          : null;
-        const workingSet = rawCurrent != null && session?.inactiveFileBytes != null && session.inactiveFileBytes <= rawCurrent
-          ? rawCurrent - session.inactiveFileBytes : null;
-        return (
+      {state.expanded && !detailsInDrawer && (
         <div ref={panelRef} id={contentId} role="status" aria-live="polite" style={panelLimits}
           className="bg-popover text-popover-foreground absolute end-0 bottom-11 w-64 overflow-y-auto rounded-lg border p-3 text-xs shadow-lg">
-          <p className="font-medium">Performance</p>
-          <p data-slot="aui_performance_activity">Chat {activity}</p>
-          <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_backend_memory">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-medium">Backend memory</p>
-              <button type="button" aria-label="Refresh backend memory"
-                onClick={() => memoryMonitor?.refresh?.()}
-                disabled={!memoryMonitor?.refresh || memoryMonitor.refreshing}
-                className="border-border text-muted-foreground hover:text-foreground rounded border px-1.5 py-0.5 text-[10px] disabled:opacity-50">
-                {memoryMonitor?.refreshing ? "Refreshing…" : "Refresh"}
-              </button>
-            </div>
-            <p className="text-muted-foreground text-[10px]">Refresh reads the latest background sample.</p>
-            <SnapshotTime label="Refreshed" timestamp={memoryMonitor?.receivedAt}
-              slot="aui_memory_refresh_time" age={false} />
-            <SnapshotTime label="Process sampled" timestamp={memory?.sampledAt}
-              slot="aui_memory_sample_time" />
-            <p data-slot="aui_process_guard">Plugin guard {guardLabel(memoryMonitor?.state, memory)}</p>
-            <p className="text-muted-foreground text-[10px]">Guard follows plugin process PSS/RSS, not whole-session health.</p>
-            <p>PSS {formatBytes(memory?.pssBytes)} · RSS {formatBytes(memory?.rssBytes)}</p>
-            <p title={`Addin R process plus the ${agentLabel} CLI it spawned. Shared pages are counted once per process, so this is an upper bound.`}>
-              Process tree {formatBytes(memory?.treeRssBytes)}
-              {typeof memory?.treeProcessCount === "number" && memory.treeProcessCount > 0
-                ? ` · ${memory.treeProcessCount} procs` : ""}
-            </p>
-            <SnapshotTime label="Tree sampled" timestamp={memory?.treeSampledAt}
-              slot="aui_memory_tree_time" />
-          </div>
-          <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_session_memory">
-            <p className="font-medium">Session memory</p>
-            <SnapshotTime label="Session sampled" timestamp={memory?.cgroupSampledAt}
-              slot="aui_memory_cgroup_time" />
-            <p data-slot="aui_session_working_set" data-bytes={workingSet ?? undefined}
-              title="Raw total minus inactive file pages. An estimate, not process RSS or guaranteed reclaimable memory.">
-              Working set estimate {formatSessionBytes(workingSet)}
-            </p>
-            <p data-slot="aui_session_anon" data-bytes={session?.anonBytes ?? undefined}>Anon {formatSessionBytes(session?.anonBytes)}</p>
-            <p data-slot="aui_session_file" data-bytes={session?.fileBytes ?? undefined}>File pages {formatSessionBytes(session?.fileBytes)}</p>
-            <p data-slot="aui_session_inactive_file" data-bytes={session?.inactiveFileBytes ?? undefined}>Inactive file {formatSessionBytes(session?.inactiveFileBytes)}</p>
-            <p data-slot="aui_session_shmem" data-bytes={session?.shmemBytes ?? undefined}>Shmem {formatSessionBytes(session?.shmemBytes)}</p>
-            <p data-slot="aui_session_dirty" data-dirty-bytes={session?.dirtyFileBytes ?? undefined}
-              data-writeback-bytes={session?.writebackFileBytes ?? undefined}>
-              Dirty {formatSessionBytes(session?.dirtyFileBytes)} · Writeback {formatSessionBytes(session?.writebackFileBytes)}
-            </p>
-            <p data-slot="aui_session_raw_usage" data-bytes={rawCurrent ?? undefined} data-limit-bytes={rawLimit ?? undefined}>
-              Raw total (includes cache) {formatSessionBytes(rawCurrent)} / {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(rawLimit)}{cgroupPercent == null ? "" : ` (${cgroupPercent}%)`}
-            </p>
-            <p>Raw headroom (before reclaim) {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(cgroupHeadroom)}</p>
-            <p className="text-muted-foreground text-[10px]">Raw headroom is not an allocation budget. Not all file pages are reclaimable; file pages include shmem.</p>
-            <SessionCounter label="Limit hits" slot="aui_session_limit_events" total={session?.limitEvents}
-              delta={session?.limitEventsDelta} intervalMs={session?.intervalMs} />
-            <SessionCounter label="OOM events" slot="aui_session_oom_events" total={session?.oomEvents}
-              delta={session?.oomEventsDelta} intervalMs={session?.intervalMs} />
-            <SessionCounter label="OOM kills" slot="aui_session_oom_kills" total={session?.oomKillEvents}
-              delta={session?.oomKillEventsDelta} intervalMs={session?.intervalMs} />
-            <p data-slot="aui_session_stalls" data-some={session?.psiSomeAvg10 ?? undefined}
-              data-full={session?.psiFullAvg10 ?? undefined}
-              title="10-second moving averages of memory-stalled time. Some: at least one task; full: all non-idle tasks.">
-              Memory stalls (PSI avg10) some {formatPercent(session?.psiSomeAvg10)} · full {formatPercent(session?.psiFullAvg10)}
-            </p>
-          </div>
-          <BackendCpu cpu={memory?.cpu} />
-          <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_browser_performance">
-            <p className="font-medium">Browser UI</p>
-            <p>Frame p95 {state.p95IntervalMs == null ? "Waiting" : `${state.p95IntervalMs.toFixed(1)} ms`}</p>
-            <p>Jank {state.jankCount} · Long tasks <span data-slot="aui_long_tasks"
-              data-state={state.longTaskState}
-              data-count={state.longTaskState === "supported" ? state.longTaskCount : undefined}>
-              {state.longTaskState === "supported" ? state.longTaskCount : titleState(state.longTaskState)}
-            </span></p>
-            <p className="text-muted-foreground text-[10px]">Latest {MAX_FRAME_SAMPLES} frames · long tasks while open.</p>
-            <p>Page JS heap {state.heapState === "supported" ? formatBytes(state.pageJsHeapBytes) : state.heapState}</p>
-          </div>
-          <p className="text-muted-foreground mt-2 text-[10px]">Privacy-filtered metrics only. No prompts, paths, IDs, or error text.</p>
+          <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} />
+          {onOpenPanel && (
+            <button type="button" data-slot="aui_performance_open_panel" onClick={onOpenPanel}
+              className="text-primary hover:bg-muted/60 mt-2 w-full rounded px-1 py-1 text-left text-xs">
+              Open in panel →
+            </button>
+          )}
         </div>
-        );
-      })()}
+      )}
+    </div>
+  );
+}
+
+/**
+ * Plan 196: the Performance tab of the inspector drawer. Sampling runs while the
+ * tab is shown (controller "expanded" + memory monitor visible), exactly as it
+ * does while the Orb popover is open.
+ */
+export function PerformanceTab({ controller, memoryMonitor, activity = "Idle" }: {
+  controller: PerformanceOrbController;
+  memoryMonitor?: PerformanceOrbMemory;
+  activity?: string;
+}) {
+  const [state, setState] = useState(controller.snapshot);
+  useEffect(() => {
+    const unsubscribe = controller.subscribe(setState);
+    controller.setExpanded(true);
+    memoryMonitor?.setVisible(true);
+    setState(controller.snapshot());
+    return () => {
+      unsubscribe();
+      controller.setExpanded(false);
+      memoryMonitor?.setVisible(false);
+    };
+  }, [controller, memoryMonitor?.setVisible]);
+  return (
+    <div className="text-xs" data-slot="aui_performance_tab">
+      <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} showTitle={false} />
     </div>
   );
 }
