@@ -431,6 +431,10 @@ OPT-019：用户可见的 agent 名走 `ui_capabilities$agent_label` → `useAge
 
 ### bslib 与 Tailwind 主色类
 
+**间距类（9039）**：Bootstrap 的 `m*/p*-{3,4,5}`（含 `ms/me/ps/pe/mx/my/px/py`）与 Tailwind 同名但刻度不同（1/1.5/3rem vs 0.75/1/1.25rem）
+且未分层 `!important`；`globals.css` 在 `.aui-root` 内统一 `revert-layer !important`，`ul/ol` 的 2rem 缩进与表单控件
+`font-size/line-height: inherit` 也回退。0–2 档两者相同不处理。新写组件不必再为单个类打 `!important` 补丁。
+
 Bootstrap 的 `.bg-primary` / `.text-primary` 使用未分层的 `!important`，会盖过
 widget 的 `--primary`，使发送按钮和主色控件显示宿主主色。`globals.css`
 只在 `.aui-root` 内用 `revert-layer !important` 回退这些声明，让 Tailwind 原有

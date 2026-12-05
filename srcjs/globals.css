@@ -127,6 +127,30 @@
   --bs-gap: revert-layer;
 }
 
+
+/* Bootstrap's spacing utilities share Tailwind's class names but use another scale for
+   3-5 (1rem / 1.5rem / 3rem vs 0.75rem / 1rem / 1.25rem) and are unlayered !important,
+   so inside the widget they silently won (e.g. Markdown lists indented by 3rem + 2rem).
+   Roll them back to the Tailwind utilities; 0-2 and auto are identical in both. */
+.aui-root :is(.m-3,.m-4,.m-5) { margin: revert-layer !important; }
+.aui-root :is(.mt-3,.mt-4,.mt-5) { margin-top: revert-layer !important; }
+.aui-root :is(.mb-3,.mb-4,.mb-5) { margin-bottom: revert-layer !important; }
+.aui-root :is(.ms-3,.ms-4,.ms-5) { margin-left: revert-layer !important; }
+.aui-root :is(.me-3,.me-4,.me-5) { margin-right: revert-layer !important; }
+.aui-root :is(.mx-3,.mx-4,.mx-5) { margin-left: revert-layer !important; margin-right: revert-layer !important; }
+.aui-root :is(.my-3,.my-4,.my-5) { margin-top: revert-layer !important; margin-bottom: revert-layer !important; }
+.aui-root :is(.p-3,.p-4,.p-5) { padding: revert-layer !important; }
+.aui-root :is(.pt-3,.pt-4,.pt-5) { padding-top: revert-layer !important; }
+.aui-root :is(.pb-3,.pb-4,.pb-5) { padding-bottom: revert-layer !important; }
+.aui-root :is(.ps-3,.ps-4,.ps-5) { padding-left: revert-layer !important; }
+.aui-root :is(.pe-3,.pe-4,.pe-5) { padding-right: revert-layer !important; }
+.aui-root :is(.px-3,.px-4,.px-5) { padding-left: revert-layer !important; padding-right: revert-layer !important; }
+.aui-root :is(.py-3,.py-4,.py-5) { padding-top: revert-layer !important; padding-bottom: revert-layer !important; }
+/* Bootstrap's reboot indents every list by 2rem; Markdown lists set their own indent. */
+.aui-root :is(ul, ol) { padding-left: revert-layer; }
+/* Bootstrap's reboot makes controls inherit font-size/line-height, unlayered, beating text-xs. */
+.aui-root :is(button, input, select, textarea) { font-size: revert-layer; line-height: revert-layer; }
+
 /* Roll back Bootstrap's unlayered !important colors, not Tailwind's hover variants. */
 .aui-root .bg-primary {
   background-color: revert-layer !important;

@@ -137,7 +137,10 @@ shot("05-finished")
 close_panel()
 chk("viewer-height pane keeps the panel inside the window", {
   b$Emulation$setDeviceMetricsOverride(width = 700, height = 460, deviceScaleFactor = 1, mobile = FALSE)
-  Sys.sleep(0.5); open_panel()
+  # The addin fills the Viewer (page_fillable); this fixture is a fixed 620 px
+  # widget, so size it to the short window like the real pane.
+  ev("(()=>{const c=document.getElementById('chat');c.style.height=(innerHeight-16)+'px';window.dispatchEvent(new Event('resize'));return 1})()")
+  Sys.sleep(0.8); open_panel()
   ok <- isTRUE(ev(paste0("(()=>{const p=", panel, ".getBoundingClientRect();return p.top>=0&&p.bottom<=innerHeight})()")))
   shot("06-short-pane"); close_panel(); ok
 })
