@@ -2,6 +2,7 @@
 export const DIAGNOSTICS_LIMITS = {"batchRows":100,"queueRows":1000,"rowBytes":16384} as const;
 export const DIAGNOSTICS_EVENT_SPEC = {
   frontend_mount: {}, frontend_unmount: {}, shiny_connected: {}, shiny_disconnected: {},
+  connection_gap: { durationMs: "safe-int", visibility: ["visible", "hidden", "unknown"], recovery: ["auto_reload", "manual_reload", "page_reload"] },
   run_state: { phase: ["queued", "connecting", "running", "complete", "error", "cancelled"] },
   run_stage: { stage: ["streaming", "finalizing"] },
   claude_startup_summary: {

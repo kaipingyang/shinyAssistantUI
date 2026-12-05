@@ -75,11 +75,24 @@
   explicit <- !is.null(home) && !identical(as.character(home)[[1L]], current)
   home <- if (explicit) as.character(home)[[1L]] else current
   root <- file.path(home, ".shinyassistantui")
+  old <- .claude_addin_dir(home)
   if (!explicit) {
     override <- Sys.getenv("SHINYASSISTANTUI_HOME", unset = "")
-    if (nzchar(override)) root <- override
+    if (nzchar(override)) {
+      root <- override
+      # Plan 195: the legacy folder belongs to the same home as the root. A root
+      # outside HOME (tests, gates) must never read or annotate the real
+      # ~/.claude_addin; it gets a private, normally absent legacy folder.
+      if (!.aui_path_within(root, home)) old <- file.path(root, ".legacy-claude_addin")
+    }
   }
-  list(home = home, root = root, old = .claude_addin_dir(home))
+  list(home = home, root = root, old = old)
+}
+
+.aui_path_within <- function(path, parent) {
+  norm <- function(p) sub("/+$", "", normalizePath(path.expand(p), winslash = "/", mustWork = FALSE))
+  child <- norm(path); base <- norm(parent)
+  identical(child, base) || startsWith(child, paste0(base, "/"))
 }
 
 .aui_storage_root <- function(home = NULL) .aui_storage_ctx(home)$root
@@ -149,7 +162,16 @@
 .aui_layout_complete_ctx <- function(ctx) {
   pinned <- .aui_storage_env$pins[[ctx$root]]
   if (is.logical(pinned) && length(pinned) == 1L) return(pinned)
-  .aui_layout_complete_on_disk(ctx)
+  .aui_layout_effective(ctx)
+}
+
+# Plan 195: with no legacy folder there is nothing to migrate or to share with
+# older versions, so a fresh install uses the new layout from its first launch
+# (and never creates ~/.claude_addin). The background migration still writes
+# layout.json, so a legacy folder created later by an old version cannot flip
+# the layout back.
+.aui_layout_effective <- function(ctx) {
+  .aui_layout_complete_on_disk(ctx) || !dir.exists(ctx$old)
 }
 
 .aui_layout_complete <- function(home = NULL) .aui_layout_complete_ctx(.aui_storage_ctx(home))
@@ -157,7 +179,7 @@
 # Pin the layout for this process (the addin app process). See header comment.
 .aui_storage_pin <- function(home = NULL) {
   ctx <- .aui_storage_ctx(home)
-  value <- .aui_layout_complete_on_disk(ctx)
+  value <- .aui_layout_effective(ctx)
   .aui_storage_env$pins[[ctx$root]] <- value
   invisible(value)
 }

@@ -68,16 +68,16 @@ describe("QuitAddinButton", () => {
     const r = render(<QuitAddinButton view={view} activeReplies={1} backgroundTasks={2} />);
     const button = r.container.querySelector('[data-slot="aui_addin_quit"]') as HTMLButtonElement;
     act(() => button.click());
-    const warning = r.container.querySelector('[data-slot="aui_addin_quit_warning"]')!;
+    const warning = document.querySelector('[data-slot="aui_addin_quit_warning"]')!;
     expect(warning.textContent).toContain("1 reply is in progress and 2 background tasks are running");
-    act(() => (r.container.querySelector('[data-slot="aui_addin_quit_cancel"]') as HTMLButtonElement).click());
-    expect(r.container.querySelector('[data-slot="aui_addin_quit_confirm"]')).toBeNull();
+    act(() => (document.querySelector('[data-slot="aui_addin_quit_cancel"]') as HTMLButtonElement).click());
+    expect(document.querySelector('[data-slot="aui_addin_quit_confirm"]')).toBeNull();
     act(() => button.click());
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(r.container.querySelector('[data-slot="aui_addin_quit_confirm"]')).toBeNull();
+    expect(document.querySelector('[data-slot="aui_addin_quit_confirm"]')).toBeNull();
     expect(quit).not.toHaveBeenCalled();
     act(() => button.click());
-    act(() => (r.container.querySelector('[data-slot="aui_addin_quit_confirm_button"]') as HTMLButtonElement).click());
+    act(() => (document.querySelector('[data-slot="aui_addin_quit_confirm_button"]') as HTMLButtonElement).click());
     expect(quit).toHaveBeenCalledTimes(1);
   });
 

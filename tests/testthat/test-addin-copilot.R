@@ -36,6 +36,8 @@ test_that("copilot service health-checks before launching", {
   events <- list()
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() TRUE,
@@ -56,6 +58,8 @@ test_that("copilot service launches directly then polls until ready", {
   checks <- 0L
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() {
@@ -89,6 +93,8 @@ test_that("parent-owned deadline fails with manual recovery guidance", {
   clock <- 100
   checks <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() { checks <<- checks + 1L; FALSE },
     launch = function() invisible(0L),
@@ -152,6 +158,8 @@ test_that("retry supersedes stale polls and can recover", {
   ready <- FALSE
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() ready,
     launch = function() launches <<- launches + 1L,
@@ -176,6 +184,8 @@ test_that("disabled and disposed services never leave active polling", {
   scheduler <- new_fake_scheduler()
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = FALSE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() FALSE,

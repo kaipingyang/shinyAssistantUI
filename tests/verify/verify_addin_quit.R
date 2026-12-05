@@ -93,6 +93,17 @@ chk("project path is green and readable", isTRUE(ev(paste0(
 # Quit next to the sidebar controls, also when the sidebar is collapsed.
 chk("Quit addin button is offered in the Background Job app",
     waitf("!!document.querySelector('[data-slot=aui_addin_quit]')", 10))
+# With the sidebar expanded the button sits in the sidebar header, which clips
+# overflow: the confirmation must still be fully visible and clickable.
+ev("document.querySelector('[data-slot=aui_addin_quit]').click()")
+chk("sidebar expanded: the confirmation is fully visible and on top",
+    waitf(paste0("(()=>{const d=document.querySelector('[data-slot=aui_addin_quit_confirm]');if(!d)return false;const r=d.getBoundingClientRect();",
+      "const b=document.querySelector('[data-slot=aui_addin_quit_confirm_button]').getBoundingClientRect();",
+      "const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);",
+      "return r.left>=0&&r.right<=innerWidth&&!!hit&&d.contains(hit)})()"), 3))
+shot("38-quit-confirm-expanded")
+ev("document.querySelector('[data-slot=aui_addin_quit_cancel]').click()")
+Sys.sleep(0.3)
 ev("document.querySelector('[data-slot=aui_sidebar-toggle],[aria-label=\"Collapse sidebar\"]')?.click()")
 Sys.sleep(0.5)
 chk("Quit stays visible with the sidebar collapsed",
