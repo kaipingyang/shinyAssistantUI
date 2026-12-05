@@ -68,6 +68,8 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **测试与存储隔离（Plan 195，9035）**：`tests/testthat/setup-isolate-home.R` 让所有单元测试用临时 HOME；`SHINYASSISTANTUI_HOME` 不在 HOME 下时
   不再使用该 HOME 的 `~/.claude_addin`（`.aui_storage_ctx`），无旧目录的全新安装直接用新布局（`.aui_layout_effective`）。门禁仍须同时设临时 HOME。
   浮在侧栏里的弹层要 portal 到 `.aui-root` + fixed 定位（侧栏 overflow 会裁剪）。
+- **检查器抽屉（Plan 196，9036）**：`srcjs/inspector.tsx`。UI 方向：状态行/小图标是入口（摘要 + 快速浮层），实时内容放右侧抽屉的标签页，
+  Settings 只放偏好。新的监控类功能（MCP、Context、子代理实时输出）做成抽屉标签页，不要再塞进 Settings。根宽 ≥ 840 并排、520–840 覆盖、< 520 铺满。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
