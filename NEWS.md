@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.7.9034
+
+- **切换到大会话不再一片空白**：打开很大的历史会话（例如 300 MB 以上的记录）时，若 R 正忙（同时有回复在跑、首次建索引），历史可能超过 15 秒才返回。之前浏览器到 15 秒就放弃这次请求、页面留白，迟到的历史也被丢掉，只能切走再切回来。现在超时后显示 “History is taking longer than expected…” 和 **Retry**，迟到的历史到达后自动显示；大会话在开始读取前就会告诉浏览器延长等待。
+- 没有 `~/.bashrc` 的用户打开 Kiro 插件时不再出现 `cannot open file ... .bashrc` 警告。
+
 # shinyAssistantUI 0.5.7.9033
 
 - **Quit addin**：用 Background Job 启动插件时，关掉 Viewer 只关页面，后台 Job 会继续运行（再次打开可秒开复用，后台子代理和长任务也能跑完）。现在全屏按钮旁新增电源按钮 **Quit addin**（侧栏折叠后同样可见），确认后真正结束后台 Job；确认框会写明还有几个回复在进行、几个后台任务在运行。退出后页面显示 “The addin has stopped”，从 Addins 菜单重新打开即可。Kiro 代理按原设计继续常驻（与终端 claude-kiro 共用）。

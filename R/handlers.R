@@ -7270,6 +7270,16 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         error = function(error) NULL
       )
       if (!is.null(transcript_path) && file.exists(transcript_path)) {
+        # Plan 193: checking and starting the index of a large transcript blocks
+        # for seconds (longer when another reply is streaming). Tell the browser
+        # first so its 15 s initial wait is extended instead of expiring.
+        large <- suppressWarnings(as.numeric(getOption(
+          "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
+        ))[[1L]])
+        if (!is.finite(large) || large < 0) large <- 16 * 1024^2
+        if (isTRUE(file.size(transcript_path) > large)) {
+          report_status("history-reading", "Reading a large conversation history…")
+        }
         requested <- tryCatch(
           .request_claude_history_index(
             transcript_path, cache_root = .claude_history_cache_root(),

@@ -439,9 +439,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // OPT-012: the server is building a large transcript index for the
     // pending initial request; the request outlives the normal timeout.
     indexing: boolean;
+    // Plan 193: the initial request outlived its 15 s wait; the late reply is
+    // still accepted and the user can retry.
+    stalled?: boolean;
   };
   const emptyHistoryPage: HistoryPageState = {
-    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false,
+    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false,
   };
   const [historyPageStates, setHistoryPageStates] = useState<Record<string, HistoryPageState>>({});
   const historyPageStatesRef = useRef<Record<string, HistoryPageState>>({});
@@ -480,6 +483,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     requestId: string; runSeq: number; a2uiGeneration: number;
   }>());
   const historyOlderRequestsRef = useRef(new Map<string, string>());
+  // Plan 193: initial requests whose wait expired. R may only have been busy, so
+  // their reply (or indexing status) is still accepted until a newer request.
+  const historyLateRequestsRef = useRef(new Map<string, {
+    requestId: string; runSeq: number; a2uiGeneration: number;
+  }>());
   const historyRequiresRequestIdRef = useRef(new Set<string>());
   const sessionLoadRetryTimers = useRef(new Map<string, number>());
   const olderPageRetryTimers = useRef(new Map<string, number>());
@@ -494,6 +502,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     olderPageRetryTimers.current.delete(threadId);
     historyReplaceRequestsRef.current.delete(threadId);
     historyOlderRequestsRef.current.delete(threadId);
+    historyLateRequestsRef.current.delete(threadId);
     historyRequiresRequestIdRef.current.add(threadId);
     sessionLoadStates.current.delete(threadId);
     serverSessionIdsRef.current.delete(threadId);
@@ -519,7 +528,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     historyRequiresRequestIdRef.current.add(threadId);
     if (sessionLoadStates.current.get(threadId) === "loading") {
       sessionLoadStates.current.set(threadId, "unloaded");
-      updateHistoryPage(threadId, (previous) => ({ ...previous, reading: false, indexing: false }));
+      historyLateRequestsRef.current.set(threadId, pending);
+      updateHistoryPage(threadId, (previous) => ({
+        ...previous, reading: false, indexing: false, stalled: true,
+      }));
     }
     const timer = sessionLoadRetryTimers.current.get(threadId);
     if (timer !== undefined) window.clearTimeout(timer);
@@ -552,6 +564,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       historyRequiresRequestIdRef.current.add(threadId);
     }
     historyOlderRequestsRef.current.delete(threadId);
+    historyLateRequestsRef.current.delete(threadId);
     sessionLoadStates.current.set(threadId, "loading");
     const requestId = `history-${Date.now()}-${++historyRequestSeqRef.current}`;
     historyReplaceRequestsRef.current.set(threadId, {
@@ -561,7 +574,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
     updateHistoryPage(threadId, (previous) => ({
       ...previous, reading: true, hasMore: false, cursor: null, loadingOlder: false,
-      indexing: false,
+      indexing: false, stalled: false,
     }));
     bridge.current.sendLoadSession(threadId, threadId, requestId, projectForThreadId(threadId));
     armInitialHistoryTimeout(threadId, requestId, HISTORY_REQUEST_TIMEOUT_MS);
@@ -1901,11 +1914,29 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // history request. It is shown in the history placeholder (not the
       // status line) and extends that request's timeout; the server delivers
       // the page when the build finishes. Without a pending request it is stale.
-      if (d.status === "history-indexing" || d.status === "history-index-timeout") {
+      if (d.status === "history-indexing" || d.status === "history-index-timeout" ||
+          d.status === "history-reading") {
+        // Plan 193: the indexing status of a request whose 15 s wait already
+        // expired (R was busy) puts that request back to waiting.
+        const late = d.threadId ? historyLateRequestsRef.current.get(d.threadId) : undefined;
+        if (late && d.status !== "history-index-timeout" && d.threadId &&
+            !historyReplaceRequestsRef.current.has(d.threadId) &&
+            sessionLoadStates.current.get(d.threadId) === "unloaded") {
+          historyLateRequestsRef.current.delete(d.threadId);
+          historyReplaceRequestsRef.current.set(d.threadId, late);
+          sessionLoadStates.current.set(d.threadId, "loading");
+          updateHistoryPage(d.threadId, (previous) => ({ ...previous, reading: true, stalled: false }));
+        }
         const pending = d.threadId ? historyReplaceRequestsRef.current.get(d.threadId) : undefined;
         if (!pending) return;
         if (d.status === "history-indexing") {
           updateHistoryPage(tid, (previous) => ({ ...previous, indexing: true }));
+          armInitialHistoryTimeout(tid, pending.requestId, HISTORY_INDEXING_TIMEOUT_MS);
+          return;
+        }
+        // Plan 193: R is reading a large transcript; keep "Loading history…" and
+        // wait as long as an index build may take.
+        if (d.status === "history-reading") {
           armInitialHistoryTimeout(tid, pending.requestId, HISTORY_INDEXING_TIMEOUT_MS);
           return;
         }
@@ -2257,6 +2288,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (olderTimer !== undefined) window.clearTimeout(olderTimer);
         olderPageRetryTimers.current.delete(threadId);
       } else {
+        // Plan 193: a reply to a request whose wait expired is still the newest one.
+        const late = historyLateRequestsRef.current.get(threadId);
+        if (late && data.requestId === late.requestId &&
+            !historyReplaceRequestsRef.current.has(threadId) &&
+            sessionLoadStates.current.get(threadId) === "unloaded") {
+          historyLateRequestsRef.current.delete(threadId);
+          historyReplaceRequestsRef.current.set(threadId, late);
+          sessionLoadStates.current.set(threadId, "loading");
+        }
         const pending = historyReplaceRequestsRef.current.get(threadId);
         const legacyAmbiguous = !data.requestId &&
           (pending === undefined || historyRequiresRequestIdRef.current.has(threadId));
@@ -2373,6 +2413,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
       updateHistoryPage(threadId, () => ({
         reading: false,
+        stalled: false,
         hasMore: data.hasMore === true && !browserWindowTruncated,
         cursor: browserWindowTruncated ? null : (data.cursor ?? null),
         loadingOlder: false,
@@ -4164,6 +4205,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       typeof config?.thread_max_width === "string" ? config.thread_max_width : undefined,
     readingHistory: historyPageStates[currentThreadId]?.reading ?? false,
     historyIndexing: historyPageStates[currentThreadId]?.indexing ?? false,
+    historyStalled: historyPageStates[currentThreadId]?.stalled ?? false,
+    retryHistory: () => requestSessionLoad(currentThreadIdRef.current),
     historyHasMore: historyPageStates[currentThreadId]?.hasMore ?? false,
     historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,
     loadingOlder: historyPageStates[currentThreadId]?.loadingOlder ?? false,

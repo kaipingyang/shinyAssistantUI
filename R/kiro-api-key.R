@@ -32,7 +32,8 @@
 .kiro_api_key_env <- function(home = Sys.getenv("HOME", unset = "~")) {
   if (nzchar(Sys.getenv("KIRO_API_KEY"))) return(NULL)
   path <- file.path(path.expand(home), ".bashrc")
-  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character())
+  if (!file.exists(path)) return(NULL)
+  lines <- tryCatch(suppressWarnings(readLines(path, warn = FALSE)), error = function(e) character())
   hits <- regmatches(lines, regexec("^[[:space:]]*(export[[:space:]]+)?KIRO_API_KEY=(.*)$", lines))
   hits <- Filter(function(m) length(m) == 3L, hits)
   if (!length(hits)) return(NULL)

@@ -443,3 +443,10 @@ runApp 返回、Job 记 completed。前端 `addin-quit-addon.ts` + `QuitAddinBut
 侧栏展开且主区很窄（≈180 px）时，ShinyServiceStatus / claude-kiro 提示条为单行 flex，按钮占位后正文列极窄。
 改为可换行布局（正文占满一行、按钮另起一行右对齐），与 Settings 的统一排版一致。截图：verify_addin_quit 的 39-path-narrow。
 修复：`.aui-notice-text`（flex 基准与最小宽度都封顶为“整行减图标”，按钮换到下一行），服务状态 / claude-kiro / kiro-cli / 中断续接四个提示条共用；verify_addin_quit 在 420 px 下检查正文与图标同行且宽度可读。
+
+### OPT-035 历史请求超时后留白、迟到页面被丢弃　【完成，P1；Plan 193；0.5.7.9034】
+前端初始历史等待 15 s，超时即作废请求、清掉 Loading，迟到的页面/状态因 requestId 不再 pending 被忽略，页面空白直到用户切走再切回。
+大会话（实测 325 MB）冷缓存时 R 端同步阻塞约 11 s 才发 history-indexing，叠加其他回复在跑时会晚于 15 s。修复：超时请求进入
+`historyLateRequestsRef`，页面显示 “History is taking longer than expected…” + Retry；同一 requestId 的迟到页面或 history-indexing/
+history-reading 状态在无更新请求时被接收；R 端 > 16 MB 的会话在阻塞步骤前先发 history-reading（浏览器延长等待，界面不变）。
+待办（可选）：`.claude_history_index_capability()` 每次 `packageVersion()`/`getFromNamespace()`，独立进程冷调用约 1.6 s，可按进程缓存。

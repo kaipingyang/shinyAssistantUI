@@ -504,7 +504,29 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 };
 
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
-  const { readingHistory, historyIndexing, historyHasMore, loadingOlder } = useShinyConfig();
+  const { readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory } = useShinyConfig();
+  if (historyStalled && !readingHistory) {
+    // Plan 193: R did not answer within the normal wait (busy with a large
+    // transcript or another reply). The late history is still shown when it
+    // arrives; Retry asks again.
+    return (
+      <div
+        data-slot="aui_history_stalled"
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
+      >
+        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <span>History is taking longer than expected…</span>
+        {retryHistory && (
+          <button type="button" data-slot="aui_history_retry" onClick={retryHistory}
+            className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
   if (readingHistory && historyIndexing) {
     // OPT-012: a large first index build is progress, not an error; the
     // history arrives automatically when the server finishes.
