@@ -27,6 +27,8 @@ import { MessageJumpContext, createMessageJumpStore } from "./message-jump";
 import { useKiroCli } from "./kiro-cli-addon";
 import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
+import { useAddinQuit } from "./addin-quit-addon";
+import { AddinStoppedScreen, QuitAddinButton } from "./components/assistant-ui/quit-addin-button";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
 // @assistant-ui/react-devtools 的浮层 modal,便于迁移期检查 ExternalStore 运行时/消息 parts。
@@ -74,6 +76,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const kiroCli = useKiroCli(inputId, config);
   // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
   const viewerZoom = useViewerZoom(inputId, config);
+  const addinQuit = useAddinQuit(inputId, config);
   // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
   const [jumpStore] = useState(createMessageJumpStore);
 
@@ -199,6 +202,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     // 工作目录选择器（addin）
     workingDir: rt.workingDir,
     gitBranch: rt.gitBranch,
+    currentProject: rt.currentProject,
     recentDirs: rt.recentDirs,
     nativePicker: rt.nativePicker,
     pickWorkingDir: rt.pickWorkingDir,
@@ -275,12 +279,17 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     <AssistantRuntimeProvider runtime={rt.runtime}>
       <ShinyConfigContext.Provider value={cfgValue}>
         <MessageJumpContext.Provider value={jumpStore}>
-        <div className="aui-root flex h-full min-h-0">
+        <div className="aui-root relative flex h-full min-h-0">
+          <AddinStoppedScreen view={addinQuit} />
           {showThreadList && (
             <ThreadSidebar
               collapsed={sidebar.collapsed}
               onToggle={sidebar.toggle}
-              headerActions={<ViewerZoomButton view={viewerZoom} />}
+              headerActions={<>
+                <ViewerZoomButton view={viewerZoom} />
+                <QuitAddinButton view={addinQuit} activeReplies={rt.activeReplyCount}
+                  backgroundTasks={rt.backgroundTaskCount} />
+              </>}
             >
               <WorkingDirBar />
               <div className="min-h-0 flex-1">
@@ -290,7 +299,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             </ThreadSidebar>
           )}
           <div className="relative min-h-0 min-w-0 flex-1">
-            {((showThreadList && sidebar.collapsed) || (!showThreadList && viewerZoom)) && (
+            {((showThreadList && sidebar.collapsed) || (!showThreadList && (viewerZoom || addinQuit))) && (
               <div className="absolute start-2 top-2 z-30 flex items-center gap-1">
                 {showThreadList && (
                   <SidebarToggleButton
@@ -301,6 +310,12 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
                 )}
                 <ViewerZoomButton
                   view={viewerZoom}
+                  className="bg-background/80 border shadow-sm backdrop-blur"
+                />
+                <QuitAddinButton
+                  view={addinQuit}
+                  activeReplies={rt.activeReplyCount}
+                  backgroundTasks={rt.backgroundTaskCount}
                   className="bg-background/80 border shadow-sm backdrop-blur"
                 />
               </div>

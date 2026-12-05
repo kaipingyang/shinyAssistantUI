@@ -789,6 +789,11 @@
     if (.addin_viewer_zoom_available(viewer_pane %||% native_picker)) {
       ui_addons$viewerZoom <- .bind_viewer_zoom(session, "chat_input")
     }
+    # Plan 192: only a Background Job outlives its Viewer page, so only it offers Quit.
+    if (is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
+        !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce)) {
+      ui_addons$addinQuit <- .bind_addin_quit(session, "chat_input")
+    }
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }

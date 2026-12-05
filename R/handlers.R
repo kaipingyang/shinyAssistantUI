@@ -4254,7 +4254,7 @@ make_claude_handler <- function(options       = NULL,
       # `requesting` / `thinking_tokens` belong to an interactive foreground
       # run. An idle/proactive turn has no such owner, so publishing these as
       # persistent status would leave a stale line after background completion.
-      if (!effective_status %in% c("requesting", "thinking_tokens")) {
+      if (!effective_status %in% c("requesting", "thinking_tokens", "init")) {
         safely(route$on_status, message$subtype, text = text)
       }
     }

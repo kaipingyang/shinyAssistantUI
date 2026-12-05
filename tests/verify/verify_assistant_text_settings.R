@@ -133,7 +133,7 @@ send_text <- function(text) {
 
 measure_sizes <- function() {
   jsonlite::fromJSON(evaluate(
-    "(()=>{const px=s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize);return JSON.stringify({body:px('[data-slot=aui_assistant-text]'),heading:px('[data-slot=aui_assistant-text] .aui-md-h1'),assistantCode:px('[data-slot=aui_assistant-text] pre'),toolTrigger:px('.aui-shiny-tool .aui-tool-fallback-trigger'),toolPreview:px('[data-markdown-preview=true]'),toolResult:px('.aui-shiny-tool-result .aui-tool-md p'),toolCode:px('[data-markdown-preview=true] pre'),user:px('.aui-user-message-content'),composer:px('[contenteditable=true]')})})()"
+    "(()=>{const px=s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize);return JSON.stringify({body:px('[data-slot=aui_assistant-text]'),heading:px('[data-slot=aui_assistant-text] .aui-md-h1'),assistantCode:px('[data-slot=aui_assistant-text] pre'),toolTrigger:px('.aui-shiny-tool .aui-tool-fallback-trigger'),toolPreview:px('[data-markdown-preview=true]'),toolResult:px('.aui-shiny-tool-result .aui-tool-md p'),toolCode:px('[data-markdown-preview=true] pre'),reasoningTrigger:px('.aui-reasoning-trigger'),reasoningText:px('.aui-reasoning-text-content'),user:px('.aui-user-message-content'),composer:px('[contenteditable=true]')})})()"
   ))
 }
 set_text_size <- function(value) {
@@ -162,7 +162,11 @@ check(
   wait_for("(()=>{const sels=['.aui-shiny-tool .aui-tool-fallback-trigger','[data-markdown-preview=true]','.aui-shiny-tool-result .aui-tool-md p','[data-markdown-preview=true] pre'];return sels.every(s=>document.querySelector(s))})()")
 )
 
+# Open the reasoning block so its content can be measured at every size.
+check("reasoning block rendered and opened", wait_for("(()=>{const t=document.querySelector('.aui-reasoning-trigger');if(!t)return false;if(!document.querySelector('.aui-reasoning-text-content'))t.click();return !!document.querySelector('.aui-reasoning-text-content')})()"))
 default_sizes <- measure_sizes()
+check("Default reasoning trigger is 14px", abs(default_sizes$reasoningTrigger - 14) < 0.2)
+check("Default reasoning text is 14px", abs(default_sizes$reasoningText - 14) < 0.2)
 check("Default assistant body is 16px", abs(default_sizes$body - 16) < 0.2)
 check("Default assistant heading is 20px", abs(default_sizes$heading - 20) < 0.2)
 check("Default assistant code is 13px", abs(default_sizes$assistantCode - 13) < 0.2)
@@ -184,7 +188,10 @@ check(
   "Medium updates the shared assistant/tool scope",
   wait_for("document.querySelector('[data-slot=aui_assistant-message-content]')?.dataset.assistantTextSize==='compact'&&document.querySelector('[data-slot=aui_assistant-text]')?.dataset.textSize==='compact'")
 )
+Sys.sleep(0.8)  # let size transitions settle
 medium_sizes <- measure_sizes()
+check("Medium reasoning trigger is 12px", abs(medium_sizes$reasoningTrigger - 12) < 0.2)
+check("Medium reasoning text is 12px", abs(medium_sizes$reasoningText - 12) < 0.2, sprintf("(%s px)", medium_sizes$reasoningText))
 check("Medium assistant body is 14px", abs(medium_sizes$body - 14) < 0.2)
 check("Medium assistant heading is 17.5px", abs(medium_sizes$heading - 17.5) < 0.2)
 check("Medium assistant code is 12px", abs(medium_sizes$assistantCode - 12) < 0.2)
@@ -198,7 +205,10 @@ check(
   "Small updates the shared assistant/tool scope",
   wait_for("document.querySelector('[data-slot=aui_assistant-message-content]')?.dataset.assistantTextSize==='small'&&document.querySelector('[data-slot=aui_assistant-text]')?.dataset.textSize==='small'")
 )
+Sys.sleep(0.8)  # let size transitions settle
 small_sizes <- measure_sizes()
+check("Small reasoning trigger is 11px", abs(small_sizes$reasoningTrigger - 11) < 0.2)
+check("Small reasoning text is 11px", abs(small_sizes$reasoningText - 11) < 0.2)
 check("Small assistant body is 12px", abs(small_sizes$body - 12) < 0.2)
 check("Small assistant heading is 15px", abs(small_sizes$heading - 15) < 0.2)
 check("Small assistant code is 11px", abs(small_sizes$assistantCode - 11) < 0.2)
@@ -207,7 +217,7 @@ check("Small tool Markdown preview is 11px", abs(small_sizes$toolPreview - 11) <
 check("Small tool result body is 11px", abs(small_sizes$toolResult - 11) < 0.2)
 check("Small tool code is 10px", abs(small_sizes$toolCode - 10) < 0.2)
 
-for (field in c("body", "heading", "assistantCode", "toolTrigger", "toolPreview", "toolResult", "toolCode")) {
+for (field in c("body", "heading", "assistantCode", "toolTrigger", "toolPreview", "toolResult", "toolCode", "reasoningTrigger", "reasoningText")) {
   check(
     paste("Small < Medium < Default for", field),
     small_sizes[[field]] < medium_sizes[[field]] && medium_sizes[[field]] < default_sizes[[field]],

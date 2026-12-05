@@ -81,6 +81,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
+  FolderIcon,
   GitBranchIcon,
   MicIcon,
   ClockIcon,
@@ -781,14 +782,14 @@ export const ShinyServiceStatus: FC = () => {
       data-status={serviceState.status}
       role="status"
       aria-live="polite"
-      className="aui-service-status flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
+      className="aui-service-status flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
     >
       {busy ? (
         <span className="inline-block size-3 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
       ) : (
         <span aria-hidden="true">{serviceState.status === "failed" ? "⚠" : "○"}</span>
       )}
-      <span className="min-w-0 flex-1">
+      <span className="aui-notice-text">
         <span className="font-medium">{title}</span>
         {serviceState.message && serviceState.message !== title ? (
           <span className="text-muted-foreground ms-2">{serviceState.message}</span>
@@ -1013,7 +1014,7 @@ const ShinyGitBranchFooter: FC = () => {
   if (!gitBranch) return null;
   return (
     <div
-      className="aui-git-branch flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      className="aui-git-branch flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
       data-slot="aui_git_branch"
       title={`Git branch: ${gitBranch}`}
     >
@@ -1023,18 +1024,71 @@ const ShinyGitBranchFooter: FC = () => {
   );
 };
 
+// Plan 192: the absolute project path, so the user always knows where the
+// agent works. The folder name stays visible; the parent path is truncated.
+// Hover shows the full path, click copies it.
+export const ProjectPathFooter: FC<{ path?: string }> = ({ path }) => {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  if (!path) return null;
+  const trimmed = path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const parent = cut >= 0 ? trimmed.slice(0, cut + 1) : "";
+  const name = cut >= 0 ? trimmed.slice(cut + 1) : trimmed;
+  return (
+    <button
+      type="button"
+      className="aui-project-path flex min-w-0 items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
+      data-slot="aui_project_path"
+      data-path={trimmed}
+      title={`${trimmed}\nClick to copy`}
+      aria-label={`Project folder ${trimmed}. Click to copy the path.`}
+      onClick={() => {
+        const done = () => setCopied(true);
+        try {
+          void navigator.clipboard?.writeText(trimmed).then(done, done);
+        } catch {
+          done();
+        }
+      }}
+    >
+      <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
+      {copied ? (
+        <span data-slot="aui_project_path_copied">Copied</span>
+      ) : (
+        <span className="flex min-w-0">
+          <span className="truncate" dir="ltr">{parent}</span>
+          <span className="shrink-0">{name}</span>
+        </span>
+      )}
+    </button>
+  );
+};
+
+const ShinyProjectPathFooter: FC = () => {
+  const { currentProject } = useShinyConfig();
+  return <ProjectPathFooter path={currentProject} />;
+};
+
 const ShinyComposerMetaFooter: FC = () => {
-  const { serviceState, usage, gitBranch } = useShinyConfig();
+  const { serviceState, usage, gitBranch, currentProject } = useShinyConfig();
   const showsReady = serviceState?.status === "ready";
   const showsUsage = Boolean(usage && (usage.costUsd != null || usage.tokens != null));
-  if (!showsReady && !showsUsage && !gitBranch) return null;
+  if (!showsReady && !showsUsage && !gitBranch && !currentProject) return null;
   return (
     <div
       data-slot="aui_composer_meta_footer"
       data-layout="inline"
       className="flex min-h-5 items-center justify-between gap-3 px-1"
     >
-      <ShinyGitBranchFooter />
+      <div className="flex min-w-0 items-center gap-3" data-slot="aui_composer_meta_location">
+        <ShinyProjectPathFooter />
+        <ShinyGitBranchFooter />
+      </div>
       <ShinyServiceReadyLine />
       <ShinyUsageFooter />
     </div>

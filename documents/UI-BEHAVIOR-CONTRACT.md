@@ -78,3 +78,13 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. Every setting is a title, one muted description line, then the control across the full width; checkboxes put the box left of the title and description. Labels never wrap into a narrow column beside a control.
 2. Settings are grouped (Permissions, Model, R and RStudio, Appearance, Diagnostics); a group with no available setting is hidden.
 3. Descriptions state what the setting really does; existing `data-slot` and `aria-label` names stay stable for gates.
+
+## Quit addin and project path (Plan 192; gate `verify_addin_quit.R`)
+
+1. Only a Background Job addin shows Quit (power icon) next to the fullscreen button, also when the sidebar is collapsed. It always asks first and names what is still running; Cancel, Escape or an outside click do nothing.
+2. After Quit the page shows "The addin has stopped" (not Shiny's grey screen); the job ends normally. Closing the Viewer alone never stops the job.
+3. The composer footer starts with the absolute path of the current project (Workspace: the current thread's project); the folder name is always visible, the parent path truncates, hovering shows the full path and clicking copies it.
+4. The project path is green and medium weight (contrast at least 4.5:1); the git branch next to it stays muted.
+5. Run-scoped statuses (Thinking…, requesting, Initializing…) never stay after a reply ends, including system init from background wake-ups.
+6. The reasoning block (trigger and opened content) follows the Assistant text size like tool cards (14 / 12 / 11 px).
+7. Notice bars keep their text beside the icon at a readable width in a narrow pane; their buttons wrap below.

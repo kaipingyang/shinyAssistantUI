@@ -187,6 +187,8 @@ export interface ShinyConfigCtx {
   sidebarCollapsed?: boolean;
   // ── 工作目录选择器（addin）──
   workingDir?: string;
+  /** Plan 192: absolute path of the current thread project, shown under the composer. */
+  currentProject?: string;
   /** Current project's Git branch; absent for non-Git directories. */
   gitBranch?: string;
   recentDirs?: string[];
