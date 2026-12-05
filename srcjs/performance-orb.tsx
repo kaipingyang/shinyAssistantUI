@@ -434,6 +434,12 @@ export function PerformanceDetails({ state, memoryMonitor, activity, showTitle =
         <p data-slot="aui_process_guard">Plugin guard {guardLabel(memoryMonitor?.state, memory)}</p>
         <p className="text-muted-foreground text-[10px]">Guard follows plugin process PSS/RSS, not whole-session health.</p>
         <p>PSS {formatBytes(memory?.pssBytes)} · RSS {formatBytes(memory?.rssBytes)}</p>
+        {memory && (
+          <p className="text-muted-foreground text-[10px] tabular-nums" data-slot="aui_memory_thresholds">
+            Guard limits: PSS soft {formatBytes(memory.softPssBytes)} · hard {formatBytes(memory.hardPssBytes)};
+            RSS soft {formatBytes(memory.softRssBytes)} · hard {formatBytes(memory.hardRssBytes)}
+          </p>
+        )}
         <p title={`Addin R process plus the ${agentLabel} CLI it spawned. Shared pages are counted once per process, so this is an upper bound.`}>
           Process tree {formatBytes(memory?.treeRssBytes)}
           {typeof memory?.treeProcessCount === "number" && memory.treeProcessCount > 0

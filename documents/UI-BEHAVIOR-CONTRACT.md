@@ -73,7 +73,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 5. A restored conversation whose last turn stopped after a tool call (not stopped by the user) shows a notice above the composer. Nothing is sent until the user clicks "Continue from where it stopped" or sends a short continue message ("继续", "continue"); any other message is sent normally and the notice disappears. The resume instruction is sent to Claude only and never shown in history.
 6. A reasoning block followed by a tool card is separated by the same gap as a tool card followed by a reasoning block (no blank line); before answer text it keeps its larger gap. Bootstrap's `.mb-4 !important` must not decide this spacing (gate `verify_reasoning_spacing.R`).
 
-## Settings panel (Plan 191 polish; screenshots `tests/verify/shoot_settings.R`)
+## Settings panel (Plan 191 polish, Plan 196 step 2; screenshots `tests/verify/shoot_settings.R`)
+
+0. Settings opens as a centred dialog in the widget root (`aui_settings_dialog`, aria-modal): a section list on the left (`aui_settings_nav`; across the top below 560 px) and one scrolling body (`aui_settings_body`); the list follows the scroll and clicking it jumps. Esc, × or the backdrop close it. Only preferences live here; live readings are linked (`aui_settings_open_performance` opens the inspector's Performance tab).
 
 1. Every setting is a title, one muted description line, then the control across the full width; checkboxes put the box left of the title and description. Labels never wrap into a narrow column beside a control.
 2. Settings are grouped (Permissions, Model, R and RStudio, Appearance, Diagnostics); a group with no available setting is hidden.

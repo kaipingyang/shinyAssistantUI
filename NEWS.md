@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.7.9037
+
+- **设置改为分类设置页（UI 重构第二步）**：Settings 不再是侧栏里一长串控件，而是一个居中的设置窗口：左侧是分类目录（Permissions / Model / R and RStudio / Appearance / Diagnostics，只显示有内容的分类），点分类跳到对应位置，滚动时目录高亮跟随；窄窗口时目录变成顶部标签。设置页只放偏好；原来的 “Memory monitor” 实时内存信息移到右侧检查器的 Performance 标签，设置里保留一个 **Open the Performance panel →** 链接。Performance 标签新增守护阈值一行（PSS/RSS 的 soft/hard 上限）。
+
 # shinyAssistantUI 0.5.7.9036
 
 - **右侧检查器抽屉（第一步）**：后台活动和性能信息有了一个可以边聊边看的地方。点输入框下方的活动栏或右下角的 Orb，在小浮层里点 **Open in panel →**，右侧会打开检查器，顶部有 Activity / Performance 标签页。插件够宽（≥ 840 px）时抽屉和聊天区并排、输入框照常可用，打开或关闭时正在读的那一行不会跳动；窄窗口（如 RStudio Viewer 面板）时抽屉浮在聊天区上方，很窄时铺满整个插件。按 Esc 或 × 关闭。

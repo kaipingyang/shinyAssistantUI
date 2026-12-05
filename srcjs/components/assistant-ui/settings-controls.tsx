@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDownIcon, SettingsIcon, XIcon } from "lucide-react";
+import { createPortal } from "react-dom";
+import { useInspector } from "../../inspector";
+import { SettingsIcon, XIcon } from "lucide-react";
 import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
@@ -436,20 +438,6 @@ export function CopilotAutoStartToggle() {
   );
 }
 
-function formatMemoryBytes(value: number | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "Unavailable";
-  if (value < 1024) return `${value} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let amount = value;
-  let unit = -1;
-  do {
-    amount /= 1024;
-    unit += 1;
-  } while (amount >= 1024 && unit < units.length - 1);
-  const digits = amount >= 100 ? 0 : amount >= 10 ? 1 : 2;
-  return `${amount.toFixed(digits)} ${units[unit]}`;
-}
-
 function DiagnosticsControls() {
   const { diagnosticsLogging, showPerformanceOrb, setShowPerformanceOrb } = useShinyConfig();
   if (!diagnosticsLogging && showPerformanceOrb === undefined) return null;
@@ -494,72 +482,76 @@ function DiagnosticsControls() {
   );
 }
 
-function MemoryMonitorControl() {
-  const { memoryMonitor } = useShinyConfig();
-  const [expanded, setExpanded] = useState(false);
-  const contentId = useId();
-  const setVisible = memoryMonitor?.setVisible;
-  useEffect(() => {
-    if (!expanded || !setVisible) return;
-    setVisible(true);
-    return () => setVisible(false);
-  }, [expanded, setVisible]);
-  if (!memoryMonitor) return null;
-  const latest = memoryMonitor.sample ?? undefined;
-  const state = latest?.state ?? memoryMonitor.state;
-  const stateLabel = {
-    waiting: "Waiting", normal: "Normal", soft: "Elevated", hard: "High",
-    recovering: "Recovering", disabled: "Disabled", unknown: "Unknown",
-  }[state];
+// Plan 196 step 2: live monitoring moved to the inspector drawer; Settings only
+// links to it.
+function PerformancePanelLink({ onOpen }: { onOpen?: () => void }) {
+  const inspector = useInspector();
+  if (!inspector || !inspector.available.includes("performance")) return null;
   return (
-    <div className="aui-memory-monitor" data-slot="aui_memory_monitor">
-      <button type="button" aria-label="Memory monitor" aria-expanded={expanded} aria-controls={contentId}
-        className="hover:bg-accent -mx-1 flex w-[calc(100%+0.5rem)] items-center justify-between rounded px-1 py-1 text-left"
-        onClick={() => setExpanded((value) => !value)}>
-        <span><span className="text-foreground block text-xs font-medium">Memory monitor</span>
-          <span className="text-muted-foreground block text-[11px] leading-4">Frozen latest guard snapshot</span></span>
-        <ChevronDownIcon aria-hidden="true" className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
+    <SettingField className="aui-performance-link" label="Performance and memory"
+      description="Live memory, CPU and browser metrics open in the side panel.">
+      <button type="button" data-slot="aui_settings_open_performance"
+        onClick={() => { onOpen?.(); inspector.openTab("performance"); }}
+        className="hover:bg-accent h-8 w-full rounded-md border px-2 text-left text-xs">
+        Open the Performance panel →
       </button>
-      {expanded && (
-        <div id={contentId} data-slot="aui_memory_monitor_content" className="mt-2 space-y-2">
-          <div className="flex items-center justify-between text-[11px]"><span className="text-muted-foreground">Guard state</span>
-            <span className="text-foreground font-medium" data-memory-state={state}>{stateLabel}</span></div>
-          <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-            <span className="bg-muted rounded px-2 py-1">PSS {formatMemoryBytes(latest?.pssBytes)}</span>
-            <span className="bg-muted rounded px-2 py-1">RSS {formatMemoryBytes(latest?.rssBytes)}</span>
-          </div>
-          {latest && <p className="text-muted-foreground text-[11px] leading-4 tabular-nums">
-            PSS soft {formatMemoryBytes(latest.softPssBytes)} · hard {formatMemoryBytes(latest.hardPssBytes)}<br />
-            RSS soft {formatMemoryBytes(latest.softRssBytes)} · hard {formatMemoryBytes(latest.hardRssBytes)}
-          </p>}
-          <p className="text-muted-foreground text-[11px] leading-4">One snapshot per opening. No history, prompts, paths, IDs, or error text.</p>
-        </div>
-      )}
-    </div>
+    </SettingField>
   );
 }
 
+type SectionKey = "permissions" | "model" | "r" | "appearance" | "diagnostics";
+const SECTION_LABELS: Record<SectionKey, string> = {
+  permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance", diagnostics: "Diagnostics",
+};
+
 export function SidebarSettings() {
+  const config = useShinyConfig();
   const {
-    permissionMode,
-    thinking,
-    composerDensity,
-    assistantTextSize,
-    autoStartCopilotApi,
-    showClaudeEditsInRStudio,
-    memoryMonitor,
-    diagnosticsLogging,
-    showPerformanceOrb,
-    runROutputReview,
-  } = useShinyConfig();
+    permissionMode, thinking, composerDensity, assistantTextSize, autoStartCopilotApi,
+    showClaudeEditsInRStudio, memoryMonitor, diagnosticsLogging, showPerformanceOrb,
+    runROutputReview, defaultPermissionMode, modeVisibility, claudeKiro, runREnabled,
+  } = config;
+  const inspector = useInspector();
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState<SectionKey>("permissions");
+  const [narrow, setNarrow] = useState(false);
   const dialogId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  const sections: SectionKey[] = [];
+  if (permissionMode && (defaultPermissionMode !== undefined || modeVisibility)) sections.push("permissions");
+  if (thinking || claudeKiro?.state?.backend || autoStartCopilotApi !== undefined) sections.push("model");
+  if (runREnabled !== undefined || runROutputReview || showClaudeEditsInRStudio !== undefined) sections.push("r");
+  if (composerDensity !== undefined || assistantTextSize !== undefined) sections.push("appearance");
+  if (diagnosticsLogging || showPerformanceOrb !== undefined || inspector?.available.includes("performance")) {
+    sections.push("diagnostics");
+  }
+
   useEffect(() => {
-    if (open) dialogRef.current?.focus();
+    if (!open) return undefined;
+    dialogRef.current?.focus();
+    const root = dialogRef.current?.closest(".aui-root") as HTMLElement | null;
+    const measure = () => setNarrow((root?.getBoundingClientRect().width ?? window.innerWidth) < 560);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
   }, [open]);
+
+  const current: SectionKey | undefined = sections.includes(active) ? active : sections[0];
+  // Highlight the section being read (VS Code-style table of contents).
+  const onScroll = () => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const top = body.getBoundingClientRect().top + 8;
+    let reading = sections[0];
+    for (const key of sections) {
+      const element = body.querySelector<HTMLElement>(`[data-settings-key="${key}"]`);
+      if (element && element.getBoundingClientRect().top <= top) reading = key;
+    }
+    if (reading && reading !== active) setActive(reading);
+  };
 
   if (!permissionMode && !thinking && composerDensity === undefined &&
       assistantTextSize === undefined && autoStartCopilotApi === undefined &&
@@ -570,69 +562,125 @@ export function SidebarSettings() {
     setOpen(false);
     triggerRef.current?.focus();
   };
+  const jump = (key: SectionKey) => {
+    setActive(key);
+    bodyRef.current?.querySelector<HTMLElement>(`[data-settings-key="${key}"]`)
+      ?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  const host = typeof document === "undefined" ? null
+    : (triggerRef.current?.closest(".aui-root") as HTMLElement | null) ?? null;
+
+  const dialog = (
+    <div
+      className="aui-settings-backdrop absolute inset-0 z-50 flex items-center justify-center bg-black/20 p-2"
+      data-slot="aui_settings_backdrop"
+      onPointerDown={(event) => { if (event.target === event.currentTarget) close(); }}
+    >
+      <div
+        ref={dialogRef}
+        id={dialogId}
+        role="dialog"
+        aria-label="Settings"
+        aria-modal="true"
+        data-slot="aui_settings_dialog"
+        data-layout={narrow ? "stacked" : "split"}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            close();
+          }
+        }}
+        className="bg-popover text-popover-foreground flex h-[min(600px,100%)] w-[min(760px,100%)] flex-col overflow-hidden rounded-xl border shadow-2xl outline-none"
+      >
+        <div data-slot="aui_settings_header" className="flex shrink-0 items-center justify-between border-b px-4 py-2.5">
+          <h2 className="text-sm font-semibold">Settings</h2>
+          <button type="button" className="hover:bg-accent rounded p-1" aria-label="Close settings" onClick={close}>
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <div className={narrow ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1"}>
+          <nav
+            aria-label="Settings sections"
+            data-slot="aui_settings_nav"
+            className={narrow
+              ? "flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5"
+              : "w-40 shrink-0 space-y-0.5 border-e p-2"}
+          >
+            {sections.map((key) => (
+              <button
+                key={key}
+                type="button"
+                data-slot="aui_settings_nav_item"
+                data-section={key}
+                aria-current={current === key ? "true" : undefined}
+                onClick={() => jump(key)}
+                className={`${narrow ? "shrink-0" : "w-full text-left"} rounded-md px-2 py-1 text-xs ${
+                  current === key ? "bg-muted text-foreground font-medium" : "text-muted-foreground hover:bg-muted/60"}`}
+              >
+                {SECTION_LABELS[key]}
+              </button>
+            ))}
+          </nav>
+          <div ref={bodyRef} onScroll={onScroll} data-slot="aui_settings_body"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [scrollbar-gutter:stable]">
+            <div className="space-y-6">
+              {sections.includes("permissions") && (
+              <div data-settings-key="permissions">
+                <SettingsSection title="Permissions">
+                  <DefaultModeControl />
+                  <ModeVisibilityControl />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("model") && (
+              <div data-settings-key="model">
+                <SettingsSection title="Model">
+                  <SettingsThinkingControl />
+                  <BackendSelect />
+                  <ClaudeKiroSetupButton />
+                  <CopilotAutoStartToggle />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("r") && (
+              <div data-settings-key="r">
+                <SettingsSection title="R and RStudio">
+                  <RunRToggle />
+                  <RunROutputReviewToggle />
+                  <ShowClaudeEditsInRStudioToggle />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("appearance") && (
+              <div data-settings-key="appearance">
+                <SettingsSection title="Appearance">
+                  <ComposerDensityControl />
+                  <AssistantTextSizeControl />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("diagnostics") && (
+              <div data-settings-key="diagnostics">
+                <SettingsSection title="Diagnostics">
+                  <DiagnosticsControls />
+                  <PerformancePanelLink onOpen={close} />
+                </SettingsSection>
+              </div>
+              )}
+            </div>
+            <p className="text-muted-foreground mt-6 text-[11px] leading-4">
+              Settings apply only after backend confirmation.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="aui-sidebar-settings shrink-0 border-t pt-2">
-      {open && (
-        <div
-          ref={dialogRef}
-          id={dialogId}
-          role="dialog"
-          aria-label="Settings"
-          data-slot="aui_settings_dialog"
-          tabIndex={-1}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              close();
-            }
-          }}
-          className="bg-popover text-popover-foreground absolute inset-x-2 bottom-12 z-20 max-h-[calc(100%-4rem)] w-auto overflow-y-auto overscroll-contain rounded-lg border p-3 shadow-lg outline-none [scrollbar-gutter:stable]"
-        >
-          <div
-            data-slot="aui_settings_header"
-            className="bg-popover sticky top-0 z-10 mb-3 flex items-center justify-between"
-          >
-            <h2 className="text-sm font-semibold">Settings</h2>
-            <button
-              type="button"
-              className="hover:bg-accent rounded p-1"
-              aria-label="Close settings"
-              onClick={close}
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          </div>
-          <div className="space-y-4">
-            <SettingsSection title="Permissions">
-              <DefaultModeControl />
-              <ModeVisibilityControl />
-            </SettingsSection>
-            <SettingsSection title="Model">
-              <SettingsThinkingControl />
-              <BackendSelect />
-              <ClaudeKiroSetupButton />
-              <CopilotAutoStartToggle />
-            </SettingsSection>
-            <SettingsSection title="R and RStudio">
-              <RunRToggle />
-              <RunROutputReviewToggle />
-              <ShowClaudeEditsInRStudioToggle />
-            </SettingsSection>
-            <SettingsSection title="Appearance">
-              <ComposerDensityControl />
-              <AssistantTextSizeControl />
-            </SettingsSection>
-            <SettingsSection title="Diagnostics">
-              <DiagnosticsControls />
-              <MemoryMonitorControl />
-            </SettingsSection>
-          </div>
-          <p className="text-muted-foreground mt-4 text-[11px] leading-4">
-            Settings apply only after backend confirmation.
-          </p>
-        </div>
-      )}
+      {open && (host ? createPortal(dialog, host) : dialog)}
       <button
         ref={triggerRef}
         type="button"

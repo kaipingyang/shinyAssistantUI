@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ShinyConfigContext, type ShinyConfigCtx } from "../../shiny-config-context";
 import { PermissionModeControl, ThinkingControl, ModelPickerDialog, SidebarSettings } from "./settings-controls";
+import { InspectorProvider } from "../../inspector";
 
 const baseContext: ShinyConfigCtx = {
   tools: [], commands: [], actionItems: [], showTimestamps: false,
@@ -179,75 +180,20 @@ describe("SidebarSettings", () => {
     expect(setAutoStartCopilotApi).toHaveBeenCalledWith(false);
   });
 
-  it("shows an addin-only memory monitor collapsed and closes visibility exactly", () => {
-    const setVisible = vi.fn();
-    const context = ctxWith({
-      memoryMonitor: {
-        state: "normal",
-        sample: {
-          state: "normal", pssBytes: 80, rssBytes: 90,
-          cgroupCurrentBytes: 2465 * 1024 ** 2,
-          cgroupMaxBytes: 29296 * 1024 ** 2,
-          cgroupLimited: true,
-          softPssBytes: 100, hardPssBytes: 200,
-          softRssBytes: 125, hardRssBytes: 225,
-        },
-        frame: null,
-        setVisible,
-      },
-    });
-    const rendered = render(
-      <ShinyConfigContext.Provider value={context}>
-        <SidebarSettings />
-      </ShinyConfigContext.Provider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const trigger = screen.getByRole("button", { name: "Memory monitor" });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("PSS 80 B")).toBeNull();
-
-    fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(setVisible).toHaveBeenLastCalledWith(true);
-    expect(screen.getByText("PSS 80 B")).toBeTruthy();
-    expect(screen.getByText("RSS 90 B")).toBeTruthy();
-    expect(screen.getByText("Normal")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
-    expect(setVisible).toHaveBeenLastCalledWith(false);
-
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.getByRole("button", { name: "Memory monitor" }).getAttribute("aria-expanded"))
-      .toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: "Memory monitor" }));
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Settings" }), { key: "Escape" });
-    expect(setVisible).toHaveBeenLastCalledWith(false);
-
-    rendered.unmount();
-    expect(setVisible).toHaveBeenLastCalledWith(false);
-  });
-
-  it("renders unavailable metrics for an exact state-only guard sample", () => {
-    const context = ctxWith({
-      memoryMonitor: {
-        state: "unknown",
-        sample: null,
-        frame: null,
-        setVisible: vi.fn(),
-      },
-    });
+  it("links to the Performance panel instead of embedding live memory data (Plan 196)", () => {
+    const openTab = vi.fn();
+    const inspector = { open: false, tab: "activity" as const, available: ["activity", "performance"] as ("activity" | "performance")[], openTab, close: vi.fn() };
+    const context = ctxWith({ showPerformanceOrb: true, setShowPerformanceOrb: vi.fn() });
     render(
-      <ShinyConfigContext.Provider value={context}>
-        <SidebarSettings />
-      </ShinyConfigContext.Provider>,
+      <InspectorProvider value={inspector}>
+        <ShinyConfigContext.Provider value={context}><SidebarSettings /></ShinyConfigContext.Provider>
+      </InspectorProvider>,
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "Memory monitor" }));
-    expect(screen.getByText("PSS Unavailable")).toBeTruthy();
-    expect(screen.getByText("RSS Unavailable")).toBeTruthy();
-    expect(screen.getByText("Unknown")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Memory monitor" })).toBeNull();
+    fireEvent.click(document.querySelector('[data-slot="aui_settings_open_performance"]') as HTMLButtonElement);
+    expect(openTab).toHaveBeenCalledWith("performance");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("shows confirmed diagnostics preference and truthful Job restart guidance", () => {
@@ -374,30 +320,34 @@ describe("Assistant text size and constrained Settings layout", () => {
     expect(setAssistantTextSize).toHaveBeenCalledWith("compact");
   });
 
-  it("constrains the dialog to the sidebar and makes overflow scrollable", () => {
+  it("lays settings out as a page with a section list that jumps and closes on Escape or backdrop (Plan 196)", () => {
     const context = {
       ...baseContext,
       assistantTextSize: "medium",
       setAssistantTextSize: vi.fn(),
     } as ShinyConfigCtx;
     const { container } = render(
-      <div data-slot="aui_thread_sidebar" className="relative h-80">
+      <div className="aui-root relative h-96">
         <ShinyConfigContext.Provider value={context}>
           <SidebarSettings />
         </ShinyConfigContext.Provider>
       </div>,
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const wrapper = container.querySelector(".aui-sidebar-settings") as HTMLElement;
     const dialog = container.querySelector('[data-slot="aui_settings_dialog"]') as HTMLElement;
-    const header = container.querySelector('[data-slot="aui_settings_header"]') as HTMLElement;
-    expect(wrapper.className).not.toContain("relative");
-    expect(dialog.className).toContain("max-h-[calc(100%-4rem)]");
-    expect(dialog.className).toContain("overflow-y-auto");
-    expect(dialog.className).toContain("overscroll-contain");
-    expect(dialog.className).toContain("[scrollbar-gutter:stable]");
-    expect(header.className).toContain("sticky");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(container.querySelector('[data-slot="aui_settings_body"]')?.className).toContain("overflow-y-auto");
+    const nav = [...container.querySelectorAll('[data-slot="aui_settings_nav_item"]')].map((item) => item.getAttribute("data-section"));
+    expect(nav).toEqual(["appearance"]);  // only sections with content are listed
+    const appearance = container.querySelector('[data-section="appearance"]') as HTMLButtonElement;
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.click(appearance);
+    expect(appearance.getAttribute("aria-current")).toBe("true");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(container.querySelector('[data-slot="aui_settings_dialog"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.pointerDown(container.querySelector('[data-slot="aui_settings_backdrop"]') as HTMLElement);
+    expect(container.querySelector('[data-slot="aui_settings_dialog"]')).toBeNull();
   });
 });
 

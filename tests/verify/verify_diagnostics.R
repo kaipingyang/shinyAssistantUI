@@ -29,7 +29,7 @@ chromote::set_chrome_args(unique(c(
 
 start_app <- function(mode, home, port,
                       fixture = "diagnostics_protocol_app.R") {
-  root <- file.path(home, ".claude_addin", "diagnostics")
+  root <- file.path(home, ".shinyassistantui", "diagnostics")
   addin_project <- file.path(home, "addin-project")
   dir.create(addin_project, recursive = TRUE, mode = "0700", showWarnings = FALSE)
   stdout <- tempfile(sprintf("diagnostics-%s-out-", mode))
@@ -230,7 +230,7 @@ check("installed addin host process exits", stop_app(addin_host_app))
 # history file_path/argsText, real composer, privacy and browser error coverage.
 disabled_home <- tempfile("diagnostics-browser-disabled-home-")
 dir.create(disabled_home, recursive = TRUE)
-disabled_root <- file.path(disabled_home, ".claude_addin", "diagnostics")
+disabled_root <- file.path(disabled_home, ".shinyassistantui", "diagnostics")
 disabled_app <- start_app("disabled", disabled_home, 9873L)
 disabled_browser <- open_browser(9873L)
 db <- disabled_browser$browser
@@ -267,9 +267,11 @@ disabled_telemetry <- value(db,
 check("disabled browser publishes no telemetry input", identical(as.integer(disabled_telemetry), 0L), disabled_telemetry)
 check("memory sends nothing while Settings is closed", disabled_browser$memory_frame_count() == 0L)
 check("Settings opened with diagnostics disabled", click_selector(db, "button[aria-label='Settings']"))
-check("memory monitor entry appears", wait_for(db, "!!document.querySelector('button[aria-label=\"Memory monitor\"]')", 8))
-check("memory monitor is initially collapsed", isFALSE(value(db,
-  "document.querySelector('button[aria-label=\"Memory monitor\"]')?.getAttribute('aria-expanded') === 'true'")))
+# Plan 196 step 2: memory moved from Settings to the Performance tab of the
+# inspector drawer; Settings only links to it.
+check("Performance panel link appears", wait_for(db, "!!document.querySelector('[data-slot=aui_settings_open_performance]')", 8))
+check("Performance panel is initially closed", isTRUE(value(db,
+  "!document.querySelector('[data-slot=aui_inspector]')")))
 check("collapsed monitor has no visibility input", isTRUE(value(db,
   "((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'] === undefined")))
 check("diagnostics settings controls appear", wait_for(db,
@@ -282,18 +284,18 @@ check("settings ready uses exact v2 owner envelope", isTRUE(value(db,
   "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_diagnostics_settings_ready'];return v?.version===2&&v?.kind==='settings_ready'&&Number.isSafeInteger(v?.ownerId)&&v.ownerId>0&&Object.keys(v).length===3;})()")))
 initial_settings_owner <- as.numeric(value(db,
   "((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_diagnostics_settings_ready'].ownerId"))
-check("memory monitor expanded", click_selector(db, "button[aria-label='Memory monitor']"))
+check("memory monitor expanded", click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("memory monitor expanded in viewport", wait_for(db,
-  "document.querySelector('button[aria-label=\"Memory monitor\"]')?.getAttribute('aria-expanded') === 'true'", 8))
+  "document.querySelector('[data-slot=aui_inspector]')?.getAttribute('data-tab') === 'performance' && !document.querySelector('[data-slot=aui_settings_dialog]')", 8))
 check("expanded visibility reaches R with exact v4 envelope", wait_for(db,
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===4&&v?.visible===true&&v?.sample===null&&Object.keys(v).length===6;})()", 8))
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.sample===null&&Object.keys(v).length===6;})()", 8))
 check("first opening freezes latest collapsed observation", wait_for(db,
-  "document.querySelector('[data-slot=aui_memory_monitor_content]')?.innerText.includes('PSS 25.0 MB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 25.0 MiB')", 8))
 check("memory v2 renders no history rows", identical(as.integer(value(db,
   "document.querySelectorAll('[data-slot=aui_memory_sample]').length")), 0L))
 check("memory thresholds and guard state render", isTRUE(value(db,
-  "document.querySelector('[data-slot=aui_memory_monitor_content]')?.innerText.includes('PSS soft 10.0 MB · hard 20.0 MB') && document.querySelector('[data-memory-state=hard]')?.textContent === 'High'")))
-memory_panel_text <- value(db, "document.querySelector('[data-slot=aui_memory_monitor_content]')?.innerText || ''")
+  "document.querySelector('[data-slot=aui_memory_thresholds]')?.innerText.includes('PSS soft 10.0 MiB · hard 20.0 MiB') && /Hard|high/.test(document.querySelector('[data-slot=aui_process_guard]')?.textContent || '')")))
+memory_panel_text <- value(db, "document.querySelector('[data-slot=aui_inspector]')?.innerText || ''")
 memory_privacy_sentinels <- c(
   "MEMORY_PID_PRIVACY_SENTINEL", "MEMORY_PATH_PRIVACY_SENTINEL",
   "MEMORY_CONTENT_PRIVACY_SENTINEL", "MEMORY_TIMESTAMP_PRIVACY_SENTINEL"
@@ -303,16 +305,18 @@ check("memory panel excludes PID/path/content/timestamp sentinels", !any(vapply(
 )))
 visible_frames <- disabled_browser$memory_frame_count()
 check("first opening receives exactly one frozen memory frame", identical(visible_frames, 1L), visible_frames)
-check("memory monitor collapsed", click_selector(db, "button[aria-label='Memory monitor']"))
+check("memory monitor collapsed", click_selector(db, "[data-slot=aui_inspector_close]"))
 check("collapsed visibility reaches R", wait_for(db,
   "((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible']?.visible === false", 8))
 Sys.sleep(0.8)
 check("collapsed observation 26 produces no browser push",
       identical(disabled_browser$memory_frame_count(), visible_frames),
       disabled_browser$memory_frame_count())
-check("memory monitor reopened", click_selector(db, "button[aria-label='Memory monitor']"))
+check("memory monitor reopened", click_selector(db, "button[aria-label='Settings']") &&
+  wait_for(db, "!!document.querySelector('[data-slot=aui_settings_open_performance]')", 8) &&
+  click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("reopen receives latest sample 26", wait_for(db,
-  "document.querySelector('[data-slot=aui_memory_monitor_content]')?.innerText.includes('PSS 26.0 MB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 26.0 MiB')", 8))
 check("reopen adds exactly one WebSocket memory frame",
       identical(disabled_browser$memory_frame_count(), visible_frames + 1L),
       disabled_browser$memory_frame_count())
@@ -322,6 +326,9 @@ frame_text <- disabled_browser$memory_frame_text()
 check("memory transport excludes PID/path/content/timestamp sentinels", !any(vapply(
   memory_privacy_sentinels, grepl, logical(1), x = frame_text, fixed = TRUE
 )))
+check("Settings reopens for the Orb setting", click_selector(db, "[data-slot=aui_inspector_close]") &&
+  click_selector(db, "button[aria-label='Settings']") &&
+  wait_for(db, "!!document.querySelector('input[aria-label=\"Show Performance Orb\"]')", 8))
 check("Orb setting CAS hides Orb immediately", click_selector(db, "input[aria-label='Show Performance Orb']"))
 check("Orb canonical broadcast unmounts control", wait_for(db,
   "!document.querySelector('button[aria-label=\"Performance diagnostics\"]')", 8))
@@ -349,13 +356,16 @@ rebound_settings_owner <- as.numeric(value(db,
 check("Settings reopens after output remount", click_selector(db, "button[aria-label='Settings']"))
 check("remounted settings controls appear", wait_for(db,
   "!!document.querySelector('[data-slot=aui_diagnostics_settings]')", 8))
-check("remounted memory monitor opens", click_selector(db, "button[aria-label='Memory monitor']"))
+check("remounted memory monitor opens", click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("memory remount uses a higher owner accepted by R", wait_for(db, sprintf(
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===4&&v?.visible===true&&v?.ownerId>%s&&v?.openId===1&&v?.sample===null;})()",
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.ownerId>%s&&v?.openId===1&&v?.sample===null;})()",
   initial_memory_owner
 ), 8))
 check("memory remount still receives the latest frozen snapshot", wait_for(db,
-  "document.querySelector('[data-slot=aui_memory_monitor_content]')?.innerText.includes('PSS 26.0 MB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 26.0 MiB')", 8))
+check("Settings reopens after the remounted panel", click_selector(db, "[data-slot=aui_inspector_close]") &&
+  click_selector(db, "button[aria-label='Settings']") &&
+  wait_for(db, "!!document.querySelector('input[aria-label=\"Show Performance Orb\"]')", 8))
 check("post-remount settings CAS hides Orb", click_selector(db, "input[aria-label='Show Performance Orb']"))
 check("post-remount request resets to request 1 on the new owner", wait_for(db, sprintf(
   "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_diagnostics_setting'];return v?.ownerId===%s&&v?.requestId===1&&v?.field==='showPerformanceOrb'&&v?.value===false;})()",
@@ -381,7 +391,7 @@ check("disabled app process exits", stop_app(disabled_app))
 # Phase 2: enabled default path, historical restore, and a real CDP composer submission.
 enabled_home <- tempfile("diagnostics-browser-enabled-home-")
 dir.create(enabled_home, recursive = TRUE)
-enabled_root <- file.path(enabled_home, ".claude_addin", "diagnostics")
+enabled_root <- file.path(enabled_home, ".shinyassistantui", "diagnostics")
 old_root <- file.path(enabled_home, ".local", "state", "shinyAssistantUI", "diagnostics")
 dir.create(old_root, recursive = TRUE)
 old_sentinel <- file.path(old_root, "legacy-sentinel.jsonl")
@@ -445,7 +455,7 @@ check("server session finalizer writes canonical close outcome", cleanup_seen)
 check("enabled app process exits", stop_app(enabled_app))
 
 check("diagnostics default path is under addin Settings root",
-      identical(enabled_root, file.path(enabled_home, ".claude_addin", "diagnostics")),
+      identical(enabled_root, file.path(enabled_home, ".shinyassistantui", "diagnostics")),
       enabled_root)
 old_listing_after <- list.files(old_root, all.files = TRUE, no.. = TRUE)
 old_md5_after <- unname(tools::md5sum(old_sentinel))

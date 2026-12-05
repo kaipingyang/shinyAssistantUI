@@ -48,6 +48,9 @@ press_key <- function(key, code, vk) {
   browser$Input$dispatchKeyEvent(type = "keyDown", key = key, code = code, windowsVirtualKeyCode = vk)
   browser$Input$dispatchKeyEvent(type = "keyUp",   key = key, code = code, windowsVirtualKeyCode = vk)
 }
+# Plan 196 第二步：Settings 是模态对话框，先关闭再操作输入框
+click_sel("[aria-label='Close settings']")
+wait_for("!document.querySelector('[data-slot=aui_settings_dialog]')", 4)
 click_sel(".aui-lexical-input[contenteditable='true']")   # 聚焦 composer
 Sys.sleep(0.4)
 browser$Input$insertText(text = "/model")
@@ -56,15 +59,15 @@ press_key("Escape", "Escape", 27L)   # 关闭 slash 弹层，保留 "/model" 文
 Sys.sleep(0.3)
 press_key("Enter",  "Enter",  13L)   # 提交 → matchSlashAction 拦截 /model → 开选择器
 Sys.sleep(0.3)
-chk("/model opens the model picker dialog", wait_for("!!document.querySelector('[role=\"dialog\"][aria-label=\"Select model\"]')", 6))
-chk("picker lists model options", isTRUE(value("!!document.querySelector('[data-model-option=\"sonnet\"]')")))
+chk("/model opens the model picker dialog", wait_for("!!document.querySelector('[data-slot=model-selector-content]')", 6))
+chk("picker lists model options", isTRUE(value("!!document.querySelector('[data-slot=model-selector-item][data-value=\"sonnet\"]')")))
 press_key("ArrowDown", "ArrowDown", 40L)   # default(0) → haiku(1)
 press_key("ArrowDown", "ArrowDown", 40L)   # → sonnet(2)
-chk("arrow keys move the highlight", wait_for("document.querySelector('[data-model-option=\"sonnet\"]')?.getAttribute('data-highlighted')==='true'", 4))
+chk("arrow keys move the highlight", wait_for("document.querySelector('[data-slot=model-selector-item][data-value=\"sonnet\"]')?.getAttribute('data-selected')==='true'", 4))
 press_key("Enter", "Enter", 13L)           # Enter 确认高亮项
 chk("Enter confirms and reaches backend (probe = model:sonnet)", wait_for("(document.getElementById('probe')?.textContent||'').includes('model:sonnet')", 8),
     value("document.getElementById('probe')?.textContent"))
-chk("picker closes after pick", wait_for("!document.querySelector('[role=\"dialog\"][aria-label=\"Select model\"]')", 4))
+chk("picker closes after pick", wait_for("!document.querySelector('[data-slot=model-selector-content]')", 4))
 chk("no browser console errors", length(console_errors) == 0, if (length(console_errors)) paste(utils::head(console_errors, 3), collapse = " | ") else "0 errors")
 
 try(browser$close(), silent = TRUE); try(app$kill(), silent = TRUE)
