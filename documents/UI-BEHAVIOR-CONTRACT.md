@@ -101,3 +101,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 2. When the user comes back (page visible, network online) and the app still answers, the page reloads by itself; the server restores history, tasks and approvals. At most 3 automatic reloads in 5 minutes, then manual only.
 3. When the app no longer answers, the banner says it is not responding and how to reopen it; the page does not reload in a loop.
 4. Quit addin is an intended disconnect and never triggers a reconnect.
+
+## Inspector drawer (Plan 196; gate `verify_inspector_drawer.R`)
+
+1. Status-line entries (activity bar, Orb; later MCP, usage ring) open a quick popover; its "Open in panel →" opens the right-hand inspector on the matching tab.
+2. With the widget at least 840 px wide the inspector sits beside the chat (360 px) and the composer stays usable; the row being read does not move when it opens or closes. 520–840 px: it overlays the chat; below 520 px it covers the whole widget.
+3. Escape and × close it. Live content (activity, performance) belongs in inspector tabs, not in Settings.

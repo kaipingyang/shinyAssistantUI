@@ -1,4 +1,4 @@
-import { useEffect, useState, forwardRef, lazy, Suspense, type ReactNode } from "react";
+import { useEffect, useRef, useState, forwardRef, lazy, Suspense, type ReactNode } from "react";
 import { AssistantRuntimeProvider, AssistantModalPrimitive } from "@assistant-ui/react";
 
 // Build-time flag (vite define, default false). When false, the devtools dynamic import below
@@ -30,6 +30,12 @@ import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
+import {
+  InspectorDrawer, InspectorProvider, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
+  type InspectorTab,
+} from "./inspector";
+import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
+import { PerformanceTab } from "./performance-orb";
 import { AddinStoppedScreen, QuitAddinButton } from "./components/assistant-ui/quit-addin-button";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
@@ -79,6 +85,13 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
   const viewerZoom = useViewerZoom(inputId, config);
   const addinQuit = useAddinQuit(inputId, config);
+  // Plan 196: right-hand inspector drawer (Activity, Performance).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inspectorTabs: InspectorTab[] = ["activity"];
+  if (rt.performanceOrbController) inspectorTabs.push("performance");
+  const inspector = useInspectorState(inspectorTabs);
+  const inspectorMode = useInspectorMode(rootRef);
+  useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
   const connection = useConnectionRecovery(
     config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
@@ -287,7 +300,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     <AssistantRuntimeProvider runtime={rt.runtime}>
       <ShinyConfigContext.Provider value={cfgValue}>
         <MessageJumpContext.Provider value={jumpStore}>
-        <div className="aui-root relative flex h-full min-h-0">
+        <InspectorProvider value={inspector}>
+        <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
           <ConnectionLostBanner recovery={connection} />
           {showThreadList && (
@@ -335,6 +349,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
                 controller={rt.performanceOrbController}
                 memoryMonitor={rt.memoryMonitor}
                 activity={orbActivity}
+                detailsInDrawer={inspector.open && inspector.tab === "performance"}
+                onOpenPanel={() => inspector.openTab("performance")}
               />
             )}
           </div>
@@ -343,7 +359,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
               <ArtifactPanel artifact={activeArtifact} onClose={rt.closeArtifact} />
             </div>
           )}
+          <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
+            ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
+            : <ShinyActivityTab />} />
         </div>
+        </InspectorProvider>
         </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />
       </ShinyConfigContext.Provider>
