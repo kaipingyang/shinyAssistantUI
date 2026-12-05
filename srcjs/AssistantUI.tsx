@@ -28,6 +28,8 @@ import { useKiroCli } from "./kiro-cli-addon";
 import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
+import { useConnectionRecovery } from "./connection-recovery";
+import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { AddinStoppedScreen, QuitAddinButton } from "./components/assistant-ui/quit-addin-button";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
@@ -77,6 +79,10 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
   const viewerZoom = useViewerZoom(inputId, config);
   const addinQuit = useAddinQuit(inputId, config);
+  // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
+  const connection = useConnectionRecovery(
+    config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
+  );
   // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
   const [jumpStore] = useState(createMessageJumpStore);
 
@@ -283,6 +289,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
         <MessageJumpContext.Provider value={jumpStore}>
         <div className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
+          <ConnectionLostBanner recovery={connection} />
           {showThreadList && (
             <ThreadSidebar
               collapsed={sidebar.collapsed}

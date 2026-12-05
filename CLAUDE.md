@@ -63,6 +63,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **历史迟到（Plan 193，9034）**：初始历史请求 15 s 超时后进入 `historyLateRequestsRef`（显示 stalled + Retry），同一 requestId 的迟到页面或
   history-indexing / history-reading 状态仍被接收；R 端 > 16 MB 会话在阻塞的索引请求前先发 `history-reading`。
 - **稳定库发布**：单独一步执行，先装临时库验证再整体换入；不要和 commit/push 串联（9033 发布被中断曾清空稳定库）。
+- **断线恢复（Plan 194，9035）**：addon `connectionRecovery`（仅插件）。Shiny 的 `shiny:connected/disconnected` 由 **jQuery trigger** 派发，
+  原生 `addEventListener` 收不到——监听一律用 `srcjs/shiny-events.ts` 的 `onShinyEvent()`。诊断事件 `connection_gap` 已加入 schema 与生成表。
+- **测试与存储隔离（Plan 195，9035）**：`tests/testthat/setup-isolate-home.R` 让所有单元测试用临时 HOME；`SHINYASSISTANTUI_HOME` 不在 HOME 下时
+  不再使用该 HOME 的 `~/.claude_addin`（`.aui_storage_ctx`），无旧目录的全新安装直接用新布局（`.aui_layout_effective`）。门禁仍须同时设临时 HOME。
+  浮在侧栏里的弹层要 portal 到 `.aui-root` + fixed 定位（侧栏 overflow 会裁剪）。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

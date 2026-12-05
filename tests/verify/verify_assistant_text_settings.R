@@ -133,7 +133,7 @@ send_text <- function(text) {
 
 measure_sizes <- function() {
   jsonlite::fromJSON(evaluate(
-    "(()=>{const px=s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize);return JSON.stringify({body:px('[data-slot=aui_assistant-text]'),heading:px('[data-slot=aui_assistant-text] .aui-md-h1'),assistantCode:px('[data-slot=aui_assistant-text] pre'),toolTrigger:px('.aui-shiny-tool .aui-tool-fallback-trigger'),toolPreview:px('[data-markdown-preview=true]'),toolResult:px('.aui-shiny-tool-result .aui-tool-md p'),toolCode:px('[data-markdown-preview=true] pre'),reasoningTrigger:px('.aui-reasoning-trigger'),reasoningText:px('.aui-reasoning-text-content'),user:px('.aui-user-message-content'),composer:px('[contenteditable=true]')})})()"
+    "(()=>{const px=s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize);return JSON.stringify({body:px('[data-slot=aui_assistant-text]'),heading:px('[data-slot=aui_assistant-text] .aui-md-h1'),assistantCode:px('[data-slot=aui_assistant-text] pre'),toolTrigger:px('.aui-shiny-tool .aui-tool-fallback-trigger'),toolPreview:px('[data-markdown-preview=true]'),toolResult:px('.aui-shiny-tool-result .aui-tool-md p'),toolCode:px('[data-markdown-preview=true] pre'),reasoningTrigger:px('.aui-reasoning-trigger'),reasoningText:px('.aui-reasoning-text-content'),reasoningPad:parseFloat(getComputedStyle(document.querySelector('.aui-reasoning-root')).paddingTop),reasoningIndent:parseFloat(getComputedStyle(document.querySelector('.aui-reasoning-text')).paddingLeft),user:px('.aui-user-message-content'),composer:px('[contenteditable=true]')})})()"
   ))
 }
 set_text_size <- function(value) {
@@ -167,6 +167,9 @@ check("reasoning block rendered and opened", wait_for("(()=>{const t=document.qu
 default_sizes <- measure_sizes()
 check("Default reasoning trigger is 14px", abs(default_sizes$reasoningTrigger - 14) < 0.2)
 check("Default reasoning text is 14px", abs(default_sizes$reasoningText - 14) < 0.2)
+check("Default reasoning frame keeps 8px padding and 24px indent",
+      abs(default_sizes$reasoningPad - 8) < 0.2 && abs(default_sizes$reasoningIndent - 24) < 0.2,
+      sprintf("(%.1f / %.1f px)", default_sizes$reasoningPad, default_sizes$reasoningIndent))
 check("Default assistant body is 16px", abs(default_sizes$body - 16) < 0.2)
 check("Default assistant heading is 20px", abs(default_sizes$heading - 20) < 0.2)
 check("Default assistant code is 13px", abs(default_sizes$assistantCode - 13) < 0.2)
@@ -217,7 +220,7 @@ check("Small tool Markdown preview is 11px", abs(small_sizes$toolPreview - 11) <
 check("Small tool result body is 11px", abs(small_sizes$toolResult - 11) < 0.2)
 check("Small tool code is 10px", abs(small_sizes$toolCode - 10) < 0.2)
 
-for (field in c("body", "heading", "assistantCode", "toolTrigger", "toolPreview", "toolResult", "toolCode", "reasoningTrigger", "reasoningText")) {
+for (field in c("body", "heading", "assistantCode", "toolTrigger", "toolPreview", "toolResult", "toolCode", "reasoningTrigger", "reasoningText", "reasoningPad", "reasoningIndent")) {
   check(
     paste("Small < Medium < Default for", field),
     small_sizes[[field]] < medium_sizes[[field]] && medium_sizes[[field]] < default_sizes[[field]],

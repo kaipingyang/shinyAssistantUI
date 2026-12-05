@@ -207,6 +207,12 @@ export function createDiagnosticsMonitor(candidate: unknown, send: (batch: Diagn
     targetDocument.addEventListener("shiny:connected", onConnected);
     targetDocument.addEventListener("shiny:disconnected", onDisconnected);
   }
+  // Plan 194: Shiny triggers these through jQuery, which native listeners never
+  // see; without this the two events were never recorded.
+  const jq = (globalThis as { jQuery?: (target: unknown) => { on: (e: string, h: () => void) => void; off: (e: string, h: () => void) => void } }).jQuery;
+  const jqTarget = typeof jq === "function" && targetDocument ? jq(targetDocument) : undefined;
+  jqTarget?.on("shiny:connected", onConnected);
+  jqTarget?.on("shiny:disconnected", onDisconnected);
   if (Observer && (!Observer.supportedEntryTypes || Observer.supportedEntryTypes.includes("longtask"))) {
     try {
       observer = new Observer((entries) => {
@@ -271,6 +277,8 @@ export function createDiagnosticsMonitor(candidate: unknown, send: (batch: Diagn
         targetDocument.removeEventListener("shiny:connected", onConnected);
         targetDocument.removeEventListener("shiny:disconnected", onDisconnected);
       }
+      jqTarget?.off("shiny:connected", onConnected);
+      jqTarget?.off("shiny:disconnected", onDisconnected);
       schedule();
     },
   };

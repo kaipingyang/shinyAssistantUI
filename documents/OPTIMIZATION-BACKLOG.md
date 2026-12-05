@@ -450,3 +450,16 @@ runApp 返回、Job 记 completed。前端 `addin-quit-addon.ts` + `QuitAddinBut
 `historyLateRequestsRef`，页面显示 “History is taking longer than expected…” + Retry；同一 requestId 的迟到页面或 history-indexing/
 history-reading 状态在无更新请求时被接收；R 端 > 16 MB 的会话在阻塞步骤前先发 history-reading（浏览器延长等待，界面不变）。
 待办（可选）：`.claude_history_index_capability()` 每次 `packageVersion()`/`getFromNamespace()`，独立进程冷调用约 1.6 s，可按进程缓存。
+
+### OPT-036 断线自动恢复与断线时长诊断　【完成，P1；Plan 194；0.5.7.9035】
+离开电脑很久后连接断开，Job 仍在运行，页面只剩 Shiny 灰色遮罩。`srcjs/connection-recovery.ts`（addon `connectionRecovery`，仅插件）：
+断线提示条；页面可见 + 在线时探测（GET 当前页）成功则重载（sessionStorage 记录原因），失败显示 not responding 并每 10 s 重试；
+自动重载 5 分钟至多 3 次，超出转 paused（手动 Reconnect）；Quit（pending/stopped）抑制。重载后 runtime 写诊断 `connection_gap`
+{durationMs, visibility, recovery}（schema 与生成表同步）。修复 Shiny 事件经 jQuery 派发导致原生监听收不到（`shiny-events.ts`，
+诊断与 Quit 同步改用）。未覆盖：IDE 自身重载后 Viewer 内容消失的纯白——页面内无法介入，需从 Addins 菜单重新打开（复用 Job）。
+
+### OPT-037 存储与测试隔离：覆盖根外不碰真实旧目录、全新安装直接新布局　【完成，P1；Plan 195；0.5.7.9035】
+9033 门禁只设 `SHINYASSISTANTUI_HOME`（/tmp）而保留真实 HOME，迁移把真实 `~/.claude_addin` 当来源，改写其 MIGRATED.txt 并写入诊断文件。
+`.aui_storage_ctx()`：覆盖根不在 HOME 下时旧目录 = `<root>/.legacy-claude_addin`；`.aui_layout_effective()`：无旧目录即视为新布局
+（pin 与路径解析用它，迁移仍写 layout.json 防止旧版本日后建目录导致回退）；`setup-isolate-home.R` 全测试临时 HOME（暴露并修复
+test-addin-copilot 对真实 copilot-api 脚本的依赖）。用户侧：恢复 MIGRATED.txt，删除迁移前旧诊断（88 MB，迁移设计不搬诊断/日志）。

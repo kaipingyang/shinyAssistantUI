@@ -1,0 +1,170 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  AUTO_RELOAD_LIMIT, allowAutoReload, parseConnectionRecoveryAddon, rememberDisconnect,
+  takeConnectionGap, useConnectionRecovery,
+} from "./connection-recovery";
+import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
+import { sanitizeDiagnosticsEvent } from "./diagnostics";
+
+const config = { addons: { connectionRecovery: { version: 1 } } };
+const memoryStore = () => {
+  const data = new Map<string, string>();
+  return {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => { data.set(k, v); },
+    removeItem: (k: string) => { data.delete(k); },
+  };
+};
+const setVisibility = (state: "visible" | "hidden") => {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
+beforeEach(() => { vi.useFakeTimers(); setVisibility("visible"); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("connection recovery helpers (Plan 194)", () => {
+  it("is offered only when the addin declares it", () => {
+    expect(parseConnectionRecoveryAddon(config)).toBe(true);
+    expect(parseConnectionRecoveryAddon({})).toBe(false);
+  });
+
+  it("remembers the first disconnect and reports the gap once", () => {
+    const store = memoryStore();
+    rememberDisconnect(store, 1_000, false);
+    rememberDisconnect(store, 5_000, true);  // later disconnects keep the first time
+    store.setItem("aui-connection-reload-reason", "auto_reload");
+    expect(takeConnectionGap(store, 61_000)).toEqual({ durationMs: 60_000, visibility: "hidden", recovery: "auto_reload" });
+    expect(takeConnectionGap(store, 62_000)).toBeNull();
+  });
+
+  it("reports a plain page reload when nothing triggered it", () => {
+    const store = memoryStore();
+    rememberDisconnect(store, 1_000, true);
+    expect(takeConnectionGap(store, 3_000)).toEqual({ durationMs: 2_000, visibility: "visible", recovery: "page_reload" });
+  });
+
+  it("the gap event passes the diagnostics allowlist", () => {
+    expect(sanitizeDiagnosticsEvent("connection_gap", { durationMs: 900_000, visibility: "hidden", recovery: "auto_reload" }, 1)).not.toBeNull();
+    expect(sanitizeDiagnosticsEvent("connection_gap", { durationMs: 1, visibility: "hidden", recovery: "teleport" }, 1)).toBeNull();
+  });
+
+  it("limits automatic reloads within the window", () => {
+    const store = memoryStore();
+    for (let i = 0; i < AUTO_RELOAD_LIMIT; i += 1) expect(allowAutoReload(store, 1_000 + i)).toBe(true);
+    expect(allowAutoReload(store, 2_000)).toBe(false);
+    expect(allowAutoReload(store, 1_000 + 5 * 60_000 + 10)).toBe(true);
+  });
+});
+
+describe("useConnectionRecovery", () => {
+  const flush = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2_100); }); };
+
+  it("reloads after a disconnect when the app still answers", async () => {
+    const store = memoryStore();
+    const reload = vi.fn();
+    const probe = vi.fn(async () => true);
+    const { result } = renderHook(() => useConnectionRecovery(config, false, { probe, reload, storage: store }));
+    expect(result.current!.phase).toBe("connected");
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    expect(result.current!.phase).toBe("lost");
+    await flush();
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(store.getItem("aui-connection-reload-reason")).toBe("auto_reload");
+  });
+
+  it("waits while the page is hidden and reconnects when it becomes visible", async () => {
+    const reload = vi.fn();
+    const probe = vi.fn(async () => true);
+    renderHook(() => useConnectionRecovery(config, false, { probe, reload, storage: memoryStore() }));
+    setVisibility("hidden");
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(probe).not.toHaveBeenCalled();
+    await act(async () => { setVisibility("visible"); await vi.advanceTimersByTimeAsync(0); });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the addin is not responding when the probe fails, and retries", async () => {
+    const reload = vi.fn();
+    let up = false;
+    const probe = vi.fn(async () => up);
+    const { result } = renderHook(() => useConnectionRecovery(config, false, { probe, reload, storage: memoryStore() }));
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    await flush();
+    expect(result.current!.phase).toBe("unreachable");
+    expect(reload).not.toHaveBeenCalled();
+    up = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing for a Quit (suppressed) or without the addon", async () => {
+    const reload = vi.fn();
+    const probe = vi.fn(async () => true);
+    const quit = renderHook(() => useConnectionRecovery(config, true, { probe, reload, storage: memoryStore() }));
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    await flush();
+    expect(quit.result.current!.phase).toBe("connected");
+    expect(probe).not.toHaveBeenCalled();
+    const off = renderHook(() => useConnectionRecovery({}, false, { probe, reload }));
+    expect(off.result.current).toBeUndefined();
+  });
+
+  it("stops automatic reloads after the limit and offers Reconnect", async () => {
+    const store = memoryStore();
+    for (let i = 0; i < AUTO_RELOAD_LIMIT; i += 1) allowAutoReload(store, Date.now());
+    const reload = vi.fn();
+    const { result } = renderHook(() => useConnectionRecovery(config, false, { probe: async () => true, reload, storage: store }));
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    await flush();
+    expect(result.current!.phase).toBe("paused");
+    expect(reload).not.toHaveBeenCalled();
+    await act(async () => { result.current!.reconnect(); await vi.advanceTimersByTimeAsync(0); });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(store.getItem("aui-connection-reload-reason")).toBe("manual_reload");
+  });
+});
+
+describe("ConnectionLostBanner", () => {
+  it("explains the state and offers Reconnect; hidden while connected", () => {
+    const reconnect = vi.fn();
+    const r = render(<ConnectionLostBanner recovery={{ phase: "unreachable", reconnect }} />);
+    expect(r.container.textContent).toContain("Addins menu");
+    act(() => (r.container.querySelector('[data-slot="aui_connection_reconnect"]') as HTMLButtonElement).click());
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    r.rerender(<ConnectionLostBanner recovery={{ phase: "connected", reconnect }} />);
+    expect(r.container.innerHTML).toBe("");
+  });
+});
+
+describe("Shiny connection events arrive through jQuery (Plan 194)", () => {
+  it("reacts to a jQuery-triggered shiny:disconnected that native listeners never see", async () => {
+    const handlers = new Map<string, Set<() => void>>();
+    const jq = () => ({
+      on: (event: string, handler: () => void) => {
+        if (!handlers.has(event)) handlers.set(event, new Set());
+        handlers.get(event)!.add(handler);
+      },
+      off: (event: string, handler: () => void) => { handlers.get(event)?.delete(handler); },
+    });
+    (globalThis as { jQuery?: unknown }).jQuery = jq;
+    try {
+      const reload = vi.fn();
+      const { result, unmount } = renderHook(() =>
+        useConnectionRecovery(config, false, { probe: async () => true, reload, storage: memoryStore() }));
+      act(() => { for (const h of handlers.get("shiny:disconnected") ?? []) h(); });
+      expect(result.current!.phase).toBe("lost");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+      expect(reload).toHaveBeenCalledTimes(1);
+      unmount();
+      expect(handlers.get("shiny:disconnected")?.size ?? 0).toBe(0);
+    } finally {
+      delete (globalThis as { jQuery?: unknown }).jQuery;
+    }
+  });
+});
