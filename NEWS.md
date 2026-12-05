@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.7.9033
+
+- **Quit addin**：用 Background Job 启动插件时，关掉 Viewer 只关页面，后台 Job 会继续运行（再次打开可秒开复用，后台子代理和长任务也能跑完）。现在全屏按钮旁新增电源按钮 **Quit addin**（侧栏折叠后同样可见），确认后真正结束后台 Job；确认框会写明还有几个回复在进行、几个后台任务在运行。退出后页面显示 “The addin has stopped”，从 Addins 菜单重新打开即可。Kiro 代理按原设计继续常驻（与终端 claude-kiro 共用）。
+- **输入框下方显示项目绝对路径**：和 git 分支在同一行，路径用绿色加粗（类似终端提示符），文件夹名始终可见、上级路径过长时截断；鼠标悬停看完整路径，点击复制。Workspace 模式显示当前会话所属项目。git 分支也略加粗。
+- **修复回复结束后输入框上方残留 “Initializing…”**：Claude Code 每开始一个回合（包括后台任务完成后自己唤醒的回合）都会发一条 init 消息，插件之前把它当作常驻状态显示。现在它和 Thinking… 一样只在回合进行中显示。
+- **思考块跟随 Assistant text size**：思考块的标题行和展开后的内容原来固定 14 px，现在和工具卡一起按 Default / Medium / Small 缩放（14 / 12 / 11 px）。
+- **窄窗口下提示条不再一个词一行**：Kiro proxy、claude-kiro、kiro-cli、中断续接提示条在窄窗口里正文保持可读宽度，按钮换到下一行。
+
 # shinyAssistantUI 0.5.7.9032
 
 - **中途被打断的会话能接着做**：Claude Code 进程在一轮中途结束（例如会话被杀）后，再打开这个会话，输入框上方会提示 “The previous reply stopped at 12:31 before it finished (last step: Bash)”。点 **Continue from where it stopped**，或直接输入“继续 / continue”，才会让 Claude 从中断处接着做（会告诉它这是意外中断、不要重复已完成的工具调用）；发别的消息或点 Dismiss 则不续接。只想看历史时不会自动开始运行。

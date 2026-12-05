@@ -61,7 +61,7 @@ export const ClaudeKiroNotice: FC<ClaudeKiroNoticeProps> = ({
       className="aui-claude-kiro-notice flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
     >
       <span aria-hidden="true">{state.status === "failed" ? "⚠" : "↑"}</span>
-      <span className="min-w-0 flex-1">
+      <span className="aui-notice-text">
         {state.status === "missing" && (
           <>
             <span className="font-medium">claude-kiro is not installed.</span>

@@ -393,3 +393,29 @@
 .aui-root .aui-settings-section:not(:has(> :not(.aui-settings-section-title))) {
   display: none;
 }
+
+/* Plan 192 polish: the reasoning block follows the assistant text size like the
+   tool cards (default 14 px, unchanged). Its trigger and content used a fixed
+   text-sm before. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger,
+[data-slot="aui_assistant-message-content"] .aui-reasoning-content {
+  font-size: var(--aui-tool-primary-size);
+  line-height: var(--aui-tool-primary-line-height);
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-content :is(p, li, pre, code) {
+  font-size: inherit;
+  line-height: inherit;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger-icon {
+  width: calc(var(--aui-tool-primary-size) + 2px);
+  height: calc(var(--aui-tool-primary-size) + 2px);
+}
+
+/* Plan 192 polish: notice bars (service status, claude-kiro, kiro-cli, interrupted
+   turn) wrap their buttons below the text in a narrow pane instead of squeezing
+   the text into a one-word column. */
+.aui-root .aui-notice-text {
+  /* The basis is capped too: line breaking uses it, so the icon stays on the text row. */
+  flex: 1 1 min(14rem, calc(100% - 1.75rem));
+  min-width: 0;
+}

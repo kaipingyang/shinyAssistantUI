@@ -3,7 +3,9 @@ library(shinyAssistantUI)
 
 # Plan 45 批1 验证:Settings 重定位(默认模式 + 可见性)+ composer 内联按可见性过滤。
 handler <- function(message, on_chunk, on_done, on_tool_call, on_tool_result,
-                    on_usage = NULL, ...) {
+                    on_usage = NULL, on_thinking = NULL, ...) {
+  # Plan 192 polish: the reasoning block must follow the assistant text size too.
+  if (!is.null(on_thinking)) on_thinking("REASONING BODY for the typography fixture.")
   on_tool_call(
     "typography-write", "Write",
     args = list(

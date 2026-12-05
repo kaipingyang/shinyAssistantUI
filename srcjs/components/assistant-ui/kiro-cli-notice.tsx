@@ -53,7 +53,7 @@ export const KiroCliNotice: FC<KiroCliNoticeProps> = ({ state, act }) => {
       className="aui-kiro-cli-notice flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
     >
       <span aria-hidden="true">{icon}</span>
-      <span className="min-w-0 flex-1" data-slot="aui_kiro_cli_text">
+      <span className="aui-notice-text" data-slot="aui_kiro_cli_text">
         {confirming === "upgrade" && (
           <>
             <span className="font-medium">Run <code>{upgradeCommand}</code> now?</span>

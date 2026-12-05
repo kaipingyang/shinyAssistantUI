@@ -1263,6 +1263,8 @@ test_that("idle Assistant content publishes before Result and transient status s
     plan91_sdk_message(
       "SystemMessage", subtype = "status", data = list(status = "requesting")
     ),
+    # Every CLI turn (also a background wake-up) starts with a system init.
+    plan91_sdk_message("SystemMessage", subtype = "init", data = list(session_id = "idle-preview-session")),
     plan91_sdk_message(
       "SystemMessage", subtype = "status", data = list(status = "background-ready")
     ),
@@ -1288,6 +1290,7 @@ test_that("idle Assistant content publishes before Result and transient status s
       identical(value$status, "requesting"),
     logical(1)
   )))
+  expect_false(any(vapply(statuses, function(value) identical(value$status, "init"), logical(1))))
   expect_true(any(vapply(
     statuses,
     function(value) identical(value$text, "background-ready"),
