@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.7.9040
+
+- **Kiro 也有 MCP 标签了**：用 Kiro Chat / Kiro Workspace 时，输入框下方状态行同样显示 **MCP 已连接/总数**，有服务器连不上时变琥珀色；浮层列出每个服务器的状态和失败原因，**Open in panel →** 进入检查器的 MCP 标签，可以对单个服务器 **Reconnect**（通过 Kiro 的 `_kiro/mcp/resetServer`，先显示“Reconnecting…”，连上后变回 Connected）。Kiro 没有启用/停用 MCP 服务器的接口，所以 Kiro 下不显示 Enable/Disable（改 kiro-cli 的 MCP 配置会影响终端里的 kiro-cli）。只把服务器名称、状态、工具数和失败原因发到浏览器；失败原因会截短并去掉网址和像令牌的字符串，服务器的命令、环境变量不会离开 R。
+
 # shinyAssistantUI 0.5.7.9039
 
 - **修复插件里的间距和字号被 Bootstrap 悄悄改掉**：RStudio 插件页面用的 Bootstrap 自带一套和本插件同名的间距类（如 `ms-5`、`px-3`、`p-4`），3–5 档尺寸更大且强制生效，导致列表缩进约 80 px（聊天回复和 Artifacts 里的项目符号列表都偏右）、部分边距偏大、检查器标签和部分按钮文字是 16 px 而不是 12 px。现在插件内统一以自身尺寸为准：列表缩进 20 px，检查器标签 12 px。

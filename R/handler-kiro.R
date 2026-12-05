@@ -98,6 +98,7 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
   state$commands <- list()
   state$mcp_ready <- list()     # session id -> MCP server names Kiro reported initialized
   state$mcp_checked <- list()   # session id -> TRUE once the first turn waited
+  state$mcp_view <- list()      # session id -> MCP server views for the inspector (Plan 201)
   state$pending_loads <- list() # thread id -> list(session_id, cwd): session/load on first send
   state$approval <- approval
   cwd_default <- cwd
@@ -249,6 +250,8 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
         }
       }
       if (length(settled)) state$mcp_ready[[sid]] <- union(state$mcp_ready[[sid]], settled)
+      # Plan 201: the inspector's MCP tab (display fields only).
+      state$mcp_view[[sid]] <- .kiro_mcp_servers_view(params$servers)
       return(invisible(NULL))
     }
     if (identical(method, "_kiro.dev/mcp/server_initialized")) {
@@ -256,6 +259,20 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
       name <- scalar_text(params$serverName)
       if (nzchar(sid) && nzchar(name)) {
         state$mcp_ready[[sid]] <- union(state$mcp_ready[[sid]], name)
+        state$mcp_view[[sid]] <- .kiro_mcp_upsert(state$mcp_view[[sid]], name, "connected")
+      }
+      return(invisible(NULL))
+    }
+    if (identical(method, "_kiro.dev/mcp/server_init_failure")) {
+      sid <- scalar_text(params$sessionId)
+      name <- scalar_text(params$serverName)
+      if (nzchar(sid) && nzchar(name)) {
+        state$mcp_ready[[sid]] <- union(state$mcp_ready[[sid]], name)
+        error <- params$error
+        if (is.list(error)) error <- error$message
+        state$mcp_view[[sid]] <- .kiro_mcp_upsert(
+          state$mcp_view[[sid]], name, "failed",
+          error = if (is.character(error) && length(error) == 1L) error else NULL)
       }
       return(invisible(NULL))
     }
@@ -659,6 +676,22 @@ make_kiro_handler <- function(command = "kiro-cli", args = "acp",
     }, error = function(error) invisible(FALSE))
   }
   attr(handler, "commands") <- function() state$commands
+  # Plan 201: MCP view of the thread's session (NULL before the session exists)
+  # and a reconnect through Kiro's `_kiro/mcp/resetServer`.
+  attr(handler, "mcp_status") <- function(thread_id) {
+    sid <- state$sessions[[thread_id]]
+    if (!is.character(sid) || length(sid) != 1L) return(NULL)
+    state$mcp_view[[sid]] %||% list()
+  }
+  attr(handler, "mcp_reset") <- function(thread_id, name) {
+    sid <- state$sessions[[thread_id]]
+    if (!is.character(sid) || length(sid) != 1L || is.null(state$client)) {
+      stop("No active Kiro session yet", call. = FALSE)
+    }
+    # Only the v3 engine (`sess_` ids) is known to offer this (probe, kiro-cli 3.8.1).
+    if (!startsWith(sid, "sess_")) stop("Reconnect needs the current Kiro engine (kiro-cli 3)", call. = FALSE)
+    state$client$request("_kiro/mcp/resetServer", list(sessionId = sid, serverName = name, startOAuth = FALSE))
+  }
   attr(handler, "set_permission_mode") <- function(mode) {
     mode <- scalar_text(mode)
     if (!mode %in% c("ask", "trust_all")) {

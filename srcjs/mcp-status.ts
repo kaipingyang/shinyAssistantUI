@@ -35,6 +35,8 @@ export type McpApi = {
   refresh: () => void;
   reconnect: (name: string) => void;
   setEnabled: (name: string, enabled: boolean) => void;
+  /** False for backends without enable/disable (Kiro, Plan 201). */
+  canToggle: boolean;
 };
 
 const STATUSES: McpServerStatus[] = ["connected", "failed", "needs-auth", "pending", "disabled"];
@@ -111,8 +113,9 @@ type SendAction = (actionId: string, threadId: string, options: { requestId: str
  * Per-thread MCP state plus the actions. `consume` must be offered every
  * `:action-result`; it returns true when the result belonged to MCP.
  */
-export function useMcpStatus({ enabled, threadId, isRunning, turnKey, send, makeRequestId }: {
+export function useMcpStatus({ enabled, canToggle = true, threadId, isRunning, turnKey, send, makeRequestId }: {
   enabled: boolean;
+  canToggle?: boolean;
   threadId: string;
   isRunning: boolean;
   /** Changes when the thread's messages change (e.g. its message count). */
@@ -166,6 +169,7 @@ export function useMcpStatus({ enabled, threadId, isRunning, turnKey, send, make
     refresh: () => request("status", "mcp_status"),
     reconnect: (name) => request("reconnect", `mcp_reconnect:${name}`, name),
     setEnabled: (name, on) => request("toggle", `mcp_toggle:${on ? "on" : "off"}:${name}`, name),
+    canToggle,
   } : undefined;
   return { api, consume };
 }

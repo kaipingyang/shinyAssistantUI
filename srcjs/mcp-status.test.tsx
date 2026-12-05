@@ -63,6 +63,16 @@ describe("useMcpStatus", () => {
     expect(hook.result.current.api).toBeUndefined();
   });
 
+  it("reports whether the backend can toggle servers", () => {
+    const { hook } = setup();
+    expect(hook.result.current.api!.canToggle).toBe(true);
+    const kiro = renderHook(() => useMcpStatus({
+      enabled: true, canToggle: false, threadId: "t1", isRunning: false, turnKey: 0,
+      send: vi.fn(), makeRequestId: () => "r",
+    }));
+    expect(kiro.result.current.api!.canToggle).toBe(false);
+  });
+
   it("sends silent actions and consumes only its own results", () => {
     const { send, hook } = setup();
     act(() => hook.result.current.api!.refresh());
@@ -107,7 +117,7 @@ const api = (overrides: Partial<McpApi> = {}): McpApi => {
   const state = { ...EMPTY_MCP_STATE, ...parseMcpValue({ servers, connected: true })! };
   return {
     state, summary: summarizeMcp(state),
-    refresh: vi.fn(), reconnect: vi.fn(), setEnabled: vi.fn(), ...overrides,
+    refresh: vi.fn(), reconnect: vi.fn(), setEnabled: vi.fn(), canToggle: true, ...overrides,
   };
 };
 
@@ -128,6 +138,15 @@ describe("MCP components", () => {
     expect(value.setEnabled).toHaveBeenCalledWith("old", true);
     fireEvent.click(github.querySelector("[data-slot=aui_mcp_toggle]")!);
     expect(value.setEnabled).toHaveBeenCalledWith("github", false);
+  });
+
+  it("hides Enable/Disable when the backend cannot toggle (Kiro, Plan 201)", () => {
+    const value = api({ canToggle: false });
+    const { container } = render(<McpServerList api={value} actions />);
+    expect(container.querySelector("[data-slot=aui_mcp_toggle]")).toBeNull();
+    const github = container.querySelector("[data-server=github]")!;
+    fireEvent.click(github.querySelector("[data-slot=aui_mcp_reconnect]")!);
+    expect(value.reconnect).toHaveBeenCalledWith("github");
   });
 
   it("explains the empty states", () => {

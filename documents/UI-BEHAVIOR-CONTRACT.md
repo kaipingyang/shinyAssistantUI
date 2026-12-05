@@ -114,6 +114,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 5. Status line under the composer, right side: "N artifacts" (opens the tab), "MCP connected/enabled" (amber when a server failed),
    context ring with percent (from the turn's usage; the CLI figure once read). All use `.aui-status-entry` (12 px).
 6. MCP: popover lists servers without actions; the tab has Reconnect / Enable / Disable and Refresh. Server `config` never reaches the browser.
+   Kiro (Plan 201, gate `verify_inspector_mcp_kiro.R`): same entry and tab from `_kiro/mcp/status`; Reconnect only (capability `mcp.toggle = FALSE` hides Enable / Disable); error text is shortened with URLs and token-like strings removed.
 7. Activity tab shows a sub-agent's forwarded text (last line, expandable); the composer popover stays compact. Forwarded text never enters the chat.
 8. Context tab: tokens / window, stacked bar, categories (free space and autocompact buffer muted), message breakdown, memory files (base names only).
 9. Artifacts open in the drawer (no separate side panel), the tab is wider (clamp(360px, 45%, 720px)); × closes the artifact and the drawer.
