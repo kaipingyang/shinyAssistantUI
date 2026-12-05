@@ -65,6 +65,37 @@ start_permission <- function(key, show_tool = TRUE) {
   turns[[key]] <<- turn
 }
 
+# Plan 201: FAKE_KIRO_V3_MCP=1 behaves like kiro-cli 3.8 (v3 engine): `sess_`
+# ids, the whole server list in `_kiro/mcp/status`, and `_kiro/mcp/resetServer`
+# (connecting, then connected after 0.6 s). A server named "broken" stays failed.
+v3_mcp <- identical(Sys.getenv("FAKE_KIRO_V3_MCP"), "1")
+mcp_state <- list()     # session id -> named character vector of statuses
+mcp_resets <- list()    # session id -> list(name, at)
+emit_mcp_status <- function(sid) {
+  states <- mcp_state[[sid]]
+  notify("_kiro/mcp/status", list(sessionId = sid, servers = unname(lapply(names(states), function(name) {
+    entry <- list(name = name, status = states[[name]],
+                  `_meta` = list(kiro = list(resource = list(krn = paste0("krn:session:", sid)))))
+    if (identical(states[[name]], "connected")) {
+      entry$tools <- list(list(name = "one", disabled = FALSE), list(name = "two", disabled = FALSE))
+    }
+    if (identical(states[[name]], "failed")) {
+      entry$failedAuthorization <- FALSE
+      entry$errorMessage <- paste0("spawn ", name, "-mcp ENOENT (see https://example.invalid/mcp?token=gate)")
+    }
+    entry
+  }))))
+}
+advance_mcp <- function() {
+  for (sid in names(mcp_resets)) {
+    reset <- mcp_resets[[sid]]
+    if (is.null(reset) || now() < reset$at) next
+    mcp_state[[sid]][[reset$name]] <<- if (identical(reset$name, "broken")) "failed" else "connected"
+    mcp_resets[[sid]] <<- NULL
+    emit_mcp_status(sid)
+  }
+}
+
 # Like kiro-cli 3.7.1: every attached MCP server is announced (often before the
 # session/new or session/load response) once it has connected.
 announce_servers <- function(sid) {
@@ -96,15 +127,32 @@ handle_message <- function(m) {
       return(invisible(NULL))
     }
     sessions <<- sessions + 1L
-    sid <- paste0("session-", sessions)
+    sid <- paste0(if (v3_mcp) "sess_fake-" else "session-", sessions)
     session_servers[[sid]] <<- vapply(m$params$mcpServers %||% list(),
                                       function(s) s$name %||% "?", character(1))
-    announce_servers(sid)
+    if (v3_mcp) {
+      names_now <- c(session_servers[[sid]], "broken")
+      mcp_state[[sid]] <<- stats::setNames(c(rep("connected", length(names_now) - 1L), "failed"), names_now)
+      emit_mcp_status(sid)
+    } else {
+      announce_servers(sid)
+    }
     response(m$id, list(sessionId = sid))
     notify("_kiro.dev/commands/available", list(sessionId = sid, commands = list(
       list(name = "/compact", description = "Compact the conversation"),
       list(name = "/context", description = "Show context usage")
     )))
+    return(invisible(NULL))
+  }
+  if (identical(method, "_kiro/mcp/resetServer")) {
+    sid <- m$params$sessionId %||% ""
+    name <- m$params$serverName %||% ""
+    response(m$id, list(success = TRUE))
+    if (v3_mcp && !is.null(mcp_state[[sid]]) && name %in% names(mcp_state[[sid]])) {
+      mcp_state[[sid]][[name]] <<- "connecting"
+      emit_mcp_status(sid)
+      mcp_resets[[sid]] <<- list(name = name, at = now() + 0.6)
+    }
     return(invisible(NULL))
   }
   if (identical(method, "session/load")) {
@@ -294,6 +342,7 @@ repeat {
     if (is.null(message)) break
     handle_message(message)
   }
+  advance_mcp()
   for (key in names(turns)) {
     turn <- turns[[key]]
     if (!is.null(turn) && identical(turn$mode, "stream-finish") && now() >= turn$next_at) {

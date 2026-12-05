@@ -470,5 +470,6 @@ test-addin-copilot 对真实 copilot-api 脚本的依赖）。用户侧：恢复
 Settings 改为左侧分类的设置页且只放偏好；宽屏推开、窄屏覆盖。第一步（9036）：抽屉框架 + Activity + Performance。
 第二步（9037）：Settings 改为左侧分类的设置页，内存监视器移到 Performance 标签。
 第三至六步（9038，Plans 197–200）：MCP 标签（状态/Reconnect/Enable/Disable）、子代理实时输出（forward_subagent_text）、
-Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行入口统一。未做：Kiro v3 `_kiro/mcp/status` 只读 MCP 状态。
+Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行入口统一。
+9040（Plan 201）：Kiro 后端的 MCP 标签（v3 `_kiro/mcp/status` 状态 + `_kiro/mcp/resetServer` 重连；Kiro 无启停方法，不显示 Enable/Disable）。
 后续：MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。

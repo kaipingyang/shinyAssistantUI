@@ -127,6 +127,23 @@
   attr(handler, "action_handler") <- function(id, thread_id = NULL,
                                               send_action_result = function(...) NULL) {
     id <- as.character(id)[[1L]]
+    mcp_action <- .claude_mcp_action(id)
+    if (!is.null(mcp_action)) {
+      # Plan 201: inspector MCP tab (status / reconnect; no enable/disable in Kiro).
+      tryCatch({
+        inner <- adapter$handler_for(project_for(thread_id, NULL))
+        status_of <- attr(inner, "mcp_status", exact = TRUE)
+        reset <- attr(inner, "mcp_reset", exact = TRUE)
+        if (!is.function(status_of)) status_of <- function(thread_id) NULL
+        .kiro_run_mcp_action(
+          mcp_action, thread_id, status_of, reset,
+          ok = function(msg, value = NULL) send_action_result(msg, "ok", value = value),
+          err = function(msg) send_action_result(msg, "error"),
+          progress = function(msg) send_action_result(msg, "progress")
+        )
+      }, error = function(error) send_action_result(conditionMessage(error), "error"))
+      return(invisible(NULL))
+    }
     if (!startsWith(id, "permissions:")) {
       send_action_result(paste0("Not available with Kiro: ", id), "error")
       return(invisible(NULL))
@@ -147,7 +164,9 @@
   attr(handler, "ui_capabilities") <- list(
     permission_mode = list(value = state$mode, options = .kiro_permission_options()),
     # OPT-019: user-facing text names Kiro, not Claude.
-    agent_label = "Kiro"
+    agent_label = "Kiro",
+    # Plan 201: inspector MCP tab; Kiro has no enable/disable method.
+    mcp = list(version = 1L, toggle = FALSE)
   )
   # Current (adapter-wide) mode, so a browser session opened later shows it.
   attr(handler, "permission_mode") <- function() state$mode

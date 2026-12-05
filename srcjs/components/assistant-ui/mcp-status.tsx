@@ -64,12 +64,14 @@ export const McpServerList: FC<{ api: McpApi; actions?: boolean }> = ({ api, act
                     Reconnect
                   </button>
                 )}
-                <button type="button" disabled={Boolean(busy)} data-slot="aui_mcp_toggle"
-                  data-next={disabled ? "on" : "off"}
-                  onClick={() => api.setEnabled(server.name, disabled)}
-                  className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50">
-                  {disabled ? "Enable" : "Disable"}
-                </button>
+                {api.canToggle && (
+                  <button type="button" disabled={Boolean(busy)} data-slot="aui_mcp_toggle"
+                    data-next={disabled ? "on" : "off"}
+                    onClick={() => api.setEnabled(server.name, disabled)}
+                    className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50">
+                    {disabled ? "Enable" : "Disable"}
+                  </button>
+                )}
               </div>
             )}
           </li>

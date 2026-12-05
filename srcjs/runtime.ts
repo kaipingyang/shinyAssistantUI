@@ -4005,10 +4005,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     : undefined;
 
   // Plan 197: MCP status for the inspector (Claude backend only).
-  const mcpCapable = useMemo(() => {
+  const { mcpCapable, mcpCanToggle } = useMemo(() => {
     const caps = config?.ui_capabilities as Record<string, unknown> | undefined;
-    const raw = caps?.mcp as { version?: unknown } | undefined;
-    return raw?.version === 1;
+    const raw = caps?.mcp as { version?: unknown; toggle?: unknown } | undefined;
+    // Plan 201: Kiro declares toggle = FALSE (no enable/disable method).
+    return { mcpCapable: raw?.version === 1, mcpCanToggle: raw?.toggle !== false };
   }, [config]);
   const sendMcpAction = useCallback((actionId: string, threadId: string,
     options: { requestId: string; silent: boolean }) => {
@@ -4016,7 +4017,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const makeMcpRequestId = useCallback(() => makeActionRequestId(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const { api: mcp, consume: consumeMcp } = useMcpStatus({
-    enabled: mcpCapable, threadId: currentThreadId, isRunning,
+    enabled: mcpCapable, canToggle: mcpCanToggle, threadId: currentThreadId, isRunning,
     turnKey: messagesMap[currentThreadId]?.length ?? 0,
     send: sendMcpAction, makeRequestId: makeMcpRequestId,
   });
