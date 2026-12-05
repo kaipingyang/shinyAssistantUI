@@ -5041,6 +5041,73 @@ describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
     expect(result.current.historyHasMore).toBe(true);
   });
 
+  // Plan 193: R was busy (large transcript, another reply streaming) and both the
+  // indexing status and the page arrived after the 15 s initial wait. The thread
+  // must not stay blank: the wait shows a retry and the late reply is accepted.
+  it("accepts a page that arrives after the 15 s wait expired, and offers Retry meanwhile", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-history";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyStalled).toBe(true);
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "slow question"), text("h-b1", "slow answer", "assistant")],
+    });
+    expect(ids(result)).toEqual(["h-u1", "h-b1"]);
+    expect(result.current.historyStalled).toBe(false);
+  });
+
+  it("resumes waiting when the indexing status arrives after the 15 s wait", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-indexing";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.historyStalled).toBe(true);
+    await fireR("status", { threadId, status: "history-indexing" });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+    expect(result.current.historyStalled).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await fireR("load-thread", { threadId, requestId: request.requestId, messages: [text("h-u2", "indexed")] });
+    expect(ids(result)).toEqual(["h-u2"]);
+  });
+
+  it("a history-reading status extends the wait without the indexing placeholder", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-reading";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-reading", text: "Reading a large conversation history…" });
+    await act(async () => { vi.advanceTimersByTime(40_000); });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(false);
+    expect(result.current.historyStalled).toBe(false);
+    expect(result.current.statusText).toBeNull();
+    await fireR("load-thread", { threadId, requestId: request.requestId, messages: [text("h-r1", "read")] });
+    expect(ids(result)).toEqual(["h-r1"]);
+  });
+
+  it("Retry after a stalled wait sends a new request and ignores the old one", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-retry";
+    const { result } = await openHistory(threadId);
+    const first = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    await act(async () => result.current.retryHistory());
+    const retry = lastRequest("load_session");
+    expect(retry.requestId).not.toBe(first.requestId);
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyStalled).toBe(false);
+    await fireR("load-thread", { threadId, requestId: first.requestId, messages: [text("old", "old")] });
+    expect(ids(result)).not.toContain("old");
+    await fireR("load-thread", { threadId, requestId: retry.requestId, messages: [text("new", "new")] });
+    expect(ids(result)).toEqual(["new"]);
+  });
+
   it("keeps a late indexed history in its own thread after the user switched away", async () => {
     vi.useFakeTimers();
     const threadId = "huge-switch";

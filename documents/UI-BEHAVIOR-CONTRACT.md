@@ -88,3 +88,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 5. Run-scoped statuses (Thinking…, requesting, Initializing…) never stay after a reply ends, including system init from background wake-ups.
 6. The reasoning block (trigger and opened content) follows the Assistant text size like tool cards (14 / 12 / 11 px).
 7. Notice bars keep their text beside the icon at a readable width in a narrow pane; their buttons wrap below.
+
+## Late history (Plan 193; gate `verify_history_stall.R`)
+
+1. Opening a history session never leaves a silently blank thread: after the 15 s initial wait the thread shows "History is taking longer than expected…" with Retry.
+2. A late page (or indexing status) for that same request is still shown, without switching away and back, unless a newer request or a new reply superseded it.
+3. A large transcript keeps "Loading history…" for the whole wait once R reports it is reading.

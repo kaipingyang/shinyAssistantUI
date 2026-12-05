@@ -154,6 +154,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     lazyFullText: rt.lazyFullText,
     readingHistory: rt.readingHistory,
     historyIndexing: rt.historyIndexing,
+    historyStalled: rt.historyStalled,
+    retryHistory: rt.retryHistory,
     historyHasMore: rt.historyHasMore,
     loadingOlder: rt.loadingOlder,
     loadOlderHistory: rt.loadOlderHistory,

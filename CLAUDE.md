@@ -60,6 +60,9 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **Quit addin 与项目路径（Plan 192，9033）**：仅 Background Job（lifecycle nonce 存在）声明 addon `addinQuit`，`.bind_addin_quit()`
   先回执 `<id>:addin-quit-result` 再 `later` 延迟 `stopApp()`；Kiro 代理（kiro-rs）按设计常驻，不随退出停止。会启动插件的门禁
   要用临时 HOME（避免拉起真实 claude-kiro 代理）。输入框下方状态行的路径来自 runtime `currentProject`（当前会话项目 || workingDir）。
+- **历史迟到（Plan 193，9034）**：初始历史请求 15 s 超时后进入 `historyLateRequestsRef`（显示 stalled + Retry），同一 requestId 的迟到页面或
+  history-indexing / history-reading 状态仍被接收；R 端 > 16 MB 会话在阻塞的索引请求前先发 `history-reading`。
+- **稳定库发布**：单独一步执行，先装临时库验证再整体换入；不要和 commit/push 串联（9033 发布被中断曾清空稳定库）。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
