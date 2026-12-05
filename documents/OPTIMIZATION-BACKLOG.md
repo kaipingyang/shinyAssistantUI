@@ -415,7 +415,7 @@ MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 cla
 遗留：读者在顶部附近时锚点恢复偶有约 40 px 微移（与本修复无关，9029 同样存在），可另查。
 
 ### OPT-030 中途被杀的会话：恢复回合误判 + 用户同意后续接　【完成，P1；Plan 191；0.5.7.9032】
-ERP_TEST 真实反馈：主进程跑完一个 Bash 后被杀，打开插件说“继续”先出现空回复保护提示。真实 CLI 2.1.336 探针：中断会话恢复时，
+真实会话反馈：主进程跑完一个 Bash 后被杀，打开插件说“继续”先出现空回复保护提示。真实 CLI 2.1.336 探针：中断会话恢复时，
 在接收用户消息之前先发 stopped 通知和一条 `Result(num_turns=0, duration_api_ms=0, result="")`（正常会话恢复没有），插件把它当作本轮终态。
 修复：`.claude_result_is_prelude()`——本轮还没有任何活动时，这种 Result 不结束本轮。续接：历史转换给末尾停在工具调用的助手消息标
 `endedAt`，用户主动停止标 `userStopped`，隐藏 CLI 合成的 “No response requested.”；前端 `detectInterruptedTurn` 显示提示条，按钮或
