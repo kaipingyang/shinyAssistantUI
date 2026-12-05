@@ -127,8 +127,9 @@ ev("document.querySelector('[data-slot=aui_performance_open_panel]').click()")
 chk("Performance opens in the drawer", waitf(paste0(drawer, "?.getAttribute('data-tab')==='performance'&&!!", drawer,
   ".querySelector('[data-slot=aui_backend_memory]')"), 5))
 chk("the Orb popover is not shown twice", isTRUE(ev("!document.querySelector('[data-slot=aui_performance_orb] [data-slot=aui_backend_memory]')")))
-chk("both tabs are offered", identical(unlist(ev(paste0("[...", drawer, ".querySelectorAll('[data-slot=aui_inspector_tab]')].map(t=>t.getAttribute('data-tab'))"))),
-                                        c("activity", "performance")))
+# Plans 197/199: the Claude addin also offers Context and MCP.
+chk("the Claude addin offers its tabs", identical(unlist(ev(paste0("[...", drawer, ".querySelectorAll('[data-slot=aui_inspector_tab]')].map(t=>t.getAttribute('data-tab'))"))),
+                                        c("activity", "context", "mcp", "performance")))
 shot("73-drawer-performance")
 ev("document.querySelector('[data-slot=aui_inspector_close]').click()")
 chk("closing the drawer leaves the Orb closed", waitf(paste0("!", drawer, "&&!document.querySelector('[data-slot=aui_backend_memory]')"), 3))

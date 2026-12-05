@@ -2400,7 +2400,7 @@ assistantUIServer <- function(id, handler,
                                   tool_name = NULL, summary = NULL, thread_id = NULL,
                                   run_id = NULL, task_type = NULL, parent_task_id = NULL,
                                   owned_by_subagent = NULL, subagent_type = NULL,
-                                  tasks = NULL, ...) {
+                                  tasks = NULL, tool_use_id = NULL, text = NULL, ...) {
   payload <- list(taskId = task_id, kind = kind, description = description,
                   status = status, toolName = tool_name, summary = summary,
                   threadId = thread_id, runId = run_id)
@@ -2408,6 +2408,8 @@ assistantUIServer <- function(id, handler,
   if (!is.null(parent_task_id)) payload$parentTaskId <- parent_task_id
   if (isTRUE(owned_by_subagent)) payload$ownedBySubagent <- TRUE
   if (!is.null(subagent_type)) payload$subagentType <- subagent_type
+  if (!is.null(tool_use_id)) payload$toolUseId <- tool_use_id
+  if (identical(kind, "output") && is.character(text) && length(text) == 1L) payload$text <- text
   if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
   payload
 }

@@ -109,3 +109,11 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. Status-line entries (activity bar, Orb; later MCP, usage ring) open a quick popover; its "Open in panel →" opens the right-hand inspector on the matching tab.
 2. With the widget at least 840 px wide the inspector sits beside the chat (360 px) and the composer stays usable; the row being read does not move when it opens or closes. 520–840 px: it overlays the chat; below 520 px it covers the whole widget.
 3. Escape and × close it. Live content (activity, performance) belongs in inspector tabs, not in Settings.
+4. Tabs (only those available): Activity, Context, MCP, Artifacts, Performance (Plans 197–200; gates `verify_inspector_mcp.R`,
+   `verify_inspector_activity_output.R`, `verify_inspector_context.R`, `verify_inspector_artifacts.R`).
+5. Status line under the composer, right side: "N artifacts" (opens the tab), "MCP connected/enabled" (amber when a server failed),
+   context ring with percent (from the turn's usage; the CLI figure once read). All use `.aui-status-entry` (12 px).
+6. MCP: popover lists servers without actions; the tab has Reconnect / Enable / Disable and Refresh. Server `config` never reaches the browser.
+7. Activity tab shows a sub-agent's forwarded text (last line, expandable); the composer popover stays compact. Forwarded text never enters the chat.
+8. Context tab: tokens / window, stacked bar, categories (free space and autocompact buffer muted), message breakdown, memory files (base names only).
+9. Artifacts open in the drawer (no separate side panel), the tab is wider (clamp(360px, 45%, 720px)); × closes the artifact and the drawer.

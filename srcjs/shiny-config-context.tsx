@@ -4,6 +4,8 @@ import type { CopilotServiceState } from "./copilot-service-addon";
 import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
 import type { KiroCliView } from "./kiro-cli-addon";
 import type { RunRReviewBridge } from "./run-r-review-addon";
+import type { McpApi } from "./mcp-status";
+import type { ContextViewApi } from "./context-view";
 import type {
   MemoryGuardState,
   MemoryMonitorFrame,
@@ -100,6 +102,12 @@ export interface ShinyConfigCtx {
   permissionMode?: PermissionModeState;
   thinking?: ThinkingState;
   model?: ModelState;
+  /** Plan 197: MCP server status (Claude backend). */
+  mcp?: McpApi;
+  /** Plan 199: structured context usage (Claude backend). */
+  contextView?: ContextViewApi;
+  /** Plan 200: artifacts in the current thread (status-line entry). */
+  artifactCount?: number;
   ideContext?: IdeContextMeta;
   selectionVisible: boolean;
   setSelectionVisible: (visible: boolean) => void;

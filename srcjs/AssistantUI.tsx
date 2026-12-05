@@ -19,7 +19,7 @@ import { WorkingDirBar } from "@/components/assistant-ui/working-dir-bar";
 import { useShinyRuntime } from "./runtime";
 import { mergeSlashCommands, resolveAgentLabel } from "./helpers";
 import { ShinyToolFallback } from "./shiny-tool-fallback";
-import { ArtifactPanel } from "./artifact-panel";
+import { ArtifactsTab } from "./components/assistant-ui/artifacts-tab";
 import { registerApprovalHandler, unregisterApprovalHandler } from "./approval-registry";
 import { ShinyConfigContext } from "./shiny-config-context";
 import { PerformanceOrb } from "./performance-orb";
@@ -36,6 +36,8 @@ import {
 } from "./inspector";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
 import { PerformanceTab } from "./performance-orb";
+import { ShinyMcpTab } from "./components/assistant-ui/mcp-status";
+import { ShinyContextTab } from "./components/assistant-ui/context-view";
 import { AddinStoppedScreen, QuitAddinButton } from "./components/assistant-ui/quit-addin-button";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
@@ -88,9 +90,17 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // Plan 196: right-hand inspector drawer (Activity, Performance).
   const rootRef = useRef<HTMLDivElement>(null);
   const inspectorTabs: InspectorTab[] = ["activity"];
+  if (rt.contextView) inspectorTabs.push("context");
+  if (rt.mcp) inspectorTabs.push("mcp");
+  if (rt.artifacts.length > 0) inspectorTabs.push("artifacts");
   if (rt.performanceOrbController) inspectorTabs.push("performance");
   const inspector = useInspectorState(inspectorTabs);
   const inspectorMode = useInspectorMode(rootRef);
+  // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
+  const openInspectorTab = inspector.openTab;
+  useEffect(() => {
+    if (rt.activeArtifactId) openInspectorTab("artifacts");
+  }, [rt.activeArtifactId, openInspectorTab]);
   useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
   const connection = useConnectionRecovery(
@@ -123,7 +133,6 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     }
   }, [config?.latex]);
 
-  const activeArtifact = rt.artifacts.find((a) => a.id === rt.activeArtifactId) ?? null;
   const showThreadList = config?.show_thread_list === true;
   const orbActivity = rt.runPhase === "running"
     ? (rt.runStage === "finalizing" ? "Finalizing" : "Streaming")
@@ -163,6 +172,9 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     permissionMode: rt.permissionMode,
     thinking: rt.thinking,
     model: rt.model,
+    mcp: rt.mcp,
+    contextView: rt.contextView,
+    artifactCount: rt.artifacts.length,
     ideContext: rt.ideContext,
     selectionVisible: rt.selectionVisible,
     setSelectionVisible: rt.setSelectionVisible,
@@ -354,13 +366,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
               />
             )}
           </div>
-          {activeArtifact && (
-            <div className="w-[45%] min-w-[320px] shrink-0">
-              <ArtifactPanel artifact={activeArtifact} onClose={rt.closeArtifact} />
-            </div>
-          )}
           <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
             ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
+            : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
+            : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
+                onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />
         </div>
         </InspectorProvider>
