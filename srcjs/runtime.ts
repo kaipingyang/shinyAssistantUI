@@ -78,6 +78,7 @@ import {
   selectThreadTaskMonitor,
 } from "./task-monitor";
 import { detectInterruptedTurn, isContinueText, type InterruptedTurn } from "./interrupted-turn";
+import { parseConnectionRecoveryAddon, takeConnectionGap } from "./connection-recovery";
 import {
   normalizeAssistantTextSize,
   type AssistantTextSize,
@@ -362,6 +363,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       (batch) => bridge.current.sendDiagnostics(batch),
     );
     diagnosticsMonitorRef.current = monitor;
+    // Plan 194: the previous page lost its connection; report how long the gap was.
+    if (parseConnectionRecoveryAddon(config)) {
+      const gap = takeConnectionGap(
+        (() => { try { return window.sessionStorage; } catch { return undefined; } })(),
+        Date.now(),
+      );
+      if (gap) monitor.record("connection_gap", gap);
+    }
     return () => {
       if (diagnosticsMonitorRef.current === monitor) diagnosticsMonitorRef.current = null;
       monitor.close();

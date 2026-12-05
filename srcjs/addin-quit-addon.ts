@@ -4,6 +4,7 @@
 // {requestId, ok} and then stops the Shiny app, so the Background Job ends.
 // The page then shows a "stopped" screen instead of Shiny's grey disconnect.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onShinyEvent } from "./shiny-events";
 
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
@@ -73,8 +74,7 @@ export function useAddinQuit(
       request.current = null;
       setState({ phase: "stopped" });
     };
-    document.addEventListener("shiny:disconnected", onDisconnect);
-    return () => document.removeEventListener("shiny:disconnected", onDisconnect);
+    return onShinyEvent("shiny:disconnected", onDisconnect);
   }, [enabled]);
   useEffect(() => () => {
     if (request.current) clearTimeout(request.current.timer);

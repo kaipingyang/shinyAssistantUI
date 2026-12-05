@@ -705,6 +705,12 @@
       ],
       "note": "Claude addin: claude-kiro launcher notice, installer, model backend. {version: 1, state}."
     },
+    "connectionRecovery": {
+      "js": "connection-recovery.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only: after a lost Shiny connection, reload once the page is visible and the app answers; reports connection_gap diagnostics (Plan 194)."
+    },
     "copilotService": {
       "js": "copilot-service-addon.ts",
       "messages": [

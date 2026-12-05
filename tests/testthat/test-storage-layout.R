@@ -52,6 +52,7 @@ old_bytes <- function(fx) {
 
 test_that("resolver returns old paths until layout.json is complete", {
   fx <- storage_fixture()
+  dir.create(fx$old)  # an existing install (Plan 195: a fresh one starts on the new layout)
   expect_identical(.aui_storage_path("session_map"), file.path(fx$old, "session_map.rds"))
   expect_identical(.aui_storage_path("archived", "kiro"), file.path(fx$old, "archived.rds"))
   expect_identical(.addin_settings_path(), file.path(fx$old, "addin_settings.json"))
@@ -245,7 +246,9 @@ test_that("an open settings migration journal or quarantine defers migration", {
 test_that("an unwritable parent folder fails softly and keeps the old layout", {
   fx <- storage_fixture()
   seed_old_layout(fx)
-  parent <- withr::local_tempdir()
+  # Inside HOME so the legacy folder still belongs to this root (Plan 195).
+  parent <- file.path(fx$home, "readonly")
+  dir.create(parent)
   withr::local_envvar(SHINYASSISTANTUI_HOME = file.path(parent, "sub", ".shinyassistantui"))
   Sys.chmod(parent, "0555")
   withr::defer(Sys.chmod(parent, "0755"))
@@ -453,4 +456,48 @@ test_that("kiro_addin() resolves the persisted mode at launch unless given expli
   expect_identical(captured[[1L]]$permission_mode, "trust_all")
   expect_identical(captured[[2L]]$permission_mode, "ask")
   expect_identical(.read_kiro_permission_mode(), "trust_all")
+})
+
+# ── Plan 195: isolation and fresh installs ─────────────────────────────────────
+
+test_that("a storage override outside HOME never uses that HOME's ~/.claude_addin", {
+  # The 2026-12-04 gate set SHINYASSISTANTUI_HOME to a temp folder but kept the
+  # real HOME: the migration then read the real ~/.claude_addin and rewrote its
+  # MIGRATED.txt. The legacy folder must belong to the same home as the root.
+  real_home <- withr::local_tempdir()
+  dir.create(file.path(real_home, ".claude_addin"))
+  saveRDS(list(t = "s"), file.path(real_home, ".claude_addin", "session_map.rds"))
+  writeLines("original note", file.path(real_home, ".claude_addin", "MIGRATED.txt"))
+  elsewhere <- withr::local_tempdir()
+  withr::local_envvar(HOME = real_home, SHINYASSISTANTUI_HOME = file.path(elsewhere, "storage"),
+                      SHINYASSISTANTUI_STORAGE_MIGRATION = NA)
+  .aui_storage_reset(); withr::defer(.aui_storage_reset())
+  ctx <- .aui_storage_ctx()
+  expect_false(startsWith(normalizePath(ctx$old, mustWork = FALSE),
+                          normalizePath(real_home, mustWork = FALSE)))
+  expect_identical(as.character(.aui_storage_migrate_now()), "complete")
+  expect_identical(readLines(file.path(real_home, ".claude_addin", "MIGRATED.txt")), "original note")
+  expect_true(startsWith(.aui_storage_path("session_map"), file.path(elsewhere, "storage")))
+})
+
+test_that("an override inside HOME still migrates from that HOME's ~/.claude_addin", {
+  fx <- storage_fixture()
+  seed_old_layout(fx)
+  expect_identical(.aui_storage_ctx()$old, fx$old)
+  expect_identical(as.character(.aui_storage_migrate_now()), "complete")
+  expect_true(file.exists(file.path(fx$old, "MIGRATED.txt")))
+})
+
+test_that("a fresh install uses the new layout at once and never creates ~/.claude_addin", {
+  fx <- storage_fixture()
+  expect_false(dir.exists(fx$old))
+  expect_identical(.aui_storage_path("session_map"), file.path(fx$root, "claude", "session_map.rds"))
+  .aui_storage_pin(); withr::defer(.aui_storage_unpin())
+  expect_true(.aui_layout_complete())
+  expect_identical(.transact_addin_setting("composerDensity", 0, "compact")$category, "ok")
+  expect_false(dir.exists(fx$old))
+  # The background migration still records the completed layout on disk.
+  expect_identical(as.character(.aui_storage_migrate_now()), "complete")
+  expect_true(isTRUE(jsonlite::fromJSON(file.path(fx$root, "layout.json"))$complete))
+  expect_false(dir.exists(fx$old))
 })

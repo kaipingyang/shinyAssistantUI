@@ -419,3 +419,24 @@
   flex: 1 1 min(14rem, calc(100% - 1.75rem));
   min-width: 0;
 }
+
+/* Plan 195: the whole reasoning block (frame, header row, opened text) scales
+   with the assistant text size, not only its letters. Spacing is in em of the
+   tool size, so Default (14 px) keeps exactly the old 8/12/6/24 px values.
+   !important: bslib's Bootstrap ships `.px-3/.py-2 { … !important }`. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-root {
+  font-size: var(--aui-tool-primary-size);
+  padding: 0.5715em 0.857em !important;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger {
+  padding-block: 0.4286em !important;
+  gap: 0.5715em !important;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-text {
+  padding-inline-start: 1.7143em !important;
+  padding-block: 0.5715em !important;
+}
+/* space-y-4 puts margin-block-end on all but the last paragraph. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-text-content > :not(:last-child) {
+  margin-block-end: 1.1428em !important;
+}

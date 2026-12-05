@@ -86,7 +86,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 3. The composer footer starts with the absolute path of the current project (Workspace: the current thread's project); the folder name is always visible, the parent path truncates, hovering shows the full path and clicking copies it.
 4. The project path is green and medium weight (contrast at least 4.5:1); the git branch next to it stays muted.
 5. Run-scoped statuses (Thinking…, requesting, Initializing…) never stay after a reply ends, including system init from background wake-ups.
-6. The reasoning block (trigger and opened content) follows the Assistant text size like tool cards (14 / 12 / 11 px).
+6. The reasoning block follows the Assistant text size as a whole: letters, frame padding, header row, text indent and paragraph gaps (Default keeps 14 px text, 8 px padding, 24 px indent).
 7. Notice bars keep their text beside the icon at a readable width in a narrow pane; their buttons wrap below.
 
 ## Late history (Plan 193; gate `verify_history_stall.R`)
@@ -94,3 +94,10 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. Opening a history session never leaves a silently blank thread: after the 15 s initial wait the thread shows "History is taking longer than expected…" with Retry.
 2. A late page (or indexing status) for that same request is still shown, without switching away and back, unless a newer request or a new reply superseded it.
 3. A large transcript keeps "Loading history…" for the whole wait once R reports it is reading.
+
+## Lost connection (Plan 194; gate `verify_connection_recovery.R`)
+
+1. When the addin page loses its connection it says so at the top (above Shiny's grey overlay) and offers Reconnect.
+2. When the user comes back (page visible, network online) and the app still answers, the page reloads by itself; the server restores history, tasks and approvals. At most 3 automatic reloads in 5 minutes, then manual only.
+3. When the app no longer answers, the banner says it is not responding and how to reopen it; the page does not reload in a loop.
+4. Quit addin is an intended disconnect and never triggers a reconnect.

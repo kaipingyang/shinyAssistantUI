@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type FC } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { PowerIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { addinQuitWarning, type AddinQuitView } from "../../addin-quit-addon";
@@ -17,16 +18,51 @@ export type QuitAddinButtonProps = {
  * Closing the Viewer keeps the job running; this stops it after a confirmation
  * that names what is still running.
  */
+const POPOVER_WIDTH = 256;
+
+// The button sits in the sidebar header, whose box clips overflow. The popover is
+// rendered into the widget root with fixed coordinates under the button, kept
+// inside the window (Plan 194 fix: it was cut off by the sidebar).
+const FloatingPanel: FC<{ anchor: HTMLElement | null; panelRef: React.RefObject<HTMLDivElement | null>; children: ReactNode; slot: string; role: string; label?: string; className: string }> = ({ anchor, panelRef, children, slot, role, label, className }) => {
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!anchor) return undefined;
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const width = Math.min(POPOVER_WIDTH, window.innerWidth - 16);
+      setPos({ top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [anchor]);
+  if (!anchor || !pos) return null;
+  const host = (anchor.closest(".aui-root") as HTMLElement | null) ?? document.body;
+  return createPortal(
+    <div ref={panelRef} role={role} aria-label={label} data-slot={slot}
+      className={className}
+      style={{ position: "fixed", top: pos.top, left: pos.left, width: Math.min(POPOVER_WIDTH, window.innerWidth - 16) }}>
+      {children}
+    </div>,
+    host,
+  );
+};
+
 export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies, backgroundTasks, className }) => {
   const [confirming, setConfirming] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!confirming) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setConfirming(false);
     };
     const onPointer = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setConfirming(false);
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setConfirming(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPointer);
@@ -40,6 +76,7 @@ export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies,
   return (
     <div ref={rootRef} className="relative" data-slot="aui_addin_quit_root">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setConfirming((value) => !value)}
         disabled={pending}
@@ -56,12 +93,9 @@ export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies,
         <PowerIcon className="size-4" />
       </button>
       {confirming && (
-        <div
-          role="dialog"
-          aria-label="Quit addin"
-          data-slot="aui_addin_quit_confirm"
-          className="bg-popover text-popover-foreground absolute start-0 top-full z-40 mt-1 w-64 rounded-lg border p-3 text-xs shadow-lg"
-        >
+        <FloatingPanel anchor={buttonRef.current} panelRef={panelRef} role="dialog" label="Quit addin"
+          slot="aui_addin_quit_confirm"
+          className="bg-popover text-popover-foreground z-[100001] rounded-lg border p-3 text-xs shadow-lg">
           <p className="text-foreground font-medium">Quit the addin?</p>
           <p className="text-muted-foreground mt-1 leading-4" data-slot="aui_addin_quit_warning">
             {addinQuitWarning(activeReplies, backgroundTasks)}
@@ -87,16 +121,13 @@ export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies,
               Quit
             </button>
           </div>
-        </div>
+        </FloatingPanel>
       )}
       {view.phase === "failed" && view.error && !confirming && (
-        <div
-          role="alert"
-          data-slot="aui_addin_quit_error"
-          className="bg-popover text-destructive absolute start-0 top-full z-40 mt-1 w-64 rounded-lg border p-2 text-xs shadow-lg"
-        >
+        <FloatingPanel anchor={buttonRef.current} panelRef={panelRef} role="alert" slot="aui_addin_quit_error"
+          className="bg-popover text-destructive z-[100001] rounded-lg border p-2 text-xs shadow-lg">
           {view.error}
-        </div>
+        </FloatingPanel>
       )}
     </div>
   );

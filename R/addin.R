@@ -794,6 +794,9 @@
         !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce)) {
       ui_addons$addinQuit <- .bind_addin_quit(session, "chat_input")
     }
+    # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
+    # itself once the user is back and the app still answers.
+    ui_addons$connectionRecovery <- list(version = 1L)
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }

@@ -6,6 +6,7 @@
     "frontend_unmount": {},
     "shiny_connected": {},
     "shiny_disconnected": {},
+    "connection_gap": {"durationMs": {"type": "safe-int"}, "visibility": {"type": "enum", "values": ["visible", "hidden", "unknown"]}, "recovery": {"type": "enum", "values": ["auto_reload", "manual_reload", "page_reload"]}},
     "run_state": {"phase": {"type": "enum", "values": ["queued", "connecting", "running", "complete", "error", "cancelled"]}},
     "run_stage": {"stage": {"type": "enum", "values": ["streaming", "finalizing"]}},
     "claude_startup_summary": {"outcome": {"type": "enum", "values": ["success", "error", "cancelled"]}, "connectionKind": {"type": "enum", "values": ["cold", "reused"]}, "durationUs": {"type": "safe-int"}, "connectDurationUs": {"type": "safe-int"}, "postConnectDurationUs": {"type": "safe-int"}},
