@@ -317,6 +317,10 @@ def control(request):
     response = {}
     if subtype == "initialize":
         response = {"commands": [], "models": [], "output_styles": []}
+    elif subtype == "mcp_status":
+        # 0.5.7.9038+: the addin refreshes MCP status after every turn; a CLI with
+        # no configured servers reports an empty list.
+        response = {"mcpServers": []}
     elif subtype == "get_context_usage":
         response = {"totalTokens": 1, "rawMaxTokens": 200000}
         if os.environ.get("AUI_LONG_TASK_MODE") == "controls":
