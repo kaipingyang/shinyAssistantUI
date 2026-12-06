@@ -31,6 +31,8 @@
     )
     if (stopping) return(invisible(NULL))
     stopping <<- TRUE
+    # Plan 204: the Job's exit record says `quit`.
+    tryCatch(.aui_mark_quit(), error = function(e) NULL)
     # Plan 201: a deliberate quit must never bring the page back.
     if (is.function(on_quit)) tryCatch(on_quit(), error = function(e) NULL)
     message("[ADDIN] quit requested from the browser; stopping the app")

@@ -224,6 +224,9 @@
     cleanup_end = list(event = "storage_outcome", metrics = list(
       operation = "close", outcome = "ok", count = 1, bytes = 0)),
     turn_admitted = list(event = "run_state", metrics = list(phase = "queued")),
+    # Plan 204: an idle CLI process was closed (resumed on the next message).
+    cli_idle_close = list(event = "cli_idle_close", metrics = list(
+      idleMinutes = .diagnostics_nonnegative(metrics$idle_minutes))),
     turn_done = list(event = "run_state", metrics = list(phase = "complete")),
     turn_error = list(event = "run_state", metrics = list(phase = "error")),
     turn_cancelled = list(event = "run_state", metrics = list(phase = "cancelled")),

@@ -16,6 +16,8 @@ assistantUIServer(
   ide_context_provider = NULL,
   workspace_search_provider = NULL,
   on_action = NULL,
+  a2ui_action_handler = NULL,
+  a2ui_error_handler = NULL,
   on_session_load = NULL,
   on_feedback = NULL,
   on_rename = NULL,
@@ -68,7 +70,8 @@ assistantUIServer(
   allow_warmup = TRUE,
   max_concurrent_runs = 1L,
   diagnostics = NULL,
-  file_reference_resolver = NULL
+  file_reference_resolver = NULL,
+  keep_runs_on_disconnect = FALSE
 )
 }
 \arguments{

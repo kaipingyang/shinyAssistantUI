@@ -557,6 +557,13 @@
       ],
       "note": ""
     },
+    "page_state": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "Plan 204, Background Job only: the page's visibility and ms since the user last did something, sent at start, on visibility changes and (throttled) after activity; recorded in page_session end rows."
+    },
     "page_unload": {
       "direction": "js_to_r",
       "js": [

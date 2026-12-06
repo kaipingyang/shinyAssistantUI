@@ -71,6 +71,43 @@
   invisible(NULL)
 }
 
+# Plan 204: every Viewer call made in a session where the tracker is installed,
+# one line each in logs/viewer.log (latest ~500): UTC time, target host:port only
+# (no path or query; "file" or "proxied" when there is no host:port), and whether
+# it was the addin. This is how a Viewer pointing at an unknown port is traced.
+.viewer_call_log_path <- function() {
+  tryCatch(file.path(dirname(.aui_storage_path("logs")), "viewer.log"), error = function(e) NULL)
+}
+
+.viewer_call_target <- function(url) {
+  url <- as.character(url %||% "")[1L]
+  if (is.na(url) || !nzchar(url)) return("unknown")
+  hit <- regmatches(url, regexec("^[A-Za-z][A-Za-z0-9+.-]*://([^/:?#]+)(:([0-9]+))?", url))[[1L]]
+  if (length(hit)) {
+    host <- gsub("[^A-Za-z0-9.-]", "", hit[[2L]])
+    return(if (nzchar(hit[[4L]])) paste0(host, ":", hit[[4L]]) else host)
+  }
+  if (grepl("(^|/)p/[0-9a-f]+/", url)) return("proxied")
+  "file"
+}
+
+.viewer_call_log <- function(url, own, path = .viewer_call_log_path(), keep = 500L) {
+  if (is.null(path)) return(invisible(FALSE))
+  line <- sprintf("timestamp=%s target=%s caller=%s",
+                  format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
+                  .viewer_call_target(url), if (isTRUE(own)) "addin" else "other")
+  tryCatch({
+    suppressWarnings(dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE))
+    cat(line, "\n", file = path, append = TRUE, sep = "")
+    size <- file.info(path, extra_cols = FALSE)$size
+    if (is.finite(size) && size > keep * 160) {
+      lines <- readLines(path, warn = FALSE)
+      if (length(lines) > keep) writeLines(utils::tail(lines, keep), path)
+    }
+  }, error = function(e) NULL, warning = function(w) NULL)
+  invisible(TRUE)
+}
+
 .viewer_restore_own <- function(fn) {
   .viewer_restore_seen$own <- .viewer_restore_seen$own + 1L
   on.exit(.viewer_restore_seen$own <- max(0L, .viewer_restore_seen$own - 1L), add = TRUE)
@@ -82,7 +119,9 @@
   if (!is.function(original)) return(invisible(FALSE))   # not RStudio: nothing to track
   if (isTRUE(attr(original, "shinyAssistantUI_viewer_tracker"))) return(invisible(FALSE))
   wrapper <- function(url, height = NULL) {
-    tryCatch(.viewer_restore_note(), error = function(e) NULL)
+    own <- .viewer_restore_seen$own > 0L
+    tryCatch(.viewer_restore_note(own = own), error = function(e) NULL)
+    tryCatch(.viewer_call_log(url, own), error = function(e) NULL)
     original(url, height = height)
   }
   attr(wrapper, "shinyAssistantUI_viewer_tracker") <- TRUE
@@ -150,11 +189,18 @@
   state$cancel <- NULL
   state$disabled <- FALSE
 
-  record <- function(phase, duration_ms = 0, unload = "none") {
+  # Plan 204: `visibility` and `idleMs` describe the page when it left (the last
+  # page-state report: visible/hidden, ms since the user last did something);
+  # "unknown" with idleMs 0 when the page never reported.
+  record <- function(phase, duration_ms = 0, unload = "none", visibility = "unknown", idle_ms = 0) {
     if (!is.function(emit)) return(invisible(NULL))
+    if (!visibility %in% c("visible", "hidden")) visibility <- "unknown"
+    idle_ms <- suppressWarnings(as.numeric(idle_ms))
+    if (length(idle_ms) != 1L || is.na(idle_ms) || !is.finite(idle_ms) || idle_ms < 0) idle_ms <- 0
     tryCatch(emit("page_session", list(
       phase = phase, openSessions = state$open,
-      durationMs = max(0, round(duration_ms)), unload = unload
+      durationMs = max(0, round(duration_ms)), unload = unload,
+      visibility = visibility, idleMs = min(2^53 - 1, round(idle_ms))
     )), error = function(e) NULL)
     invisible(NULL)
   }
@@ -173,13 +219,17 @@
     record("start")
   }
 
-  session_ended <- function(reason = NULL) {
+  session_ended <- function(reason = NULL, page_state = NULL) {
     if (state$open < 1L) return(invisible(NULL))  # unmatched end: nothing was open
     started <- if (length(state$started_at)) state$started_at[[1L]] else now()
     if (length(state$started_at)) state$started_at[[1L]] <- NULL
     state$open <- max(0L, state$open - 1L)
     ide_unload <- identical(reason, "ide_unload")
-    record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none")
+    visibility <- if (is.list(page_state)) page_state$visibility %||% "unknown" else "unknown"
+    idle_ms <- if (is.list(page_state) && is.numeric(page_state$last_activity_at))
+      (now() - page_state$last_activity_at) * 1000 else 0
+    record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none",
+           visibility = visibility, idle_ms = idle_ms)
     if (state$open > 0L || state$disabled) return(invisible(NULL))
     left_at <- now()
     cancel_pending()
@@ -220,14 +270,29 @@
 }
 
 # Per Shiny session: count the page and read why it went away.
-.bind_viewer_restore <- function(restore, session, input_id) {
+.bind_viewer_restore <- function(restore, session, input_id, now = function() as.numeric(Sys.time())) {
   input_name <- paste0(as.character(input_id)[[1L]], "_page_unload")
+  # Plan 204: `<id>_page_state` = list(visibility, lastActivityAgoMs), sent by the
+  # page when its visibility changes and (throttled) after user activity.
+  state_name <- paste0(as.character(input_id)[[1L]], "_page_state")
+  page_state <- new.env(parent = emptyenv())
+  page_state$value <- NULL
+  shiny::observeEvent(session$input[[state_name]], {
+    msg <- session$input[[state_name]]
+    if (!is.list(msg)) return(invisible(NULL))
+    visibility <- if (is.character(msg$visibility) && length(msg$visibility) == 1L &&
+                      msg$visibility %in% c("visible", "hidden")) msg$visibility else "unknown"
+    ago <- suppressWarnings(as.numeric(msg$lastActivityAgoMs))
+    if (length(ago) != 1L || is.na(ago) || !is.finite(ago) || ago < 0) ago <- 0
+    page_state$value <- list(visibility = visibility, last_activity_at = now() - ago / 1000)
+    invisible(NULL)
+  }, ignoreNULL = TRUE, ignoreInit = FALSE)
   restore$session_started()
   session$onSessionEnded(function() {
     msg <- tryCatch(shiny::isolate(session$input[[input_name]]), error = function(e) NULL)
     reason <- if (is.list(msg) && is.character(msg$reason) && length(msg$reason) == 1L)
       msg$reason else NULL
-    restore$session_ended(reason)
+    restore$session_ended(reason, page_state$value)
   })
   list(version = 1L)
 }

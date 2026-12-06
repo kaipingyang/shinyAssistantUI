@@ -2,6 +2,7 @@
 
 S3method(format,aui_backend_adapter)
 S3method(print,aui_backend_adapter)
+export(addin_status)
 export(assistantUIOutput)
 export(assistantUIPage)
 export(assistantUIServer)
