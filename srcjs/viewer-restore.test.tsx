@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseViewerRestoreAddon, useViewerRestore, watchIdeUnload } from "./viewer-restore";
+import { parseViewerRestoreAddon, useViewerRestore, watchIdeUnload, watchPageState } from "./viewer-restore";
 
 const config = { addons: { viewerRestore: { version: 1 } } };
 
@@ -71,5 +71,54 @@ describe("viewer restore (Plan 201)", () => {
     renderHook(() => useViewerRestore("chat_input", {}));
     parent.dispatchEvent(new Event("pagehide"));
     expect(setInputValue).not.toHaveBeenCalled();
+  });
+});
+
+describe("page state (Plan 204)", () => {
+  const fakeDoc = (state: string) => {
+    const doc = new EventTarget() as EventTarget & { visibilityState: string };
+    doc.visibilityState = state;
+    return doc;
+  };
+
+  it("reports visibility and time since the last activity", () => {
+    let t = 1000;
+    const report = vi.fn();
+    const doc = fakeDoc("visible");
+    const target = new EventTarget();
+    const stop = watchPageState({ doc: doc as unknown as Document, target: target as unknown as Window,
+                                  report, now: () => t, throttleMs: 60_000 });
+    expect(report).toHaveBeenLastCalledWith({ visibility: "visible", lastActivityAgoMs: 0 });
+    t = 5000;
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(report).toHaveBeenLastCalledWith({ visibility: "hidden", lastActivityAgoMs: 4000 });
+    stop();
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(report).toHaveBeenCalledTimes(2);
+  });
+
+  it("throttles activity reports", () => {
+    let t = 0;
+    const report = vi.fn();
+    const target = new EventTarget();
+    watchPageState({ doc: fakeDoc("visible") as unknown as Document, target: target as unknown as Window,
+                     report, now: () => t, throttleMs: 60_000 });
+    t = 10_000; target.dispatchEvent(new Event("keydown"));
+    expect(report).toHaveBeenCalledTimes(1);           // within the throttle window
+    t = 70_000; target.dispatchEvent(new Event("pointerdown"));
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenLastCalledWith({ visibility: "visible", lastActivityAgoMs: 0 });
+  });
+
+  it("sends the page state as a priority-event input only with the addon", () => {
+    const setInputValue = vi.fn();
+    vi.stubGlobal("Shiny", { setInputValue });
+    vi.spyOn(window, "parent", "get").mockReturnValue(new EventTarget() as unknown as Window);
+    const { unmount } = renderHook(() => useViewerRestore("chat_input", config));
+    expect(setInputValue).toHaveBeenCalledWith(
+      "chat_input_page_state", expect.objectContaining({ lastActivityAgoMs: expect.any(Number) }), { priority: "event" },
+    );
+    unmount();
   });
 });

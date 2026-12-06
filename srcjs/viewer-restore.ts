@@ -46,6 +46,55 @@ export function watchIdeUnload({ self, parent, report }: WatchDeps): () => void 
   };
 }
 
+export type PageState = { visibility: "visible" | "hidden" | "unknown"; lastActivityAgoMs: number };
+
+export type PageStateDeps = {
+  doc: Document;
+  target: Window;
+  report: (state: PageState) => void;
+  now?: () => number;
+  throttleMs?: number;
+};
+
+/**
+ * Plan 204: tell the Job how the page looked before it went away: its visibility
+ * and how long ago the user last did something. Reported at start, on every
+ * visibility change and, at most once per `throttleMs`, after user activity.
+ * Returns a cleanup. Never throws.
+ */
+export function watchPageState({ doc, target, report, now = () => Date.now(), throttleMs = 60_000 }: PageStateDeps): () => void {
+  let lastActivity = now();
+  let lastReport = -Infinity;
+  const visibility = (): PageState["visibility"] => {
+    const value = doc.visibilityState;
+    return value === "visible" || value === "hidden" ? value : "unknown";
+  };
+  const send = () => {
+    lastReport = now();
+    try { report({ visibility: visibility(), lastActivityAgoMs: Math.max(0, Math.round(lastReport - lastActivity)) }); }
+    catch { /* best effort */ }
+  };
+  const onActivity = () => {
+    lastActivity = now();
+    if (now() - lastReport >= throttleMs) send();
+  };
+  const onVisibility = () => send();
+  const events = ["pointerdown", "keydown", "wheel"] as const;
+  try {
+    events.forEach((name) => target.addEventListener(name, onActivity, { passive: true }));
+    doc.addEventListener("visibilitychange", onVisibility);
+  } catch {
+    return () => {};
+  }
+  send();
+  return () => {
+    try {
+      events.forEach((name) => target.removeEventListener(name, onActivity));
+      doc.removeEventListener("visibilitychange", onVisibility);
+    } catch { /* page gone */ }
+  };
+}
+
 export function useViewerRestore(inputId: string, config: Record<string, unknown> | undefined): void {
   const enabled = useMemo(() => parseViewerRestoreAddon(config), [config]);
   useEffect(() => {
@@ -58,6 +107,14 @@ export function useViewerRestore(inputId: string, config: Record<string, unknown
       // priority "event" sends at once instead of on the next task, which would
       // never run once the page is unloading.
       report: (reason) => Shiny.setInputValue(`${inputId}_page_unload`, { reason }, { priority: "event" }),
+    });
+  }, [enabled, inputId]);
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined" || typeof document === "undefined") return undefined;
+    return watchPageState({
+      doc: document,
+      target: window,
+      report: (state) => Shiny.setInputValue(`${inputId}_page_state`, state, { priority: "event" }),
     });
   }, [enabled, inputId]);
 }

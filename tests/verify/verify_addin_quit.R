@@ -139,8 +139,13 @@ chk("the job process ends by itself", exited)
 out <- if (file.exists(file.path(work, "out.txt"))) readLines(file.path(work, "out.txt"), warn = FALSE) else character()
 chk("runApp returned normally", any(grepl("RUN_IN_JOB_RETURNED", out, fixed = TRUE)))
 log_lines <- if (file.exists(log_path)) readLines(log_path, warn = FALSE) else character()
-chk("job log records completed", any(grepl("completed", log_lines, fixed = TRUE)),
+# Plan 204: a Quit is recorded as its own exit reason, with exit code 0.
+chk("job log records the quit", any(grepl("event=quit", log_lines, fixed = TRUE) &
+                                      grepl("reason=quit", log_lines, fixed = TRUE) &
+                                      grepl("exit_code=0", log_lines, fixed = TRUE)),
     paste(utils::tail(log_lines, 2), collapse = " | "))
+chk("the instance file is removed at exit",
+    !file.exists(paste0(log_path, ".instance.json")))
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) stop("FAILED: ", paste(fail, collapse = ", "))
 cat("ADDIN_QUIT_DONE\n")

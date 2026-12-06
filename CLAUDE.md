@@ -92,6 +92,16 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   历史加载时回复仍在跑：末条标 `custom.stillRunning`（前端 `detectInterruptedTurn` 跳过）。门禁 `verify_keep_runs_on_disconnect.R`
   （假 CLI `fixtures/claude_keep_runs.py`；假 CLI 必须对未知 control（如 MCP 状态）回成功，否则进程退出）。
 
+- **插件状态与 CLI 回收（Plan 204，9045）**：Job 把 `<生命周期日志>.instance.json`（pid、启动令牌、端口、mode、版本、完整 nonce 与
+  request_key/hash、clients 快照）每 60 s 原子刷新、退出时删除；退出事件带 reason/exit_code/signal/duration_ms 与净化的 condition 摘要；
+  分到端口即写 `port_allocated`；被 SIGKILL 的 Job 由下次启动或 `addin_status()` 补写 `vanished`。`addin_status()`（导出）只探测实例文件里
+  存活进程自己的 127.0.0.1 端口。主会话 registry 为空时 `.run_claude_bg_job()` 经 `.aui_find_live_instance()` 复用存活且应答身份的 Job
+  （测试注入 `job_run` 时不复用）。Viewer 跟踪包装每次调用写 `logs/viewer.log`（只记 host:port，~500 行）。handler 按线程记录活动，
+  later 每 `cli_idle_check_seconds`（60）检查，空闲 ≥ `cli_idle_minutes`（30，0 关闭）且不忙（active/kept/compact/初始化/审批卡片/
+  后台 Task/coordinator busy）则 `retire_threads(async=TRUE)`，诊断 `cli_idle_close`。`.disconnect_claude_client_safely()` 断开前记下
+  CLI 进程树（pid+启动令牌），断开后结束残留后代。page_session 行新增 visibility/idleMs（前端 `<id>_page_state`）。
+  名称注意：`R/storage-layout.R` 已有 `.aui_write_json_atomic(value, path)` / `.aui_read_json`，实例代码用 `.aui_instance_*`。
+  门禁 `verify_idle_cli_reclaim.R`（假 CLI，短空闲）。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 

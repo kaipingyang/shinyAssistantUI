@@ -1446,7 +1446,8 @@
 # record specs, environment values, condition text, prompts, or responses.
 .claude_bg_log_event <- function(path, event, mode = NULL, generation = NULL,
                                  nonce = NULL, port = NULL, condition = NULL,
-                                 duration_ms = NULL) {
+                                 duration_ms = NULL, summary = NULL,
+                                 reason = NULL, exit_code = NULL, signal = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1469,7 +1470,13 @@
         as.character(utils::packageVersion("shinyAssistantUI")),
         error = function(e) "unknown"
       ),
-      condition_class = if (!is.null(condition)) class(condition)[[1L]] else NULL
+      condition_class = if (!is.null(condition)) class(condition)[[1L]] else NULL,
+      # Plan 204: a short, log-safe error summary (see .aui_condition_summary()).
+      condition = summary,
+      # Plan 204: exit records (normal/quit/error/killed/vanished).
+      reason = reason,
+      exit_code = exit_code,
+      signal = signal
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -1773,11 +1780,22 @@
                                log_path = NULL, nonce = NULL, mode = NULL,
                                startup_dir = NULL, diagnostics = NULL) {
   outcome <- "stopped"
+  failure_summary <- NULL
+  stop_instance <- function() invisible(FALSE)
   on.exit(.claude_bg_remove_startup_dir(startup_dir), add = TRUE)
+  # Plan 204: a Job killed by a signal earlier left its instance file behind.
+  if (!is.null(log_path)) tryCatch(.aui_sweep_stale_instances(dirname(log_path)), error = function(e) NULL)
   .claude_bg_log_event(log_path, "starting", mode = mode, nonce = nonce, port = port)
-  on.exit(.claude_bg_log_event(
-    log_path, outcome, mode = mode, nonce = nonce, port = port
-  ), add = TRUE)
+  started <- proc.time()[["elapsed"]]
+  on.exit({
+    stop_instance()
+    final <- .aui_exit_outcome(outcome)
+    exit <- .aui_exit_details(final)
+    .claude_bg_log_event(log_path, final, mode = mode, nonce = nonce, port = port,
+                         summary = failure_summary, reason = exit$reason,
+                         exit_code = exit$exit_code, signal = exit$signal,
+                         duration_ms = round(max(0, proc.time()[["elapsed"]] - started) * 1000))
+  }, add = TRUE)
   tryCatch({
     spec <- readRDS(spec_path)
     launch_contract <- spec$launch_contract
@@ -1814,13 +1832,34 @@
       viewer_restore_request = .viewer_restore_request_path(log_path)
     ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
+    # Plan 204: what addin_status() reads; refreshed every minute, removed at exit.
+    stop_instance <- .aui_instance_start_writer(.aui_instance_path(log_path), list(
+      version = 1L, pid = Sys.getpid(), start_token = .aui_process_token(Sys.getpid()),
+      host = host, port = as.integer(port), mode = mode,
+      nonce_prefix = substr(as.character(nonce %||% ""), 1L, 8L),
+      # The full nonce is what the instance's page echoes; it is required to
+      # confirm the identity before a later R session reuses the Job (it is
+      # already in the lifecycle log of the same private directory).
+      nonce = as.character(nonce %||% ""),
+      generation = spec[[paste0(prefix, "generation")]] %||% NA_integer_,
+      request_key = spec[[paste0(prefix, "request_key")]] %||% NA_character_,
+      request_hash = spec[[paste0(prefix, "request_hash")]] %||% NA_character_,
+      package_version = as.character(utils::packageVersion("shinyAssistantUI")),
+      started_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      log = log_path
+    ))
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
     result
+  }, interrupt = function(e) {
+    # RStudio's "Stop" on the Job interrupts R first.
+    outcome <<- "interrupted"
+    invisible(NULL)
   }, error = function(e) {
     outcome <<- "failed"
+    failure_summary <<- .aui_condition_summary(e)
     .claude_bg_log_event(log_path, "failed", mode = mode, nonce = nonce,
-                         port = port, condition = e)
+                         port = port, condition = e, summary = failure_summary)
     stop(e)
   })
 }
@@ -1830,6 +1869,7 @@
     spec, host = "127.0.0.1", port = NULL, libpaths = .libPaths(),
     job_run = NULL, show_viewer = NULL,
     watch_viewer_restore = is.null(show_viewer),
+    reuse_instances = is.null(job_run),
     wait_ready = .claude_wait_for_instance,
     registry = .claude_bg_registry,
     port_factory = .claude_random_port,
@@ -1844,6 +1884,7 @@
   stopifnot(is.environment(registry))
   # Evaluate before `show_viewer` gets its default below (lazy default argument).
   watch_viewer_restore <- isTRUE(watch_viewer_restore)
+  reuse_instances <- isTRUE(reuse_instances)  # evaluated before job_run gets a default
   bg <- .claude_bg_backend(backend)
   if (!is.list(package_identity) ||
       !is.character(package_identity$path) || length(package_identity$path) != 1L ||
@@ -1947,6 +1988,35 @@
     }
   }
 
+  # Plan 204: nothing in this R session's registry (e.g. after Restart R), but a
+  # Job for the same request may still be running: reuse it when its process is
+  # alive and its own port answers with its identity; otherwise drop the stale
+  # instance file and never reuse its old address.
+  if (is.null(existing) && isTRUE(reuse_instances)) {
+    found <- tryCatch(.aui_find_live_instance(
+      key, .aui_raw_hash(fingerprint),
+      probe = function(instance) probe_record(instance)
+    ), error = function(e) NULL)
+    if (is.list(found)) {
+      adopted <- list(
+        backend = bg$id, fingerprint = fingerprint, mode = found$mode,
+        project = request$project, workspace_projects = request$workspace_projects,
+        console_url = request$console_url %||% NULL,
+        generation = as.integer(found$generation %||% 1L), transaction_id = found$nonce,
+        nonce = found$nonce, job_id = NULL, host = found$host, port = as.integer(found$port),
+        url = sprintf("http://%s:%d", found$host, as.integer(found$port)),
+        script = NULL, spec_path = NULL, log_path = found$log, startup_dir = NULL,
+        status = "ready", job_state = NA_character_,
+        created_at = Sys.time(), last_checked_at = Sys.time()
+      )
+      assign(key, adopted, envir = registry)
+      .claude_bg_log_event(adopted$log_path, "adopted", mode = adopted$mode,
+                           generation = adopted$generation, port = adopted$port)
+      open_viewer(adopted)
+      return(.claude_bg_result(adopted, ready = TRUE, reused = TRUE))
+    }
+  }
+
   previous <- existing
   generation <- if (!is.null(existing)) as.integer(existing$generation) + 1L else 1L
   mode <- .claude_bg_mode(request)
@@ -1999,6 +2069,10 @@
       ))
     }
     log_value <- as.character(log_value)[[1L]]
+    # Plan 204: the port is recorded before the Job is submitted, so a port the
+    # Viewer points at can always be traced to the launch that got it.
+    .claude_bg_log_event(log_value, "port_allocated", mode = mode, generation = generation,
+                         port = port_value)
     spec_value <- tempfile("claude-addin-spec-", fileext = ".rds")
     script_value <- tempfile("claude-addin-job-", fileext = ".R")
     # Field names come from the backend (Claude: the historical `.claude_bg_*`).
@@ -2014,6 +2088,9 @@
     materialized[[field("package_path")]] <- as.character(package_identity$path)[[1L]]
     materialized[[field("package_version")]] <- as.character(package_identity$version)[[1L]]
     materialized[[field("backend")]] <- bg$id
+    # Plan 204: lets a later R session find this Job again from its instance file.
+    materialized[[field("request_key")]] <- key
+    materialized[[field("request_hash")]] <- .aui_raw_hash(fingerprint)
     saveRDS(materialized, spec_value)
     writeLines(.claude_bg_launch_script(
       spec_value, port_value, host, libpaths,

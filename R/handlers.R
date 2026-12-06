@@ -1267,8 +1267,60 @@ make_ellmer_session_loader <- function(store) {
 # Disconnect one SDK client without allowing an interruptible processx wait to
 # abort the rest of the cleanup. A second attempt handles an interrupt that
 # landed before the SDK could clear its transport reference.
-.disconnect_claude_client_safely <- function(client, attempts = 2L) {
+# Plan 204: minutes a thread's CLI may stay idle before it is closed (the
+# session id is kept; the next message resumes it). 0/NA disables.
+.claude_cli_idle_minutes <- function() {
+  value <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.cli_idle_minutes", 30)))
+  if (length(value) != 1L || is.na(value) || !is.finite(value) || value <= 0) NA_real_ else value
+}
+
+.claude_cli_idle_check_seconds <- function() {
+  value <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.cli_idle_check_seconds", 60)))
+  if (length(value) != 1L || is.na(value) || !is.finite(value) || value < 0.5) 60 else value
+}
+
+# Plan 204: the CLI process of an SDK client (NA for custom/fake transports).
+.claude_client_pid <- function(client) {
+  pid <- tryCatch({
+    transport <- client$.__enclos_env__$private$transport
+    process <- transport$.__enclos_env__$private$proc
+    if (is.null(process)) NA_integer_ else as.integer(process$get_pid())
+  }, error = function(error) NA_integer_)
+  if (length(pid) != 1L) NA_integer_ else pid
+}
+
+# The SDK interrupts, then kills the CLI process itself; when it has to kill,
+# the CLI's own children (MCP servers, background shells) are left behind.
+# Remember the tree before disconnecting and end what is still running after
+# (start-token checked, so a recycled pid is never touched).
+.claude_process_tree <- function(pid) {
+  pid <- suppressWarnings(as.integer(pid))
+  if (is.na(pid) || pid < 1L) return(list())
+  pids <- unique(c(pid, tryCatch(.owned_descendant_pids(pid), error = function(error) integer())))
+  rows <- lapply(pids, function(p) list(pid = p, token = .aui_process_token(p)))
+  Filter(function(row) !is.na(row$token), rows)
+}
+
+.claude_end_process_tree <- function(tree, timeout_ms = 500L) {
+  ended <- 0L
+  for (row in rev(tree)) {
+    if (!.aui_pid_alive(row$pid, row$token)) next
+    result <- tryCatch(.native_terminate_process(row$pid, row$token, timeout_ms),
+                       error = function(error) "unsupported")
+    if (identical(result, "unsupported")) {
+      result <- if (isTRUE(tryCatch(tools::pskill(row$pid, tools::SIGTERM), error = function(e) FALSE)))
+        "signalled" else "error"
+    }
+    if (!identical(result, "error")) ended <- ended + 1L
+  }
+  invisible(ended)
+}
+
+.disconnect_claude_client_safely <- function(client, attempts = 2L,
+                                            tree = .claude_process_tree(.claude_client_pid(client))) {
   if (is.null(client)) return(invisible(TRUE))
+  force(tree)
+  on.exit(tryCatch(.claude_end_process_tree(tree), error = function(error) NULL), add = TRUE)
   attempts <- max(1L, as.integer(attempts))
   for (attempt in seq_len(attempts)) {
     completed <- FALSE
@@ -3851,6 +3903,99 @@ make_claude_handler <- function(options       = NULL,
   owner_serial <- 0L
   retire_serial <- 0L
 
+  # Plan 204: close a thread's CLI after it has been idle for a while. The
+  # session id is kept, so the next message resumes the conversation.
+  client_activity <- list()
+  touch_client <- function(thread_id) {
+    client_activity[[thread_id]] <<- Sys.time()
+    invisible(NULL)
+  }
+  thread_busy <- function(thread_id) {
+    record <- consumer_records[[thread_id]]
+    route <- persistent_routes[[thread_id]]
+    isTRUE(active_turns[[thread_id]]) || isTRUE(compact_in_progress[[thread_id]]) ||
+      !is.null(kept_turns[[thread_id]]) || !is.null(pending_connections[[thread_id]]) ||
+      length(approval_cards[[thread_id]]) > 0L ||
+      (!is.null(record) && !isTRUE(record$retired) &&
+         isTRUE(tryCatch(record$coordinator$is_busy(), error = function(error) TRUE))) ||
+      (!is.null(route) && length(tryCatch(route$background_tasks$active_ids(),
+                                          error = function(error) "unknown")) > 0L)
+  }
+  emit_handler_diagnostics <- function(event, metrics) {
+    callbacks <- .diagnostics_unique_callbacks(lapply(persistent_routes, function(route) route$on_diagnostics))
+    for (callback in callbacks) {
+      tryCatch(.call_compatible_callback(callback, list(event = event, metrics = metrics)),
+               error = function(error) NULL)
+    }
+    invisible(NULL)
+  }
+  reap_idle_clients <- function(now = Sys.time()) {
+    minutes <- .claude_cli_idle_minutes()
+    if (is.na(minutes)) return(invisible(character(0)))
+    closed <- character(0)
+    for (thread_id in names(clients)) {
+      if (is.null(clients[[thread_id]])) next
+      if (thread_busy(thread_id)) {
+        touch_client(thread_id)
+        next
+      }
+      last <- client_activity[[thread_id]]
+      if (is.null(last)) {
+        touch_client(thread_id)
+        next
+      }
+      idle <- as.numeric(difftime(now, last, units = "mins"))
+      if (idle < minutes) next
+      client_activity[[thread_id]] <<- NULL
+      retire_threads(thread_id, async = TRUE)
+      closed <- c(closed, thread_id)
+      message("[CLAUDE] closed an idle Claude Code process (", round(idle),
+              " min idle); the next message resumes the conversation")
+      emit_handler_diagnostics("cli_idle_close", list(idle_minutes = round(idle)))
+    }
+    invisible(closed)
+  }
+  reaper <- new.env(parent = emptyenv())
+  reaper$cancel <- NULL
+  reaper$closed <- FALSE
+  ensure_reaper <- function() {
+    if (isTRUE(reaper$closed) || is.function(reaper$cancel) || is.na(.claude_cli_idle_minutes())) {
+      return(invisible(NULL))
+    }
+    tick <- function() {
+      reaper$cancel <- NULL
+      if (isTRUE(reaper$closed)) return(invisible(NULL))
+      tryCatch(reap_idle_clients(), error = function(error) NULL)
+      if (length(clients)) ensure_reaper()
+      invisible(NULL)
+    }
+    reaper$cancel <- later::later(tick, delay = .claude_cli_idle_check_seconds())
+    invisible(NULL)
+  }
+  stop_reaper <- function() {
+    reaper$closed <- TRUE
+    cancel <- reaper$cancel
+    reaper$cancel <- NULL
+    if (is.function(cancel)) tryCatch(cancel(), error = function(error) NULL)
+    invisible(NULL)
+  }
+  clients_snapshot <- function() {
+    lapply(names(clients), function(thread_id) {
+      client <- clients[[thread_id]]
+      sid <- tryCatch(as.character(session_map[[thread_id]] %||% read_session_id(thread_id) %||% "")[1L],
+                      error = function(error) "")
+      if (is.na(sid)) sid <- ""
+      last <- client_activity[[thread_id]]
+      list(thread = substr(thread_id, 1L, 8L),
+           session = if (nzchar(sid)) substr(sid, 1L, 8L) else NA_character_,
+           pid = .claude_client_pid(client),
+           last_activity = if (is.null(last)) NA_character_ else
+             format(last, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+           busy = isTRUE(tryCatch(thread_busy(thread_id), error = function(error) FALSE)))
+    })
+  }
+  unregister_clients_snapshot <- .aui_register_clients_snapshot(clients_snapshot)
+
   memory_gc_tracker <- .new_memory_guard_gc_tracker(.claude_full_gc)
   memory_runtime_metrics <- function() {
     records <- Filter(Negate(is.null), consumer_records)
@@ -4458,7 +4603,11 @@ make_claude_handler <- function(options       = NULL,
     client <- .new_claude_client(client_options)
     result <- .connect_registered_claude_client(
       client,
-      register = function(x) clients[[thread_id]] <<- x,
+      register = function(x) {
+        clients[[thread_id]] <<- x
+        touch_client(thread_id)
+        ensure_reaper()
+      },
       unregister = function(x) {
         if (identical(clients[[thread_id]], x)) clients[[thread_id]] <<- NULL
       },
@@ -5328,8 +5477,10 @@ make_claude_handler <- function(options       = NULL,
           return(invisible(NULL))
         }
         compact_in_progress[[thread_id]] <<- TRUE
+        touch_client(thread_id)
         release_compact <- function() {
           compact_in_progress[[thread_id]] <<- NULL
+          touch_client(thread_id)
           flush_pending_client_reset()
           invisible(NULL)
         }
@@ -5493,6 +5644,8 @@ make_claude_handler <- function(options       = NULL,
   # 通过 attr 暴露给 assistantUIServer，在 session 结束时调用，防止长生命周期
   # Shiny session 不断新建线程导致子进程累积泄漏。
   cleanup <- function() {
+    stop_reaper()
+    unregister_clients_snapshot()
     memory_guard$dispose()
     usage_probe_manager$close()
     retire_threads(
@@ -5642,6 +5795,7 @@ make_claude_handler <- function(options       = NULL,
     rm(ui_callbacks, original_on_error)
 
     active_turns[[thread_id]] <<- TRUE
+    touch_client(thread_id)
     active_turn_owners[[thread_id]] <<- ui_owner
     usage_generation <- as.integer(usage_generations[[thread_id]] %||% 0L) + 1L
     usage_generations[[thread_id]] <<- usage_generation
@@ -5724,6 +5878,7 @@ make_claude_handler <- function(options       = NULL,
         report_startup(if (cancel_requested || isTRUE(is_cancelled())) "cancelled" else "error")
       }
       active_turns[[thread_id]] <<- NULL
+      touch_client(thread_id)
       if (identical(active_turn_owners[[thread_id]], ui_owner)) {
         active_turn_owners[[thread_id]] <<- NULL
       }
@@ -7027,6 +7182,20 @@ make_claude_handler <- function(options       = NULL,
   # internals differ between coro releases.
   attr(handler_fn, ".coroutine_source") <- .coro_source(handler_fn)
   attr(handler_fn, "cleanup") <- cleanup
+  # Plan 204 test hooks.
+  attr(handler_fn, ".reap_idle_clients") <- reap_idle_clients
+  attr(handler_fn, ".touch_client") <- function(thread_id, at = Sys.time()) {
+    client_activity[[as.character(thread_id)[[1L]]]] <<- at
+    invisible(TRUE)
+  }
+  attr(handler_fn, ".clients_snapshot") <- clients_snapshot
+  attr(handler_fn, ".register_client") <- function(thread_id, client) {
+    thread_id <- as.character(thread_id)[[1L]]
+    clients[[thread_id]] <<- client
+    touch_client(thread_id)
+    invisible(TRUE)
+  }
+  attr(handler_fn, ".has_client") <- function(thread_id) !is.null(clients[[as.character(thread_id)[[1L]]]])
   attr(handler_fn, "attach_ui_owner") <- attach_ui_owner
   attr(handler_fn, "detach_ui_owner") <- detach_ui_owner
   # Plan 203: a Background Job keeps a running reply when its page goes away.

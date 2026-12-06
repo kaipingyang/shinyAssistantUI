@@ -183,7 +183,7 @@ def main():
     if "--version" in sys.argv:
         print("2.1.0 (local keep-runs fixture)")
         return
-    observe("connected")
+    observe("connected", pid=os.getpid())
     for line in sys.stdin:
         request = json.loads(line)
         if request["type"] == "control_request":
@@ -201,3 +201,6 @@ if __name__ == "__main__":
         main()
     finally:
         STOP.set()
+        # Plan 204: the idle-reclaim gate checks that a closed CLI really ends.
+        if "--version" not in sys.argv:
+            observe("exited")

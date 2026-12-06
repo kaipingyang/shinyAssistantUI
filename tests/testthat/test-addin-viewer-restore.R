@@ -154,15 +154,19 @@ test_that("session lifecycle is written to diagnostics without identifiers", {
   expect_identical(h$events[[2]]$unload, "ide_unload")
   expect_identical(h$events[[3]]$durationMs, 0)
   for (event in h$events) {
-    expect_setequal(names(event), c("event", "phase", "openSessions", "durationMs", "unload"))
+    # Plan 204 added the page's visibility and idle time when it left.
+    expect_setequal(names(event), c("event", "phase", "openSessions", "durationMs", "unload",
+                                    "visibility", "idleMs"))
   }
 })
 
 test_that("page_session rows pass the canonical diagnostics schema", {
   row <- getFromNamespace(".diagnostics_safe_event", "shinyAssistantUI")
-  ok <- row("backend", "page_session", list(phase = "end", openSessions = 0, durationMs = 1500, unload = "ide_unload"))
+  ok <- row("backend", "page_session", list(phase = "end", openSessions = 0, durationMs = 1500, unload = "ide_unload",
+                                             visibility = "hidden", idleMs = 2500))
   expect_false(is.null(ok))
-  bad <- row("backend", "page_session", list(phase = "teleport", openSessions = 0, durationMs = 1, unload = "none"))
+  bad <- row("backend", "page_session", list(phase = "teleport", openSessions = 0, durationMs = 1, unload = "none",
+                                              visibility = "visible", idleMs = 0))
   expect_null(bad)
 })
 
@@ -173,15 +177,18 @@ test_that("the restorer is wired into the Job page server", {
                   schedule = function(callback, delay) function() NULL)
   bind <- getFromNamespace(".bind_viewer_restore", "shinyAssistantUI")
   restore$session_started <- function() seen <<- c(seen, "start")
-  restore$session_ended <- function(reason) seen <<- c(seen, paste0("end:", reason %||% "none"))
+  restore$session_ended <- function(reason, page_state = NULL) {
+    seen <<- c(seen, paste0("end:", reason %||% "none", ":", page_state$visibility %||% "none"))
+  }
   config <- NULL
   shiny::testServer(function(input, output, session) {
     config <<- bind(restore, session, "chat_input")
   }, {
+    session$setInputs(chat_input_page_state = list(visibility = "hidden", lastActivityAgoMs = 1500))
     session$setInputs(chat_input_page_unload = list(reason = "ide_unload"))
   })
   expect_identical(config, list(version = 1L))
-  expect_identical(seen, c("start", "end:ide_unload"))
+  expect_identical(seen, c("start", "end:ide_unload:hidden"))
 })
 
 # ── Plan 201 revision: the Job asks, the main session shows ─────────────────────
