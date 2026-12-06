@@ -17,16 +17,23 @@ export function formatElapsed(ms: number): string {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-export function summarizeActivity(activity: BackgroundActivity): string {
+export type ActivitySegment = { kind: "running" | "failed" | "finished"; text: string };
+
+/** LOCAL-002: the summary in parts, so each part gets its own colour. */
+export function summarizeActivitySegments(activity: BackgroundActivity): ActivitySegment[] {
   const running: string[] = [];
   if (activity.counts.agents) running.push(plural(activity.counts.agents, "agent"));
   if (activity.counts.shells) running.push(plural(activity.counts.shells, "shell"));
-  const parts: string[] = [];
-  if (running.length) parts.push(`${running.join(" · ")} running`);
-  if (activity.counts.failed) parts.push(`${activity.counts.failed} failed`);
+  const parts: ActivitySegment[] = [];
+  if (running.length) parts.push({ kind: "running", text: `${running.join(" · ")} running` });
+  if (activity.counts.failed) parts.push({ kind: "failed", text: `${activity.counts.failed} failed` });
   const ok = activity.counts.finished - (activity.counts.failed ?? 0);
-  if (ok > 0) parts.push(`${ok} just finished`);
-  return parts.join(" · ");
+  if (ok > 0) parts.push({ kind: "finished", text: `${ok} just finished` });
+  return parts;
+}
+
+export function summarizeActivity(activity: BackgroundActivity): string {
+  return summarizeActivitySegments(activity).map((part) => part.text).join(" · ");
 }
 
 export type ActivityTone = "approval" | "failed" | "running" | "idle";
@@ -238,6 +245,7 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
   if (!visible) return null;
   const tone = activityTone(activity, pendingApprovals);
   const summary = summarizeActivity(activity);
+  const segments = summarizeActivitySegments(activity);
   return (
     <div ref={rootRef} data-slot="aui_background_activity_root">
       {open && (
@@ -268,6 +276,7 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
         type="button"
         data-slot="aui_background_activity"
         data-tone={tone}
+        data-running={activity.counts.agents + activity.counts.shells > 0 ? "true" : "false"}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`Background activity: ${summary}${tone === "approval" ? " · waiting for your approval" : ""}`}
@@ -275,8 +284,20 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
         className="aui-activity-bar flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/60"
       >
         <span aria-hidden data-slot="aui_background_activity_dot" className="aui-activity-dot inline-block size-2 shrink-0 rounded-full" />
-        <span className="min-w-0 flex-1 truncate">
-          {summary}{tone === "approval" ? " · waiting for approval" : ""}
+        <span className="min-w-0 flex-1 truncate" data-slot="aui_background_activity_summary">
+          {/* LOCAL-002: each part its own colour; only "N failed" is red. */}
+          {segments.map((part, index) => (
+            <span key={part.kind}>
+              {index > 0 && <span className="aui-activity-sep"> · </span>}
+              <span data-segment={part.kind} className="aui-activity-segment">{part.text}</span>
+            </span>
+          ))}
+          {tone === "approval" && (
+            <span>
+              <span className="aui-activity-sep"> · </span>
+              <span data-segment="approval" className="aui-activity-segment">waiting for approval</span>
+            </span>
+          )}
         </span>
         {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronUpIcon className="size-3.5" />}
       </button>

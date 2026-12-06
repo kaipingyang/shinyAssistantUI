@@ -70,10 +70,13 @@ chk("no activity bar before any background task", isTRUE(ev("!document.querySele
 send("launch")
 chk("bar summarizes running agents and shells",
     waitf(paste0(bar_text, ".includes('2 agents · 3 shells running')")), ev(bar_text) %||% "")
-tone <- function() ev("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(!b)return null;const s=getComputedStyle(b);return JSON.stringify({tone:b.dataset.tone,color:s.color,weight:s.fontWeight})})()")
+# LOCAL-002: colour per part of the summary. `seg(kind)` = computed colour/weight of that part.
+tone <- function() ev(paste0("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(!b)return null;",
+  "const seg=k=>{const e=b.querySelector('[data-segment='+k+']');if(!e)return null;const s=getComputedStyle(e);return {color:s.color,weight:s.fontWeight}};",
+  "return JSON.stringify({tone:b.dataset.tone,running:seg('running'),failed:seg('failed'),finished:seg('finished')})})()"))
 running <- jsonlite::fromJSON(tone() %||% "{}")
-chk("running work: link blue and bold", identical(running$tone, "running") && as.integer(running$weight) >= 600 &&
-      grepl("37, 99, 235", running$color, fixed = TRUE), tone())
+chk("running work: link blue and bold", identical(running$tone, "running") && as.integer(running$running$weight) >= 600 &&
+      grepl("37, 99, 235", running$running$color, fixed = TRUE), tone())
 chk("running work: the dot breathes", isTRUE(ev("getComputedStyle(document.querySelector('[data-slot=aui_background_activity_dot]')).animationName==='aui-activity-breathe'")))
 chk("bar sits under the composer input",
     isTRUE(ev("(()=>{const bar=document.querySelector('[data-slot=aui_background_activity]').getBoundingClientRect();const input=document.querySelector('.aui-lexical-input').getBoundingClientRect();return bar.top>=input.bottom-1})()")))
@@ -142,14 +145,19 @@ shot("05-finished")
 close_panel()
 # ── Plan 202: tones and the popover header ─────────────────────────────────────
 idle <- jsonlite::fromJSON(tone() %||% "{}")
-chk("only finished work: the bar is quiet grey", identical(idle$tone, "idle") && as.integer(idle$weight) < 600, tone())
+chk("only finished work: the bar is quiet grey", identical(idle$tone, "idle") && is.null(idle$running) &&
+      !is.null(idle$finished) && as.integer(idle$finished$weight) < 600, tone())
 send("fail"); waitf("document.body.innerText.includes('A shell failed.')")
 failed <- jsonlite::fromJSON(tone() %||% "{}")
 chk("a recent failure: red, bold, with the count",
-    identical(failed$tone, "failed") && as.integer(failed$weight) >= 600 && grepl("1 failed", ev(bar_text) %||% "", fixed = TRUE),
+    identical(failed$tone, "failed") && as.integer(failed$failed$weight) >= 600 &&
+      !grepl("37, 99, 235", failed$failed$color, fixed = TRUE) && grepl("1 failed", ev(bar_text) %||% "", fixed = TRUE),
     paste(tone(), ev(bar_text)))
 send("many"); waitf("document.body.innerText.includes('Started 25 shells.')")
-chk("a failure still shows while other work runs", identical(jsonlite::fromJSON(tone() %||% "{}")$tone, "failed"), tone())
+mixed <- jsonlite::fromJSON(tone() %||% "{}")
+chk("only the failed part is red while other work runs (LOCAL-002)",
+    !is.null(mixed$failed) && !is.null(mixed$running) && grepl("37, 99, 235", mixed$running$color, fixed = TRUE) &&
+      identical(mixed$failed$color, failed$failed$color) && !identical(mixed$running$color, mixed$failed$color), tone())
 open_panel()
 chk("many tasks: the list scrolls inside the popover", isTRUE(ev(paste0(
   "(()=>{const l=document.querySelector('[data-slot=aui_background_panel_list]');return !!l&&l.scrollHeight>l.clientHeight+10})()"))))

@@ -487,21 +487,25 @@
    Colours are widget variables, so the host's Bootstrap utilities cannot change them. */
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-dot { background-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent); }
-.aui-root .aui-activity-bar[data-tone="running"] { color: var(--aui-link-color); font-weight: 600; }
-.aui-root .aui-activity-bar[data-tone="running"] .aui-activity-dot {
+/* LOCAL-002: colour per part of the summary, not the whole line. */
+.aui-root .aui-activity-segment[data-segment="running"] { color: var(--aui-link-color); font-weight: 600; }
+.aui-root .aui-activity-segment[data-segment="failed"] { color: var(--destructive); font-weight: 600; }
+.aui-root .aui-activity-segment[data-segment="approval"] { color: #B45309; font-weight: 600; }
+.aui-root .aui-activity-segment[data-segment="finished"] { color: var(--muted-foreground); font-weight: 400; }
+/* The dot follows the most important state: approval, then running, then a failure. */
+.aui-root .aui-activity-bar[data-tone="running"] .aui-activity-dot,
+.aui-root .aui-activity-bar[data-running="true"]:not([data-tone="approval"]) .aui-activity-dot {
   background-color: var(--aui-link-color);
   animation: aui-activity-breathe 2.4s ease-in-out infinite;
 }
-.aui-root .aui-activity-bar[data-tone="approval"] { color: #B45309; font-weight: 600; }
 .aui-root .aui-activity-bar[data-tone="approval"] .aui-activity-dot { background-color: #D97706; }
-.aui-root .aui-activity-bar[data-tone="failed"] { color: var(--destructive); font-weight: 600; }
-.aui-root .aui-activity-bar[data-tone="failed"] .aui-activity-dot { background-color: var(--destructive); }
+.aui-root .aui-activity-bar[data-tone="failed"]:not([data-running="true"]) .aui-activity-dot { background-color: var(--destructive); }
 @keyframes aui-activity-breathe {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .aui-root .aui-activity-bar[data-tone="running"] .aui-activity-dot { animation: none; }
+  .aui-root .aui-activity-bar .aui-activity-dot { animation: none !important; }
 }
 /* "Open in panel →" in the activity popover header uses the link colour. */
 .aui-root .aui-web-link-color { color: var(--aui-link-color); }

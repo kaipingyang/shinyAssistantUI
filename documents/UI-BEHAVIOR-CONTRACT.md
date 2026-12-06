@@ -125,6 +125,6 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 ## Viewer restore (Plan 201; gates `verify_viewer_restore.R`, real-RStudio `case_viewer_restore.R`)
 
-1. When the IDE page unloads and no addin page reconnects within 20 s, the addin is shown in the Viewer again (by the main R session; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
-2. Closing or replacing only the addin page, or showing something else in the Viewer, never takes the Viewer back; the Job output prints how to reopen from the Addins menu.
+1. When the addin page goes away for any reason other than Quit (IDE reload, or the Viewer emptied without one) and no addin page reconnects within 20 s, the addin is shown in the Viewer again (by the main R session; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
+2. If, after the page left, the Viewer was given to other content (a widget, another app), the addin does not take it back. Clearing the addin page by hand also brings it back after 20 s; Quit addin closes it for good.
 3. After Quit addin nothing is restored; the main-session check ends when the Job stops answering.
