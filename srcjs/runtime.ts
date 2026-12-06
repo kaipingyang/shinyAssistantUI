@@ -530,6 +530,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // onSessions 到达时用 server 列表替换 localStorage 线程，但保留这些本地新建线程，
   // 避免把用户正在进行的对话丢掉。
   const thisSessionThreadIds = useRef(new Set<string>());
+  // Plan 209: threads that sent a thread-scoped action (mode, model, thinking, MCP…).
+  const actionThreadIdsRef = useRef(new Set<string>());
   // Expire one pending initial history request. A matching late response after
   // expiry is ignored (requestId no longer pending) and a revisit retries.
   const expireInitialHistoryRequest = useCallback((threadId: string, requestId: string) => {
@@ -3387,6 +3389,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       }, TASK_STOP_CONFIRM_TIMEOUT_MS);
     }
     actionAckRefs.current.set(requestId, target);
+    actionThreadIdsRef.current.add(threadId);
     bridge.current.sendAction(
       item.id,
       threadId,
@@ -3624,10 +3627,84 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // ── new thread creation ──────────────────────────────────────────────────
   // Workspace folder actions pass an explicit project so thread ownership does
   // not depend on whichever workingDir happened to be selected previously.
+  // Plan 209: a chat made in this page that never got a message, a thread action
+  // (mode, model…), a queued or
+  // pending send, a run, a draft, attachments or a manual title is a placeholder.
+  // "New chat" reuses it, and leaving it drops its row, so blank rows never pile up.
+  const isBlankLocalThread = useCallback((threadId: string) => {
+    if (!thisSessionThreadIds.current.has(threadId) ||
+        serverSessionIdsRef.current.has(threadId) ||
+        deletedThreadIdsRef.current.has(threadId) ||
+        activeRunsRef.current.has(threadId) ||
+        actionThreadIdsRef.current.has(threadId) ||
+        manualTitleIds.current.has(threadId)) return false;
+    if ((messagesMapRef.current[threadId]?.length ?? 0) > 0) return false;
+    if ((messageQueueRef.current.get(threadId)?.length ?? 0) > 0) return false;
+    if (pendingSubmissionsRef.current.some((item) => item.threadId === threadId)) return false;
+    if (threadId === currentThreadIdRef.current) {
+      const composer = runtimeRef.current?.thread.composer.getState() as
+        { text?: string; attachments?: readonly unknown[] } | undefined;
+      if ((composer?.text ?? "").trim().length > 0) return false;
+      if ((composer?.attachments?.length ?? 0) > 0) return false;
+    } else if ((composerDraftsRef.current.get(threadId) ?? "").trim().length > 0) {
+      return false;
+    }
+    return true;
+  }, []);
+
+  // Drop blank placeholders other than `keepId` (call before switching away so
+  // the live composer still belongs to the thread being left).
+  const dropBlankLocalThreads = useCallback((keepId: string) => {
+    const drop = Array.from(thisSessionThreadIds.current)
+      .filter((id) => id !== keepId && isBlankLocalThread(id));
+    if (drop.length === 0) return;
+    const dropped = new Set(drop);
+    for (const id of drop) {
+      thisSessionThreadIds.current.delete(id);
+      knownThreadIdsRef.current.delete(id);
+      threadProjectsRef.current.delete(id);
+      composerDraftsRef.current.delete(id);
+      sessionLoadStates.current.delete(id);
+    }
+    setThreads((previous) => {
+      const next = previous.filter((thread) => !dropped.has(thread.id));
+      if (next.length === previous.length) return previous;
+      saveThreads(inputId, usesClientPersistence, next);
+      return next;
+    });
+    setMessagesMap((previous) => {
+      if (!drop.some((id) => id in previous)) return previous;
+      const next = { ...previous };
+      for (const id of drop) delete next[id];
+      return next;
+    });
+  }, [inputId, usesClientPersistence, isBlankLocalThread, setMessagesMap]);
+
   const createNewThread = useCallback((projectOverride?: string) => {
     const explicitProject = typeof projectOverride === "string" && projectOverride.length > 0
       ? projectOverride
       : undefined;
+    const targetProject = workspaceMode
+      ? explicitProject ?? (workingDirRef.current || undefined)
+      : undefined;
+    const reusable = [currentThreadIdRef.current, ...thisSessionThreadIds.current].find((id) =>
+      isBlankLocalThread(id) &&
+      (!workspaceMode || threadProjectsRef.current.get(id) === targetProject)
+    );
+    if (reusable) {
+      if (workspaceMode && explicitProject && explicitProject !== workingDirRef.current) {
+        workingDirRef.current = explicitProject;
+        setWorkingDirState(explicitProject);
+        setWorkspaceProjectOrder((previous) =>
+          previous.includes(explicitProject) ? previous : [explicitProject, ...previous]
+        );
+        bridge.current.sendSetWorkingDir(explicitProject);
+      }
+      dropBlankLocalThreads(reusable);
+      switchCurrentThread(reusable);
+      return;
+    }
+    dropBlankLocalThreads("");
     if (workspaceMode && explicitProject) {
       const projectChanged = explicitProject !== workingDirRef.current;
       workingDirRef.current = explicitProject;
@@ -3657,7 +3734,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       return next;
     });
     switchCurrentThread(newId);
-  }, [inputId, usesClientPersistence, workspaceMode]);
+  }, [inputId, usesClientPersistence, workspaceMode, isBlankLocalThread, dropBlankLocalThreads, switchCurrentThread]);
 
   // Upstream ThreadListPrimitive.New remains parameterless for ordinary Chat.
   const switchToNewThread = useCallback(() => createNewThread(), [createNewThread]);
@@ -3823,6 +3900,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       archivedThreads,
       onSwitchToNewThread: switchToNewThread,
       onSwitchToThread: (threadId: string) => {
+        // Plan 209: leaving a blank new chat drops its row.
+        dropBlankLocalThreads(threadId);
         switchCurrentThread(threadId);
         const project = projectForThreadId(threadId);
         if (workspaceMode && project && project !== workingDirRef.current) {
@@ -3939,7 +4018,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }),
     [inputId, currentThreadId, threads, threadListThreads, archivedThreads, switchAwayFrom,
       cancelPendingSubmissions, clearThreadHistoryTracking, clearThreadRuntimeState,
-      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId]
+      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId, dropBlankLocalThreads]
   );
 
   const sendToolApproval = useCallback(
@@ -3978,6 +4057,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     permissionRequestsRef.current.set(requestId, { threadId, requested: nextValue });
     setPermissionPending(permissionPendingRef.current);
     setPermissionErrors((prev) => ({ ...prev, [threadId]: null }));
+    actionThreadIdsRef.current.add(threadId);
     bridge.current.sendAction(`permissions:${nextValue}`, threadId, {
       requestId,
       silent: true,
@@ -3989,6 +4069,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     if (!thinkingCapability.options.some((o) => o.value === nextValue)) return;
     setThinkingValue(nextValue);   // 乐观显示；R 侧改状态并重连（下条消息 resume 生效）
     const threadId = currentThreadIdRef.current;
+    actionThreadIdsRef.current.add(threadId);
     bridge.current.sendAction(`thinking:${nextValue}`, threadId, {
       requestId: makeActionRequestId(),
       silent: true,
@@ -4014,6 +4095,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setModelPending(nextPending);
     setModelErrors((previous) => ({ ...previous, [threadId]: null }));
     modelRequestsRef.current.set(requestId, { threadId, requested: nextValue });
+    actionThreadIdsRef.current.add(threadId);
     bridge.current.sendAction(`model:${nextValue}`, threadId, {
       requestId,
       silent: true,
@@ -4042,6 +4124,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   }, [config]);
   const sendMcpAction = useCallback((actionId: string, threadId: string,
     options: { requestId: string; silent: boolean }) => {
+    actionThreadIdsRef.current.add(threadId);
     bridge.current.sendAction(actionId, threadId, options, projectForThreadId(threadId));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const makeMcpRequestId = useCallback(() => makeActionRequestId(), []); // eslint-disable-line react-hooks/exhaustive-deps

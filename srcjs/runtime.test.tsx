@@ -5281,6 +5281,11 @@ describe("Plan 208: a new chat and its catalog session stay one thread", () => {
     await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
     await act(async () => result.current.switchToNewThread());
     const local = currentThreadId(result);
+    // Plan 209: only a chat that got a message is kept when it is left.
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
     await act(async () => result.current.runtime.threads.switchToThread("other-session"));
     await act(async () => result.current.runtime.threads.getItemById(local).delete());
     await fireR("sessions", { sessions: [
@@ -5297,18 +5302,24 @@ describe("Plan 208: a new chat and its catalog session stay one thread", () => {
     await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
     await act(async () => result.current.switchToNewThread());
     const adopted = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
     await act(async () => result.current.switchToNewThread());
     const blank = currentThreadId(result);
+    expect(blank).not.toBe(adopted);
     await fireR("sessions", { sessions: [
       { id: "dddddddd-2222-4333-8444-555555555555", title: "Adopted", aliases: [adopted] },
       { id: "other-session", title: "Other" },
     ] });
-    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
     const deletes = () => inputs.filter((item) => item.id.endsWith("_delete_session"))
       .map((item) => item.value?.sessionId);
-    await act(async () => result.current.runtime.threads.getItemById(adopted).delete());
-    expect(deletes()).toEqual([adopted]);
+    // The blank chat is deleted while open: local only.
     await act(async () => result.current.runtime.threads.getItemById(blank).delete());
+    expect(deletes()).toEqual([]);
+    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
+    await act(async () => result.current.runtime.threads.getItemById(adopted).delete());
     expect(deletes()).toEqual([adopted]);
   });
 
@@ -5324,5 +5335,86 @@ describe("Plan 208: a new chat and its catalog session stay one thread", () => {
     const state = threadState(result);
     expect(state.threadIds).toContain(local);
     expect(state.threadIds).toContain("cccccccc-2222-4333-8444-555555555555");
+  });
+});
+
+describe("Plan 209: a blank new chat is reused, not stacked", () => {
+  const ws = () => setup({ workspace_mode: true, persistence: "server", working_dir: "/work/a" });
+  const listed = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.threads.getState().threadIds;
+  const blankRows = (result: ReturnType<typeof setup>["result"]) =>
+    listed(result).filter((id) => result.current.runtime.threads.getItemById(id).getState().title === "New chat");
+  const catalog = {
+    sessions: [
+      { id: "a-history", title: "A", project: "/work/a" },
+      { id: "b-history", title: "B", project: "/work/b" },
+    ],
+    projectOrder: ["/work/a", "/work/b"],
+  };
+
+  it("New chat in the same project while the current chat is blank keeps one blank row", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.newThreadInProject("/work/a"));
+    expect(currentThreadId(result)).toBe(first);
+    expect(blankRows(result)).toEqual([first]);
+  });
+
+  it("New chat in another project drops the blank row left behind", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.newThreadInProject("/work/b"));
+    const second = currentThreadId(result);
+    expect(second).not.toBe(first);
+    expect(listed(result)).not.toContain(first);
+    expect(blankRows(result)).toEqual([second]);
+    expect(result.current.runtime.threads.getItemById(second).getState().custom)
+      .toMatchObject({ project: "/work/b" });
+  });
+
+  it("switching to a history chat drops the blank row; switching back to it is not needed", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.runtime.threads.switchToThread("b-history"));
+    expect(listed(result)).not.toContain(first);
+    expect(blankRows(result)).toEqual([]);
+    // Project switches and catalog pushes add no blank rows either.
+    await fireR("working-dir", { dir: "/work/b", recent: [] });
+    await fireR("sessions", catalog);
+    await fireR("working-dir", { dir: "/work/a", recent: [] });
+    await fireR("sessions", catalog);
+    expect(blankRows(result)).toEqual([]);
+  });
+
+  it("keeps a new chat that has a draft, a message or a manual title", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const drafted = currentThreadId(result);
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("unsent words");
+      result.current.newThreadInProject("/work/a");
+    });
+    const sent = currentThreadId(result);
+    expect(sent).not.toBe(drafted);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.runtime.threads.switchToThread("a-history"));
+    expect(listed(result)).toEqual(expect.arrayContaining([drafted, sent]));
+    await act(async () => result.current.runtime.threads.switchToThread(drafted));
+    expect(result.current.runtime.thread.composer.getState().text).toBe("unsent words");
+  });
+
+  it("ordinary Chat: New chat on a blank chat stays on it", async () => {
+    const { result } = setup();
+    const first = currentThreadId(result);
+    await act(async () => result.current.switchToNewThread());
+    expect(currentThreadId(result)).toBe(first);
+    expect(listed(result).filter((id) => id === first)).toHaveLength(1);
+    expect(blankRows(result)).toHaveLength(1);
   });
 });
