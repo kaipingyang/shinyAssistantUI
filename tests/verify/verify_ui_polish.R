@@ -28,7 +28,10 @@ source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()
 
 pkg_path <- normalizePath(find.package("shinyAssistantUI"))
-stopifnot(startsWith(pkg_path, paste0(normalizePath(path.expand("~")), "/")))
+# The Home library by default, or the temporary library R_LIBS points at.
+expected_lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
+if (is.na(expected_lib) || !nzchar(expected_lib)) expected_lib <- path.expand("~")
+stopifnot(startsWith(pkg_path, paste0(normalizePath(expected_lib), "/")))
 cat("INSTALL=", pkg_path, " VERSION=", as.character(packageVersion("shinyAssistantUI")), "\n", sep = "")
 
 root <- tempfile("aui-polish-"); dir.create(root)

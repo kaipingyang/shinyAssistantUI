@@ -7,10 +7,10 @@
 // Two places use it: ToolRun for several tool calls inside one message, and the
 // run header in the first of several single-tool messages (thread.tsx).
 import { useState, type FC, type ReactNode } from "react";
-import { ChevronDownIcon, LoaderIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
-import { TOOL_KIND_ICONS, formatToolDuration } from "./tool-fallback";
+import { ToolKindTile, formatToolDuration } from "./tool-fallback";
 import { runToolName, toolHeaderName, toolKind } from "../../tool-ui/tool-header";
 import { runSearchResults } from "../../tool-ui/tool-runs";
 import { toolDepthOf } from "../../tool-ui/tool-card-frame";
@@ -43,7 +43,6 @@ export const ToolRunHeader: FC<{
   name: string; count: number; running: boolean; failed: number; duration?: number;
   open: boolean; onToggle: () => void; depth?: number; runId?: string; results?: number;
 }> = ({ name, count, running, failed, duration, open, onToggle, depth = 0, runId, results }) => {
-  const Icon = running ? LoaderIcon : TOOL_KIND_ICONS[toolKind(name)];
   return (
     <button
       type="button"
@@ -55,14 +54,10 @@ export const ToolRunHeader: FC<{
       aria-label={`${toolHeaderName(name)} ×${count}`}
       onClick={onToggle}
       style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
-      className="aui-tool-run-trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full items-center gap-2 py-1.5 text-sm transition-colors"
+      className="aui-tool-run-trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full items-center gap-2 py-1 text-sm transition-colors"
     >
-      <Icon
-        aria-hidden
-        data-tool-kind={toolKind(name)}
-        className={cn("size-4 shrink-0", running && "animate-spin [animation-duration:0.6s]")}
-      />
-      <span className="text-foreground/90">{toolHeaderName(name)}</span>
+      <ToolKindTile kind={toolKind(name)} running={running} failed={failed > 0} />
+      <span data-slot="aui_tool_run_name" className="text-foreground font-semibold">{toolHeaderName(name)}</span>
       <span data-slot="aui_tool_run_count" className="tabular-nums">×{count}</span>
       {results !== undefined && (
         <span data-slot="aui_tool_run_results" className="text-muted-foreground text-xs tabular-nums">

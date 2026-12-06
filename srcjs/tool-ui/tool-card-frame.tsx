@@ -206,6 +206,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     name: toolHeaderName(toolName),
     args: argsSummary || undefined,
     summary: toolResultSummary(toolName, args, result, failed, pending),
+    failed,
   };
 
   const iconName = (ann?.icon as string | undefined)?.toLowerCase();
