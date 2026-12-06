@@ -72,11 +72,15 @@ chk("bar summarizes running agents and shells",
     waitf(paste0(bar_text, ".includes('2 agents · 3 shells running')")), ev(bar_text) %||% "")
 # LOCAL-002: colour per part of the summary. `seg(kind)` = computed colour/weight of that part.
 tone <- function() ev(paste0("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(!b)return null;",
-  "const seg=k=>{const e=b.querySelector('[data-segment='+k+']');if(!e)return null;const s=getComputedStyle(e);return {color:s.color,weight:s.fontWeight}};",
-  "return JSON.stringify({tone:b.dataset.tone,running:seg('running'),failed:seg('failed'),finished:seg('finished')})})()"))
+  "const lum=c=>{const m=c.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*m[0]+0.7152*m[1]+0.0722*m[2]};",
+  "const seg=k=>{const e=b.querySelector('[data-segment='+k+']');if(!e)return null;const s=getComputedStyle(e);const a=lum(s.color),z=lum(s.backgroundColor);",
+  "return {color:s.color,bg:s.backgroundColor,weight:s.fontWeight,radius:s.borderTopLeftRadius,height:Math.round(e.getBoundingClientRect().height),contrast:Math.round((Math.max(a,z)+0.05)/(Math.min(a,z)+0.05)*100)/100}};",
+  "return JSON.stringify({tone:b.dataset.tone,running:seg('running'),failed:seg('failed'),finished:seg('finished'),approval:seg('approval')})})()"))
 running <- jsonlite::fromJSON(tone() %||% "{}")
-chk("running work: link blue and bold", identical(running$tone, "running") && as.integer(running$running$weight) >= 600 &&
-      grepl("37, 99, 235", running$running$color, fixed = TRUE), tone())
+# LOCAL-003: each state is a light chip (tinted background, darker text of the same hue).
+chk("running work: a light blue chip with dark blue bold text", identical(running$tone, "running") &&
+      as.integer(running$running$weight) >= 600 && grepl("29, 78, 216", running$running$color, fixed = TRUE) &&
+      grepl("219, 234, 254", running$running$bg, fixed = TRUE) && running$running$contrast >= 4.5, tone())
 chk("running work: the dot breathes", isTRUE(ev("getComputedStyle(document.querySelector('[data-slot=aui_background_activity_dot]')).animationName==='aui-activity-breathe'")))
 chk("bar sits under the composer input",
     isTRUE(ev("(()=>{const bar=document.querySelector('[data-slot=aui_background_activity]').getBoundingClientRect();const input=document.querySelector('.aui-lexical-input').getBoundingClientRect();return bar.top>=input.bottom-1})()")))
@@ -145,19 +149,26 @@ shot("05-finished")
 close_panel()
 # ── Plan 202: tones and the popover header ─────────────────────────────────────
 idle <- jsonlite::fromJSON(tone() %||% "{}")
-chk("only finished work: the bar is quiet grey", identical(idle$tone, "idle") && is.null(idle$running) &&
-      !is.null(idle$finished) && as.integer(idle$finished$weight) < 600, tone())
+chk("only finished work: one quiet grey chip", identical(idle$tone, "idle") && is.null(idle$running) &&
+      !is.null(idle$finished) && as.integer(idle$finished$weight) < 600 &&
+      grepl("241, 245, 249", idle$finished$bg, fixed = TRUE) && idle$finished$contrast >= 4.5 &&
+      isTRUE(ev("!document.querySelector('[data-slot=aui_background_activity_dot]')")), tone())
 send("fail"); waitf("document.body.innerText.includes('A shell failed.')")
 failed <- jsonlite::fromJSON(tone() %||% "{}")
-chk("a recent failure: red, bold, with the count",
+chk("a recent failure: a light red chip with the count",
     identical(failed$tone, "failed") && as.integer(failed$failed$weight) >= 600 &&
+      grepl("254, 226, 226", failed$failed$bg, fixed = TRUE) && failed$failed$contrast >= 4.5 &&
       !grepl("37, 99, 235", failed$failed$color, fixed = TRUE) && grepl("1 failed", ev(bar_text) %||% "", fixed = TRUE),
     paste(tone(), ev(bar_text)))
 send("many"); waitf("document.body.innerText.includes('Started 25 shells.')")
 mixed <- jsonlite::fromJSON(tone() %||% "{}")
-chk("only the failed part is red while other work runs (LOCAL-002)",
-    !is.null(mixed$failed) && !is.null(mixed$running) && grepl("37, 99, 235", mixed$running$color, fixed = TRUE) &&
-      identical(mixed$failed$color, failed$failed$color) && !identical(mixed$running$color, mixed$failed$color), tone())
+chk("only the failed chip is red while other work runs (LOCAL-002/003)",
+    !is.null(mixed$failed) && !is.null(mixed$running) && grepl("29, 78, 216", mixed$running$color, fixed = TRUE) &&
+      identical(mixed$failed$color, failed$failed$color) && !identical(mixed$running$bg, mixed$failed$bg), tone())
+chk("chips share one shape (radius and height)",
+    identical(mixed$running$radius, mixed$failed$radius) && identical(mixed$running$height, mixed$failed$height) &&
+      (is.null(mixed$finished) || identical(mixed$finished$height, mixed$running$height)), tone())
+shot("06b-chips-mixed")
 open_panel()
 chk("many tasks: the list scrolls inside the popover", isTRUE(ev(paste0(
   "(()=>{const l=document.querySelector('[data-slot=aui_background_panel_list]');return !!l&&l.scrollHeight>l.clientHeight+10})()"))))
@@ -168,6 +179,19 @@ chk("many tasks: Open in panel is in view and clickable at the top", isTRUE(ev(p
   "return r.top>=0&&r.bottom<=innerHeight&&r.top-p.top<40&&(hit===b||b.contains(hit))})()"))))
 shot("07-many-tasks")
 close_panel()
+
+chk("420 px: the chips wrap inside the bar without horizontal overflow", {
+  b$Emulation$setDeviceMetricsOverride(width = 420, height = 760, deviceScaleFactor = 1, mobile = FALSE)
+  Sys.sleep(0.6)
+  ok <- isTRUE(ev(paste0("(()=>{const bar=document.querySelector('[data-slot=aui_background_activity]');if(!bar)return false;",
+    "const r=bar.getBoundingClientRect();const root=document.querySelector('.aui-root').getBoundingClientRect();",
+    "const chips=[...bar.querySelectorAll('[data-slot=aui_activity_chip]')];",
+    "return chips.length>0&&chips.every(c=>{const q=c.getBoundingClientRect();return q.right<=r.right+1&&q.left>=r.left-1})&&r.right<=root.right+1&&document.documentElement.scrollWidth<=innerWidth+1})()")))
+  shot("08-chips-narrow")
+  b$Emulation$setDeviceMetricsOverride(width = 1000, height = 760, deviceScaleFactor = 1, mobile = FALSE)
+  Sys.sleep(0.4)
+  ok
+})
 
 chk("viewer-height pane keeps the panel inside the window", {
   b$Emulation$setDeviceMetricsOverride(width = 700, height = 460, deviceScaleFactor = 1, mobile = FALSE)

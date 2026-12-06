@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BackgroundActivityBar, activityTone, formatElapsed, summarizeActivity, summarizeActivitySegments } from "./background-activity";
+import { BackgroundActivityBar, activityTone, formatElapsed, summarizeActivity, summarizeActivitySegments, activityChips } from "./background-activity";
 import { InterruptedTurnNotice } from "./interrupted-turn-notice";
 import { createTaskMonitorState, reduceTaskMonitorEvent, selectBackgroundActivity } from "@/task-monitor";
 
@@ -182,6 +182,39 @@ describe("activity bar tone and popover header (Plan 202)", () => {
     const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
     expect(bar.getAttribute("data-tone")).toBe("approval");
     expect(bar.querySelector('[data-segment="approval"]')!.textContent).toBe("waiting for approval");
+  });
+
+  it("LOCAL-003: one light chip per state, in order, the dot only in the running chip", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "started", taskType: "local_bash", description: "b" }, 0);
+    s = at(s, { taskId: "sh-3", kind: "started", taskType: "local_bash", description: "c" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "notification", status: "failed" }, 500);
+    s = at(s, { taskId: "sh-3", kind: "notification", status: "completed" }, 500);
+    const activity = selectBackgroundActivity(s, T, 1_000);
+    expect(activityChips(activity, 1).map((c) => c.kind)).toEqual(["running", "approval", "failed", "finished"]);
+    expect(activityChips(activity, 0).map((c) => c.kind)).toEqual(["running", "failed", "finished"]);
+    const view = render(<BackgroundActivityBar activity={activity} now={1_000} pendingApprovals={1} />);
+    const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
+    const chips = [...bar.querySelectorAll('[data-slot="aui_activity_chip"]')];
+    expect(chips.map((e) => e.getAttribute("data-segment"))).toEqual(["running", "approval", "failed", "finished"]);
+    expect(chips.every((e) => e.classList.contains("aui-activity-chip"))).toBe(true);
+    const dots = bar.querySelectorAll('[data-slot="aui_background_activity_dot"]');
+    expect(dots.length).toBe(1);
+    expect(chips[0].contains(dots[0])).toBe(true);
+  });
+
+  it("LOCAL-003: a single state is still a chip; no chips without activity", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    s = at(s, { taskId: "sh-1", kind: "notification", status: "completed" }, 100);
+    const finished = selectBackgroundActivity(s, T, 200);
+    expect(activityChips(finished, 0)).toEqual([{ kind: "finished", text: "1 just finished" }]);
+    const view = render(<BackgroundActivityBar activity={finished} now={200} pendingApprovals={0} />);
+    const chips = view.container.querySelectorAll('[data-slot="aui_activity_chip"]');
+    expect(chips.length).toBe(1);
+    expect(view.container.querySelector('[data-slot="aui_background_activity_dot"]')).toBeNull();
+    expect(activityChips(selectBackgroundActivity(createTaskMonitorState(), T, 0), 0)).toEqual([]);
   });
 
   it("puts Open in panel in the popover header, above the scrolling list", () => {

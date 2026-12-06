@@ -481,25 +481,34 @@
   margin: 0 0 0.25rem !important;
 }
 
-/* Plan 202: the background activity line under the composer says what state the
-   work is in. Running = link blue + bold with a slow breathing dot; waiting for an
-   approval = amber; a recent failure = red; only finished work = quiet grey.
-   Colours are widget variables, so the host's Bootstrap utilities cannot change them. */
+/* Plan 202 / LOCAL-003: the background activity line under the composer shows each
+   state as a light chip with a darker text of the same hue: running (blue, with a
+   slow breathing dot), waiting for an approval (amber), failed (red), just finished
+   (grey). Widget variables, so the host's Bootstrap utilities cannot change them;
+   each text/background pair is at least 4.5:1. */
+.aui-root {
+  --aui-chip-running-bg: #DBEAFE; --aui-chip-running-fg: #1D4ED8;
+  --aui-chip-approval-bg: #FEF3C7; --aui-chip-approval-fg: #92400E;
+  --aui-chip-failed-bg: #FEE2E2; --aui-chip-failed-fg: #B91C1C;
+  --aui-chip-finished-bg: #F1F5F9; --aui-chip-finished-fg: #475569;
+}
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
-.aui-root .aui-activity-dot { background-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent); }
-/* LOCAL-002: colour per part of the summary, not the whole line. */
-.aui-root .aui-activity-segment[data-segment="running"] { color: var(--aui-link-color); font-weight: 600; }
-.aui-root .aui-activity-segment[data-segment="failed"] { color: var(--destructive); font-weight: 600; }
-.aui-root .aui-activity-segment[data-segment="approval"] { color: #B45309; font-weight: 600; }
-.aui-root .aui-activity-segment[data-segment="finished"] { color: var(--muted-foreground); font-weight: 400; }
-/* The dot follows the most important state: approval, then running, then a failure. */
-.aui-root .aui-activity-bar[data-tone="running"] .aui-activity-dot,
-.aui-root .aui-activity-bar[data-running="true"]:not([data-tone="approval"]) .aui-activity-dot {
-  background-color: var(--aui-link-color);
+.aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.aui-root .aui-activity-sep { display: none; }
+.aui-root .aui-activity-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 18px; padding: 0 7px; border-radius: 999px;
+  font-size: 11.5px; line-height: 16px; font-weight: 500; white-space: nowrap;
+  background-color: var(--aui-chip-finished-bg); color: var(--aui-chip-finished-fg);
+}
+.aui-root .aui-activity-chip[data-segment="running"] { background-color: var(--aui-chip-running-bg); color: var(--aui-chip-running-fg); font-weight: 600; }
+.aui-root .aui-activity-chip[data-segment="approval"] { background-color: var(--aui-chip-approval-bg); color: var(--aui-chip-approval-fg); font-weight: 600; }
+.aui-root .aui-activity-chip[data-segment="failed"] { background-color: var(--aui-chip-failed-bg); color: var(--aui-chip-failed-fg); font-weight: 600; }
+.aui-root .aui-activity-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0;
+  background-color: currentColor;
   animation: aui-activity-breathe 2.4s ease-in-out infinite;
 }
-.aui-root .aui-activity-bar[data-tone="approval"] .aui-activity-dot { background-color: #D97706; }
-.aui-root .aui-activity-bar[data-tone="failed"]:not([data-running="true"]) .aui-activity-dot { background-color: var(--destructive); }
 @keyframes aui-activity-breathe {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
