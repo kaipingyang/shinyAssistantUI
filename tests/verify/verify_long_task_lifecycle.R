@@ -197,6 +197,14 @@ run_long_task_lifecycle_verification <- function() {
             returnByValue = TRUE
           )
           cat("\nDOM_STATE ", state$result$value, "\n", sep = "")
+          composer <- browser$Runtime$evaluate(
+            "JSON.stringify({text:document.querySelector('[contenteditable=true]')?.innerText,running:!!document.querySelector('.aui-composer-cancel,[aria-label=\"Stop\"]'),slashMenu:!!document.querySelector('[role=listbox]'),notices:[...document.querySelectorAll('[role=status],[role=alert]')].map(e=>e.innerText.slice(0,120))})",
+            returnByValue = TRUE
+          )
+          cat("COMPOSER_STATE ", composer$result$value, "\n", sep = "")
+          shot <- tryCatch(browser$Page$captureScreenshot(format = "png")$data, error = function(e) NULL)
+          if (!is.null(shot) && nzchar(Sys.getenv("AUI_LONG_TASK_OUT")))
+            writeBin(jsonlite::base64_dec(shot), file.path(Sys.getenv("AUI_LONG_TASK_OUT"), "failure.png"))
         }
         stop("Lifecycle verification timed out: ", label)
       }
@@ -359,7 +367,7 @@ run_long_task_lifecycle_verification <- function() {
   }
   send("LONG_BACKGROUND")
   check("top-level background turn opens after foreground completion", has("BACKGROUND_LONG_STARTED"))
-  check("background Task remains active", "!!document.querySelector('[data-task-active=true][data-task-id=background-long]')")
+  check("background Task remains active", "(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return !!document.querySelector('[data-task-active=true][data-task-id=background-long]')})()")  # Plan 191: tasks live in the activity panel; it appears with the first task
 
   select("Beta")
   check("history fixture exposes its older page", "!!document.querySelector('[data-slot=aui_load_older]')")
@@ -393,7 +401,7 @@ run_long_task_lifecycle_verification <- function() {
 
   select("Gamma")
   send("PARENTED_ONLY")
-  check("parented task started", "!!document.querySelector('[data-task-active=true][data-task-id=parented-child]')")
+  check("parented task started", "(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return !!document.querySelector('[data-task-active=true][data-task-id=parented-child]')})()")  # Plan 191: tasks live in the activity panel; it appears with the first task
   check("parented Task ends without a top-level Result",
         "!document.querySelector('[data-task-active=true][data-task-id=parented-child]')")
   send("NORMAL")
