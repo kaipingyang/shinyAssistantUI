@@ -1977,6 +1977,18 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         : statusKind === "init" ? "Initializing\u2026" : statusKind);
       setStatusTextMap((previous) => ({ ...previous, [tid]: label ?? null }));
     });
+    // Plan 207: the thread's reply kept running in the background after its page
+    // left. Show it as running (Stop works through the usual cancel) and take its
+    // live events: a run without a send. Its end (":done" by thread) settles it,
+    // and the finished history replaces what streamed in.
+    bridge.current.onBackgroundRun((d) => {
+      const tid = d.threadId;
+      if (!tid || !d.running || deletedThreadIdsRef.current.has(tid)) return;
+      if (activeRunsRef.current.has(tid)) return;
+      if (!startRun(tid, () => undefined)) return;
+      if (usesRunStateProtocol) setThreadRunPhase(tid, "running", "streaming");
+      diagnosticsMonitorRef.current?.record("run_state", { phase: "running" });
+    });
     // ── 每线程冷启动指示 ──────────────────────────────────────────────────────
     bridge.current.onRunState((d) => {
       if (!d.threadId || !d.runId || deletedThreadIdsRef.current.has(d.threadId)) return;

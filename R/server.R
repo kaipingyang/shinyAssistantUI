@@ -1994,6 +1994,18 @@ assistantUIServer <- function(id, handler,
       if (is.function(handler_attach_ui_owner)) {
         history_callbacks <- make_callbacks(msg$threadId, NULL, msg$project)
         history_callbacks$wait_for_approval <- make_wait_for_approval(msg$threadId, NULL)
+        # Plan 207: a reply kept running in the background (its own page left)
+        # ends on this page. It was never a run here, so end it by thread.
+        history_thread <- msg$threadId
+        history_callbacks$on_done <- function(suggestions = list()) {
+          session$sendCustomMessage(paste0(input_id, ":done"),
+                                    list(suggestions = suggestions, threadId = history_thread))
+        }
+        history_callbacks$on_error_fn <- function(msg) {
+          session$sendCustomMessage(paste0(input_id, ":error"),
+                                    list(message = msg, threadId = history_thread))
+        }
+        history_callbacks$on_error <- history_callbacks$on_error_fn
         tryCatch(
           handler_attach_ui_owner(
             msg$threadId, ui_owner, history_callbacks,
@@ -2030,6 +2042,13 @@ assistantUIServer <- function(id, handler,
           paste0(input_id, ":load-thread"),
           payload
         )
+        # Plan 207: after the history, tell the page the reply is still running
+        # here, so it shows it as running (with Stop) and streams the rest in.
+        if (!is_older_history && is.function(handler_thread_running) &&
+            isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))) {
+          session$sendCustomMessage(paste0(input_id, ":background-run"),
+                                    list(threadId = msg$threadId, running = TRUE))
+        }
         # History browsing is transcript-only. The saved session mapping remains
         # available, and the first explicit send lazily resumes through get_client().
       }

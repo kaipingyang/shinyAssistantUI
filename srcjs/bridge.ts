@@ -258,6 +258,8 @@ export interface ShinyBridge {
   onStatus: (handler: (data: { threadId?: string; status: string; text?: string }) => void) => void;
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
   onRunState: (handler: (data: RunStatePayload) => void) => void;
+  /** Plan 207: a reply kept running in the background for this thread (its page left). */
+  onBackgroundRun: (handler: (data: { threadId?: string; running?: boolean }) => void) => void;
   onServerCommands: (handler: (data: { threadId?: string; commands?: unknown[]; outputStyles?: unknown[] }) => void) => void;
   onSuggestions: (handler: (data: { threadId?: string; suggestions?: unknown[] }) => void) => void;
   onCommands: (handler: (data: { commands?: unknown[] }) => void) => void;
@@ -721,6 +723,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onTask(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:task`, (data) => handler(data as never));
+    },
+    onBackgroundRun(handler) {
+      Shiny.addCustomMessageHandler(`${inputId}:background-run`, (data) => handler(data as never));
     },
     onRateLimit(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:rate-limit`, (data) => handler(data as never));

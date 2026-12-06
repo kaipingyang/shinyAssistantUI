@@ -12,6 +12,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 import { TOOL_KIND_ICONS, formatToolDuration } from "./tool-fallback";
 import { runToolName, toolHeaderName, toolKind } from "../../tool-ui/tool-header";
+import { runSearchResults } from "../../tool-ui/tool-runs";
 import { toolDepthOf } from "../../tool-ui/tool-card-frame";
 
 type RunGroup = { indices: readonly number[] };
@@ -40,8 +41,8 @@ export function runDuration(parts: readonly PartLike[]): number | undefined {
 
 export const ToolRunHeader: FC<{
   name: string; count: number; running: boolean; failed: number; duration?: number;
-  open: boolean; onToggle: () => void; depth?: number; runId?: string;
-}> = ({ name, count, running, failed, duration, open, onToggle, depth = 0, runId }) => {
+  open: boolean; onToggle: () => void; depth?: number; runId?: string; results?: number;
+}> = ({ name, count, running, failed, duration, open, onToggle, depth = 0, runId, results }) => {
   const Icon = running ? LoaderIcon : TOOL_KIND_ICONS[toolKind(name)];
   return (
     <button
@@ -63,6 +64,11 @@ export const ToolRunHeader: FC<{
       />
       <span className="text-foreground/90">{toolHeaderName(name)}</span>
       <span data-slot="aui_tool_run_count" className="tabular-nums">×{count}</span>
+      {results !== undefined && (
+        <span data-slot="aui_tool_run_results" className="text-muted-foreground text-xs tabular-nums">
+          {results} {results === 1 ? "result" : "results"}
+        </span>
+      )}
       {failed > 0 && (
         <span data-slot="aui_tool_run_failed" className="text-destructive text-xs">{failed} failed</span>
       )}
@@ -98,6 +104,7 @@ export const ToolRun: FC<{ group: RunGroup; children?: ReactNode }> = ({ group, 
       <ToolRunHeader
         name={name} count={count} running={running} failed={members.filter(isFailed).length}
         duration={running ? undefined : runDuration(members)} open={open} depth={depth}
+        results={runSearchResults(name, members)}
         onToggle={() => { openInMessage.set(key, !open); setOpenState(!open); }}
       />
       <div data-slot="aui_tool_run_items" className="aui-tool-run-items flex flex-col gap-2">

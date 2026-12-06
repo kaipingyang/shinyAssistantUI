@@ -63,6 +63,10 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **历史迟到（Plan 193，9034）**：初始历史请求 15 s 超时后进入 `historyLateRequestsRef`（显示 stalled + Retry），同一 requestId 的迟到页面或
   history-indexing / history-reading 状态仍被接收；R 端 > 16 MB 会话在阻塞的索引请求前先发 `history-reading`。
 - **稳定库发布**：单独一步执行，先装临时库验证再整体换入；不要和 commit/push 串联（9033 发布被中断曾清空稳定库）。
+- **重开接回后台回复（Plan 207，9048）**：kept turn 的路由有新 `ui_owner`（历史重开时 attach）时，`kept_dispatch` 把流式/工具/结束事件
+  转发给该页 `ui_callbacks`（`kept_forward_names`），无页面时丢弃；server 历史分支自带按 thread 的 on_done/on_error（默认实现对 NULL run_id 直接返回），
+  load-thread 后若 `handler_thread_running()` 发 `<id>:background-run`，前端 `onBackgroundRun` 用空 send 的 `startRun` 显示运行中 + Stop。
+  WebSearch 摘要只解析 `Links:` JSON（`webSearchLinks`），认不出就不显示。
 - **断线恢复（Plan 194，9035）**：addon `connectionRecovery`（仅插件）。Shiny 的 `shiny:connected/disconnected` 由 **jQuery trigger** 派发，
   原生 `addEventListener` 收不到——监听一律用 `srcjs/shiny-events.ts` 的 `onShinyEvent()`。诊断事件 `connection_gap` 已加入 schema 与生成表。
 - **测试与存储隔离（Plan 195，9035）**：`tests/testthat/setup-isolate-home.R` 让所有单元测试用临时 HOME；`SHINYASSISTANTUI_HOME` 不在 HOME 下时

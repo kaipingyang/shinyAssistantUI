@@ -5177,3 +5177,54 @@ describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
     expect(result.current.historyIndexing).toBe(false);
   });
 });
+
+describe("Plan 207: a reply kept running in the background", () => {
+  const openHistory = async (result: ReturnType<typeof setup>["result"], threadId: string) => {
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Kept" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [
+        { id: "u1", role: "user", content: [{ type: "text", text: "Write a long report" }] },
+        { id: "a1", role: "assistant", content: [{ type: "text", text: "Part one." }] },
+      ],
+    });
+  };
+
+  it("shows the thread running and streams the rest in without sending anything", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-thread");
+    const sentBefore = inputs.filter((item) => item.id === "test").length;
+    await fireR("background-run", { threadId: "kept-thread", running: true });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(true);
+    expect(inputs.filter((item) => item.id === "test").length).toBe(sentBefore);   // no message sent
+    await fireR("chunk", { threadId: "kept-thread", text: "Part two" });
+    await fireR("chunk", { threadId: "kept-thread", text: " continues." });
+    const texts = () => result.current.runtime.thread.getState().messages
+      .flatMap((m) => m.content).filter((p) => p.type === "text").map((p) => (p as { text: string }).text);
+    expect(texts()).toEqual(["Write a long report", "Part one.", "Part two continues."]);
+    await fireR("done", { threadId: "kept-thread", suggestions: [] });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+  });
+
+  it("Stop on the reopened page cancels the background reply", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-stop");
+    await fireR("background-run", { threadId: "kept-stop", running: true });
+    await act(async () => { await result.current.cancelRun(); });
+    expect(inputs.filter((item) => item.id === "test_cancel").at(-1)?.value)
+      .toMatchObject({ threadId: "kept-stop" });
+  });
+
+  it("ignores the notice when a run is already active or running is false", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-idle");
+    await fireR("background-run", { threadId: "kept-idle", running: false });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+    await fireR("background-run", { threadId: "kept-idle", running: true });
+    await fireR("background-run", { threadId: "kept-idle", running: true });   // second notice: no second run
+    await fireR("done", { threadId: "kept-idle", suggestions: [] });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+  });
+});

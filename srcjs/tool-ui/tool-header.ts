@@ -66,6 +66,65 @@ export function lineChange(oldText: string, newText: string): { added: number; r
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
+/** The host of a URL without "www.", or null when it is not an http(s) URL. */
+export function urlHost(url: unknown): string | null {
+  if (typeof url !== "string") return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.hostname.replace(/^www\./i, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The JSON array that starts at `from` (string-aware bracket matching). */
+const jsonArrayAt = (text: string, from: number): unknown[] | null => {
+  if (text[from] !== "[") return null;
+  let depth = 0; let inString = false; let escaped = false;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === "\"") inString = false;
+      continue;
+    }
+    if (c === "\"") inString = true;
+    else if (c === "[") depth++;
+    else if (c === "]" && --depth === 0) {
+      try {
+        const parsed = JSON.parse(text.slice(from, i + 1));
+        return Array.isArray(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+};
+
+/**
+ * Plan 207: the `Links: [...]` list of a WebSearch result, as a count and up to
+ * three distinct domains (host only, never the query string). Null when the list
+ * is missing or not valid JSON: the header never guesses.
+ */
+export function webSearchLinks(result: unknown): { count: number; domains: string[] } | null {
+  const text = resultText(result);
+  if (text === null) return null;
+  const m = /(^|\n)Links:\s*/.exec(text);
+  if (!m) return null;
+  const links = jsonArrayAt(text, m.index + m[0].length);
+  if (!links) return null;
+  const domains: string[] = [];
+  for (const link of links) {
+    const host = urlHost((link as { url?: unknown } | null)?.url);
+    if (host && !domains.includes(host)) domains.push(host);
+    if (domains.length === 3) break;
+  }
+  return { count: links.length, domains };
+}
+
 /**
  * A short, reliable result summary for the header, or null when it cannot be
  * known (never guessed). `pending` = no result yet.
@@ -118,6 +177,22 @@ export function toolResultSummary(
       if (isError) return null;
       const c = str(a.content);
       return c === null ? null : { text: `+${lines(c).length}`, tone: "default" };
+    }
+    case "WebSearch": {
+      if (isError) return null;
+      const links = webSearchLinks(result);
+      if (!links) return null;
+      const label = `${links.count} ${links.count === 1 ? "result" : "results"}`;
+      return { text: links.domains.length ? `${label} · ${links.domains.join(", ")}` : label, tone: "default" };
+    }
+    case "WebFetch": {
+      const host = urlHost(a.url);
+      if (!host) return null;
+      if (isError) {
+        const status = text !== null ? /status(?: code)?:?\s*(\d{3})\b/i.exec(text) : null;
+        return { text: status ? `${host} · ${status[1]}` : host, tone: "error" };
+      }
+      return { text: host, tone: "default" };
     }
     default:
       return null;

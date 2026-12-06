@@ -58,6 +58,13 @@
       ],
       "note": ""
     },
+    "background-run": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Plan 207: after load-thread, the thread's reply is still running in the background (kept after its page left); the page shows it running with Stop and takes its live events."
+    },
     "chunk": {
       "direction": "r_to_js",
       "js": [

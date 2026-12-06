@@ -15,14 +15,14 @@ shots <- Sys.getenv("AUI_SHOTS", "")
 if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
 project <- normalizePath(".")
 root <- tempfile("keep-runs-"); dir.create(root, mode = "0700")
-sessions <- setNames(paste0(c("11111111", "22222222", "33333333"), "-1111-4111-8111-111111111111"),
-                     c("Alpha", "Beta", "Gamma"))
+sessions <- setNames(paste0(c("11111111", "22222222", "33333333", "44444444"), "-1111-4111-8111-111111111111"),
+                     c("Alpha", "Beta", "Gamma", "Delta"))
 port <- httpuv::randomPort()
 stderr <- file.path(root, "app.err")
 app <- callr::r_bg(function(project, root, port, sessions) {
   config <- file.path(root, "claude-config")
   Sys.setenv(HOME = root, CLAUDE_CONFIG_DIR = config, AUI_KEEP_ROOT = root,
-             AUI_KEEP_SECONDS = "12", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
+             AUI_KEEP_SECONDS = "20", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
              SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"))
   options(shinyAssistantUI.claude_idle_start_delay = 0)
   stopifnot(file.copy(file.path(project, "tests/verify/fixtures/claude_keep_runs.py"), file.path(root, "claude")))
@@ -111,6 +111,7 @@ send <- function(text) {
   b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
   b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
 }
+waitf_r <- function(pred, secs = 10) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(pred())) return(TRUE); Sys.sleep(0.3) }; FALSE }
 reload_and_wait <- function(secs = 3) { b$Page$reload(); Sys.sleep(secs); waitf("!!document.querySelector('[contenteditable=true]')", 40) }
 
 # 1) A streaming reply keeps running after the page reloads.
@@ -121,7 +122,21 @@ chk("the reply is streaming", waitf(has("PART_02"), 30))
 shot("01-streaming-before-reload")
 chk("page reloads (old page gone)", reload_and_wait())
 chk("Alpha reopens", select("Alpha"))
+# Plan 207: the reopened page shows the reply as running, with Stop, and the rest
+# streams in live (later parts appear before the reply ends).
+chk("the reopened page shows the reply running with Stop",
+    waitf("!!document.querySelector('.aui-composer-cancel:not([disabled])')", 10))
+max_part <- function() as.integer(ev("Math.max(-1,...[...document.body.innerText.matchAll(/PART_(\\d{2})/g)].map(m=>+m[1]))") %||% -1L)
+seen_at_reopen <- max_part()
+chk("later parts stream in live before the reply ends",
+    waitf(sprintf("(()=>{const t=document.body.innerText;const p=[...t.matchAll(/PART_(\\d{2})/g)].map(m=>+m[1]);return p.length&&Math.max(...p)>%d&&!t.includes('SLOW_STREAM_DONE')})()",
+                  seen_at_reopen), 20), sprintf("(at reopen: %d)", seen_at_reopen))
+shot("02a-live-tail-after-reopen")
 chk("the reply finishes while/after the page was away", waitf(has("SLOW_STREAM_DONE"), 45))
+chk("the running state clears when the reply ends",
+    waitf("!document.querySelector('.aui-composer-cancel:not([disabled])')", 15))
+chk("the final reply is not duplicated",
+    isTRUE(ev("(document.body.innerText.match(/SLOW_STREAM_DONE/g)||[]).length===1")))
 shot("02-complete-after-reopen")
 chk("no interrupted-turn notice", isTRUE(ev("!document.querySelector('[data-slot=aui_interrupted_turn]')")))
 chk("the CLI was never interrupted", !peer_has("interrupt", "Alpha") && peer_has("stream_completed", "Alpha"))
@@ -146,6 +161,19 @@ chk("the CLI got an allow decision", any(vapply(peer(), function(e) identical(e$
 shot("04-approval-done")
 
 # 3) An embedded widget (no keep option) still cancels when its page goes away.
+# 3) Stop from the reopened page ends the background reply (Plan 207).
+chk("Delta history opens", select("Delta"))
+send("SLOW_STREAM")
+chk("Delta reply streaming", waitf(has("PART_02"), 30))
+chk("page reloads during the Delta reply", reload_and_wait())
+chk("Delta reopens", select("Delta"))
+chk("Stop is offered on the reopened page", waitf("!!document.querySelector('.aui-composer-cancel:not([disabled])')", 10))
+ev("document.querySelector('.aui-composer-cancel').click(); true")
+chk("Stop interrupts the CLI", waitf_r(function() peer_has("interrupt", "Delta"), 15))
+chk("the running state clears after Stop",
+    waitf("!document.querySelector('.aui-composer-cancel:not([disabled])')", 15))
+shot("03-stopped-after-reopen")
+
 chk("embedded page opens", open_page("?embedded=1"))
 chk("Gamma history opens", select("Gamma"))
 send("SLOW_STREAM")

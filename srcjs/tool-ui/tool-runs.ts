@@ -3,7 +3,7 @@
 // spans four messages. The run map is computed once per messages array and read
 // by each message through a string selector (re-render only on change).
 import { useSyncExternalStore } from "react";
-import { INTERNAL_TOOLS, runToolName, toolRunKeys } from "./tool-header";
+import { INTERNAL_TOOLS, runToolName, toolRunKeys, webSearchLinks } from "./tool-header";
 
 type PartLike = {
   type?: string;
@@ -20,7 +20,20 @@ type MessageLike = { id: string; role: string; content?: readonly PartLike[] };
 export type RunHead = {
   role: "head"; run: string; name: string; count: number;
   running: boolean; failed: number; duration?: number; depth: number;
+  /** Plan 207: total WebSearch results of the members that report them. */
+  results?: number;
 };
+
+/** Sum of the WebSearch result counts, or undefined when no member reports one. */
+export function runSearchResults(name: string, parts: readonly { result?: unknown }[]): number | undefined {
+  if (name !== "WebSearch") return undefined;
+  let total = 0; let seen = false;
+  for (const p of parts) {
+    const links = p.result === undefined ? null : webSearchLinks(p.result);
+    if (links) { total += links.count; seen = true; }
+  }
+  return seen ? total : undefined;
+}
 export type RunMember = { role: "member"; run: string };
 export type RunInfo = RunHead | RunMember;
 
@@ -67,10 +80,12 @@ export function computeMessageRuns(messages: readonly MessageLike[]): Map<string
         const duration = !running && starts.length && ends.length === parts.length
           ? Math.max(0, Math.max(...ends) - Math.min(...starts)) : undefined;
         const run = members[0]!.part.toolCallId ?? members[0]!.id;
+        const results = runSearchResults(name, parts);
         out.set(members[0]!.id, {
           role: "head", run, name, count, running, failed: parts.filter(isFailed).length,
           depth: depthOf(members[0]!.part.toolCallId),
           ...(duration !== undefined ? { duration } : {}),
+          ...(results !== undefined ? { results } : {}),
         });
         for (const m of members.slice(1)) out.set(m.id, { role: "member", run });
       }

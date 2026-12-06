@@ -43,3 +43,21 @@ describe("computeMessageRuns", () => {
     expect(messageRunKey(messages, "zzz")).toBe("");
   });
 });
+
+describe("Plan 207: total web search results on a run", () => {
+  const res = (n: number) => `Web search results for query: "q"\n\nLinks: ${JSON.stringify(
+    Array.from({ length: n }, (_, i) => ({ title: `t${i}`, url: `https://s${i}.example.com/` })))}\n\nok`;
+  it("sums the results of the members that report them", () => {
+    const runs = computeMessageRuns([
+      msg("a", "WebSearch", { result: res(3) }), msg("b", "WebSearch", { result: res(5) }),
+      msg("c", "WebSearch", { result: "prose without links" }),
+    ]);
+    expect(runs.get("a")).toMatchObject({ role: "head", count: 3, results: 8 });
+  });
+  it("leaves results out when no member reports them, and for other tools", () => {
+    const none = computeMessageRuns([msg("a", "WebSearch"), msg("b", "WebSearch")]);
+    expect(none.get("a")).not.toHaveProperty("results");
+    const bash = computeMessageRuns([msg("a", "Bash", { result: res(2) }), msg("b", "Bash", { result: res(2) })]);
+    expect(bash.get("a")).not.toHaveProperty("results");
+  });
+});
