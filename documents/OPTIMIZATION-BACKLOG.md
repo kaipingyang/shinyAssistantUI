@@ -506,3 +506,9 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 三处改用 `h-(--collapsible-panel-height)` + `transition-[height]` + `data-[starting-style]/[ending-style]:h-0`，去掉内容 blur。
 门禁 verify_tool_tile_collapse（9049 上复现：打开直接满高、收起保持满高后跳到 0）。
 
+### OPT-046 空的 “New chat” 行越积越多　【完成，P2；LOCAL-006 / Plan 209；0.5.7.9051】
+用户 2026-12-06：Workspace 切换项目再切回后侧栏多一个空 “New chat”。复现后确认切换项目与目录推送本身不新增行：多出的是页面打开时自带的
+空对话——在它还空着时点项目的 “New chat” 会再建一个，离开空对话也从不清理。`createNewThread` 现在沿用目标项目里的空白本地线程（优先当前），
+否则新建并去掉其余空白线程；侧栏切换线程前去掉其余空白线程（`isBlankLocalThread`：本页新建、未进目录、无消息/排队/待发送/运行/线程动作
+（权限、模型等）/草稿/附件/手动标题）。门禁 verify_no_duplicate_threads 第 0 段（9050 上复现：同项目再点 New chat 变 2 行，离开后仍 3 行）。
+

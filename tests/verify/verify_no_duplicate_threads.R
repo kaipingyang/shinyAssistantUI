@@ -1,7 +1,8 @@
 # Plan 208 gate: a chat started in the page and the catalog entry for the same
 # conversation show as ONE sidebar row, even after the catalog is pushed again
 # while the page stays open (the duplicate showed the start of the first message
-# and the AI title side by side).
+# and the AI title side by side). Plan 209: blank "New chat" rows do not pile up
+# across project switches, pushes and "New chat" clicks.
 # Real installed addin (Workspace mode) + ClaudeAgentSDK + headless Chromium
 # against a local fake Claude CLI (tests/verify/fixtures/claude_plan208.py);
 # temporary HOME and CLAUDE_CONFIG_DIR, no provider, nothing executed.
@@ -119,8 +120,26 @@ open_page <- function() {
     waitf(has("EXISTING_QUESTION"), 30)
 }
 
-# 1) A new chat gets its first reply.
+# 0) Plan 209: blank "New chat" rows never pile up. The page opens on one blank
+#    chat; project switches, catalog pushes and "New chat" on a blank chat add
+#    no rows, and leaving a blank chat drops it.
+blank_rows <- function() as.integer(ev("[...document.querySelectorAll('[data-slot=aui_thread-list-item]')].filter(e=>e.querySelector('[data-slot=aui_thread-list-item-title]')?.textContent.trim()==='New chat').length") %||% -1L)
+new_in <- function(name) click(sprintf("[...document.querySelectorAll('[data-slot=aui_workspace-project-new]')].find(e=>e.getAttribute('aria-label')==='New chat in %s')", name))
 chk("addin opens with the existing session listed", open_page())
+chk("the page opens on one blank chat", blank_rows() == 1L, blank_rows())
+for (i in 1:3) push_again()
+chk("switching project and back 3 times adds no blank row", blank_rows() == 1L, blank_rows())
+chk("New chat in project-a on a blank chat", new_in("project-a")); Sys.sleep(1)
+chk("New chat on a blank chat in the same project adds no row", blank_rows() == 1L, blank_rows())
+chk("New chat in project-b", new_in("project-b")); Sys.sleep(1.5)
+chk("the blank chat left in project-a is dropped", blank_rows() == 1L, blank_rows())
+chk("open the existing chat", click(item("EXISTING_QUESTION"))); Sys.sleep(1.5)
+chk("leaving the blank chat drops it", blank_rows() == 0L, blank_rows())
+push_again()
+chk("no blank row comes back after another push", blank_rows() == 0L, blank_rows())
+shot("00-no-blank-rows")
+
+# 1) A new chat gets its first reply.
 chk("New chat", click("[...document.querySelectorAll('[data-slot=aui_workspace-project-new]')].find(e=>e.getAttribute('aria-label')==='New chat in project-a')"))
 Sys.sleep(1)
 send("FIRST_QUESTION about one row")
@@ -185,10 +204,12 @@ chk("deleting by the new chat removed its session transcript", ok_gone, transcri
 push_again()
 chk("the deleted chat does not come back", !waitf(sprintf("!!(%s)", item("AI Title Delete")), 3))
 chk("the first conversation is still one row", length(rows()) == 1L, rows())
+chk("at most one blank row after chats come and go", blank_rows() <= 1L, blank_rows())
 shot("05-after-delete")
 
 # 6) A reload lists each conversation once (unchanged behaviour).
 chk("reload lists one row", open_page() && waitf(sprintf("!!(%s)", item("AI Summary Title")), 15) && length(rows()) == 1L, rows())
+chk("reload shows at most one blank row", blank_rows() <= 1L, blank_rows())
 chk("no page exceptions", !length(errs), errs)
 if (length(fail)) {
   cat("app stderr tail:\n", tail(readLines(stderr, warn = FALSE), 30), sep = "\n")
