@@ -25,6 +25,12 @@ describe("detectInterruptedTurn", () => {
     expect(detectInterruptedTurn([])).toBeNull();
     expect(detectInterruptedTurn(undefined)).toBeNull();
   });
+
+  it("ignores a reply still running in the background after its page left (Plan 203)", () => {
+    expect(detectInterruptedTurn([
+      { id: "h-a1", role: "assistant", content: [tool()], metadata: { custom: { stillRunning: true } } },
+    ])).toBeNull();
+  });
 });
 
 describe("isContinueText", () => {

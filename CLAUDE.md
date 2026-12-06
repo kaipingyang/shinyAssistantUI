@@ -83,6 +83,14 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
   真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
   诊断写入器就绪等待 10 s（option `shinyAssistantUI.diagnostics_ready_timeout`）；原 2 s 在高负载下使诊断静默关闭。
+- **页面断开后台不停（Plan 203，9044）**：`assistantUIServer(keep_runs_on_disconnect=)`，插件仅 Job 方式传 TRUE；需 handler 声明
+  `attr(,"keep_runs_on_disconnect")` 且 `detach_ui_owner(ui_owner, keep_active=)`（Claude 有，Kiro 无 → 旧行为）。teardown 不取消、
+  待审批 resolver 交给 `adopt_pending_approval`。handler 的 `kept_turns`：前台回调绑定的 owner/generation 失配但匹配 kept 时走
+  `kept_dispatch`（流式丢弃、`is_cancelled` 只看 Stop、`wait_for_approval` 挂起）；新页 `attach_ui_owner` 可接管（原 owner 已走），
+  `kept_deliver` 在新页重发卡片（`approval_cards` 记录前台 requiresApproval 调用）。回合结束：`reconciler$mark_unpublished` +
+  `reconcile(after_run_id = NULL)` 把完整历史发给当前页（带旧 run id 会被新页丢弃）；无 project（聊天模式）时按 cwd 解析。
+  历史加载时回复仍在跑：末条标 `custom.stillRunning`（前端 `detectInterruptedTurn` 跳过）。门禁 `verify_keep_runs_on_disconnect.R`
+  （假 CLI `fixtures/claude_keep_runs.py`；假 CLI 必须对未知 control（如 MCP 状态）回成功，否则进程退出）。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

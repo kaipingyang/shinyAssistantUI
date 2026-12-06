@@ -890,6 +890,10 @@
         }
       } else NULL,
       show_thread_list = TRUE,
+      # Plan 203: only a Background Job outlives its page, so only it keeps a
+      # running reply when the page goes away (Viewer cleared, reload).
+      keep_runs_on_disconnect = is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
+        !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce),
       persistence      = "server",
       latex            = TRUE,   # Claude Code 常输出数学公式 → 默认启用 KaTeX 渲染
       show_usage       = is_claude,   # 组合框下方环形显示上下文用量(Kiro 无 usage 事件)

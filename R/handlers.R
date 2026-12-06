@@ -2990,7 +2990,18 @@ make_ellmer_session_loader <- function(store) {
       }
       invisible(NULL)
     },
-    has_published = function() published_any
+    has_published = function() published_any,
+    # Plan 203: the page that would have received a reply's end is gone; make the
+    # next reconcile publish the current transcript even if nothing changed since
+    # the last read (revision is kept so pages still see it as newer).
+    mark_unpublished = function(thread_id, session_id, project) {
+      key <- key_for(thread_id, session_id, project)
+      previous <- state_for(key)
+      assign(key, .claude_transcript_state(
+        .claude_transcript_fingerprint(list()), previous$revision %||% 0L
+      ), envir = states)
+      invisible(TRUE)
+    }
   )
 }
 
@@ -3817,6 +3828,13 @@ make_claude_handler <- function(options       = NULL,
   active_turns <- list()
   foreground_cancels <- list()
   active_turn_owners <- list()
+  # Plan 203: turns whose browser page went away while the reply was running,
+  # kept alive for a Background Job (`detach_ui_owner(keep_active = TRUE)`).
+  # thread -> environment(owner, generation, pending approvals, cancel flag).
+  kept_turns <- list()
+  # Approval cards the foreground published, by thread and tool id, so a new
+  # page can show a pending approval again after the original page is gone.
+  approval_cards <- list()
   compact_in_progress <- list()
   reset_clients_pending <- FALSE
   consumer_records <- list()
@@ -4063,6 +4081,65 @@ make_claude_handler <- function(options       = NULL,
     on_diagnostics = "on_diagnostics"
   )
 
+  # Plan 203: a kept turn's callbacks after its page left. Streaming goes
+  # nowhere (the transcript keeps it); the turn is never cancelled by the page
+  # leaving; approvals wait for the next page that opens the thread.
+  kept_matches <- function(thread_id, owner, generation) {
+    kept <- kept_turns[[thread_id]]
+    !is.null(kept) && identical(kept$owner, owner) && identical(kept$generation, generation)
+  }
+  kept_deliver <- function(thread_id) {
+    kept <- kept_turns[[thread_id]]
+    route <- persistent_routes[[thread_id]]
+    if (is.null(kept) || is.null(route) || is.null(route$ui_owner) ||
+        !is.function(route$wait_for_approval) || !is.function(route$on_tool_call)) {
+      return(invisible(FALSE))
+    }
+    for (tool_id in names(kept$pending)) {
+      entry <- kept$pending[[tool_id]]
+      if (is.null(entry) || identical(entry$delivered_generation, route$ui_generation)) next
+      card <- approval_cards[[thread_id]][[tool_id]]
+      if (!is.list(card)) next
+      entry$delivered_generation <- route$ui_generation
+      kept$pending[[tool_id]] <- entry
+      published <- tryCatch({ do.call(route$on_tool_call, card); TRUE }, error = function(e) FALSE)
+      if (!published) next
+      decision <- tryCatch(route$wait_for_approval(tool_id), error = function(e) NULL)
+      if (is.null(decision)) next
+      local({
+        id <- tool_id; this_kept <- kept
+        promises::then(decision, onFulfilled = function(value) {
+          pending <- this_kept$pending[[id]]
+          if (is.null(pending) || isTRUE(value$expired)) return(invisible(NULL))
+          this_kept$pending[[id]] <- NULL
+          tryCatch(pending$resolve(value), error = function(e) NULL)
+          invisible(NULL)
+        }, onRejected = function(error) invisible(NULL))
+      })
+    }
+    invisible(TRUE)
+  }
+  kept_hold_approval <- function(thread_id, tool_id, resolve) {
+    kept <- kept_turns[[thread_id]]
+    if (is.null(kept)) return(FALSE)
+    kept$pending[[as.character(tool_id)]] <- list(resolve = resolve, delivered_generation = NULL)
+    kept_deliver(thread_id)
+    TRUE
+  }
+  kept_dispatch <- function(thread_id, callback_name, args) {
+    kept <- kept_turns[[thread_id]]
+    if (identical(callback_name, "is_cancelled")) return(isTRUE(kept$cancel_requested))
+    if (identical(callback_name, "wait_for_approval")) {
+      tool_id <- as.character(args[[1L]] %||% "")[[1L]]
+      return(promises::promise(function(resolve, reject) {
+        if (!kept_hold_approval(thread_id, tool_id, resolve)) {
+          resolve(list(approved = FALSE, toolCallId = tool_id))
+        }
+      }))
+    }
+    invisible(NULL)
+  }
+
   owner_dispatch <- function(thread_id, owner, generation, callback_name,
                              fallback = function(...) invisible(NULL)) {
     force(thread_id); force(owner); force(generation); force(callback_name); force(fallback)
@@ -4070,6 +4147,9 @@ make_claude_handler <- function(options       = NULL,
       route <- persistent_routes[[thread_id]]
       if (is.null(route) || !identical(route$ui_owner, owner) ||
           !identical(route$ui_generation, generation)) {
+        if (kept_matches(thread_id, owner, generation)) {
+          return(kept_dispatch(thread_id, callback_name, list(...)))
+        }
         return(do.call(fallback, list(...)))
       }
       callback <- route$ui_callbacks[[callback_name]]
@@ -4087,7 +4167,11 @@ make_claude_handler <- function(options       = NULL,
     ui_owner <- as.character(ui_owner %||% "")[[1L]]
     if (!nzchar(thread_id) || !nzchar(ui_owner) || !is.list(callbacks)) return(FALSE)
     active_owner <- active_turn_owners[[thread_id]]
-    if (!is.null(active_owner) && !identical(active_owner, ui_owner)) return(FALSE)
+    kept_turn <- kept_turns[[thread_id]]
+    # A kept turn's page is gone: another page may take the thread over (history
+    # owner), the running turn keeps its own callbacks.
+    owner_gone <- !is.null(kept_turn) && identical(kept_turn$owner, active_owner)
+    if (!is.null(active_owner) && !identical(active_owner, ui_owner) && !owner_gone) return(FALSE)
     route <- route_for(thread_id)
     if (isTRUE(history_only) && !is.null(active_owner) &&
         identical(route$ui_owner, ui_owner)) return(TRUE)
@@ -4125,16 +4209,26 @@ make_claude_handler <- function(options       = NULL,
     # A detached traversal is reconstructed from canonical history. Never replay
     # a full transcript payload captured for an older browser owner.
     route$pending_messages <- NULL
+    if (!is.null(kept_turns[[thread_id]])) kept_deliver(thread_id)
     TRUE
   }
 
-  detach_ui_owner <- function(ui_owner) {
+  detach_ui_owner <- function(ui_owner, keep_active = FALSE) {
     ui_owner <- as.character(ui_owner %||% "")[[1L]]
     if (!nzchar(ui_owner)) return(FALSE)
     detached <- FALSE
     for (thread_id in names(persistent_routes)) {
       route <- persistent_routes[[thread_id]]
       if (is.null(route) || !identical(route$ui_owner, ui_owner)) next
+      if (isTRUE(keep_active) && isTRUE(active_turns[[thread_id]]) &&
+          identical(active_turn_owners[[thread_id]], ui_owner)) {
+        kept <- new.env(parent = emptyenv())
+        kept$owner <- ui_owner
+        kept$generation <- route$ui_generation
+        kept$pending <- list()
+        kept$cancel_requested <- FALSE
+        kept_turns[[thread_id]] <<- kept
+      }
       route$ui_generation <- as.integer(route$ui_generation %||% 0L) + 1L
       route$ui_owner <- NULL
       route$ui_callbacks <- NULL
@@ -4143,6 +4237,34 @@ make_claude_handler <- function(options       = NULL,
       detached <- TRUE
     }
     detached
+  }
+
+  # Plan 203: the page that asked for this approval is gone; the next page that
+  # opens the thread shows the card again and its decision settles `resolve`.
+  adopt_pending_approval <- function(thread_id, tool_id, resolve) {
+    thread_id <- as.character(thread_id %||% "")[[1L]]
+    tool_id <- as.character(tool_id %||% "")[[1L]]
+    if (is.null(kept_turns[[thread_id]]) || !is.function(resolve) ||
+        !is.list(approval_cards[[thread_id]][[tool_id]])) return(FALSE)
+    kept_hold_approval(thread_id, tool_id, resolve)
+  }
+  cancel_kept_turn <- function(thread_id) {
+    thread_id <- as.character(thread_id %||% "")[[1L]]
+    kept <- kept_turns[[thread_id]]
+    if (is.null(kept)) return(FALSE)
+    kept$cancel_requested <- TRUE
+    cancel <- foreground_cancels[[thread_id]]
+    if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
+    for (tool_id in names(kept$pending)) {
+      entry <- kept$pending[[tool_id]]
+      kept$pending[[tool_id]] <- NULL
+      if (!is.null(entry)) tryCatch(entry$resolve(list(approved = FALSE, toolCallId = tool_id)),
+                                    error = function(e) NULL)
+    }
+    TRUE
+  }
+  thread_running <- function(thread_id) {
+    isTRUE(active_turns[[as.character(thread_id %||% "")[[1L]]]])
   }
 
   ui_owner_snapshot <- function(thread_id) {
@@ -5394,6 +5516,8 @@ make_claude_handler <- function(options       = NULL,
     persistent_routes <<- list()
     transcript_reconcilers <<- list()
     active_turn_owners <<- list()
+    kept_turns <<- list()
+    approval_cards <<- list()
     foreground_cancels <<- list()
     invisible(NULL)
   }
@@ -5480,7 +5604,19 @@ make_claude_handler <- function(options       = NULL,
     on_chunk <- bind_owner_callback("on_chunk")
     on_done <- bind_owner_callback("on_done")
     on_error <- bind_owner_callback("on_error")
-    on_tool_call <- bind_owner_callback("on_tool_call")
+    on_tool_call <- local({
+      bound <- bind_owner_callback("on_tool_call")
+      if (!is.function(bound)) bound else function(...) {
+        args <- list(...)
+        tool_id <- as.character(args$tool_call_id %||% "")[[1L]]
+        if (nzchar(tool_id) && isTRUE(args$annotations$requiresApproval)) {
+          cards <- approval_cards[[thread_id]] %||% list()
+          cards[[tool_id]] <- args
+          approval_cards[[thread_id]] <<- cards
+        }
+        do.call(bound, args)
+      }
+    })
     on_tool_result <- bind_owner_callback("on_tool_result")
     on_thinking <- bind_owner_callback("on_thinking")
     is_cancelled <- bind_owner_callback("is_cancelled", function(...) TRUE)
@@ -5591,6 +5727,43 @@ make_claude_handler <- function(options       = NULL,
       if (identical(active_turn_owners[[thread_id]], ui_owner)) {
         active_turn_owners[[thread_id]] <<- NULL
       }
+      kept <- kept_turns[[thread_id]]
+      if (!is.null(kept) && identical(kept$owner, ui_owner)) {
+        for (tool_id in names(kept$pending)) {
+          entry <- kept$pending[[tool_id]]
+          kept$pending[[tool_id]] <- NULL
+          if (!is.null(entry)) tryCatch(entry$resolve(list(approved = FALSE, expired = TRUE)),
+                                        error = function(e) NULL)
+        }
+        kept_turns[[thread_id]] <<- NULL
+        # The page that started this reply is gone: publish the finished history
+        # to whichever page shows the thread now (or leave a refresh marker for
+        # the next one), since the reply's own on_done went nowhere.
+        sid <- tryCatch(read_session_id(thread_id), error = function(error) NULL)
+        kept_project <- if (!is.null(record)) record$project else NULL
+        if (is.null(kept_project)) {
+          # Chat mode sends no project; the transcript lives under the CLI's cwd.
+          kept_project <- canonical_project(tryCatch((if (is.function(cwd_provider)) {
+            .call_thread_provider(cwd_provider, thread_id, NULL)
+          } else NULL) %||% options$cwd, error = function(error) NULL))
+        }
+        if (!is.null(record) && is.character(sid) && length(sid) && !is.na(sid[[1L]]) &&
+            nzchar(sid[[1L]])) {
+          if (is.function(record$reconciler$mark_unpublished)) {
+            tryCatch(record$reconciler$mark_unpublished(thread_id, sid[[1L]], kept_project),
+                     error = function(error) NULL)
+          }
+          tryCatch(record$reconciler$reconcile(
+            # No run id: the page now showing the thread never saw this run and
+            # would ignore a replacement tied to it.
+            thread_id = thread_id, session_id = sid[[1L]], project = kept_project,
+            after_run_id = NULL, must_advance = FALSE, watch_updates = FALSE,
+            is_current = function(...) TRUE,
+            on_complete = function(ok, reason = NULL) invisible(NULL)
+          ), error = function(error) NULL)
+        }
+      }
+      approval_cards[[thread_id]] <<- NULL
       if (identical(foreground_cancels[[thread_id]], request_cancel)) {
         foreground_cancels[[thread_id]] <<- NULL
       }
@@ -6856,6 +7029,11 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "cleanup") <- cleanup
   attr(handler_fn, "attach_ui_owner") <- attach_ui_owner
   attr(handler_fn, "detach_ui_owner") <- detach_ui_owner
+  # Plan 203: a Background Job keeps a running reply when its page goes away.
+  attr(handler_fn, "keep_runs_on_disconnect") <- TRUE
+  attr(handler_fn, "adopt_pending_approval") <- adopt_pending_approval
+  attr(handler_fn, "cancel_kept_turn") <- cancel_kept_turn
+  attr(handler_fn, "thread_running") <- thread_running
   attr(handler_fn, "ui_owner_snapshot") <- ui_owner_snapshot
   # Internal read-only hooks keep generation/retention tests on the same route
   # machinery used by idle reconciliation without exposing captured UI closures.
@@ -6864,6 +7042,26 @@ make_claude_handler <- function(options       = NULL,
     if (is.null(route)) NULL else route[[callback_name]]
   }
   attr(handler_fn, ".publish_persistent_messages") <- publish_persistent_messages
+  # Plan 203 test hooks: simulate a running foreground turn owned by a page and
+  # bind a callback the way the foreground does (owner + generation at start).
+  attr(handler_fn, ".set_active_turn") <- function(thread_id, ui_owner = NULL) {
+    thread_id <- as.character(thread_id)[[1L]]
+    active_turns[[thread_id]] <<- if (is.null(ui_owner)) NULL else TRUE
+    active_turn_owners[[thread_id]] <<- ui_owner
+    if (is.null(ui_owner)) kept_turns[[thread_id]] <<- NULL
+    invisible(TRUE)
+  }
+  attr(handler_fn, ".bind_turn_callback") <- function(thread_id, callback_name,
+                                                      fallback = function(...) invisible(NULL)) {
+    route <- persistent_routes[[as.character(thread_id)[[1L]]]]
+    owner_dispatch(thread_id, route$ui_owner, route$ui_generation, callback_name, fallback)
+  }
+  attr(handler_fn, ".remember_approval_card") <- function(thread_id, card) {
+    cards <- approval_cards[[thread_id]] %||% list()
+    cards[[as.character(card$tool_call_id)]] <- card
+    approval_cards[[thread_id]] <<- cards
+    invisible(TRUE)
+  }
   attr(handler_fn, ".memory_guard_observe") <- memory_guard$observe
   attr(handler_fn, ".memory_guard_snapshot") <- memory_guard$snapshot
   attr(handler_fn, ".memory_guard_allows") <- memory_guard$allows
