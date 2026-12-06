@@ -149,3 +149,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 2. A summary sits before the duration only when it is reliable: Bash `exit N` (red when not 0), Read `N lines`, Edit/MultiEdit `+a −b`, Write `+n`.
 3. Consecutive calls of the same tool under the same parent show as one row `Tool ×N` that expands; another tool or text breaks the run; ToolSearch joins the neighbouring run. Collapsed, cards that are running, awaiting or carrying an approval decision, or failed stay visible, and hidden rows leave no blank space.
 
+
+## Package reinstalled while the addin runs (Plan 210; gate `verify_package_reinstall.R`)
+
+1. A Background Job serves its page from its own copy of the page assets: reinstalling or updating the package while it runs never leaves a newly opened page blank.
+2. Within a minute of the change (and at once for a page that connects later) every page shows a banner at the top: "being reinstalled" while the installation is missing or locked, then "was updated to X; this window still runs Y". It names the running version, never the agent, and has a Quit button that asks for the usual confirmation. Nothing restarts by itself.
+3. When the Job could not make its copy, Viewer restore no longer reopens a page it cannot render; the Job output says to stop it and reopen from the Addins menu.

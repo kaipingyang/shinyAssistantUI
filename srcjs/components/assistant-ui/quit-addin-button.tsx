@@ -11,6 +11,8 @@ export type QuitAddinButtonProps = {
   activeReplies: number;
   backgroundTasks: number;
   className?: string;
+  /** Plan 210: a text button (the package-changed banner) instead of the icon. */
+  label?: string;
 };
 
 /**
@@ -49,7 +51,7 @@ const FloatingPanel: FC<{ anchor: HTMLElement | null; panelRef: React.RefObject<
   );
 };
 
-export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies, backgroundTasks, className }) => {
+export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies, backgroundTasks, className, label }) => {
   const [confirming, setConfirming] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -84,13 +86,16 @@ export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies,
         aria-expanded={confirming}
         aria-haspopup="dialog"
         title="Quit addin: stop the background job"
-        data-slot="aui_addin_quit"
+        data-slot={label ? "aui_package_changed_quit" : "aui_addin_quit"}
         className={cn(
-          "text-muted-foreground hover:bg-accent hover:text-destructive flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50",
+          label
+            ? "flex h-6 shrink-0 items-center gap-1 rounded px-2 text-xs transition-colors disabled:opacity-50"
+            : "text-muted-foreground hover:bg-accent hover:text-destructive flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50",
           className,
         )}
       >
-        <PowerIcon className="size-4" />
+        <PowerIcon className={label ? "size-3.5" : "size-4"} />
+        {label}
       </button>
       {confirming && (
         <FloatingPanel anchor={buttonRef.current} panelRef={panelRef} role="dialog" label="Quit addin"

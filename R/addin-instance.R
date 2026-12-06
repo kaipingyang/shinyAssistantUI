@@ -113,15 +113,25 @@
   ))
 }
 
+# Plan 210: also how often the Job checks for a reinstall of the package. Gates set
+# option shinyAssistantUI.instance_refresh_secs to a few seconds.
+.aui_instance_refresh_secs <- function() {
+  value <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.instance_refresh_secs", 60))[1L])
+  if (is.na(value) || !is.finite(value) || value < 1) 60 else value
+}
+
 # Writes the record now and every `interval` seconds until stopped.
 .aui_instance_start_writer <- function(path, info, interval = 60,
-                                       schedule = function(callback, delay) later::later(callback, delay = delay)) {
+                                       schedule = function(callback, delay) later::later(callback, delay = delay),
+                                       on_tick = NULL) {
   if (is.null(path)) return(function() invisible(FALSE))
   state <- new.env(parent = emptyenv())
   state$active <- TRUE
   tick <- function() {
     if (!isTRUE(state$active)) return(invisible(NULL))
     .aui_instance_write_json(path, .aui_instance_record(info))
+    # Plan 210: the package watch rides on this timer.
+    if (is.function(on_tick)) tryCatch(on_tick(), error = function(e) NULL)
     schedule(tick, interval)
     invisible(NULL)
   }

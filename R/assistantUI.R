@@ -52,21 +52,34 @@ assistantUIOutput <- function(outputId, width = "100%", height = "600px",
   v
 }
 
+# Plan 210 (LOCAL-005): a Background Job serves the page assets from its own copy
+# (see .aui_package_watch_start()), so reinstalling the package while the Job runs
+# never leaves the page without them. NULL outside such a Job.
+.assistantui_job_assets <- function() {
+  assets <- getOption("shinyAssistantUI.job_assets")
+  if (!is.list(assets) || !is.character(assets$dir) || length(assets$dir) != 1L ||
+      !file.exists(file.path(assets$dir, "shinyAssistantUI.js"))) return(NULL)
+  assets
+}
+
 .assistantui_dependency <- function() {
+  assets <- .assistantui_job_assets()
   htmltools::htmlDependency(
     name       = "shinyAssistantUI",
-    version    = .assistantui_widget_version(),
-    src        = c(file = system.file("www", package = "shinyAssistantUI")),
+    version    = if (!is.null(assets)) assets$version else .assistantui_widget_version(),
+    src        = c(file = if (!is.null(assets)) assets$dir else system.file("www", package = "shinyAssistantUI")),
     script     = "shinyAssistantUI.js",
     stylesheet = "style.css"
   )
 }
 
 .katex_dependency <- function() {
+  assets <- .assistantui_job_assets()
   htmltools::htmlDependency(
     name       = "katex",
     version    = "0.16.47",
-    src        = c(file = system.file("www/katex", package = "shinyAssistantUI")),
+    src        = c(file = if (!is.null(assets)) file.path(assets$dir, "katex") else
+      system.file("www/katex", package = "shinyAssistantUI")),
     stylesheet = "katex.min.css"
   )
 }
