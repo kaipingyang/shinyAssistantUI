@@ -261,7 +261,7 @@ export type BackgroundActivity = {
   agents: AgentGroup[];
   shells: MonitoredTask[];
   recent: MonitoredTask[];
-  counts: { agents: number; shells: number; finished: number };
+  counts: { agents: number; shells: number; finished: number; failed: number };
   visible: boolean;
 };
 
@@ -314,12 +314,15 @@ export function selectBackgroundActivity(
   const recent = tasks
     .filter((task) => isTerminal(task.status) && !waitingIds.has(task.taskId))
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const finished = recent.filter((task) => now - task.updatedAt < JUST_FINISHED_MS).length;
+  const justFinished = recent.filter((task) => now - task.updatedAt < JUST_FINISHED_MS);
+  const finished = justFinished.length;
+  // Plan 202: recent failures colour the activity bar.
+  const failed = justFinished.filter((task) => /^(failed|killed|errored)$/i.test(task.status ?? "")).length;
   return {
     agents,
     shells,
     recent: recent.slice(0, RECENT_LIMIT),
-    counts: { agents: agents.length, shells: shellCount, finished },
+    counts: { agents: agents.length, shells: shellCount, finished, failed },
     visible: agents.length + shellCount + finished > 0,
   };
 }

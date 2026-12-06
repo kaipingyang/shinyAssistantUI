@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BackgroundActivityBar, formatElapsed, summarizeActivity } from "./background-activity";
+import { BackgroundActivityBar, activityTone, formatElapsed, summarizeActivity } from "./background-activity";
 import { InterruptedTurnNotice } from "./interrupted-turn-notice";
 import { createTaskMonitorState, reduceTaskMonitorEvent, selectBackgroundActivity } from "@/task-monitor";
 
@@ -121,5 +121,46 @@ describe("InterruptedTurnNotice", () => {
   it("renders nothing without an interrupted turn", () => {
     const view = render(<InterruptedTurnNotice turn={null} onResume={() => {}} />);
     expect(view.container.innerHTML).toBe("");
+  });
+});
+
+describe("activity bar tone and popover header (Plan 202)", () => {
+  const at = (s: ReturnType<typeof createTaskMonitorState>, ev: Record<string, unknown>, t: number) =>
+    reduceTaskMonitorEvent(s, { threadId: T, ...ev } as never, t);
+
+  it("counts recent failures and picks the tone: approval > failed > running > idle", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "started", taskType: "local_bash", description: "b" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "notification", status: "failed" }, 500);
+    const activity = selectBackgroundActivity(s, T, 1_000);
+    expect(activity.counts.failed).toBe(1);
+    expect(summarizeActivity(activity)).toContain("1 failed");
+    expect(activityTone(activity, 0)).toBe("failed");
+    expect(activityTone(activity, 2)).toBe("approval");
+    s = at(s, { taskId: "sh-2", kind: "started", taskType: "local_bash", description: "b" }, 2_000);
+    expect(activityTone(selectBackgroundActivity(s, T, 2_500), 0)).toBe("running");
+    s = at(s, { taskId: "sh-1", kind: "notification", status: "completed" }, 3_000);
+    s = at(s, { taskId: "sh-2", kind: "notification", status: "completed" }, 3_000);
+    expect(activityTone(selectBackgroundActivity(s, T, 3_500), 0)).toBe("idle");
+  });
+
+  it("marks the bar with its tone", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    const view = render(<BackgroundActivityBar activity={selectBackgroundActivity(s, T, 100)} now={100} pendingApprovals={0} />);
+    const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
+    expect(bar.getAttribute("data-tone")).toBe("running");
+  });
+
+  it("puts Open in panel in the popover header, above the scrolling list", () => {
+    let s = createTaskMonitorState();
+    for (let i = 0; i < 30; i++) s = at(s, { taskId: `sh-${i}`, kind: "started", taskType: "local_bash", description: `job ${i}` }, i);
+    const view = render(<BackgroundActivityBar activity={selectBackgroundActivity(s, T, 100)} now={100} defaultOpen onOpenPanel={() => {}} />);
+    const panel = view.container.querySelector('[data-slot="aui_background_panel"]')!;
+    const header = panel.querySelector('[data-slot="aui_background_panel_header"]')!;
+    const list = panel.querySelector('[data-slot="aui_background_panel_list"]')!;
+    expect(header.querySelector('[data-slot="aui_background_open_panel"]')).not.toBeNull();
+    expect(header.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

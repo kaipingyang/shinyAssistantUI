@@ -62,6 +62,16 @@ handler <- function(message, on_chunk, on_done, on_task, ...) {
     # Text for an unknown Agent call is ignored.
     on_task("", "output", tool_use_id = "toolu_unknown", text = "STRAY_SUBAGENT_TEXT")
     on_chunk("Agent A reported progress.")
+  } else if (identical(step, "fail")) {
+    # Plan 202: a shell that fails turns the bar red for a minute.
+    on_task("sh-fail", "started", description = "make check", tool_name = "local_bash", task_type = "local_bash")
+    on_task("sh-fail", "notification", status = "failed", summary = "make check failed")
+    on_chunk("A shell failed.")
+  } else if (identical(step, "many")) {
+    # Plan 202: many running tasks; the popover list scrolls, its header stays.
+    for (i in 1:25) on_task(sprintf("sh-many-%02d", i), "started", description = sprintf("long job %02d", i),
+                            tool_name = "local_bash", task_type = "local_bash")
+    on_chunk("Started 25 shells.")
   } else if (identical(step, "long")) {
     # Plan 196: a long reply, so the reading position can be checked when the
     # inspector drawer pushes the chat column narrower.

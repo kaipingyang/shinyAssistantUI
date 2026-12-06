@@ -3,6 +3,8 @@ import { BotIcon, ChevronDownIcon, ChevronUpIcon, TerminalIcon } from "lucide-re
 import type { AgentGroup, BackgroundActivity, MonitoredTask } from "../../task-monitor";
 import { useShinyConfig } from "../../shiny-config-context";
 import { useInspector } from "../../inspector";
+import { countPendingApprovals } from "../../helpers";
+import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 
 export function formatElapsed(ms: number): string {
@@ -21,8 +23,25 @@ export function summarizeActivity(activity: BackgroundActivity): string {
   if (activity.counts.shells) running.push(plural(activity.counts.shells, "shell"));
   const parts: string[] = [];
   if (running.length) parts.push(`${running.join(" · ")} running`);
-  if (activity.counts.finished) parts.push(`${activity.counts.finished} just finished`);
+  if (activity.counts.failed) parts.push(`${activity.counts.failed} failed`);
+  const ok = activity.counts.finished - (activity.counts.failed ?? 0);
+  if (ok > 0) parts.push(`${ok} just finished`);
   return parts.join(" · ");
+}
+
+export type ActivityTone = "approval" | "failed" | "running" | "idle";
+
+/**
+ * Plan 202: how loud the bar is. Something waiting for the user (an approval)
+ * first, then a recent failure, then work in progress; finished work is quiet.
+ * Red never means "running".
+ */
+export function activityTone(activity: BackgroundActivity, pendingApprovals = 0): ActivityTone {
+  const running = activity.counts.agents + activity.counts.shells > 0;
+  if (pendingApprovals > 0 && (running || activity.counts.finished > 0)) return "approval";
+  if (activity.counts.failed > 0) return "failed";
+  if (running) return "running";
+  return "idle";
 }
 
 const taskLabel = (task: MonitoredTask) =>
@@ -188,11 +207,13 @@ export type BackgroundActivityBarProps = {
   defaultOpen?: boolean;
   /** Plan 196: open the same list in the inspector drawer. */
   onOpenPanel?: () => void;
+  /** Plan 202: unanswered approvals in this thread (amber bar). */
+  pendingApprovals?: number;
 };
 
 // Plan 191: one line under the composer ("2 agents · 3 shells running"); the
 // details open in a panel above the composer, without moving the layout.
-export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity, now, onStop, defaultOpen = false, onOpenPanel }) => {
+export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity, now, onStop, defaultOpen = false, onOpenPanel, pendingApprovals = 0 }) => {
   const [open, setOpen] = useState(defaultOpen);
   const rootRef = useRef<HTMLDivElement>(null);
   const visible = activity.visible;
@@ -215,7 +236,8 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
     };
   }, [open]);
   if (!visible) return null;
-  const running = activity.counts.agents + activity.counts.shells > 0;
+  const tone = activityTone(activity, pendingApprovals);
+  const summary = summarizeActivity(activity);
   return (
     <div ref={rootRef} data-slot="aui_background_activity_root">
       {open && (
@@ -223,31 +245,39 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
           role="dialog"
           aria-label="Background activity"
           data-slot="aui_background_panel"
-          className="aui-background-panel absolute inset-x-0 bottom-full z-30 mb-2 max-h-[50vh] overflow-y-auto rounded-xl border border-border bg-background p-2 shadow-lg"
+          className="aui-background-panel absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-lg"
         >
-          <BackgroundActivityList activity={activity} now={now} onStop={onStop} />
-          {onOpenPanel && (
-            <button type="button" data-slot="aui_background_open_panel"
-              onClick={() => { setOpen(false); onOpenPanel(); }}
-              className="mt-1 w-full rounded-md px-2 py-1 text-left text-xs text-primary hover:bg-muted/60">
-              Open in panel →
-            </button>
-          )}
+          {/* Plan 202: the header (and Open in panel) stays put; only the list scrolls. */}
+          <div data-slot="aui_background_panel_header"
+            className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">Background activity</span>
+            {onOpenPanel && (
+              <button type="button" data-slot="aui_background_open_panel"
+                onClick={() => { setOpen(false); onOpenPanel(); }}
+                className="aui-web-link-color shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium hover:bg-muted/60">
+                Open in panel →
+              </button>
+            )}
+          </div>
+          <div data-slot="aui_background_panel_list" className="min-h-0 flex-1 overflow-y-auto p-2">
+            <BackgroundActivityList activity={activity} now={now} onStop={onStop} />
+          </div>
         </div>
       )}
       <button
         type="button"
         data-slot="aui_background_activity"
+        data-tone={tone}
         aria-expanded={open}
         aria-haspopup="dialog"
+        aria-label={`Background activity: ${summary}${tone === "approval" ? " · waiting for your approval" : ""}`}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted/60"
+        className="aui-activity-bar flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/60"
       >
-        <span
-          aria-hidden
-          className={cn("inline-block size-2 shrink-0 rounded-full", running ? "animate-pulse bg-primary" : "bg-muted-foreground/50")}
-        />
-        <span className="min-w-0 flex-1 truncate">{summarizeActivity(activity)}</span>
+        <span aria-hidden data-slot="aui_background_activity_dot" className="aui-activity-dot inline-block size-2 shrink-0 rounded-full" />
+        <span className="min-w-0 flex-1 truncate">
+          {summary}{tone === "approval" ? " · waiting for approval" : ""}
+        </span>
         {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronUpIcon className="size-3.5" />}
       </button>
     </div>
@@ -266,9 +296,13 @@ export const ShinyBackgroundActivity: FC = () => {
     return () => window.clearInterval(interval);
   }, [visible]);
   const inspector = useInspector();
+  // Plan 202: a number, so the bar re-renders only when the count changes.
+  const pendingApprovals = useAuiState((state) => {
+    try { return countPendingApprovals(state.thread.messages as never); } catch { return 0; }  // no thread (tests)
+  });
   if (!activity) return null;
   return (
-    <BackgroundActivityBar activity={activity} now={now} onStop={stopTask}
+    <BackgroundActivityBar activity={activity} now={now} onStop={stopTask} pendingApprovals={pendingApprovals}
       onOpenPanel={inspector ? () => inspector.openTab("activity") : undefined} />
   );
 };
