@@ -135,3 +135,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 2. Reopening the thread shows the reply so far; when it ends, the whole thread refreshes. No interrupted-turn notice is shown while it still runs.
 3. An approval asked before or after the page left waits (no timeout, no automatic refusal) and is offered again on the next page that opens the thread.
 
+## Tool card header (Plan 205; gate `verify_tool_card_header.R`)
+
+1. A tool card's header reads `Tool(args)` in the Claude Code CLI style, with a line icon for the tool kind and no "Used tool:" text; the aria-label keeps "Used tool: …" / "Running tool: …". MCP tools read `server · tool`. Args are monospace and truncate on one line.
+2. A summary sits before the duration only when it is reliable: Bash `exit N` (red when not 0), Read `N lines`, Edit/MultiEdit `+a −b`, Write `+n`.
+3. Consecutive calls of the same tool under the same parent show as one row `Tool ×N` that expands; another tool or text breaks the run; ToolSearch joins the neighbouring run. Collapsed, cards that are running, awaiting or carrying an approval decision, or failed stay visible, and hidden rows leave no blank space.
+

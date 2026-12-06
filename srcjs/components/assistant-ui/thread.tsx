@@ -26,6 +26,9 @@ import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } fro
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
+import { toolRunKeys } from "@/tool-ui/tool-header";
+import { ToolRun, ToolRunHeader } from "./tool-run";
+import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/tool-runs";
 import { renderDataPart } from "@/generative/data-ui";
 import { A2uiRuntimeView } from "@/a2ui/render";
 import { useFooterHeightVar } from "@/footer-height-var";
@@ -1290,12 +1293,48 @@ const MessageError: FC = () => {
   );
 };
 
+const BASE_GROUP_BY = groupPartByType({
+  reasoning: ["group-chainOfThought", "group-reasoning"],
+  "tool-call:present": [],
+  "tool-call": ["group-chainOfThought", "group-tool"],
+  "standalone-tool-call": [],
+});
+
+/**
+ * Plan 205: inside a tool group, consecutive calls of the same tool (same parent)
+ * form a `group-run:<tool>::<parent>` group, rendered by ToolRun as one row.
+ */
+function useToolRunGroupBy() {
+  const parts = useAuiState((s) => s.message.parts);
+  return useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const keys = toolRunKeys(parts as any);
+    const byPart = new Map<unknown, string>();
+    parts.forEach((p, i) => { const k = keys[i]; if (k) byPart.set(p, k); });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const fn = ((part: any, context: any) => {
+      const path = BASE_GROUP_BY(part, context) ?? [];
+      const key = byPart.get(part);
+      return key && path.length === 2 && path[1] === "group-tool" ? [...path, key] : path;
+    }) as typeof BASE_GROUP_BY;
+    return fn;
+  }, [parts]);
+}
+
 const AssistantMessage: FC = () => {
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
     ToolGroup,
     ReasoningGroup,
   } = useContext(ThreadComponentsContext);
+  const toolRunGroupBy = useToolRunGroupBy();
+  // Plan 205: runs of the same tool across single-tool messages.
+  const runKey = useAuiState((s) => messageRunKey(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    s.thread.messages as any, s.message.id,
+  ));
+  const runInfo = useMemo(() => (runKey ? JSON.parse(runKey) as RunInfo : null), [runKey]);
+  const runOpen = useRunOpen(runInfo?.run);
   const {
     assistantTextSize = "medium",
     currentThreadId,
@@ -1353,6 +1392,9 @@ const AssistantMessage: FC = () => {
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
       data-role="assistant"
+      data-tool-run={runInfo?.run}
+      data-tool-run-role={runInfo?.role}
+      data-tool-run-open={runInfo ? (runOpen ? "true" : "false") : undefined}
       className={cn(
         "fade-in slide-in-from-bottom-1 animate-in relative duration-150",
         showFooter && "-mb-7.5 pb-7.5",
@@ -1363,15 +1405,24 @@ const AssistantMessage: FC = () => {
         data-assistant-text-size={assistantTextSize}
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
-        <MessagePrimitive.GroupedParts
-          groupBy={groupPartByType({
-            reasoning: ["group-chainOfThought", "group-reasoning"],
-            "tool-call:present": [],
-            "tool-call": ["group-chainOfThought", "group-tool"],
-            "standalone-tool-call": [],
-          })}
-        >
+        {runInfo?.role === "head" && (
+          <ToolRunHeader
+            name={runInfo.name}
+            count={runInfo.count}
+            running={runInfo.running}
+            failed={runInfo.failed}
+            duration={runInfo.duration}
+            open={runOpen}
+            onToggle={() => setRunOpen(runInfo.run, !runOpen)}
+            runId={runInfo.run}
+            depth={runInfo.depth}
+          />
+        )}
+        <MessagePrimitive.GroupedParts groupBy={toolRunGroupBy}>
           {({ part, children }) => {
+            if (typeof part.type === "string" && part.type.startsWith("group-run:")) {
+              return <ToolRun group={part as unknown as { indices: readonly number[] }}>{children}</ToolRun>;
+            }
             switch (part.type) {
               case "group-chainOfThought":
                 return <div data-slot="aui_chain-of-thought">{children}</div>;

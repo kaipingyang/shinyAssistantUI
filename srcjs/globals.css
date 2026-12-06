@@ -510,3 +510,23 @@
 /* "Open in panel →" in the activity popover header uses the link colour. */
 .aui-root .aui-web-link-color { color: var(--aui-link-color); }
 .aui-root .aui-web-link-color:hover { color: var(--aui-link-hover-color); }
+
+/* Plan 205: a merged run of the same tool. Collapsed, its cards stay mounted but
+   hidden, except those that need the user (running, awaiting approval, failed). */
+.aui-root .aui-tool-run[data-open="false"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool:not([data-tool-attention="true"]) {
+  display: none;
+}
+/* The run header and a card header scale with the assistant text size, like the cards. */
+[data-slot="aui_assistant-message-content"] .aui-tool-run-trigger {
+  font-size: var(--aui-tool-primary-size);
+  line-height: var(--aui-tool-primary-line-height);
+}
+/* Cross-message runs (one tool call per message): the first message carries the
+   run header; when closed, its card and every member row hide unless they need
+   the user. */
+.aui-root [data-tool-run-open="false"] .aui-shiny-tool:not([data-tool-attention="true"]) {
+  display: none;
+}
+.aui-root [data-slot="aui_message-slot"]:has([data-tool-run-role="member"][data-tool-run-open="false"]):not(:has([data-tool-attention="true"])) {
+  display: none !important;
+}
