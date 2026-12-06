@@ -103,7 +103,7 @@ import {
   type A2uiCheckpoint,
 } from "./a2ui/protocol";
 import { projectPartialWriteArgs } from "./tool-views/partial-tool-args";
-import { projectLabel, reuseThreadMetadata, sessionsToWorkspaceThreads } from "./workspace-threads";
+import { adoptLocalAliases, projectLabel, reuseThreadMetadata, sessionsToWorkspaceThreads } from "./workspace-threads";
 import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-tool-result";
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
@@ -2146,9 +2146,21 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // 避免旧 localStorage 孤儿线程（t_XXXX）和 server sessions（UUID）同时显示。
     bridge.current.onSessions(({ sessions: incomingSessions, projectOrder }: SessionsPayload) => {
       hasSessionsSnapshotRef.current = true;
-      const sessions = incomingSessions.filter((session) =>
-        !deletedThreadIdsRef.current.has(session.id)
+      // Plan 208: drop sessions whose local thread was deleted here, then list a
+      // session under the local id of a thread created in this page (one row).
+      const { sessions, adopted } = adoptLocalAliases(
+        incomingSessions.filter((session) =>
+          !deletedThreadIdsRef.current.has(session.id) &&
+          !(Array.isArray(session.aliases) &&
+            session.aliases.some((alias) => deletedThreadIdsRef.current.has(alias)))
+        ),
+        (id) => thisSessionThreadIds.current.has(id) && knownThreadIdsRef.current.has(id) &&
+          !deletedThreadIdsRef.current.has(id),
       );
+      // Its messages are already here; never reload it over a live thread.
+      for (const id of adopted) {
+        if (!sessionLoadStates.current.has(id)) sessionLoadStates.current.set(id, "loaded");
+      }
       if (workspaceMode && Array.isArray(projectOrder)) {
         const order = Array.from(new Set(
           projectOrder.filter((project): project is string =>
@@ -3881,6 +3893,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         bridge.current.sendArchiveSession(threadId, false, projectForThreadId(threadId));
       },
       onDelete: (threadId: string) => {
+        // Plan 208: a chat created in this page that already reached the backend
+        // (listed by the catalog, or has messages) is deleted there too (read before the tracking below is cleared); R maps
+        // the local id to its session. A blank new chat is only removed here.
+        const wasServerSession = !thisSessionThreadIds.current.has(threadId) ||
+          serverSessionIdsRef.current.has(threadId) ||
+          (messagesMapRef.current[threadId]?.length ?? 0) > 0;
         if (activeRunsRef.current.has(threadId)) {
           bridge.current.sendCancel(threadId, activeTaskRunIdsRef.current[threadId]);
         }
@@ -3891,7 +3909,6 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         cancelPendingSubmissions(threadId);
         clearThreadRuntimeState(threadId);
         clearThreadHistoryTracking(threadId);
-        const wasServerSession = !thisSessionThreadIds.current.has(threadId);
         // 从活跃或归档列表中删除
         setThreads((prev) => {
           const inActive = prev.some((t) => t.id === threadId);

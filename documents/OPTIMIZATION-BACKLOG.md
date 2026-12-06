@@ -495,3 +495,7 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 用户 2026-12-06：一串 “Used tool: X(...)” 难以分辨。保留 Claude Code CLI 的 `工具(参数)` 写法，加线条图标、结果摘要，
 连续同一工具合并为 “工具 ×N” 可展开。9048（Plan 207）：WebSearch 结果条数 + 最多 3 个域名（解析 `Links:` JSON，认不出不显示），合并行显示总条数；WebFetch 显示域名（失败附状态码）。
 
+### OPT-044 新对话与目录条目重复显示　【完成，P1；Plan 208；0.5.7.9049】
+用户 2026-12-06：侧栏出现两条相同对话（第一条消息开头 / AI 标题）。目录推送附 `aliases`（session_map 中指向该 uuid 的本地 id），
+前端 `adoptLocalAliases` 让本页本地线程采用服务端元数据、去掉 uuid 条目；归档按 uuid 存、删除先解析本地 id。门禁 verify_no_duplicate_threads。
+

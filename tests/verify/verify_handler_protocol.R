@@ -1,9 +1,11 @@
 run_handler_protocol_verification <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
-  stopifnot(identical(
-    installed, "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
-  ))
+  # The build under test: the Home library by default; a temporary library when
+  # R_LIBS points at one (gates must not reinstall into Home while it is in use).
+  expected_lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
+  if (is.na(expected_lib) || !nzchar(expected_lib)) expected_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  stopifnot(identical(installed, normalizePath(file.path(expected_lib, "shinyAssistantUI"))))
   root <- tempfile("handler-protocol-")
   dir.create(root, mode = "0700")
   browser <- app <- NULL

@@ -259,7 +259,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Session catalog snapshot (sessions[], Workspace adds projectOrder). Claude entries may carry aliases: local thread ids (t_...) mapped to the session, so a chat created in the page and its catalog entry show as one row (Plan 208)."
     },
     "source": {
       "direction": "r_to_js",
