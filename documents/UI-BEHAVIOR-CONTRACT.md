@@ -68,6 +68,8 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 0. Plan 202: the line under the composer has a tone: waiting for an approval (amber, bold, “waiting for approval”) > a failure in the last minute (red, bold, “N failed”) > running (link blue, bold, breathing dot; no animation with reduced motion) > only finished work (grey). Red never means running. The popover's header with “Open in panel →” stays fixed; only the list scrolls.
 
+0b. LOCAL-003 (0.5.7.9047): each state in that line is a light chip with darker text of the same hue (running blue with the breathing dot inside it, approval amber, failed red, just finished grey); chips share radius and height, wrap in a narrow pane, and keep text/background contrast ≥ 4.5:1. The “ · ” separators stay in the text for copy and screen readers but are not drawn.
+
 1. Background agents and shells are summarized in one line under the composer ("2 agents · 3 shells running · 1 just finished"); the line is absent when nothing runs and nothing finished in the last minute. Task cards are not stacked in the message area.
 2. Clicking the line opens a panel above the composer that overlays the thread without moving the composer or the scroll position; Escape, an outside click, or a second click close it; in a short pane the panel scrolls inside the window.
 3. A shell started by a sub-agent is nested under that agent. An agent reported completed while its own shells still run is shown as "waiting on N shells" and has no Stop of its own; every running task has Stop / Retry Stop.

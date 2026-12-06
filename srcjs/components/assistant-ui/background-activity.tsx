@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FC } from "react";
+import { Fragment, useEffect, useRef, useState, type FC } from "react";
 import { BotIcon, ChevronDownIcon, ChevronUpIcon, TerminalIcon } from "lucide-react";
 import type { AgentGroup, BackgroundActivity, MonitoredTask } from "../../task-monitor";
 import { useShinyConfig } from "../../shiny-config-context";
@@ -18,6 +18,7 @@ export function formatElapsed(ms: number): string {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 export type ActivitySegment = { kind: "running" | "failed" | "finished"; text: string };
+export type ActivityChip = { kind: ActivitySegment["kind"] | "approval"; text: string };
 
 /** LOCAL-002: the summary in parts, so each part gets its own colour. */
 export function summarizeActivitySegments(activity: BackgroundActivity): ActivitySegment[] {
@@ -34,6 +35,20 @@ export function summarizeActivitySegments(activity: BackgroundActivity): Activit
 
 export function summarizeActivity(activity: BackgroundActivity): string {
   return summarizeActivitySegments(activity).map((part) => part.text).join(" · ");
+}
+
+/**
+ * LOCAL-003: the summary as light chips, most urgent first after the running
+ * work: running, waiting for approval, failed, just finished.
+ */
+export function activityChips(activity: BackgroundActivity, pendingApprovals = 0): ActivityChip[] {
+  const segments = summarizeActivitySegments(activity);
+  const chips: ActivityChip[] = [];
+  const running = segments.find((part) => part.kind === "running");
+  if (running) chips.push(running);
+  if (activityTone(activity, pendingApprovals) === "approval") chips.push({ kind: "approval", text: "waiting for approval" });
+  for (const part of segments) if (part.kind !== "running") chips.push(part);
+  return chips;
 }
 
 export type ActivityTone = "approval" | "failed" | "running" | "idle";
@@ -245,7 +260,7 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
   if (!visible) return null;
   const tone = activityTone(activity, pendingApprovals);
   const summary = summarizeActivity(activity);
-  const segments = summarizeActivitySegments(activity);
+  const chips = activityChips(activity, pendingApprovals);
   return (
     <div ref={rootRef} data-slot="aui_background_activity_root">
       {open && (
@@ -283,21 +298,20 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
         onClick={() => setOpen((value) => !value)}
         className="aui-activity-bar flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/60"
       >
-        <span aria-hidden data-slot="aui_background_activity_dot" className="aui-activity-dot inline-block size-2 shrink-0 rounded-full" />
-        <span className="min-w-0 flex-1 truncate" data-slot="aui_background_activity_summary">
-          {/* LOCAL-002: each part its own colour; only "N failed" is red. */}
-          {segments.map((part, index) => (
-            <span key={part.kind}>
+        <span className="aui-activity-chips min-w-0 flex-1" data-slot="aui_background_activity_summary">
+          {/* LOCAL-003: one light chip per state; the breathing dot sits in the running chip.
+              The " · " separators stay in the text (copy, screen readers) but are not drawn. */}
+          {chips.map((part, index) => (
+            <Fragment key={part.kind}>
               {index > 0 && <span className="aui-activity-sep"> · </span>}
-              <span data-segment={part.kind} className="aui-activity-segment">{part.text}</span>
-            </span>
+              <span data-slot="aui_activity_chip" data-segment={part.kind} className="aui-activity-chip aui-activity-segment">
+                {part.kind === "running" && (
+                  <span aria-hidden data-slot="aui_background_activity_dot" className="aui-activity-dot" />
+                )}
+                {part.text}
+              </span>
+            </Fragment>
           ))}
-          {tone === "approval" && (
-            <span>
-              <span className="aui-activity-sep"> · </span>
-              <span data-segment="approval" className="aui-activity-segment">waiting for approval</span>
-            </span>
-          )}
         </span>
         {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronUpIcon className="size-3.5" />}
       </button>
