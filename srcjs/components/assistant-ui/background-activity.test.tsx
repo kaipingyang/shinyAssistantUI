@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BackgroundActivityBar, activityTone, formatElapsed, summarizeActivity } from "./background-activity";
+import { BackgroundActivityBar, activityTone, formatElapsed, summarizeActivity, summarizeActivitySegments } from "./background-activity";
 import { InterruptedTurnNotice } from "./interrupted-turn-notice";
 import { createTaskMonitorState, reduceTaskMonitorEvent, selectBackgroundActivity } from "@/task-monitor";
 
@@ -151,6 +151,37 @@ describe("activity bar tone and popover header (Plan 202)", () => {
     const view = render(<BackgroundActivityBar activity={selectBackgroundActivity(s, T, 100)} now={100} pendingApprovals={0} />);
     const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
     expect(bar.getAttribute("data-tone")).toBe("running");
+  });
+
+  it("colours only the failed part red while work still runs (LOCAL-002)", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "started", taskType: "local_bash", description: "b" }, 0);
+    s = at(s, { taskId: "sh-3", kind: "started", taskType: "local_bash", description: "c" }, 0);
+    s = at(s, { taskId: "sh-2", kind: "notification", status: "failed" }, 500);
+    s = at(s, { taskId: "sh-3", kind: "notification", status: "completed" }, 500);
+    const activity = selectBackgroundActivity(s, T, 1_000);
+    expect(summarizeActivitySegments(activity)).toEqual([
+      { kind: "running", text: "1 shell running" },
+      { kind: "failed", text: "1 failed" },
+      { kind: "finished", text: "1 just finished" },
+    ]);
+    const view = render(<BackgroundActivityBar activity={activity} now={1_000} pendingApprovals={0} />);
+    const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
+    expect(bar.getAttribute("data-running")).toBe("true");
+    const kinds = [...bar.querySelectorAll("[data-segment]")].map((e) => e.getAttribute("data-segment"));
+    expect(kinds).toEqual(["running", "failed", "finished"]);
+    expect(bar.querySelector('[data-segment="failed"]')!.textContent).toBe("1 failed");
+    expect(bar.textContent).toContain("1 shell running · 1 failed · 1 just finished");
+  });
+
+  it("shows the approval part in its own segment", () => {
+    let s = createTaskMonitorState();
+    s = at(s, { taskId: "sh-1", kind: "started", taskType: "local_bash", description: "a" }, 0);
+    const view = render(<BackgroundActivityBar activity={selectBackgroundActivity(s, T, 100)} now={100} pendingApprovals={1} />);
+    const bar = view.container.querySelector('[data-slot="aui_background_activity"]')!;
+    expect(bar.getAttribute("data-tone")).toBe("approval");
+    expect(bar.querySelector('[data-segment="approval"]')!.textContent).toBe("waiting for approval");
   });
 
   it("puts Open in panel in the popover header, above the scrolling list", () => {

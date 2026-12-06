@@ -44,7 +44,7 @@ proc <- callr::r_bg(function(spec, port, work, grace, reopen_log) {
   # The Job asks the main session through a request file next to its log; record
   # each request instead (the main-session watcher has its own unit tests and the
   # real-RStudio case .claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R).
-  assignInNamespace(".viewer_restore_request", function(path) {
+  assignInNamespace(".viewer_restore_request", function(path, ...) {
     cat(format(Sys.time(), "%H:%M:%OS3"), basename(path), "\n", file = reopen_log, append = TRUE)
     invisible(TRUE)
   }, "shinyAssistantUI")
@@ -113,13 +113,15 @@ chk("the restored Viewer frame mounts again", waitf(frame_mounted, 40))
 Sys.sleep(GRACE + 2)
 chk("no reopen when the Viewer came back by itself", reopens() == 1L, sprintf("reopens=%d", reopens()))
 
-# 3. Only the addin page is replaced (user cleared the Viewer / showed something else).
+# 3. The Viewer is emptied without an IDE reload (Workbench, 2026-12-06): the page
+#    leaves with no IDE unload; the Job asks again. (Whether the main session then
+#    leaves the Viewer to other content is unit-tested and covered in real RStudio.)
 ev("document.getElementById('viewer').src='about:blank'; true")
-Sys.sleep(GRACE + 2)
-chk("replacing only the addin page never takes the Viewer back", reopens() == 1L,
+Sys.sleep(GRACE + 3)
+chk("an emptied Viewer without an IDE reload is restored too", reopens() == 2L,
     sprintf("reopens=%d", reopens()))
-chk("a hint about the Addins menu is printed to the Job output",
-    grepl("Reopen it from the Addins menu", app_out(), fixed = TRUE))
+chk("the Job output says how to close it for good",
+    grepl("Use Quit addin to close it for good", app_out(), fixed = TRUE))
 
 # 4. Quit addin, then the IDE reloads without the Viewer: never reopened.
 chk("IDE page opens for the Quit check", open_ide())
@@ -131,7 +133,7 @@ chk("Quit shows the stopped screen",
     waitf("(()=>{try{return document.getElementById('viewer').contentDocument.querySelector('[data-slot=aui_addin_stopped]')?.getAttribute('data-phase')==='stopped'}catch(e){return false}})()", 15))
 reload_ide(lose = TRUE)
 Sys.sleep(GRACE + 2)
-chk("no reopen after Quit", reopens() == 1L, sprintf("reopens=%d", reopens()))
+chk("no reopen after Quit", reopens() == 2L, sprintf("reopens=%d", reopens()))
 
 # Diagnostics: page sessions and the restore are recorded, without identifiers.
 rows <- unlist(lapply(list.files(work, pattern = "^diag-.*\\.jsonl$", recursive = TRUE, full.names = TRUE, all.files = TRUE),

@@ -478,5 +478,7 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 ### OPT-040 IDE 重载后 Viewer 白屏，插件自动回到 Viewer　【完成，P1；Plan 201；0.5.7.9041】
 现象：Workbench 页面刷新/重新登录后 Viewer 停在空白，后台 Job 仍健康（Addins 菜单再开可恢复）。页面内恢复（Plan 194）此时已不存在，无从介入。
 做法：页面监听同源 IDE 父窗口卸载并上报；最后一个页面因此离开且 20 s 内无重连时，Job 写请求文件，主会话（打开插件的会话）显示插件。
-实测：Background Job 内 rstudioapi 不可用、viewer() 不影响 IDE Viewer，所以必须由主会话执行。后续可选：诊断写入器异步启动（当前高负载下约 8 s 才就绪）。
+实测：Background Job 内 rstudioapi 不可用、viewer() 不影响 IDE Viewer，所以必须由主会话执行。
+9043 修正：9042 现场又出现白屏，诊断显示页面离开原因为 none（Workbench 未重载 IDE，只清空 Viewer），旧规则只认 IDE 重载而未恢复。
+改为任何离开（Quit 除外）都请求恢复；主会话包装 `options(viewer=)` 记录别的内容是否占了 Viewer，占了就不抢回。后续可选：诊断写入器异步启动（当前高负载下约 8 s 才就绪）。
 

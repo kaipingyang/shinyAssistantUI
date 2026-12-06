@@ -1,5 +1,5 @@
-# Plan 201 (OPT-040): when the IDE page reloads and RStudio does not put the
-# addin back into the Viewer, the Background Job shows it again itself.
+# Plan 201 (OPT-040): when the Viewer loses the addin page (IDE reload, or the
+# Viewer emptied without one) the addin is shown in the Viewer again.
 
 new_restore_harness <- function(grace = 20) {
   make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
@@ -59,18 +59,34 @@ test_that("a page that comes back within the grace period cancels the reopen", {
   expect_identical(h$reopened, 0L)
 })
 
-test_that("a page closed for another reason only leaves a hint", {
+test_that("a page that left for any other reason is also brought back (2026-12-06)", {
+  # Workbench emptied the Viewer frame without reloading the IDE: the page left with
+  # no IDE unload. That must be restored too (closing it by hand: use Quit).
   h <- new_restore_harness()
   h$restore$session_started()
+  h$clock <- 7
   h$restore$session_ended(NULL)
-  expect_identical(h$live(), 0L)
-  expect_identical(h$reopened, 0L)
-  expect_length(h$notes, 1L)
-  expect_match(h$notes, "Addins menu")
+  expect_identical(h$live(), 1L)
+  h$fire()
+  expect_identical(h$reopened, 1L)
+  expect_identical(h$events[[2]]$unload, "none")
+  expect_identical(h$events[[3]]$phase, "restore")
   h$restore$session_started()
   h$restore$session_ended("something-else")
-  expect_identical(h$reopened, 0L)
-  expect_length(h$notes, 2L)
+  h$fire()
+  expect_identical(h$reopened, 2L)            # once per departure
+  expect_identical(h$live(), 0L)
+})
+
+test_that("the reopen receives the departure time when it takes one", {
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  seen <- NULL; queue <- list(); clock <- 0
+  r <- make(reopen = function(left_at) seen <<- left_at, notify = function(...) NULL,
+            schedule = function(cb, delay) { queue[[length(queue) + 1L]] <<- cb; function() NULL },
+            grace = 20, now = function() clock)
+  r$session_started(); clock <- 42; r$session_ended(NULL); clock <- 62
+  queue[[1]]()
+  expect_identical(seen, 42)
 })
 
 test_that("only the last page closing matters", {
@@ -239,4 +255,68 @@ test_that("the restorer's reopen asks through the request file", {
   )
   r$session_started(); r$session_ended("ide_unload"); sched$run(1)
   expect_true(file.exists(path))
+})
+
+
+# ── 2026-12-06 revision: the main session does not take the Viewer back ─────────
+
+test_that("the request records when the page left", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "job.log.viewer-request")
+  shinyAssistantUI:::.viewer_restore_request(path, left_at = 1234.5)
+  expect_identical(readLines(path), "left_at=1234.500")
+  expect_identical(shinyAssistantUI:::.viewer_restore_request_left_at(path), 1234.5)
+  writeLines("2026-12-06T07:00:00", path)          # older format: falls back to the file time
+  expect_true(is.finite(shinyAssistantUI:::.viewer_restore_request_left_at(path)))
+})
+
+test_that("the viewer tracker installs once, keeps the original and never breaks a call", {
+  ns <- asNamespace("shinyAssistantUI")
+  opts <- new.env(); calls <- list()
+  opts$viewer <- function(url, height = NULL) calls[[length(calls) + 1L]] <<- list(url = url, height = height)
+  get_opt <- function(name) opts[[name]]
+  set_opt <- function(...) { v <- list(...); for (n in names(v)) assign(n, v[[n]], envir = opts) }
+  old <- ns$.viewer_restore_seen$foreign_at
+  withr::defer(assign("foreign_at", old, envir = ns$.viewer_restore_seen))
+  expect_true(ns$.install_viewer_tracker(get_opt, set_opt))
+  first <- opts$viewer
+  expect_false(ns$.install_viewer_tracker(get_opt, set_opt))     # idempotent
+  expect_identical(opts$viewer, first)
+  assign("foreign_at", -Inf, envir = ns$.viewer_restore_seen)
+  ns$.viewer_restore_own(function() opts$viewer("http://addin/", height = 1))
+  expect_identical(ns$.viewer_restore_seen$foreign_at, -Inf)   # the addin's own call
+  opts$viewer("http://widget/")
+  expect_true(is.finite(ns$.viewer_restore_seen$foreign_at))   # someone else's
+  expect_length(calls, 2L)
+  expect_identical(calls[[1]]$height, 1)
+  # A broken note never stops the user's call.
+  local_mocked_bindings(.viewer_restore_note = function(...) stop("boom"), .package = "shinyAssistantUI")
+  opts$viewer("http://other/")
+  expect_length(calls, 3L)
+  # Outside RStudio (no viewer option) nothing is installed.
+  expect_false(ns$.install_viewer_tracker(function(name) NULL, set_opt))
+})
+
+test_that("the watcher leaves the Viewer to content shown after the page left", {
+  ns <- asNamespace("shinyAssistantUI")
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "job.log.viewer-request")
+  withr::defer(if (exists(path, envir = ns$.viewer_restore_watchers, inherits = FALSE))
+    rm(list = path, envir = ns$.viewer_restore_watchers))
+  old <- ns$.viewer_restore_seen$foreign_at
+  withr::defer(assign("foreign_at", old, envir = ns$.viewer_restore_seen))
+  shown <- 0L
+  sched <- new_manual_schedule()
+  ns$.watch_viewer_restore(path, "http://127.0.0.1:1/", show = function(u) shown <<- shown + 1L,
+                           alive = function() TRUE, schedule = sched$schedule)
+  # Something else took the Viewer after the page left: skip.
+  assign("foreign_at", 200, envir = ns$.viewer_restore_seen)
+  ns$.viewer_restore_request(path, left_at = 100)
+  sched$run(1)
+  expect_identical(shown, 0L)
+  expect_false(file.exists(path))
+  # Nothing else since the page left (the Viewer was emptied): show the addin.
+  ns$.viewer_restore_request(path, left_at = 300)
+  sched$run(1)
+  expect_identical(shown, 1L)
 })

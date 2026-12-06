@@ -315,7 +315,7 @@
     ))[[1L]])
     if (!is.finite(grace) || grace < 0) grace <- 20
     .new_viewer_restore(
-      reopen = function() .viewer_restore_request(viewer_restore_request),
+      reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
       grace = grace
     )
@@ -1882,7 +1882,8 @@
     )), warning = function(w) FALSE, error = function(e) FALSE
   ))
   open_viewer <- function(record) {
-    .call_compatible_callback(show_viewer, list(u = record$url))
+    if (isTRUE(watch_viewer_restore)) tryCatch(.install_viewer_tracker(), error = function(e) NULL)
+    .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)))
     # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
     # page again and this (main) session shows it; the watcher ends with the Job.
     if (isTRUE(watch_viewer_restore)) {

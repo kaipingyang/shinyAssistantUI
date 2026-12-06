@@ -1,13 +1,15 @@
-# RStudio addin — show the Background Job's page again after the IDE reloads.
+# RStudio addin — show the Background Job's page again when the Viewer loses it.
 #
-# Plan 201 (OPT-040). Reloading the IDE browser page (or Workbench refreshing its
-# credentials) can leave the Viewer pane at about:blank while the Job keeps running;
-# reopening from the Addins menu (one more rstudioapi::viewer() call) brings it back.
-# The page reports when it goes away because the IDE page itself is unloading
-# (`<input_id>_page_unload` = list(reason = "ide_unload")). If no page connects again
-# within `grace` seconds, the Job calls viewer() once. A page closed for any other
-# reason (the user cleared the Viewer or showed something else) is never taken back;
-# only a hint is printed to the Job output.
+# Plan 201 (OPT-040). Reloading the IDE page, or Workbench re-initialising the
+# Viewer without reloading the IDE (seen 2026-12-06: Viewer frame at about:blank,
+# page left with no IDE unload), leaves the Viewer blank while the Job keeps
+# running; reopening from the Addins menu (one more viewer() call) brings it back.
+# When the last page goes away for any reason other than Quit and no page connects
+# again within `grace` seconds, the Job asks the main session (see below) to show
+# it again, once per departure. The main session does not take the Viewer back
+# when, after the page left, it gave the Viewer to something else (a widget, an
+# app). The page still reports an IDE unload (`<input_id>_page_unload`) for
+# diagnostics. Closing the addin page by hand also brings it back: use Quit.
 
 .addin_viewer_restore_hint <- paste(
   "[ADDIN] The addin page was closed; the Background Job keeps running.",
@@ -32,15 +34,60 @@
   paste0(log_path, ".viewer-request")
 }
 
-# Job side. Atomic: the watcher never reads a half-written file.
-.viewer_restore_request <- function(path) {
+# Job side. Atomic: the watcher never reads a half-written file. `left_at` (epoch
+# seconds) is when the last page went away.
+.viewer_restore_request <- function(path, left_at = as.numeric(Sys.time())) {
   if (is.null(path)) stop("no request path", call. = FALSE)
   tmp <- paste0(path, ".tmp")
-  writeLines(format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3%z"), tmp)
+  writeLines(sprintf("left_at=%.3f", as.numeric(left_at)[[1L]]), tmp)
   if (!file.rename(tmp, path)) {
     unlink(tmp, force = TRUE)
     stop("could not write the viewer request", call. = FALSE)
   }
+  invisible(TRUE)
+}
+
+# Read `left_at` back; an unreadable request counts from the file's time.
+.viewer_restore_request_left_at <- function(path) {
+  line <- tryCatch(readLines(path, n = 1L, warn = FALSE), error = function(e) character())
+  value <- if (length(line)) suppressWarnings(as.numeric(sub("^left_at=", "", line[[1L]]))) else NA_real_
+  if (length(value) != 1L || !is.finite(value))
+    value <- tryCatch(as.numeric(file.info(path)$mtime), error = function(e) NA_real_)
+  if (!is.finite(value)) value <- -Inf
+  value
+}
+
+# ── Main session: who had the Viewer last ──────────────────────────────────────
+# getOption("viewer") is what rstudioapi::viewer(), htmlwidgets and Shiny's pane
+# viewer call. A wrapper (installed once, original kept) notes when the Viewer was
+# given to something other than the addin. The addin's own calls run inside
+# .viewer_restore_own(). Noting never affects the user's call.
+.viewer_restore_seen <- new.env(parent = emptyenv())
+.viewer_restore_seen$foreign_at <- -Inf
+.viewer_restore_seen$own <- 0L
+
+.viewer_restore_note <- function(own = .viewer_restore_seen$own > 0L, at = as.numeric(Sys.time())) {
+  if (!isTRUE(own)) .viewer_restore_seen$foreign_at <- at
+  invisible(NULL)
+}
+
+.viewer_restore_own <- function(fn) {
+  .viewer_restore_seen$own <- .viewer_restore_seen$own + 1L
+  on.exit(.viewer_restore_seen$own <- max(0L, .viewer_restore_seen$own - 1L), add = TRUE)
+  fn()
+}
+
+.install_viewer_tracker <- function(get_option = getOption, set_option = options) {
+  original <- get_option("viewer")
+  if (!is.function(original)) return(invisible(FALSE))   # not RStudio: nothing to track
+  if (isTRUE(attr(original, "shinyAssistantUI_viewer_tracker"))) return(invisible(FALSE))
+  wrapper <- function(url, height = NULL) {
+    tryCatch(.viewer_restore_note(), error = function(e) NULL)
+    original(url, height = height)
+  }
+  attr(wrapper, "shinyAssistantUI_viewer_tracker") <- TRUE
+  attr(wrapper, "shinyAssistantUI_viewer_original") <- original
+  set_option(viewer = wrapper)
   invisible(TRUE)
 }
 
@@ -73,8 +120,11 @@
     if (!identical(.viewer_restore_watchers[[key]], state)) return(invisible(NULL))
     state$tick <- state$tick + 1L
     if (file.exists(request_path)) {
+      left_at <- .viewer_restore_request_left_at(request_path)
       unlink(request_path, force = TRUE)
-      tryCatch(state$show(state$url), error = function(e) NULL)
+      # The Viewer went to something else after the page left: leave it there.
+      if (!(.viewer_restore_seen$foreign_at >= left_at))
+        tryCatch(.viewer_restore_own(function() state$show(state$url)), error = function(e) NULL)
     }
     if (state$tick %% alive_every == 0L) {
       ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
@@ -131,18 +181,16 @@
     ide_unload <- identical(reason, "ide_unload")
     record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none")
     if (state$open > 0L || state$disabled) return(invisible(NULL))
-    if (!ide_unload) {
-      say(.addin_viewer_restore_hint)
-      return(invisible(NULL))
-    }
+    left_at <- now()
     cancel_pending()
     state$cancel <- schedule(function() {
       state$cancel <- NULL
       if (state$disabled || state$open > 0L) return(invisible(NULL))
-      ok <- tryCatch({ reopen(); TRUE }, error = function(e) FALSE)
+      ok <- tryCatch({ .call_reopen(reopen, left_at); TRUE }, error = function(e) FALSE)
       if (ok) {
         record("restore")
-        say("[ADDIN] The IDE reloaded without the addin page; showing it in the Viewer again.")
+        say(paste("[ADDIN] The addin page went away; asking RStudio to show it in the Viewer again.",
+                  "Use Quit addin to close it for good."))
       } else {
         say(.addin_viewer_restore_hint)
       }
@@ -163,6 +211,12 @@
     snapshot = function() list(open_sessions = state$open, pending = is.function(state$cancel),
                                disabled = state$disabled)
   )
+}
+
+# `reopen` may take the departure time (Job side) or nothing (older callers, tests).
+.call_reopen <- function(reopen, left_at) {
+  if ("left_at" %in% names(formals(reopen)) || "..." %in% names(formals(reopen))) reopen(left_at = left_at)
+  else reopen()
 }
 
 # Per Shiny session: count the page and read why it went away.
