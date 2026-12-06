@@ -120,12 +120,73 @@ export const TOOL_KIND_ICONS: Record<ToolKind, React.ElementType> = {
   other: WrenchIcon,
 };
 
+/** LOCAL-004: tile colour family per tool kind (colours live in globals.css). */
+export type ToolTileTone = "shell" | "read" | "edit" | "web" | "agent" | "mcp" | "other";
+
+const TILE_TONE_BY_KIND: Record<ToolKind, ToolTileTone> = {
+  terminal: "shell",
+  file: "read",
+  "code-search": "read",
+  edit: "edit",
+  search: "web",
+  web: "web",
+  agent: "agent",
+  mcp: "mcp",
+  todo: "other",
+  other: "other",
+};
+
+export const toolTileTone = (kind: ToolKind): ToolTileTone => TILE_TONE_BY_KIND[kind] ?? "other";
+
+/**
+ * LOCAL-004: the kind icon in a small light tile tinted by kind. Running → the
+ * icon becomes a spinner; failed → a red dot in the tile's corner.
+ */
+export function ToolKindTile({
+  kind,
+  running = false,
+  failed = false,
+  icon,
+  className,
+}: {
+  kind: ToolKind;
+  running?: boolean;
+  failed?: boolean;
+  /** Overrides the kind icon (cards with a custom icon annotation). */
+  icon?: React.ElementType;
+  className?: string;
+}) {
+  const Icon = running ? LoaderIcon : icon ?? TOOL_KIND_ICONS[kind];
+  const state = running ? "running" : failed ? "failed" : "idle";
+  return (
+    <span
+      aria-hidden
+      data-slot="aui_tool_tile"
+      data-tool-kind={kind}
+      data-tone={toolTileTone(kind)}
+      data-state={state}
+      className={cn("aui-tool-tile", className)}
+    >
+      <Icon
+        data-slot="tool-fallback-trigger-icon"
+        className={cn(
+          "aui-tool-fallback-trigger-icon aui-tool-tile-icon shrink-0",
+          running && "animate-spin [animation-duration:0.6s] motion-reduce:animate-none",
+        )}
+      />
+      {failed && !running ? <span data-slot="aui_tool_tile_failed" className="aui-tool-tile-failed" /> : null}
+    </span>
+  );
+}
+
 /** Plan 205: CLI-style header — `Name(args)`, a kind icon and a result summary. */
 export type ToolHeader = {
   kind: ToolKind;
   name: string;
   args?: string;
   summary?: ToolSummary;
+  /** LOCAL-004: the call failed (status or a live part.isError) → red dot on the tile. */
+  failed?: boolean;
 };
 
 export const formatToolDuration = (ms: number) => {
@@ -216,21 +277,27 @@ function ToolFallbackTrigger({
       data-status={statusType}
       aria-label={`${label}: ${toolName}`}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full min-w-0 origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full min-w-0 origin-left items-center gap-2 py-1 text-sm transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
     >
-      <Icon
-        data-slot="tool-fallback-trigger-icon"
-        className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
-          isCancelled && "text-muted-foreground",
-          header && isFailed && "text-destructive",
-          isRunning && "animate-spin [animation-duration:0.6s]",
-        )}
-        data-tool-kind={header?.kind}
-      />
+      {header ? (
+        <ToolKindTile
+          kind={header.kind}
+          running={isRunning}
+          failed={!isCancelled && (isFailed || header.failed === true)}
+        />
+      ) : (
+        <Icon
+          data-slot="tool-fallback-trigger-icon"
+          className={cn(
+            "aui-tool-fallback-trigger-icon size-4 shrink-0",
+            isCancelled && "text-muted-foreground",
+            isRunning && "animate-spin [animation-duration:0.6s]",
+          )}
+        />
+      )}
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
@@ -283,12 +350,12 @@ function ToolFallbackTrigger({
 function ToolHeaderText({ header }: { header: ToolHeader }) {
   return (
     <span data-slot="tool-fallback-title" className="flex min-w-0 items-baseline">
-      <span data-slot="tool-fallback-name" className="text-foreground/90 shrink-0">{header.name}</span>
+      <span data-slot="tool-fallback-name" className="text-foreground shrink-0 font-semibold">{header.name}</span>
       {header.args ? (
         <span
           data-slot="tool-fallback-args"
           title={header.args}
-          className="min-w-0 truncate font-mono text-[0.9em]"
+          className="text-muted-foreground min-w-0 truncate font-mono text-[0.85em]"
         >
           ({header.args})
         </span>
@@ -307,23 +374,18 @@ function ToolFallbackContent({
       data-slot="tool-fallback-content"
       className={cn(
         "aui-tool-fallback-content relative overflow-hidden text-sm outline-none",
-        "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
-        "data-closed:animate-collapsible-up",
-        "data-open:animate-collapsible-down",
-        "data-closed:fill-mode-forwards",
+        // LOCAL-004: animate base-ui's measured height (the Radix-family keyframes
+        // animated from `auto` and jumped half-way, which read as a flicker).
+        "group/collapsible-content h-(--collapsible-panel-height) transition-[height] duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)]",
+        "data-[starting-style]:h-0 data-[ending-style]:h-0 motion-reduce:transition-none",
         "data-closed:pointer-events-none",
-        "data-open:duration-(--animation-duration)",
-        "data-closed:duration-(--animation-duration)",
         className,
       )}
       {...props}
     >
       <div
         className={cn(
-          "flex flex-col gap-2 ps-6 pt-1 pb-2 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
-          "group-data-open/collapsible-content:animate-in group-data-open/collapsible-content:fade-in-0 group-data-open/collapsible-content:blur-in-[2px] group-data-open/collapsible-content:slide-in-from-top-1",
-          "group-data-closed/collapsible-content:animate-out group-data-closed/collapsible-content:fade-out-0 group-data-closed/collapsible-content:blur-out-[2px] group-data-closed/collapsible-content:slide-out-to-top-1",
-          "group-data-closed/collapsible-content:duration-(--animation-duration) group-data-open/collapsible-content:duration-(--animation-duration)",
+          "flex flex-col gap-2 ps-6 pt-1 pb-2",
         )}
       >
         {children}

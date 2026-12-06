@@ -499,3 +499,10 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 用户 2026-12-06：侧栏出现两条相同对话（第一条消息开头 / AI 标题）。目录推送附 `aliases`（session_map 中指向该 uuid 的本地 id），
 前端 `adoptLocalAliases` 让本页本地线程采用服务端元数据、去掉 uuid 条目；归档按 uuid 存、删除先解析本地 id。门禁 verify_no_duplicate_threads。
 
+### OPT-045 工具卡图标底块与折叠闪烁　【完成，P2；LOCAL-004；0.5.7.9050】
+用户 2026-12-06：9046 的灰色线条图标太朴素；展开/收起工具卡有闪烁。方案 B：图标放进按类别着色的 24px 浅色底块（`ToolKindTile`，
+颜色变量 `--aui-tile-*`，与活动栏 chip 同色系），工具名加粗、参数浅灰等宽；运行中转圈、失败右上角红点（不做文件类型标记与来源圆点）。
+闪烁根因：tw-animate-css 的 `collapsible-up/down` 只读 Radix 系变量，base-ui 面板实际从 `auto` 动画、中途跳变；工具卡、工具组、思考过程
+三处改用 `h-(--collapsible-panel-height)` + `transition-[height]` + `data-[starting-style]/[ending-style]:h-0`，去掉内容 blur。
+门禁 verify_tool_tile_collapse（9049 上复现：打开直接满高、收起保持满高后跳到 0）。
+

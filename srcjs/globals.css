@@ -492,6 +492,36 @@
   --aui-chip-failed-bg: #FEE2E2; --aui-chip-failed-fg: #B91C1C;
   --aui-chip-finished-bg: #F1F5F9; --aui-chip-finished-fg: #475569;
 }
+/* LOCAL-004 (0.5.7.9050): the tool kind icon in a 24px light tile tinted by kind,
+   the same light-ground / deep-ink family as the activity chips above. Running →
+   spinner in the tile; failed → red dot in the tile's top-right corner. Light
+   palette only while the built-in dark palette is paused (OPT-018). */
+.aui-root {
+  --aui-tile-shell-bg: #ECEFF3; --aui-tile-shell-fg: #3D4656;
+  --aui-tile-read-bg: #E6EFFC;  --aui-tile-read-fg: #1D4ED8;
+  --aui-tile-edit-bg: #FDF1DC;  --aui-tile-edit-fg: #A15C07;
+  --aui-tile-web-bg: #E1F4FB;   --aui-tile-web-fg: #0B6B8F;
+  --aui-tile-agent-bg: #EFE9FD; --aui-tile-agent-fg: #6D3FD0;
+  --aui-tile-mcp-bg: #DEF5EE;   --aui-tile-mcp-fg: #0F7A5C;
+  --aui-tile-other-bg: #EEF0F3; --aui-tile-other-fg: #5B6474;
+  --aui-tile-failed: #DC2626;
+}
+.aui-root .aui-tool-tile {
+  position: relative; display: inline-grid; place-items: center; flex-shrink: 0;
+  width: 24px; height: 24px; border-radius: 7px;
+  background-color: var(--aui-tile-other-bg); color: var(--aui-tile-other-fg);
+}
+.aui-root .aui-tool-tile .aui-tool-tile-icon { width: 15px; height: 15px; }
+.aui-root .aui-tool-tile[data-tone="shell"] { background-color: var(--aui-tile-shell-bg); color: var(--aui-tile-shell-fg); }
+.aui-root .aui-tool-tile[data-tone="read"]  { background-color: var(--aui-tile-read-bg);  color: var(--aui-tile-read-fg); }
+.aui-root .aui-tool-tile[data-tone="edit"]  { background-color: var(--aui-tile-edit-bg);  color: var(--aui-tile-edit-fg); }
+.aui-root .aui-tool-tile[data-tone="web"]   { background-color: var(--aui-tile-web-bg);   color: var(--aui-tile-web-fg); }
+.aui-root .aui-tool-tile[data-tone="agent"] { background-color: var(--aui-tile-agent-bg); color: var(--aui-tile-agent-fg); }
+.aui-root .aui-tool-tile[data-tone="mcp"]   { background-color: var(--aui-tile-mcp-bg);   color: var(--aui-tile-mcp-fg); }
+.aui-root .aui-tool-tile-failed {
+  position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
+  background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);
+}
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aui-root .aui-activity-sep { display: none; }

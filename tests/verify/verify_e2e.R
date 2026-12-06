@@ -9,7 +9,10 @@ main <- function() {
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+  # The Home library by default, or the temporary library R_LIBS points at.
+  lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
+  if (is.na(lib) || !nzchar(lib)) lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- normalizePath(file.path(lib, "shinyAssistantUI"))
   stopifnot(
     identical(normalizePath(find.package("shinyAssistantUI")), home),
     as.character(packageVersion("shinyAssistantUI")) == read.dcf("DESCRIPTION", "Version")[[1L]]

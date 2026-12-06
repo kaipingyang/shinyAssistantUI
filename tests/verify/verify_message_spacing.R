@@ -46,7 +46,11 @@ MEASURE_JS <- "(()=>{
 main <- function() {
   root <- normalizePath(".")
   installed <- find.package("shinyAssistantUI")
-  stopifnot(startsWith(normalizePath(installed), normalizePath("~")))
+  # The build under test: the Home library by default, or the temporary library R_LIBS
+  # points at (gates must not reinstall into Home while the addin there is in use).
+  expected_lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
+  if (is.na(expected_lib) || !nzchar(expected_lib)) expected_lib <- normalizePath("~")
+  stopifnot(startsWith(normalizePath(installed), normalizePath(expected_lib)))
   for (file in c("shinyAssistantUI.js", "style.css")) {
     if (!identical(unname(tools::md5sum(file.path(root, "inst/www", file))),
                    unname(tools::md5sum(file.path(installed, "www", file))))) {
