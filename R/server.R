@@ -395,7 +395,8 @@ assistantUIServer <- function(id, handler,
                               allow_warmup      = TRUE,
                               max_concurrent_runs = 1L,
                               diagnostics       = NULL,
-                              file_reference_resolver = NULL) {
+                              file_reference_resolver = NULL,
+                              keep_runs_on_disconnect = FALSE) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -467,6 +468,16 @@ assistantUIServer <- function(id, handler,
   ui_owner <- paste0(input_id, ":", session_token)
   handler_attach_ui_owner <- attr(handler, "attach_ui_owner")
   handler_detach_ui_owner <- attr(handler, "detach_ui_owner")
+  # Plan 203: a Background Job keeps a running reply when the page goes away
+  # (Viewer cleared, page reloaded); only Stop or Quit end it. Needs a handler
+  # that supports it; otherwise closing the page cancels as before.
+  keep_runs_on_disconnect <- isTRUE(keep_runs_on_disconnect) &&
+    isTRUE(attr(handler, "keep_runs_on_disconnect")) &&
+    is.function(handler_detach_ui_owner) &&
+    "keep_active" %in% names(formals(handler_detach_ui_owner))
+  handler_adopt_pending_approval <- attr(handler, "adopt_pending_approval")
+  handler_cancel_kept_turn <- attr(handler, "cancel_kept_turn")
+  handler_thread_running <- attr(handler, "thread_running")
 
   diagnostics_service <- attr(handler, "diagnostics_service")
   if (!is.list(diagnostics_service) ||
@@ -1648,7 +1659,14 @@ assistantUIServer <- function(id, handler,
   shiny::observeEvent(session$input[[paste0(input_id, "_cancel")]], {
     msg <- session$input[[paste0(input_id, "_cancel")]]
     if (is.null(msg)) return()
-    cancel_thread_work(msg$threadId %||% "default", msg$runId %||% NULL)
+    tid <- msg$threadId %||% "default"
+    # Plan 203: a reply kept running after its page left belongs to no page; Stop
+    # from the page now showing the thread ends it.
+    if (is.null(get0(tid, envir = active_run_ids, inherits = FALSE)) &&
+        is.function(handler_cancel_kept_turn)) {
+      tryCatch(handler_cancel_kept_turn(tid), error = function(e) FALSE)
+    }
+    cancel_thread_work(tid, msg$runId %||% NULL)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   # ── Per-thread ExtendedTask + bounded global scheduler ─────────────────────
@@ -1984,8 +2002,16 @@ assistantUIServer <- function(id, handler,
           error = function(error) FALSE
         )
       }
+      kept_running <- is.function(handler_thread_running) &&
+        isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))
+      if (kept_running && is_initial_history) {
+        diagnostics_emit("run_state", list(phase = "reattached"), msg$threadId, NULL)
+      }
       send_thread <- function(messages, cursor = NULL, has_more = FALSE,
                               a2ui_checkpoint = NULL) {
+        # Plan 203: the reply is still running in the background, so the last
+        # tool call has not "stopped": no interrupted-turn notice.
+        if (kept_running && length(messages)) messages <- .mark_last_still_running(messages)
         messages <- prepare_lazy_history_results(messages, msg$threadId)
         if (!is_older_history && !is.null(a2ui_checkpoint)) {
           restored <- a2ui_transport$restore_authority(msg$threadId, messages, a2ui_checkpoint)
@@ -2187,10 +2213,21 @@ assistantUIServer <- function(id, handler,
     }
     warmup_timer <<- NULL
     warmup_yield_timer <<- NULL
-    for (thread_id in ls(active_run_ids, all.names = TRUE)) {
-      assign(thread_id, TRUE, envir = cancel_flags)
+    kept_threads <- character()
+    if (keep_runs_on_disconnect) {
+      # Plan 203: hand running replies over instead of cancelling them.
+      kept_threads <- ls(active_run_ids, all.names = TRUE)
+      for (thread_id in kept_threads) {
+        diagnostics_emit("run_state", list(phase = "detached"), thread_id,
+                         get0(thread_id, envir = active_run_ids, inherits = FALSE))
+      }
+      if (length(kept_threads)) rm(list = kept_threads, envir = cancel_fns)
+    } else {
+      for (thread_id in ls(active_run_ids, all.names = TRUE)) {
+        assign(thread_id, TRUE, envir = cancel_flags)
+      }
     }
-    cancellations <- as.list(cancel_fns, all.names = TRUE)
+    cancellations <- if (keep_runs_on_disconnect) list() else as.list(cancel_fns, all.names = TRUE)
     if (length(cancellations)) rm(list = names(cancellations), envir = cancel_fns)
     for (cancel in cancellations) {
       tryCatch(
@@ -2213,10 +2250,25 @@ assistantUIServer <- function(id, handler,
         flush_now = TRUE
       ), error = function(error) NULL)
     }
+    if (keep_runs_on_disconnect) {
+      .run_handler_cleanup(function() handler_detach_ui_owner(ui_owner, keep_active = TRUE))
+      # Approvals this page was asked for wait for the next page instead of being
+      # refused; the handler shows them again there.
+      for (key in ls(approval_resolvers)) {
+        entry <- get0(key, envir = approval_resolvers)
+        adopted <- !is.null(entry) && entry$thread %in% kept_threads &&
+          is.function(handler_adopt_pending_approval) &&
+          isTRUE(tryCatch(handler_adopt_pending_approval(entry$thread, key, entry$fn),
+                          error = function(e) FALSE))
+        if (adopted) rm(list = key, envir = approval_resolvers)
+      }
+    }
     cancel_pending_approvals()
     lazy_tool_results$cleanup()
     lazy_tool_full$cleanup()
-    if (is.function(handler_detach_ui_owner)) {
+    if (keep_runs_on_disconnect) {
+      NULL  # already detached above, keeping running replies
+    } else if (is.function(handler_detach_ui_owner)) {
       .run_handler_cleanup(function() handler_detach_ui_owner(ui_owner))
     } else if (is.function(handler_cleanup)) {
       .run_handler_cleanup(handler_cleanup)
@@ -2412,4 +2464,20 @@ assistantUIServer <- function(id, handler,
   if (identical(kind, "output") && is.character(text) && length(text) == 1L) payload$text <- text
   if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
   payload
+}
+
+# Plan 203: while a reply is still running in the background, its history does
+# not "stop" at a tool call: mark the last message so the browser shows no
+# interrupted-turn notice (and drop the stop time).
+.mark_last_still_running <- function(messages) {
+  if (!is.list(messages) || !length(messages)) return(messages)
+  last <- messages[[length(messages)]]
+  if (!is.list(last)) return(messages)
+  custom <- if (is.list(last$metadata) && is.list(last$metadata$custom)) last$metadata$custom else list()
+  custom$endedAt <- NULL
+  custom$stillRunning <- TRUE
+  if (!is.list(last$metadata)) last$metadata <- list()
+  last$metadata$custom <- custom
+  messages[[length(messages)]] <- last
+  messages
 }

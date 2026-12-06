@@ -128,3 +128,10 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. When the addin page goes away for any reason other than Quit (IDE reload, or the Viewer emptied without one) and no addin page reconnects within 20 s, the addin is shown in the Viewer again (by the main R session; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
 2. If, after the page left, the Viewer was given to other content (a widget, another app), the addin does not take it back. Clearing the addin page by hand also brings it back after 20 s; Quit addin closes it for good.
 3. After Quit addin nothing is restored; the main-session check ends when the Job stops answering.
+
+## Replies survive the page leaving (Plan 203; gate `verify_keep_runs_on_disconnect.R`)
+
+1. In a Background Job, a reply keeps running when its page goes away (reload, white Viewer, cleared Viewer); only Stop or Quit addin end it. Embedded widgets still stop with their page.
+2. Reopening the thread shows the reply so far; when it ends, the whole thread refreshes. No interrupted-turn notice is shown while it still runs.
+3. An approval asked before or after the page left waits (no timeout, no automatic refusal) and is offered again on the next page that opens the thread.
+

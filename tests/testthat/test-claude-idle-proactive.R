@@ -513,7 +513,7 @@ test_that("transcript reconciler freezes the proposed internal surface", {
 
   expect_named(
     reconciler,
-    c("baseline", "reconcile", "invalidate", "has_published"),
+    c("baseline", "reconcile", "invalidate", "has_published", "mark_unpublished"),
     ignore.order = FALSE
   )
   expect_true(all(vapply(reconciler, is.function, logical(1))))

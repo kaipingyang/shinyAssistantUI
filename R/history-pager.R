@@ -836,8 +836,11 @@
   result_ids <- unlist(lapply(carriers, `[[`, "tool_results"), use.names = FALSE)
   at <- indexed$carrier_positions
   result_sizes <- rep(columns$end[at] - columns$start[at], per_carrier)
-  result_keys <- rep(paste0(columns$uuid[at], "@", sprintf("%.0f", columns$start[at])),
-                     per_carrier)
+  # No tool-result carriers (a tool-free conversation): paste0() of empty
+  # vectors with a literal "@" would yield one "@" and break rep().
+  result_keys <- if (length(at)) {
+    rep(paste0(columns$uuid[at], "@", sprintf("%.0f", columns$start[at])), per_carrier)
+  } else character()
   tools_of <- function(position) {
     unique(unlist(lapply(units[[position]], `[[`, "tool_uses"), use.names = FALSE))
   }

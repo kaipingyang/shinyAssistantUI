@@ -4,7 +4,7 @@ export const DIAGNOSTICS_EVENT_SPEC = {
   frontend_mount: {}, frontend_unmount: {}, shiny_connected: {}, shiny_disconnected: {},
   connection_gap: { durationMs: "safe-int", visibility: ["visible", "hidden", "unknown"], recovery: ["auto_reload", "manual_reload", "page_reload"] },
   page_session: { phase: ["start", "end", "restore"], openSessions: "safe-int", durationMs: "safe-int", unload: ["ide_unload", "none"] },
-  run_state: { phase: ["queued", "connecting", "running", "complete", "error", "cancelled"] },
+  run_state: { phase: ["queued", "connecting", "running", "complete", "error", "cancelled", "detached", "reattached"] },
   run_stage: { stage: ["streaming", "finalizing"] },
   claude_startup_summary: {
     outcome: ["success", "error", "cancelled"], connectionKind: ["cold", "reused"],

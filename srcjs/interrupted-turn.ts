@@ -25,6 +25,8 @@ export function detectInterruptedTurn(messages: readonly MessageLike[] | undefin
   }
   const custom = last.metadata?.custom ?? {};
   if (custom.userStopped === true) return null;
+  // Plan 203: the reply is still running in the background (its page had left).
+  if (custom.stillRunning === true) return null;
   const parts = Array.isArray(last.content) ? (last.content as PartLike[]) : [];
   const tail = parts[parts.length - 1];
   if (!tail || tail.type !== "tool-call") return null;
