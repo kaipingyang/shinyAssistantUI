@@ -241,7 +241,11 @@
   )
 }
 
-.wait_for_isolated_ready <- function(path, process, timeout = 2) {
+# The writer is a fresh R process that loads this package; on a busy session that
+# alone takes 2-3 s, and a 2 s wait silently turned diagnostics off. Only paid when
+# diagnostics are enabled.
+.wait_for_isolated_ready <- function(path, process,
+                                     timeout = getOption("shinyAssistantUI.diagnostics_ready_timeout", 10)) {
   deadline <- Sys.time() + timeout
   repeat {
     if (file.exists(path)) return(TRUE)

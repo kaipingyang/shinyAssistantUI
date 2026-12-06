@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.7.9041
+
+- **IDE 重新加载后 Viewer 白屏，插件会自己回来**：刷新 Workbench 页面或重新登录后，RStudio 有时不会把插件重新放回 Viewer，Viewer 一片白，但后台 Job 仍在运行（以前只能从 Addins 菜单再打开）。现在插件页面在 IDE 页面卸载时通知后台；若 20 秒内没有页面重新连上，后台请 RStudio 主会话把插件重新显示到 Viewer（后台 Job 本身无法控制 Viewer，所以由打开它的主会话来做；主会话正在运行代码时会等空闲再显示）。只关闭或替换 Viewer 里的插件页、在 Viewer 里看别的内容时不会抢回；Quit addin 之后也不会。
+- **修复：机器繁忙时诊断日志静默关闭**：诊断写入进程启动后插件只等 2 秒，负载高时仅加载包就需要 2–3 秒，导致开启了诊断却没有日志。现在最多等 10 秒（可用 option `shinyAssistantUI.diagnostics_ready_timeout` 调整），只在开启诊断时才会等待。
+
 # shinyAssistantUI 0.5.7.9040
 
 - **Kiro 也有 MCP 标签了**：用 Kiro Chat / Kiro Workspace 时，输入框下方状态行同样显示 **MCP 已连接/总数**，有服务器连不上时变琥珀色；浮层列出每个服务器的状态和失败原因，**Open in panel →** 进入检查器的 MCP 标签，可以对单个服务器 **Reconnect**（通过 Kiro 的 `_kiro/mcp/resetServer`，先显示“Reconnecting…”，连上后变回 Connected）。Kiro 没有启用/停用 MCP 服务器的接口，所以 Kiro 下不显示 Enable/Disable（改 kiro-cli 的 MCP 配置会影响终端里的 kiro-cli）。只把服务器名称、状态、工具数和失败原因发到浏览器；失败原因会截短并去掉网址和像令牌的字符串，服务器的命令、环境变量不会离开 R。

@@ -747,3 +747,31 @@ test_that("lifecycle log records only an allowlisted aggregate duration", {
   expect_match(text, "duration_ms=4812", fixed = TRUE)
   expect_false(grepl(secret, text, fixed = TRUE))
 })
+
+test_that("showing the Job page registers the main-session viewer watcher (Plan 201)", {
+  # Regression: `watch_viewer_restore = is.null(show_viewer)` was evaluated lazily,
+  # after `show_viewer` had received its default, so the watcher never started.
+  watched <- list()
+  local_mocked_bindings(
+    .watch_viewer_restore = function(request_path, url, show, alive, ...) {
+      watched[[length(watched) + 1L]] <<- list(path = request_path, url = url); invisible(TRUE)
+    },
+    .package = "shinyAssistantUI"
+  )
+  local_mocked_bindings(viewer = function(url, ...) invisible(NULL),
+                        translateLocalUrl = function(url, absolute = FALSE) url,
+                        .package = "rstudioapi")
+  log <- tempfile(fileext = ".log")
+  run <- function(...) shinyAssistantUI:::.run_claude_bg_job(
+    .bg_spec(FALSE), registry = new.env(), port_factory = function() 4611L,
+    nonce_factory = function() "nonce-watch", log_path = log,
+    job_run = function(path, name, workingDir) "JOB-WATCH",
+    wait_ready = function(host, port) TRUE, instance_probe = function(...) FALSE,
+    job_state = function(id) "running", ...
+  )
+  run()
+  expect_length(watched, 1L)
+  expect_identical(watched[[1L]]$path, paste0(log, ".viewer-request"))
+  run(show_viewer = function(u) NULL)   # injected viewer (tests): no watcher
+  expect_length(watched, 1L)
+})
