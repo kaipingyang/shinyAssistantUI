@@ -557,6 +557,13 @@
       ],
       "note": ""
     },
+    "page_unload": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "list(reason = \"ide_unload\"), sent with priority event from the parent page's pagehide; read in onSessionEnded (Plan 201)."
+    },
     "pick_working_dir": {
       "direction": "js_to_r",
       "js": [
@@ -771,6 +778,14 @@
         "run_r_review"
       ],
       "note": "run_r output review before it is sent to the agent (Plan 163)."
+    },
+    "viewerRestore": {
+      "js": "viewer-restore.ts",
+      "messages": [],
+      "inputs": [
+        "page_unload"
+      ],
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 20 s the Job shows it in the Viewer again (Plan 201)."
     },
     "viewerZoom": {
       "js": "viewer-zoom-addon.ts",

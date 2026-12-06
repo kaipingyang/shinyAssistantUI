@@ -35,3 +35,20 @@ test_that(".bind_addin_quit acknowledges, then stops the app once", {
   scheduled[[1]][[1]]()
   expect_identical(events, c("send:q1", "send:q2", "stop"))
 })
+
+test_that(".bind_addin_quit runs on_quit once so the Viewer is not restored (Plan 201)", {
+  skip_if_not_installed("shiny")
+  bind <- getFromNamespace(".bind_addin_quit", "shinyAssistantUI")
+  quits <- 0L
+  shiny::testServer(function(input, output, session) {
+    bind(session, "chat_input", stop_app = function() NULL,
+         schedule = function(callback, delay) NULL,
+         on_quit = function() quits <<- quits + 1L)
+  }, {
+    session$sendCustomMessage <- function(type, message) NULL
+    session$flushReact()
+    session$setInputs(chat_input_addin_quit = list(requestId = "q1"))
+    session$setInputs(chat_input_addin_quit = list(requestId = "q2"))
+  })
+  expect_identical(quits, 1L)
+})

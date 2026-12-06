@@ -29,6 +29,7 @@ import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
+import { useViewerRestore } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import {
   InspectorDrawer, InspectorProvider, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
@@ -87,6 +88,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
   const viewerZoom = useViewerZoom(inputId, config);
   const addinQuit = useAddinQuit(inputId, config);
+  // Plan 201: tell the Job when the IDE page unloads, so it can show this page again.
+  useViewerRestore(inputId, config);
   // Plan 196: right-hand inspector drawer (Activity, Performance).
   const rootRef = useRef<HTMLDivElement>(null);
   const inspectorTabs: InspectorTab[] = ["activity"];

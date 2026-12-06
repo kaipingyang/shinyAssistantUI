@@ -70,6 +70,16 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   浮在侧栏里的弹层要 portal 到 `.aui-root` + fixed 定位（侧栏 overflow 会裁剪）。
 - **检查器抽屉（Plan 196，9036）**：`srcjs/inspector.tsx`。UI 方向：状态行/小图标是入口（摘要 + 快速浮层），实时内容放右侧抽屉的标签页，
   Settings 只放偏好。新的监控类功能（MCP、Context、子代理实时输出）做成抽屉标签页，不要再塞进 Settings。根宽 ≥ 840 并排、520–840 覆盖、< 520 铺满。
+- **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
+  页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
+  `R/addin-viewer-restore.R` 在最后一个页面因 ide_unload 离开且 20 s 内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`；
+  **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
+  `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 2 s 查文件，连续两次探测不到 Job 即停止）。
+  `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
+  只替换/清空插件页（父窗口不卸载）绝不抢回，只在 Job 输出打印提示；Quit 时 `disable()`。诊断事件 `page_session`（start/end/restore）。
+  门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
+  真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
+  诊断写入器就绪等待 10 s（option `shinyAssistantUI.diagnostics_ready_timeout`）；原 2 s 在高负载下使诊断静默关闭。
 
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

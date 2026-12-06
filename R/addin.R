@@ -226,7 +226,8 @@
                               diagnostics = NULL,
                               launch_contract = NULL,
                               backend = "claude",
-                              viewer_pane = NULL) {
+                              viewer_pane = NULL,
+                              viewer_restore_request = NULL) {
   # OPT-024: `viewer_pane` = the page is shown in the RStudio Viewer pane. NULL (the
   # Background Job app, always opened with rstudioapi::viewer()) means "when RStudio
   # is available"; the foreground gadget passes viewer == "pane".
@@ -303,6 +304,21 @@
   diagnostics_service <- if (isTRUE(diagnostics_config) ||
       (is.list(diagnostics_config) && isTRUE(diagnostics_config$enabled))) {
     tryCatch(.new_diagnostics_service(diagnostics_config), error = function(error) NULL)
+  } else NULL
+  # Plan 201: one restorer per Job app (process), shared by all of its pages.
+  # `viewer_restore_request`: the Job's request file (see .viewer_restore_request_path);
+  # the main session's watcher shows the page again.
+  viewer_restore <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
+                        !is.na(viewer_restore_request) && nzchar(viewer_restore_request)) {
+    grace <- suppressWarnings(as.numeric(getOption(
+      "shinyAssistantUI.viewer_restore_grace_secs", 20
+    ))[[1L]])
+    if (!is.finite(grace) || grace < 0) grace <- 20
+    .new_viewer_restore(
+      reopen = function() .viewer_restore_request(viewer_restore_request),
+      emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
+      grace = grace
+    )
   } else NULL
   export_capability <- .diagnostics_export_capability()
   export_root <- .normalize_diagnostics_config(
@@ -792,7 +808,14 @@
     # Plan 192: only a Background Job outlives its Viewer page, so only it offers Quit.
     if (is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
         !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce)) {
-      ui_addons$addinQuit <- .bind_addin_quit(session, "chat_input")
+      ui_addons$addinQuit <- .bind_addin_quit(
+        session, "chat_input",
+        on_quit = function() if (!is.null(viewer_restore)) viewer_restore$disable()
+      )
+    }
+    # Plan 201: the Job shows its page again when an IDE reload leaves the Viewer blank.
+    if (!is.null(viewer_restore)) {
+      ui_addons$viewerRestore <- .bind_viewer_restore(viewer_restore, session, "chat_input")
     }
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.
@@ -1783,7 +1806,8 @@
       lifecycle_mode = mode,
       memory_guard_config = .memory_guard_default_config(),
       diagnostics = diagnostics_value,
-      launch_contract = launch_contract
+      launch_contract = launch_contract,
+      viewer_restore_request = .viewer_restore_request_path(log_path)
     ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
@@ -1801,6 +1825,7 @@
 .run_claude_bg_job <- function(
     spec, host = "127.0.0.1", port = NULL, libpaths = .libPaths(),
     job_run = NULL, show_viewer = NULL,
+    watch_viewer_restore = is.null(show_viewer),
     wait_ready = .claude_wait_for_instance,
     registry = .claude_bg_registry,
     port_factory = .claude_random_port,
@@ -1813,6 +1838,8 @@
     package_identity = .claude_bg_package_identity(),
     backend = NULL) {
   stopifnot(is.environment(registry))
+  # Evaluate before `show_viewer` gets its default below (lazy default argument).
+  watch_viewer_restore <- isTRUE(watch_viewer_restore)
   bg <- .claude_bg_backend(backend)
   if (!is.list(package_identity) ||
       !is.character(package_identity$path) || length(package_identity$path) != 1L ||
@@ -1854,8 +1881,17 @@
       nonce = record$nonce, mode = record$mode
     )), warning = function(w) FALSE, error = function(e) FALSE
   ))
-  open_viewer <- function(url) {
-    .call_compatible_callback(show_viewer, list(u = url))
+  open_viewer <- function(record) {
+    .call_compatible_callback(show_viewer, list(u = record$url))
+    # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
+    # page again and this (main) session shows it; the watcher ends with the Job.
+    if (isTRUE(watch_viewer_restore)) {
+      tryCatch(.watch_viewer_restore(
+        .viewer_restore_request_path(record$log_path), record$url,
+        show = function(u) .call_compatible_callback(show_viewer, list(u = u)),
+        alive = function() probe_record(record)
+      ), error = function(e) NULL)
+    }
     invisible(NULL)
   }
 
@@ -1876,7 +1912,7 @@
       existing$job_state <- state
       existing$last_checked_at <- Sys.time()
       assign(key, existing, envir = registry)
-      open_viewer(existing$url)
+      open_viewer(existing)
       return(.claude_bg_result(existing, ready = TRUE, reused = TRUE))
     }
     should_wait <- !healthy && (
@@ -1894,7 +1930,7 @@
       if (isTRUE(waited$ready)) {
         existing$status <- "ready"
         assign(key, existing, envir = registry)
-        open_viewer(existing$url)
+        open_viewer(existing)
         return(.claude_bg_result(existing, ready = TRUE, reused = TRUE))
       }
       existing$status <- "timeout"
@@ -2080,7 +2116,7 @@
     .claude_bg_log_event(record$log_path, "ready", mode = mode,
                          generation = generation, nonce = record$nonce,
                          port = record$port, duration_ms = launch_duration_ms())
-    open_viewer(record$url)
+    open_viewer(record)
     return(.claude_bg_result(record, ready = TRUE, reused = FALSE))
   }
 

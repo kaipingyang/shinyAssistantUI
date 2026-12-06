@@ -1,0 +1,242 @@
+# Plan 201 (OPT-040): when the IDE page reloads and RStudio does not put the
+# addin back into the Viewer, the Background Job shows it again itself.
+
+new_restore_harness <- function(grace = 20) {
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  h <- new.env(parent = emptyenv())
+  h$reopened <- 0L
+  h$notes <- character()
+  h$events <- list()
+  h$timers <- list()
+  h$clock <- 0
+  h$restore <- make(
+    reopen = function() h$reopened <- h$reopened + 1L,
+    notify = function(text) h$notes <- c(h$notes, text),
+    emit = function(event, metrics) h$events[[length(h$events) + 1L]] <- c(list(event = event), metrics),
+    schedule = function(callback, delay) {
+      id <- length(h$timers) + 1L
+      h$timers[[id]] <- list(callback = callback, delay = delay, cancelled = FALSE)
+      function() h$timers[[id]]$cancelled <- TRUE
+    },
+    grace = grace,
+    now = function() h$clock
+  )
+  h$fire <- function() {
+    for (id in seq_along(h$timers)) {
+      timer <- h$timers[[id]]
+      if (!timer$cancelled && is.function(timer$callback)) {
+        h$timers[[id]]$callback <- NULL
+        timer$callback()
+      }
+    }
+  }
+  h$live <- function() sum(vapply(h$timers, function(t) !t$cancelled && is.function(t$callback), logical(1)))
+  h
+}
+
+test_that("an IDE reload with no page coming back reopens the Viewer once", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$clock <- 5
+  h$restore$session_ended("ide_unload")
+  expect_identical(h$live(), 1L)
+  expect_identical(h$timers[[1]]$delay, 20)
+  expect_identical(h$reopened, 0L)
+  h$fire()
+  expect_identical(h$reopened, 1L)
+  # Nobody connects after the reopen: no second attempt.
+  expect_identical(h$live(), 0L)
+  expect_identical(h$restore$snapshot()$open_sessions, 0L)
+})
+
+test_that("a page that comes back within the grace period cancels the reopen", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$restore$session_ended("ide_unload")
+  h$restore$session_started()   # RStudio restored the Viewer by itself
+  expect_identical(h$live(), 0L)
+  h$fire()
+  expect_identical(h$reopened, 0L)
+})
+
+test_that("a page closed for another reason only leaves a hint", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$restore$session_ended(NULL)
+  expect_identical(h$live(), 0L)
+  expect_identical(h$reopened, 0L)
+  expect_length(h$notes, 1L)
+  expect_match(h$notes, "Addins menu")
+  h$restore$session_started()
+  h$restore$session_ended("something-else")
+  expect_identical(h$reopened, 0L)
+  expect_length(h$notes, 2L)
+})
+
+test_that("only the last page closing matters", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$restore$session_started()
+  h$restore$session_ended("ide_unload")
+  expect_identical(h$live(), 0L)
+  expect_length(h$notes, 0L)
+  h$restore$session_ended("ide_unload")
+  expect_identical(h$live(), 1L)
+})
+
+test_that("disable (Quit addin) stops any pending and future reopen", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$restore$session_ended("ide_unload")
+  h$restore$disable()
+  expect_identical(h$live(), 0L)
+  h$fire()
+  expect_identical(h$reopened, 0L)
+  h$restore$session_started()
+  h$restore$session_ended("ide_unload")
+  expect_identical(h$live(), 0L)
+  expect_length(h$notes, 0L)
+})
+
+test_that("extra session ends never make the count negative", {
+  h <- new_restore_harness()
+  h$restore$session_ended("ide_unload")
+  expect_identical(h$restore$snapshot()$open_sessions, 0L)
+  expect_identical(h$live(), 0L)
+})
+
+test_that("a failing reopen is reported as a hint, not an error", {
+  h <- new_restore_harness()
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  notes <- character()
+  timers <- list()
+  restore <- make(
+    reopen = function() stop("no IDE"),
+    notify = function(text) notes <<- c(notes, text),
+    schedule = function(callback, delay) { timers[[length(timers) + 1L]] <<- callback; function() NULL },
+    grace = 1
+  )
+  restore$session_started()
+  restore$session_ended("ide_unload")
+  expect_no_error(timers[[1]]())
+  expect_length(notes, 1L)
+  expect_match(notes, "Addins menu")
+})
+
+test_that("session lifecycle is written to diagnostics without identifiers", {
+  h <- new_restore_harness()
+  h$restore$session_started()
+  h$clock <- 12.5
+  h$restore$session_ended("ide_unload")
+  h$fire()
+  phases <- vapply(h$events, `[[`, "", "phase")
+  expect_identical(phases, c("start", "end", "restore"))
+  expect_true(all(vapply(h$events, `[[`, "", "event") == "page_session"))
+  expect_identical(h$events[[1]]$openSessions, 1L)
+  expect_identical(h$events[[2]]$openSessions, 0L)
+  expect_identical(h$events[[2]]$durationMs, 12500)
+  expect_identical(h$events[[2]]$unload, "ide_unload")
+  expect_identical(h$events[[3]]$durationMs, 0)
+  for (event in h$events) {
+    expect_setequal(names(event), c("event", "phase", "openSessions", "durationMs", "unload"))
+  }
+})
+
+test_that("page_session rows pass the canonical diagnostics schema", {
+  row <- getFromNamespace(".diagnostics_safe_event", "shinyAssistantUI")
+  ok <- row("backend", "page_session", list(phase = "end", openSessions = 0, durationMs = 1500, unload = "ide_unload"))
+  expect_false(is.null(ok))
+  bad <- row("backend", "page_session", list(phase = "teleport", openSessions = 0, durationMs = 1, unload = "none"))
+  expect_null(bad)
+})
+
+test_that("the restorer is wired into the Job page server", {
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  seen <- character()
+  restore <- make(reopen = function() NULL, notify = function(text) NULL,
+                  schedule = function(callback, delay) function() NULL)
+  bind <- getFromNamespace(".bind_viewer_restore", "shinyAssistantUI")
+  restore$session_started <- function() seen <<- c(seen, "start")
+  restore$session_ended <- function(reason) seen <<- c(seen, paste0("end:", reason %||% "none"))
+  config <- NULL
+  shiny::testServer(function(input, output, session) {
+    config <<- bind(restore, session, "chat_input")
+  }, {
+    session$setInputs(chat_input_page_unload = list(reason = "ide_unload"))
+  })
+  expect_identical(config, list(version = 1L))
+  expect_identical(seen, c("start", "end:ide_unload"))
+})
+
+# ── Plan 201 revision: the Job asks, the main session shows ─────────────────────
+# Inside an RStudio Background Job rstudioapi::isAvailable() is FALSE and viewer()
+# opens the system browser, so the Job writes a request file and the main session
+# (which opened the page) shows it again.
+
+test_that("the Job writes its viewer request atomically next to its log", {
+  dir <- withr::local_tempdir()
+  log <- file.path(dir, "claude-chat-1.log")
+  path <- shinyAssistantUI:::.viewer_restore_request_path(log)
+  expect_identical(path, paste0(log, ".viewer-request"))
+  expect_null(shinyAssistantUI:::.viewer_restore_request_path(NULL))
+  expect_null(shinyAssistantUI:::.viewer_restore_request_path(""))
+  expect_true(shinyAssistantUI:::.viewer_restore_request(path))
+  expect_true(file.exists(path))
+  expect_false(file.exists(paste0(path, ".tmp")))
+  expect_error(shinyAssistantUI:::.viewer_restore_request(NULL))
+})
+
+new_manual_schedule <- function() {
+  env <- new.env(); env$queue <- list()
+  env$schedule <- function(callback, delay) { env$queue[[length(env$queue) + 1L]] <- callback; invisible(NULL) }
+  env$run <- function(n = 1L) for (i in seq_len(n)) {
+    if (!length(env$queue)) return(invisible(NULL))
+    cb <- env$queue[[1L]]; env$queue[[1L]] <- NULL; cb()
+  }
+  env
+}
+
+test_that("the main-session watcher shows the page once per request and ends with the Job", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "job.log.viewer-request")
+  key <- path
+  withr::defer(if (exists(key, envir = shinyAssistantUI:::.viewer_restore_watchers, inherits = FALSE))
+    rm(list = key, envir = shinyAssistantUI:::.viewer_restore_watchers))
+  shown <- character(); alive <- TRUE
+  sched <- new_manual_schedule()
+  expect_true(shinyAssistantUI:::.watch_viewer_restore(path, "http://127.0.0.1:1/",
+    show = function(u) shown <<- c(shown, u), alive = function() alive,
+    alive_every = 3L, schedule = sched$schedule))
+  sched$run(2)
+  expect_length(shown, 0L)                       # no request: nothing shown
+  shinyAssistantUI:::.viewer_restore_request(path)
+  sched$run(1)
+  expect_identical(shown, "http://127.0.0.1:1/")
+  expect_false(file.exists(path))                # consumed
+  sched$run(2)
+  expect_length(shown, 1L)                       # one request, one show
+  # Reopening from the Addins menu for the same Job keeps a single watcher.
+  expect_false(shinyAssistantUI:::.watch_viewer_restore(path, "http://127.0.0.1:1/",
+    show = function(u) shown <<- c(shown, u), alive = function() alive, schedule = sched$schedule))
+  # The Job ends: two failed liveness checks stop the watcher and clean up.
+  alive <- FALSE
+  sched$run(12)
+  expect_false(exists(key, envir = shinyAssistantUI:::.viewer_restore_watchers, inherits = FALSE))
+  expect_length(sched$queue, 0L)
+  shinyAssistantUI:::.viewer_restore_request(path)
+  sched$run(3)
+  expect_length(shown, 1L)                       # ended: a late request is not shown
+})
+
+test_that("the restorer's reopen asks through the request file", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "job.log.viewer-request")
+  sched <- new_manual_schedule()
+  r <- shinyAssistantUI:::.new_viewer_restore(
+    reopen = function() shinyAssistantUI:::.viewer_restore_request(path),
+    notify = function(...) NULL, schedule = function(cb, delay) { sched$schedule(cb, delay); function() NULL },
+    grace = 0
+  )
+  r$session_started(); r$session_ended("ide_unload"); sched$run(1)
+  expect_true(file.exists(path))
+})

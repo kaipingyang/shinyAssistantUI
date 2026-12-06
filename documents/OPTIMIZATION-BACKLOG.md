@@ -473,3 +473,9 @@ Settings 改为左侧分类的设置页且只放偏好；宽屏推开、窄屏�
 Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行入口统一。
 9040（Plan 201）：Kiro 后端的 MCP 标签（v3 `_kiro/mcp/status` 状态 + `_kiro/mcp/resetServer` 重连；Kiro 无启停方法，不显示 Enable/Disable）。
 后续：MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。
+
+### OPT-040 IDE 重载后 Viewer 白屏，插件自动回到 Viewer　【完成，P1；Plan 201；0.5.7.9041】
+现象：Workbench 页面刷新/重新登录后 Viewer 停在空白，后台 Job 仍健康（Addins 菜单再开可恢复）。页面内恢复（Plan 194）此时已不存在，无从介入。
+做法：页面监听同源 IDE 父窗口卸载并上报；最后一个页面因此离开且 20 s 内无重连时，Job 写请求文件，主会话（打开插件的会话）显示插件。
+实测：Background Job 内 rstudioapi 不可用、viewer() 不影响 IDE Viewer，所以必须由主会话执行。后续可选：诊断写入器异步启动（当前高负载下约 8 s 才就绪）。
+

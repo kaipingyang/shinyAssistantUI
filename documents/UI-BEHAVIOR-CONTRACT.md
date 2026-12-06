@@ -118,3 +118,9 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 7. Activity tab shows a sub-agent's forwarded text (last line, expandable); the composer popover stays compact. Forwarded text never enters the chat.
 8. Context tab: tokens / window, stacked bar, categories (free space and autocompact buffer muted), message breakdown, memory files (base names only).
 9. Artifacts open in the drawer (no separate side panel), the tab is wider (clamp(360px, 45%, 720px)); × closes the artifact and the drawer.
+
+## Viewer restore (Plan 201; gates `verify_viewer_restore.R`, real-RStudio `case_viewer_restore.R`)
+
+1. When the IDE page unloads and no addin page reconnects within 20 s, the addin is shown in the Viewer again (by the main R session; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
+2. Closing or replacing only the addin page, or showing something else in the Viewer, never takes the Viewer back; the Job output prints how to reopen from the Addins menu.
+3. After Quit addin nothing is restored; the main-session check ends when the Job stops answering.

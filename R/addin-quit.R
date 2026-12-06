@@ -11,7 +11,8 @@
 #   output `<id>:addin-quit-result`  list(version = 1L, requestId, ok)
 
 .bind_addin_quit <- function(session, input_id, stop_app = shiny::stopApp,
-                             delay = 0.3, schedule = later::later) {
+                             delay = 0.3, schedule = later::later,
+                             on_quit = NULL) {
   input_id <- as.character(input_id)[[1L]]
   input_name <- paste0(input_id, "_addin_quit")
   stopping <- FALSE
@@ -30,6 +31,8 @@
     )
     if (stopping) return(invisible(NULL))
     stopping <<- TRUE
+    # Plan 201: a deliberate quit must never bring the page back.
+    if (is.function(on_quit)) tryCatch(on_quit(), error = function(e) NULL)
     message("[ADDIN] quit requested from the browser; stopping the app")
     # Let the acknowledgement reach the browser before the app goes away.
     schedule(function() tryCatch(stop_app(), error = function(e) NULL), delay)
