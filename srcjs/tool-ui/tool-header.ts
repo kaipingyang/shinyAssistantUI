@@ -1,0 +1,173 @@
+// Plan 205: the tool card header in the Claude Code CLI style — `Tool(args)` with a
+// line icon by tool kind, a short result summary, and runs of the same tool merged.
+// Pure helpers; the components live in tool-fallback.tsx and tool-run.tsx.
+
+export type ToolKind =
+  | "terminal" | "file" | "edit" | "search" | "web" | "code-search"
+  | "agent" | "todo" | "mcp" | "other";
+
+const KIND_BY_NAME: Record<string, ToolKind> = {
+  Bash: "terminal", BashOutput: "terminal", KillShell: "terminal", KillBash: "terminal",
+  Read: "file", NotebookRead: "file",
+  Edit: "edit", MultiEdit: "edit", Write: "edit", NotebookEdit: "edit",
+  WebSearch: "search",
+  WebFetch: "web",
+  Grep: "code-search", Glob: "code-search", LS: "code-search",
+  Agent: "agent", Task: "agent",
+  TodoWrite: "todo",
+};
+
+/** Internal lookup steps that join the neighbouring run instead of taking a row. */
+export const INTERNAL_TOOLS = new Set(["ToolSearch"]);
+
+export function toolKind(name: string | undefined): ToolKind {
+  if (!name) return "other";
+  if (name.startsWith("mcp__")) return "mcp";
+  return KIND_BY_NAME[name] ?? "other";
+}
+
+/** `mcp__server__tool` → `server · tool`; everything else unchanged. */
+export function toolHeaderName(name: string | undefined): string {
+  if (!name) return "tool";
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  return m ? `${m[1]} · ${m[2]}` : name;
+}
+
+export type ToolSummary = { text: string; tone: "default" | "error" } | null;
+
+const resultText = (result: unknown): string | null => {
+  if (typeof result === "string") return result;
+  if (Array.isArray(result)) {
+    const texts = result
+      .map((b) => (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string"
+        ? (b as { text: string }).text : null))
+      .filter((t): t is string => t !== null);
+    return texts.length ? texts.join("\n") : null;
+  }
+  if (result && typeof result === "object" && typeof (result as { text?: unknown }).text === "string") {
+    return (result as { text: string }).text;
+  }
+  return null;
+};
+
+const lines = (s: string): string[] => (s === "" ? [] : s.replace(/\n$/, "").split("\n"));
+
+/** Lines added and removed, outside the common prefix and suffix. */
+export function lineChange(oldText: string, newText: string): { added: number; removed: number } {
+  const a = lines(oldText);
+  const b = lines(newText);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
+  return { removed: Math.max(0, endA - start + 1), added: Math.max(0, endB - start + 1) };
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/**
+ * A short, reliable result summary for the header, or null when it cannot be
+ * known (never guessed). `pending` = no result yet.
+ */
+export function toolResultSummary(
+  name: string | undefined,
+  args: unknown,
+  result: unknown,
+  isError: boolean,
+  pending: boolean,
+): ToolSummary {
+  if (pending) return null;
+  const a = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+  const text = resultText(result);
+  switch (name) {
+    case "Bash": {
+      if (text !== null) {
+        const code = /^Exit code (\d+)/m.exec(text);
+        if (code) return { text: `exit ${code[1]}`, tone: code[1] === "0" ? "default" : "error" };
+        if (/^Command running in background/m.test(text)) return { text: "background", tone: "default" };
+        if (/^(Interrupted|Session ended)/.test(text.trim())) return null;
+      }
+      if (isError) return null;
+      return text !== null || a.run_in_background !== true ? { text: "exit 0", tone: "default" } : null;
+    }
+    case "Read": {
+      if (isError || text === null) return null;
+      const numbered = text.split("\n").filter((l) => /^\s*\d+(\t|→)/.test(l)).length;
+      return numbered > 0 ? { text: `${numbered} ${numbered === 1 ? "line" : "lines"}`, tone: "default" } : null;
+    }
+    case "Edit": {
+      if (isError) return null;
+      const o = str(a.old_string); const n = str(a.new_string);
+      if (o === null || n === null) return null;
+      const { added, removed } = lineChange(o, n);
+      return { text: `+${added} −${removed}`, tone: "default" };
+    }
+    case "MultiEdit": {
+      if (isError || !Array.isArray(a.edits)) return null;
+      let added = 0; let removed = 0;
+      for (const e of a.edits) {
+        const o = str((e as Record<string, unknown>)?.old_string);
+        const n = str((e as Record<string, unknown>)?.new_string);
+        if (o === null || n === null) return null;
+        const d = lineChange(o, n); added += d.added; removed += d.removed;
+      }
+      return { text: `+${added} −${removed}`, tone: "default" };
+    }
+    case "Write": {
+      if (isError) return null;
+      const c = str(a.content);
+      return c === null ? null : { text: `+${lines(c).length}`, tone: "default" };
+    }
+    default:
+      return null;
+  }
+}
+
+type PartLike = {
+  type: string;
+  toolName?: string;
+  artifact?: unknown;
+};
+
+const parentOf = (p: PartLike): string => {
+  const ann = p.artifact as { parentToolCallId?: unknown } | undefined;
+  return typeof ann?.parentToolCallId === "string" ? ann.parentToolCallId : "";
+};
+
+/**
+ * One run key per part (null for non tool-call parts). Consecutive tool calls of
+ * the same tool under the same parent share a key; an internal step (ToolSearch)
+ * takes the key of the next real tool in the sequence, else the previous one.
+ */
+export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {
+  const keys: (string | null)[] = parts.map(() => null);
+  let i = 0;
+  while (i < parts.length) {
+    if (parts[i]!.type !== "tool-call") { i++; continue; }
+    let j = i;
+    while (j < parts.length && parts[j]!.type === "tool-call") j++;
+    const own = (k: number) => `group-run:${parts[k]!.toolName ?? "tool"}::${parentOf(parts[k]!)}`;
+    for (let k = i; k < j; k++) {
+      const p = parts[k]!;
+      if (!INTERNAL_TOOLS.has(p.toolName ?? "")) { keys[k] = own(k); continue; }
+      let found: string | null = null;
+      for (let n = k + 1; n < j && !found; n++) {
+        if (!INTERNAL_TOOLS.has(parts[n]!.toolName ?? "") && parentOf(parts[n]!) === parentOf(p)) found = own(n);
+      }
+      for (let n = k - 1; n >= i && !found; n--) {
+        if (!INTERNAL_TOOLS.has(parts[n]!.toolName ?? "") && parentOf(parts[n]!) === parentOf(p)) found = own(n);
+      }
+      keys[k] = found ?? own(k);
+    }
+    i = j;
+  }
+  return keys;
+}
+
+/** The tool a run is named after: its first real (non-internal) member. */
+export function runToolName(names: readonly (string | undefined)[]): { name: string; count: number } {
+  const real = names.filter((n) => !INTERNAL_TOOLS.has(n ?? ""));
+  if (!real.length) return { name: names[0] ?? "tool", count: names.length };
+  return { name: real[0] ?? "tool", count: real.length };
+}

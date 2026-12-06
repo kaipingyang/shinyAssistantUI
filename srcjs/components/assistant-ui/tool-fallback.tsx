@@ -3,11 +3,22 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircleIcon,
+  BotIcon,
   CheckIcon,
   ChevronDownIcon,
+  FilePenIcon,
+  FileSearchIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ListTodoIcon,
   LoaderIcon,
+  PlugIcon,
+  SearchIcon,
+  SquareTerminalIcon,
+  WrenchIcon,
   XCircleIcon,
 } from "lucide-react";
+import type { ToolKind, ToolSummary } from "../../tool-ui/tool-header";
 import {
   useScrollLock,
   useToolCallElapsed,
@@ -95,7 +106,29 @@ const statusIconMap: Record<ToolStatus, React.ElementType> = {
   "requires-action": AlertCircleIcon,
 };
 
-const formatToolDuration = (ms: number) => {
+// Plan 205: one line icon per tool kind (same style as the rest of the widget).
+export const TOOL_KIND_ICONS: Record<ToolKind, React.ElementType> = {
+  terminal: SquareTerminalIcon,
+  file: FileTextIcon,
+  edit: FilePenIcon,
+  search: SearchIcon,
+  web: GlobeIcon,
+  "code-search": FileSearchIcon,
+  agent: BotIcon,
+  todo: ListTodoIcon,
+  mcp: PlugIcon,
+  other: WrenchIcon,
+};
+
+/** Plan 205: CLI-style header — `Name(args)`, a kind icon and a result summary. */
+export type ToolHeader = {
+  kind: ToolKind;
+  name: string;
+  args?: string;
+  summary?: ToolSummary;
+};
+
+export const formatToolDuration = (ms: number) => {
   if (ms < 1000) return "<1s";
   const seconds = ms / 1000;
   if (seconds < 10) return `${(Math.floor(seconds * 10) / 10).toFixed(1)}s`;
@@ -154,19 +187,22 @@ function ToolFallbackTrigger({
   toolName,
   status,
   timing,
+  header,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
   status?: ToolCallMessagePartStatus;
   timing?: ToolCallMessagePart["timing"];
+  header?: ToolHeader;
 }) {
   const statusType = status?.type ?? "complete";
   const isRunning = statusType === "running";
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
 
-  const Icon = statusIconMap[statusType];
+  const isFailed = status?.type === "incomplete" && !isCancelled;
+  const Icon = header && !isRunning ? TOOL_KIND_ICONS[header.kind] : statusIconMap[statusType];
   const isAgent = /^Agent(?:\(|$)/i.test(toolName);
   const label = isCancelled
     ? "Cancelled tool"
@@ -180,7 +216,7 @@ function ToolFallbackTrigger({
       data-status={statusType}
       aria-label={`${label}: ${toolName}`}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full min-w-0 origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
@@ -190,29 +226,45 @@ function ToolFallbackTrigger({
         className={cn(
           "aui-tool-fallback-trigger-icon size-4 shrink-0",
           isCancelled && "text-muted-foreground",
+          header && isFailed && "text-destructive",
           isRunning && "animate-spin [animation-duration:0.6s]",
         )}
+        data-tool-kind={header?.kind}
       />
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "aui-tool-fallback-trigger-label-wrapper relative inline-block text-start leading-none",
+          "aui-tool-fallback-trigger-label-wrapper relative inline-block min-w-0 overflow-hidden text-start leading-tight",
           isCancelled && "text-muted-foreground line-through",
         )}
       >
-        <span>
-          {label}: <b>{toolName}</b>
-        </span>
+        {header ? <ToolHeaderText header={header} /> : (
+          <span>
+            {label}: <b>{toolName}</b>
+          </span>
+        )}
         {isRunning && (
           <span
             aria-hidden
             data-slot="tool-fallback-trigger-shimmer"
             className="aui-tool-fallback-trigger-shimmer shimmer pointer-events-none absolute inset-0 motion-reduce:animate-none"
           >
-            {label}: <b>{toolName}</b>
+            {header ? <ToolHeaderText header={header} /> : <>{label}: <b>{toolName}</b></>}
           </span>
         )}
       </span>
+      {header?.summary && (
+        <span
+          data-slot="tool-fallback-summary"
+          data-tone={header.summary.tone}
+          className={cn(
+            "aui-tool-fallback-summary shrink-0 text-xs tabular-nums",
+            header.summary.tone === "error" ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {header.summary.text}
+        </span>
+      )}
       <ToolFallbackDuration timing={timing} running={isRunning} />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
@@ -225,6 +277,23 @@ function ToolFallbackTrigger({
         )}
       />
     </CollapsibleTrigger>
+  );
+}
+
+function ToolHeaderText({ header }: { header: ToolHeader }) {
+  return (
+    <span data-slot="tool-fallback-title" className="flex min-w-0 items-baseline">
+      <span data-slot="tool-fallback-name" className="text-foreground/90 shrink-0">{header.name}</span>
+      {header.args ? (
+        <span
+          data-slot="tool-fallback-args"
+          title={header.args}
+          className="min-w-0 truncate font-mono text-[0.9em]"
+        >
+          ({header.args})
+        </span>
+      ) : null}
+    </span>
   );
 }
 

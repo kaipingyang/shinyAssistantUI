@@ -275,12 +275,12 @@ for (id in c("chat_auto", "chat_dark")) {
   page$b$Input$insertText(text = q)
   page$key("Enter")
   page$waitf(sprintf("document.getElementById('%s').innerText.includes('Polish reply: %s')", id, q), 20, paste(id, "reply"))
-  page$waitf(sprintf("document.getElementById('%s').innerText.includes('Used tool')", id), 20, paste(id, "tool card"))
+  page$waitf(sprintf("!!document.querySelector('#%s [data-slot=tool-fallback-trigger]')", id), 20, paste(id, "tool card"))
   # Open the tool card so its result text is part of the readability sweep.
   for (i in 1:3) {
     if (isTRUE(page$val(sprintf("!!document.querySelector('#%s .aui-shiny-tool-result')", id)))) break
     page$val(sprintf(paste0("(()=>{const b=[...document.querySelectorAll('#%s button,#%s [role=button],#%s summary')]",
-                            ".find(e=>/Used tool|Bash/.test(e.innerText)&&e.getAttribute('aria-expanded')!=='true');if(b)b.click();return !!b})()"),
+                            ".find(e=>/Used tool|Bash/.test((e.getAttribute('aria-label')||'')+' '+e.innerText)&&e.getAttribute('aria-expanded')!=='true');if(b)b.click();return !!b})()"),
                      id, id, id))
     Sys.sleep(0.5)
   }

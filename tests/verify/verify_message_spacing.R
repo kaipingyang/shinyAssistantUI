@@ -119,6 +119,15 @@ main <- function() {
       browser$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
     }
     composer_point <- function() value("(()=>{const e=document.querySelector('.aui-lexical-input');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
+    # Plan 205: consecutive Bash calls show as one "Bash ×N" row. Collapsed, the decided
+    # approval card stays visible; the spacing contract is then measured with the run open.
+    expand_runs <- function() {
+      collapsed <- value("(()=>{const t=[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')];return {n:t.length,approved:[...document.querySelectorAll('[data-approval-result]')].filter(e=>e.getBoundingClientRect().height>0).length}})()")
+      check("tool run collapsed keeps the approval line", collapsed$n >= 1 && collapsed$approved == 1, toJSON(collapsed, auto_unbox = TRUE))
+      value("[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')].forEach(b=>b.click())")
+      check("tool runs expanded", wait_for("!document.querySelector('[data-slot=aui_tool_run_trigger][aria-expanded=false]')", 5))
+      Sys.sleep(0.6)
+    }
 
     check_layout <- function(m, kinds) {
       rows <- m$rows
@@ -210,6 +219,7 @@ main <- function() {
     p <- composer_point(); mouse(p$x, p$y)
     Sys.sleep(1.2)
     kinds <- c("user", "text", "tool", "tool", "tool", "tool", "text", "user", "tool")
+    expand_runs()
     live <- value(MEASURE_JS)
     check_layout(live, kinds)
     browser$screenshot(file.path(out, paste0(density, "-live.png")), show = FALSE)
@@ -245,6 +255,7 @@ main <- function() {
     value("(()=>{const row=[...document.querySelectorAll('[data-slot=aui_thread-list-item]')].find(e=>e.innerText.includes('Spacing History'));const b=row?.querySelector('[data-slot=aui_thread-list-item-trigger]')||row;b?.click();return !!b})()")
     check("history loaded", wait_for("document.querySelectorAll('[data-slot=aui_message-slot]').length===9 && document.body.innerText.includes('FINAL_TEXT') && !document.body.innerText.includes('STREAM_01')"))
     Sys.sleep(1.2)
+    expand_runs()
     history <- value(MEASURE_JS)
     check_layout(history, kinds)
     browser$screenshot(file.path(out, paste0(density, "-history.png")), show = FALSE)

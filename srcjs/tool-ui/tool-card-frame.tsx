@@ -4,7 +4,8 @@
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
-import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
+import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
+import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
 import { ShinyToolResult } from "@/shiny-tool-result";
 import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary } from "@/helpers";
 import { resolveToolView } from "@/tool-views/resolve";
@@ -128,6 +129,16 @@ type ToolCardOptions = {
 };
 
 // 共享工具卡状态 + 审批决策派发(供外壳与各交互体消费)。
+/** Plan 205: depth of a known tool call (for a merged run's header indent). */
+export function toolDepthOf(inputId: string | undefined, toolCallId: string): number {
+  const scoped = new Map<string, string | null | undefined>();
+  const prefix = `${inputId ?? "_"}::`;
+  for (const [k, v] of _parentRegistry) {
+    if (k.startsWith(prefix)) scoped.set(k.slice(prefix.length), v);
+  }
+  return computeToolDepth(toolCallId, scoped);
+}
+
 export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOptions = {}) {
   const { toolName, args, argsText, result, status, timing, artifact, toolCallId } = props;
   const ann = artifact as Record<string, unknown> | undefined;
@@ -147,6 +158,9 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   const resultLang = (ann?.resultLang as string | undefined) ?? "text";
   const isServerTool = ann?.serverTool === true;
   const isError = (status?.type === "incomplete") || ann?.isError === true;
+  // Plan 205: live errors arrive on part.isError. They count as failed for the header,
+  // the run summary and attention only; the expanded body renders exactly as before.
+  const failed = isError || (props as { isError?: boolean }).isError === true;
 
   const { currentThreadId } = useShinyConfig();
   const threadId = currentThreadId ??
@@ -184,10 +198,15 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     wasAwaitingDecision.current = awaitingDecision;
   }, [awaitingDecision, options.collapseOnSettle, options.pendingDefaultOpen]);
 
-  const displayTitle = (() => {
-    const s = toolCallSummary(toolName, args);
-    return s ? `${toolName}(${s})` : toolName;
-  })();
+  const argsSummary = toolCallSummary(toolName, args);
+  const displayTitle = argsSummary ? `${toolName}(${argsSummary})` : toolName;
+  // Plan 205: CLI-style header. aria-label keeps displayTitle; only the visible text changes.
+  const header: ToolHeader = {
+    kind: toolKind(toolName),
+    name: toolHeaderName(toolName),
+    args: argsSummary || undefined,
+    summary: toolResultSummary(toolName, args, result, failed, pending),
+  };
 
   const iconName = (ann?.icon as string | undefined)?.toLowerCase();
   const ToolIcon = iconName ? TOOL_ICONS[iconName] : undefined;
@@ -233,7 +252,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   return {
     toolName, toolCallId, args, displayArgs, decisionOpts, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, decide, depth, open, setOpen,
-    displayTitle, resultType, resultLang, isError, isServerTool, filePath, ToolIcon, iconName,
+    displayTitle, header, resultType, resultLang, isError, failed, isServerTool, filePath, ToolIcon, iconName,
   };
 }
 
@@ -247,7 +266,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
   const {
     toolName, displayArgs, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, depth, open, setOpen,
-    displayTitle, resultType, resultLang, isError, isServerTool, filePath, ToolIcon, iconName,
+    displayTitle, header, resultType, resultLang, isError, failed: cardFailed, isServerTool, filePath, ToolIcon, iconName,
   } = card;
   const lazyDescriptor = isLazyToolResultDescriptor(result) && result.toolCallId === card.toolCallId
     ? result
@@ -448,6 +467,8 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       onPointerCancelCapture={() => { pointerRegionRef.current = null; }}
       className="aui-shiny-tool"
       data-tool-depth={depth}
+      data-tool-name={toolName}
+      data-tool-attention={triggerStatus?.type === "running" || showApproval || decision !== null || cardFailed ? "true" : undefined}
       style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
     >
       {(isServerTool || ToolIcon || (filePath && onOpenFile)) && (
@@ -482,7 +503,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
         </div>
       )}
       <ToolFallback.Root open={open} onOpenChange={setOpen}>
-        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} />
+        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header} />
         <ToolFallback.Content>
           {lazyArgsDescriptor && argsPending && (
             <p
