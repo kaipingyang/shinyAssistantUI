@@ -229,3 +229,95 @@ test_that("a tool-free transcript reconciles through the index (no rep() error)"
   texts <- unlist(lapply(messages, function(m) vapply(m$content, function(p) p$text %||% "", "")))
   expect_true("TOOL_FREE_REPLY" %in% texts)
 })
+
+# ── Plan 207: the page that reopens a kept thread takes the live reply over ────
+test_that("a reopened page receives the kept reply's live events (Plan 207)", {
+  handler <- kept_handler()
+  attach <- attr(handler, "attach_ui_owner"); detach <- attr(handler, "detach_ui_owner")
+  set_active <- attr(handler, ".set_active_turn"); bind <- attr(handler, ".bind_turn_callback")
+  expect_true(attach("t7", "page-a", list(on_chunk = function(...) NULL)))
+  set_active("t7", "page-a")
+  on_chunk <- bind("t7", "on_chunk"); on_done <- bind("t7", "on_done")
+  on_tool_call <- bind("t7", "on_tool_call"); on_tool_result <- bind("t7", "on_tool_result")
+  on_error <- bind("t7", "on_error"); is_cancelled <- bind("t7", "is_cancelled", function(...) TRUE)
+  expect_true(detach("page-a", keep_active = TRUE))
+  expect_null(on_chunk(text = "lost"))                       # nobody shows the thread yet
+
+  seen <- list()
+  record <- function(name) function(...) { seen[[length(seen) + 1L]] <<- list(name = name, args = list(...)); invisible(NULL) }
+  expect_true(attach("t7", "page-b", list(
+    on_chunk = record("chunk"), on_done = record("done"), on_error_fn = record("error"),
+    on_tool_call = record("tool_call"), on_tool_result = record("tool_result")
+  ), history_only = TRUE))
+  on_chunk(text = "live")
+  on_tool_call(tool_call_id = "tc1", tool_name = "Bash", arguments = list())
+  on_tool_result(tool_call_id = "tc1", result = "ok")
+  expect_false(is_cancelled())                               # taking over never cancels
+  on_done(suggestions = list())
+  expect_identical(vapply(seen, `[[`, "", "name"), c("chunk", "tool_call", "tool_result", "done"))
+  expect_identical(seen[[1L]]$args$text, "live")
+  on_error("boom")                                           # on_error falls back to on_error_fn
+  expect_identical(seen[[5L]]$name, "error")
+})
+
+test_that("forwarding follows the page: a reload pauses it, the next page resumes it", {
+  handler <- kept_handler()
+  attach <- attr(handler, "attach_ui_owner"); detach <- attr(handler, "detach_ui_owner")
+  set_active <- attr(handler, ".set_active_turn"); bind <- attr(handler, ".bind_turn_callback")
+  expect_true(attach("t8", "page-a", list(on_chunk = function(...) NULL)))
+  set_active("t8", "page-a")
+  on_chunk <- bind("t8", "on_chunk"); is_cancelled <- bind("t8", "is_cancelled", function(...) TRUE)
+  expect_true(detach("page-a", keep_active = TRUE))
+  got_b <- character(); got_c <- character()
+  expect_true(attach("t8", "page-b", list(on_chunk = function(text) got_b <<- c(got_b, text)), history_only = TRUE))
+  on_chunk(text = "1")
+  expect_true(detach("page-b", keep_active = TRUE))           # page-b reloads
+  on_chunk(text = "2")                                        # nobody: dropped
+  expect_false(is_cancelled())
+  expect_true(attr(handler, "thread_running")("t8"))
+  expect_true(attach("t8", "page-c", list(on_chunk = function(text) got_c <<- c(got_c, text)), history_only = TRUE))
+  on_chunk(text = "3")
+  expect_identical(got_b, "1"); expect_identical(got_c, "3")
+})
+
+test_that("opening the history of a kept thread announces the background reply (Plan 207)", {
+  running <- new.env(); running$t <- TRUE
+  handler <- function(...) NULL
+  attr(handler, "attach_ui_owner") <- function(thread_id, ui_owner, callbacks, ...) {
+    running$callbacks <- callbacks; TRUE
+  }
+  attr(handler, "thread_running") <- function(thread_id) isTRUE(running$t)
+  loader <- function(session_id, thread_id, send_thread, ...) send_thread(list())
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = handler, on_session_load = loader)
+  }, {
+    sent <- list()
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input = list(type = "load_session", sessionId = "s", threadId = "kept-t",
+                                        requestId = "r1"))
+    session$flushReact(); later::run_now(0.02)
+    types <- vapply(sent, `[[`, "", "type")
+    expect_true(all(c("chat_input:load-thread", "chat_input:background-run") %in% types))
+    expect_lt(which(types == "chat_input:load-thread")[1L], which(types == "chat_input:background-run")[1L])
+    frame <- sent[[which(types == "chat_input:background-run")[1L]]]$message
+    expect_identical(frame$threadId, "kept-t"); expect_true(isTRUE(frame$running))
+    # The kept reply's end reaches this page although it never started a run here.
+    sent <- list()
+    running$callbacks$on_done(list())
+    running$callbacks$on_chunk("tail")
+    types <- vapply(sent, `[[`, "", "type")
+    expect_true("chat_input:done" %in% types)
+    expect_true("chat_input:chunk" %in% types)
+    done <- sent[[which(types == "chat_input:done")[1L]]]$message
+    expect_identical(done$threadId, "kept-t"); expect_null(done$runId)
+
+    running$t <- FALSE; sent <- list()
+    session$setInputs(chat_input = list(type = "load_session", sessionId = "s", threadId = "idle-t",
+                                        requestId = "r2"))
+    session$flushReact(); later::run_now(0.02)
+    expect_false("chat_input:background-run" %in% vapply(sent, `[[`, "", "type"))
+  })
+})

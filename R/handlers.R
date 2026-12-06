@@ -4271,6 +4271,14 @@ make_claude_handler <- function(options       = NULL,
     kept_deliver(thread_id)
     TRUE
   }
+  # Plan 207: live events of a kept turn go to whichever page shows the thread
+  # now (attached as its history owner), so the rest of the reply streams in.
+  # With no page, they are dropped (the transcript keeps them).
+  kept_forward_names <- c(
+    "on_chunk", "on_thinking", "on_tool_call_start", "on_tool_call_delta",
+    "on_tool_call", "on_tool_result", "on_task", "on_status", "on_usage",
+    "on_rate_limit", "on_run_phase", "on_auto_continue", "on_done", "on_error"
+  )
   kept_dispatch <- function(thread_id, callback_name, args) {
     kept <- kept_turns[[thread_id]]
     if (identical(callback_name, "is_cancelled")) return(isTRUE(kept$cancel_requested))
@@ -4281,6 +4289,18 @@ make_claude_handler <- function(options       = NULL,
           resolve(list(approved = FALSE, toolCallId = tool_id))
         }
       }))
+    }
+    if (callback_name %in% kept_forward_names) {
+      route <- persistent_routes[[thread_id]]
+      if (!is.null(route) && !is.null(route$ui_owner) && !identical(route$ui_owner, kept$owner)) {
+        callback <- route$ui_callbacks[[callback_name]]
+        if (!is.function(callback) && identical(callback_name, "on_error")) {
+          callback <- route$ui_callbacks$on_error_fn
+        }
+        if (is.function(callback)) {
+          return(tryCatch(.call_compatible_callback(callback, args), error = function(e) invisible(NULL)))
+        }
+      }
     }
     invisible(NULL)
   }
@@ -5721,7 +5741,11 @@ make_claude_handler <- function(options       = NULL,
       return(invisible(NULL))
     }
     if (isTRUE(active_turns[[thread_id]])) {
-      original_on_error("A response is already running for this conversation")
+      original_on_error(if (!is.null(kept_turns[[thread_id]])) {
+        "The previous reply is still running in the background. Wait for it to finish or press Stop, then send again."
+      } else {
+        "A response is already running for this conversation"
+      })
       return(invisible(NULL))
     }
 

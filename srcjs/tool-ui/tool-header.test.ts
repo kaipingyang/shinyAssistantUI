@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  lineChange, runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys,
+  lineChange, runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys, webSearchLinks,
 } from "./tool-header";
 
 describe("toolKind / toolHeaderName", () => {
@@ -93,5 +93,44 @@ describe("toolRunKeys", () => {
   it("names a run after its first real member", () => {
     expect(runToolName(["ToolSearch", "WebSearch", "WebSearch"])).toEqual({ name: "WebSearch", count: 2 });
     expect(runToolName(["ToolSearch"])).toEqual({ name: "ToolSearch", count: 1 });
+  });
+});
+
+describe("Plan 207: web search and fetch summaries", () => {
+  const search = (links: unknown[]) =>
+    `Web search results for query: "shiny"\n\nLinks: ${JSON.stringify(links)}\n\nSummary text here.`;
+  it("parses the Links list of a WebSearch result", () => {
+    const res = search([
+      { title: "A", url: "https://www.example.com/a?q=1" },
+      { title: "B", url: "https://docs.example.org/b" },
+      { title: "C", url: "https://example.com/c" },
+      { title: "D", url: "https://news.example.net/d" },
+    ]);
+    expect(webSearchLinks(res)).toEqual({ count: 4, domains: ["example.com", "docs.example.org", "news.example.net"] });
+    expect(toolResultSummary("WebSearch", { query: "shiny" }, res, false, false))
+      .toEqual({ text: "4 results · example.com, docs.example.org, news.example.net", tone: "default" });
+  });
+  it("handles brackets and quotes inside titles", () => {
+    const res = search([{ title: "x [y] \"z\"", url: "https://a.io/" }]);
+    expect(webSearchLinks(res)).toEqual({ count: 1, domains: ["a.io"] });
+    expect(toolResultSummary("WebSearch", {}, res, false, false)).toEqual({ text: "1 result · a.io", tone: "default" });
+  });
+  it("never guesses without a parsable Links list", () => {
+    expect(webSearchLinks("no links here")).toBeNull();
+    expect(webSearchLinks("Links: [not json")).toBeNull();
+    expect(toolResultSummary("WebSearch", {}, "Some prose", false, false)).toBeNull();
+    expect(toolResultSummary("WebSearch", {}, search([]), true, false)).toBeNull();
+    expect(webSearchLinks(search([]))).toEqual({ count: 0, domains: [] });
+  });
+  it("reads text blocks as well as plain strings", () => {
+    const res = [{ type: "text", text: search([{ title: "A", url: "https://a.io/x" }]) }];
+    expect(webSearchLinks(res)).toEqual({ count: 1, domains: ["a.io"] });
+  });
+  it("shows the WebFetch domain and a failing status", () => {
+    expect(toolResultSummary("WebFetch", { url: "https://www.r-project.org/about.html?x=1" }, "page text", false, false))
+      .toEqual({ text: "r-project.org", tone: "default" });
+    expect(toolResultSummary("WebFetch", { url: "https://a.io/x" }, "Request failed with status code 404", true, false))
+      .toEqual({ text: "a.io · 404", tone: "error" });
+    expect(toolResultSummary("WebFetch", { url: "not a url" }, "x", false, false)).toBeNull();
   });
 });

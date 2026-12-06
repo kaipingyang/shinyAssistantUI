@@ -1411,6 +1411,7 @@ const AssistantMessage: FC = () => {
             count={runInfo.count}
             running={runInfo.running}
             failed={runInfo.failed}
+            results={runInfo.results}
             duration={runInfo.duration}
             open={runOpen}
             onToggle={() => setRunOpen(runInfo.run, !runOpen)}

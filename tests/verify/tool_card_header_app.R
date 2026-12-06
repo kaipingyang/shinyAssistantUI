@@ -17,7 +17,10 @@ handler <- function(message, on_chunk, on_done, on_tool_call, on_tool_result,
   }
   if (identical(step, "tools")) {
     call("ts-1", "ToolSearch", list(query = "select:WebSearch"), "loaded")
-    for (i in 1:4) call(paste0("ws-", i), "WebSearch", list(query = paste("query", i)), paste("results", i))
+    for (i in 1:4) call(paste0("ws-", i), "WebSearch", list(query = paste("query", i)), paste0(
+      "Web search results for query: \"query ", i, "\"\n\nLinks: ",
+      '[{"title":"A","url":"https://www.example.org/a?q=secret"},{"title":"B","url":"https://docs.example.com/b"}]',
+      "\n\nSummary ", i))
     call("bash-ok", "Bash", list(command = "ls -la"), "a\nb")
     call("bash-fail", "Bash", list(command = "false"), "Exit code 1\nboom", is_error = TRUE)
     call("read-1", "Read", list(file_path = "analysis.R"), read_result)
@@ -26,6 +29,7 @@ handler <- function(message, on_chunk, on_done, on_tool_call, on_tool_result,
     for (i in 1:2) call(paste0("child-", i), "Bash", list(command = paste("echo", i)), "ok",
                         annotations = list(parentToolCallId = "agent-1"))
     call("mcp-1", "mcp__r_session__run_r", list(code = "1 + 1"), "[1] 2")
+    call("fetch-1", "WebFetch", list(url = "https://cran.r-project.org/web/packages/?x=1", prompt = "list"), "page text")
     on_chunk("DONE_TOOLS")
     on_done()
     return(invisible(NULL))
