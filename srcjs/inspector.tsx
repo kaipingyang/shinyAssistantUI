@@ -8,7 +8,7 @@ import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type FC, type ReactNode, type RefObject,
 } from "react";
-import { XIcon } from "lucide-react";
+import { PanelRightOpen, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type InspectorTab = "activity" | "artifacts" | "context" | "mcp" | "performance";
@@ -32,6 +32,8 @@ export type InspectorApi = {
   available: InspectorTab[];
   openTab: (tab: InspectorTab) => void;
   close: () => void;
+  /** Plan 202: open on the last tab (Activity the first time) or close. */
+  toggle?: () => void;
 };
 
 const InspectorContext = createContext<InspectorApi | null>(null);
@@ -45,8 +47,9 @@ export function useInspectorState(available: InspectorTab[]): InspectorApi {
   const availableList = useMemo(() => available, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const openTab = useCallback((tab: InspectorTab) => setState({ open: true, tab }), []);
   const close = useCallback(() => setState((previous) => ({ ...previous, open: false })), []);
+  const toggle = useCallback(() => setState((previous) => ({ ...previous, open: !previous.open })), []);
   const tab = availableList.includes(state.tab) ? state.tab : (availableList[0] ?? "activity");
-  return { open: state.open && availableList.length > 0, tab, available: availableList, openTab, close };
+  return { open: state.open && availableList.length > 0, tab, available: availableList, openTab, close, toggle };
 }
 
 export function useInspectorMode(rootRef: RefObject<HTMLElement | null>): InspectorMode {
@@ -188,5 +191,29 @@ export const InspectorDrawer: FC<{
         {render(api.tab)}
       </div>
     </aside>
+  );
+};
+
+/**
+ * Plan 202: opens the inspector from the main panel's top-right corner, mirroring
+ * the left sidebar's toggle (shown only while the drawer is closed; the drawer has
+ * its own close button).
+ */
+export const InspectorToggleButton: FC<{ api: InspectorApi; className?: string }> = ({ api, className }) => {
+  if (api.open || !api.toggle) return null;
+  return (
+    <button
+      type="button"
+      onClick={api.toggle}
+      aria-label="Open side panel"
+      title="Open side panel"
+      data-slot="aui_inspector_toggle"
+      className={cn(
+        "text-muted-foreground hover:bg-accent hover:text-accent-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
+        className,
+      )}
+    >
+      <PanelRightOpen className="size-4" />
+    </button>
   );
 };

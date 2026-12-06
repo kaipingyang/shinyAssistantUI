@@ -472,6 +472,7 @@ Settings 改为左侧分类的设置页且只放偏好；宽屏推开、窄屏�
 第三至六步（9038，Plans 197–200）：MCP 标签（状态/Reconnect/Enable/Disable）、子代理实时输出（forward_subagent_text）、
 Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行入口统一。
 9040（Plan 201）：Kiro 后端的 MCP 标签（v3 `_kiro/mcp/status` 状态 + `_kiro/mcp/resetServer` 重连；Kiro 无启停方法，不显示 Enable/Disable）。
+9042（Plan 202）：右上角抽屉开关、Quit 移到左上角最左、活动栏按状态上色、浮层头部固定 Open in panel。后台 shell 输出（需结构化路径）待定。
 后续：MCP 标签（reconnect/toggle_mcp_server）；子代理实时输出（forward_subagent_text）；Context 标签；Artifacts 并入。
 
 ### OPT-040 IDE 重载后 Viewer 白屏，插件自动回到 Viewer　【完成，P1；Plan 201；0.5.7.9041】

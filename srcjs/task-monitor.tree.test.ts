@@ -65,7 +65,7 @@ describe("Task monitor — Plan 191 tree and snapshot", () => {
     // agent-2 is reported completed while it waits for its own shells.
     s = reduceTaskMonitorEvent(s, ev("agent-2", "notification", { status: "completed" }), 6);
     const activity = selectBackgroundActivity(s, T, 10);
-    expect(activity.counts).toEqual({ agents: 2, shells: 3, finished: 0 });
+    expect(activity.counts).toEqual({ agents: 2, shells: 3, finished: 0, failed: 0 });
     expect(activity.agents.map((g) => [g.task.taskId, g.waiting, g.children.map((c) => c.taskId)])).toEqual([
       ["agent-1", false, []],
       ["agent-2", true, ["sh-a", "sh-b"]],

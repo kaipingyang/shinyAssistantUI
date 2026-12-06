@@ -32,7 +32,7 @@ import { useConnectionRecovery } from "./connection-recovery";
 import { useViewerRestore } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import {
-  InspectorDrawer, InspectorProvider, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
+  InspectorDrawer, InspectorProvider, InspectorToggleButton, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
   type InspectorTab,
 } from "./inspector";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
@@ -323,11 +323,9 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             <ThreadSidebar
               collapsed={sidebar.collapsed}
               onToggle={sidebar.toggle}
-              headerActions={<>
-                <ViewerZoomButton view={viewerZoom} />
-                <QuitAddinButton view={addinQuit} activeReplies={rt.activeReplyCount}
-                  backgroundTasks={rt.backgroundTaskCount} />
-              </>}
+              headerStart={<QuitAddinButton view={addinQuit} activeReplies={rt.activeReplyCount}
+                backgroundTasks={rt.backgroundTaskCount} />}
+              headerActions={<ViewerZoomButton view={viewerZoom} />}
             >
               <WorkingDirBar />
               <div className="min-h-0 flex-1">
@@ -339,6 +337,13 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
           <div className="relative min-h-0 min-w-0 flex-1">
             {((showThreadList && sidebar.collapsed) || (!showThreadList && (viewerZoom || addinQuit))) && (
               <div className="absolute start-2 top-2 z-30 flex items-center gap-1">
+                {/* Plan 202: Quit first, at the far left of the addin. */}
+                <QuitAddinButton
+                  view={addinQuit}
+                  activeReplies={rt.activeReplyCount}
+                  backgroundTasks={rt.backgroundTaskCount}
+                  className="bg-background/80 border shadow-sm backdrop-blur"
+                />
                 {showThreadList && (
                   <SidebarToggleButton
                     collapsed
@@ -350,12 +355,13 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
                   view={viewerZoom}
                   className="bg-background/80 border shadow-sm backdrop-blur"
                 />
-                <QuitAddinButton
-                  view={addinQuit}
-                  activeReplies={rt.activeReplyCount}
-                  backgroundTasks={rt.backgroundTaskCount}
-                  className="bg-background/80 border shadow-sm backdrop-blur"
-                />
+              </div>
+            )}
+            {/* Plan 202: the inspector's toggle mirrors the sidebar's, top right. */}
+            {(showThreadList || viewerZoom || addinQuit) && (
+              <div className="absolute end-2 top-2 z-30 flex items-center">
+                <InspectorToggleButton api={inspector}
+                  className="bg-background/80 border shadow-sm backdrop-blur" />
               </div>
             )}
             {threadEl}

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { ThreadMessageLike } from "@assistant-ui/core";
 import {
+  countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
   mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
   extractAttachments, expandSlashCommands, safeUrl, parseFileRef,
@@ -720,5 +721,20 @@ describe("reuseUnchangedMessages", () => {
     const incoming = [msg("a", "one")];
     expect(reuseUnchangedMessages(incoming, [])).toBe(incoming);
     expect(reuseUnchangedMessages(incoming, [msg("a", "two")])).toBe(incoming);
+  });
+});
+
+describe("countPendingApprovals (Plan 202)", () => {
+  it("counts unanswered approvals in the last messages only", () => {
+    const tool = (id: string, extra: Record<string, unknown>) => ({ type: "tool-call", toolCallId: id, toolName: "Bash", args: {}, ...extra });
+    const msgs = [
+      { role: "assistant", content: [tool("old", { artifact: { requiresApproval: true } })] },
+      ...Array.from({ length: 30 }, () => ({ role: "user", content: [{ type: "text", text: "x" }] })),
+      { role: "assistant", content: [tool("a", { artifact: { requiresApproval: true } }),
+        tool("b", { artifact: { requiresApproval: true, approvalResult: "approved" } }),
+        tool("c", { artifact: { requiresApproval: true }, result: "done" })] },
+    ];
+    expect(countPendingApprovals(msgs as never, 30)).toBe(1);
+    expect(countPendingApprovals(msgs as never, 100)).toBe(2);
   });
 });

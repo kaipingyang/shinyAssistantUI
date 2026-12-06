@@ -95,6 +95,11 @@ chk("Quit addin button is offered in the Background Job app",
     waitf("!!document.querySelector('[data-slot=aui_addin_quit]')", 10))
 # With the sidebar expanded the button sits in the sidebar header, which clips
 # overflow: the confirmation must still be fully visible and clickable.
+# Plan 202: Quit is the leftmost control at the top of the addin.
+leftmost <- paste0("(()=>{const q=document.querySelector('[data-slot=aui_addin_quit]');if(!q)return false;const r=q.getBoundingClientRect();",
+  "const others=[...document.querySelectorAll('.aui-root button')].filter(b=>b!==q&&b.offsetParent!==null).filter(b=>{const o=b.getBoundingClientRect();return o.width>0&&Math.abs(o.top-r.top)<12});",
+  "return r.left<=24&&others.every(b=>b.getBoundingClientRect().left>r.left)})()")
+chk("sidebar expanded: Quit is the leftmost control in the top row", isTRUE(ev(leftmost)))
 ev("document.querySelector('[data-slot=aui_addin_quit]').click()")
 chk("sidebar expanded: the confirmation is fully visible and on top",
     waitf(paste0("(()=>{const d=document.querySelector('[data-slot=aui_addin_quit_confirm]');if(!d)return false;const r=d.getBoundingClientRect();",
@@ -108,8 +113,14 @@ ev("document.querySelector('[data-slot=aui_sidebar-toggle],[aria-label=\"Collaps
 Sys.sleep(0.5)
 chk("Quit stays visible with the sidebar collapsed",
     isTRUE(ev("(()=>{const b=document.querySelector('[data-slot=aui_addin_quit]');if(!b)return false;const r=b.getBoundingClientRect();return r.width>0&&r.top>=0&&r.left>=0})()")))
+chk("sidebar collapsed: Quit is the leftmost control in the top row", isTRUE(ev(leftmost)))
 shot("40-quit-collapsed")
 ev("document.querySelector('[data-slot=aui_addin_quit]').click()")
+chk("sidebar collapsed: the confirmation is fully visible and clickable",
+    waitf(paste0("(()=>{const d=document.querySelector('[data-slot=aui_addin_quit_confirm]');if(!d)return false;const r=d.getBoundingClientRect();",
+      "const b=document.querySelector('[data-slot=aui_addin_quit_confirm_button]').getBoundingClientRect();",
+      "const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);",
+      "return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&!!hit&&d.contains(hit)})()"), 3))
 chk("Quit asks for confirmation first", waitf("!!document.querySelector('[data-slot=aui_addin_quit_confirm]')", 3),
     ev("document.querySelector('[data-slot=aui_addin_quit_warning]')?.textContent") %||% "")
 shot("41-quit-confirm")

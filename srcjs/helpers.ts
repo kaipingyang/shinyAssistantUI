@@ -54,6 +54,21 @@ function isPendingApproval(part: MessagePartLike): part is ToolCallPartLike {
     !("approvalResult" in artifact && artifact.approvalResult);
 }
 
+/**
+ * Plan 202: unanswered approval requests among the last `window` messages (the
+ * activity bar turns amber). Only the tail is scanned: a new request is always
+ * near the end, and long histories stay cheap.
+ */
+export function countPendingApprovals(messages: readonly ThreadMessageLike[], window = 30): number {
+  let count = 0;
+  for (let i = Math.max(0, messages.length - window); i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content) if (isPendingApproval(part as MessagePartLike)) count++;
+  }
+  return count;
+}
+
 export function mergePendingApprovals(
   incoming: ThreadMessageLike[],
   current: ThreadMessageLike[],

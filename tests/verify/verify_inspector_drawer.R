@@ -133,6 +133,21 @@ chk("the Claude addin offers its tabs", identical(unlist(ev(paste0("[...", drawe
 shot("73-drawer-performance")
 ev("document.querySelector('[data-slot=aui_inspector_close]').click()")
 chk("closing the drawer leaves the Orb closed", waitf(paste0("!", drawer, "&&!document.querySelector('[data-slot=aui_backend_memory]')"), 3))
+# The full addin layout (Background Job app) offers the toggle; the last tab was Performance.
+# ── Plan 202: toggle at the top right reopens the last tab ─────────────────────
+toggle <- "document.querySelector('[data-slot=aui_inspector_toggle]')"
+chk("toggle is offered at the top right while the drawer is closed", isTRUE(ev(paste0(
+  "(()=>{const t=", toggle, ";if(!t)return false;const r=t.getBoundingClientRect();const p=t.closest('.aui-root').getBoundingClientRect();",
+  "return r.top-p.top<24&&p.right-r.right<24})()"))))
+ev(paste0(toggle, ".click()"))
+chk("toggle opens the drawer on the last tab", waitf(paste0(drawer, "?.getAttribute('data-tab')==='performance'"), 3))
+chk("toggle hides while the drawer is open", isTRUE(ev(paste0("!", toggle))))
+chk("the drawer's × stays at the right end of its header", isTRUE(ev(paste0(
+  "(()=>{const b=[...", drawer, ".querySelector('[role=tablist]').querySelectorAll('button')];return b[b.length-1].getAttribute('data-slot')==='aui_inspector_close'})()"))))
+shot("74-toggle-open")
+ev("document.querySelector('[data-slot=aui_inspector_close]').click()")
+chk("closing brings the toggle back", waitf(paste0("!!", toggle), 3))
+
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) stop("FAILED: ", paste(fail, collapse = ", "))
 cat("INSPECTOR_DRAWER_DONE\n")

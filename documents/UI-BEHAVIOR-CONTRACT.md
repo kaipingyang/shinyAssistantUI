@@ -66,6 +66,8 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 ## Background activity and interrupted turns (Plan 191; gates `verify_background_activity.R`, `verify_interrupted_resume.R`)
 
+0. Plan 202: the line under the composer has a tone: waiting for an approval (amber, bold, “waiting for approval”) > a failure in the last minute (red, bold, “N failed”) > running (link blue, bold, breathing dot; no animation with reduced motion) > only finished work (grey). Red never means running. The popover's header with “Open in panel →” stays fixed; only the list scrolls.
+
 1. Background agents and shells are summarized in one line under the composer ("2 agents · 3 shells running · 1 just finished"); the line is absent when nothing runs and nothing finished in the last minute. Task cards are not stacked in the message area.
 2. Clicking the line opens a panel above the composer that overlays the thread without moving the composer or the scroll position; Escape, an outside click, or a second click close it; in a short pane the panel scrolls inside the window.
 3. A shell started by a sub-agent is nested under that agent. An agent reported completed while its own shells still run is shown as "waiting on N shells" and has no Stop of its own; every running task has Stop / Retry Stop.
@@ -105,6 +107,8 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 4. Quit addin is an intended disconnect and never triggers a reconnect.
 
 ## Inspector drawer (Plan 196; gate `verify_inspector_drawer.R`)
+
+0. Plan 202: in the full addin layout a toggle at the main panel's top right (mirroring the left sidebar's) opens the inspector on the last tab (Activity the first time); it shows only while the drawer is closed. The drawer's × stays at the right end of its header. Quit addin is the leftmost control at the top (sidebar header when expanded, main panel when collapsed).
 
 1. Status-line entries (activity bar, Orb; later MCP, usage ring) open a quick popover; its "Open in panel →" opens the right-hand inspector on the matching tab.
 2. With the widget at least 840 px wide the inspector sits beside the chat (360 px) and the composer stays usable; the row being read does not move when it opens or closes. 520–840 px: it overlays the chat; below 520 px it covers the whole widget.

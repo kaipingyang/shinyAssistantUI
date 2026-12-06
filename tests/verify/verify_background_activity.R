@@ -70,6 +70,11 @@ chk("no activity bar before any background task", isTRUE(ev("!document.querySele
 send("launch")
 chk("bar summarizes running agents and shells",
     waitf(paste0(bar_text, ".includes('2 agents · 3 shells running')")), ev(bar_text) %||% "")
+tone <- function() ev("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(!b)return null;const s=getComputedStyle(b);return JSON.stringify({tone:b.dataset.tone,color:s.color,weight:s.fontWeight})})()")
+running <- jsonlite::fromJSON(tone() %||% "{}")
+chk("running work: link blue and bold", identical(running$tone, "running") && as.integer(running$weight) >= 600 &&
+      grepl("37, 99, 235", running$color, fixed = TRUE), tone())
+chk("running work: the dot breathes", isTRUE(ev("getComputedStyle(document.querySelector('[data-slot=aui_background_activity_dot]')).animationName==='aui-activity-breathe'")))
 chk("bar sits under the composer input",
     isTRUE(ev("(()=>{const bar=document.querySelector('[data-slot=aui_background_activity]').getBoundingClientRect();const input=document.querySelector('.aui-lexical-input').getBoundingClientRect();return bar.top>=input.bottom-1})()")))
 shot("01-bar-collapsed")
@@ -135,6 +140,27 @@ chk("recently finished lists summaries",
     isTRUE(ev(paste0(panel, ".textContent.includes('Prototype A: 4x faster filter panel')"))))
 shot("05-finished")
 close_panel()
+# ── Plan 202: tones and the popover header ─────────────────────────────────────
+idle <- jsonlite::fromJSON(tone() %||% "{}")
+chk("only finished work: the bar is quiet grey", identical(idle$tone, "idle") && as.integer(idle$weight) < 600, tone())
+send("fail"); waitf("document.body.innerText.includes('A shell failed.')")
+failed <- jsonlite::fromJSON(tone() %||% "{}")
+chk("a recent failure: red, bold, with the count",
+    identical(failed$tone, "failed") && as.integer(failed$weight) >= 600 && grepl("1 failed", ev(bar_text) %||% "", fixed = TRUE),
+    paste(tone(), ev(bar_text)))
+send("many"); waitf("document.body.innerText.includes('Started 25 shells.')")
+chk("a failure still shows while other work runs", identical(jsonlite::fromJSON(tone() %||% "{}")$tone, "failed"), tone())
+open_panel()
+chk("many tasks: the list scrolls inside the popover", isTRUE(ev(paste0(
+  "(()=>{const l=document.querySelector('[data-slot=aui_background_panel_list]');return !!l&&l.scrollHeight>l.clientHeight+10})()"))))
+chk("many tasks: Open in panel is in view and clickable at the top", isTRUE(ev(paste0(
+  "(()=>{const b=document.querySelector('[data-slot=aui_background_open_panel]');if(!b)return false;const r=b.getBoundingClientRect();",
+  "const p=document.querySelector('[data-slot=aui_background_panel]').getBoundingClientRect();",
+  "const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);",
+  "return r.top>=0&&r.bottom<=innerHeight&&r.top-p.top<40&&(hit===b||b.contains(hit))})()"))))
+shot("07-many-tasks")
+close_panel()
+
 chk("viewer-height pane keeps the panel inside the window", {
   b$Emulation$setDeviceMetricsOverride(width = 700, height = 460, deviceScaleFactor = 1, mobile = FALSE)
   # The addin fills the Viewer (page_fillable); this fixture is a fixed 620 px
