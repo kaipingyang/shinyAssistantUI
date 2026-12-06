@@ -227,7 +227,8 @@
                               launch_contract = NULL,
                               backend = "claude",
                               viewer_pane = NULL,
-                              viewer_restore_request = NULL) {
+                              viewer_restore_request = NULL,
+                              package_watch = NULL) {
   # OPT-024: `viewer_pane` = the page is shown in the RStudio Viewer pane. NULL (the
   # Background Job app, always opened with rstudioapi::viewer()) means "when RStudio
   # is available"; the foreground gadget passes viewer == "pane".
@@ -317,9 +318,13 @@
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
-      grace = grace
+      grace = grace,
+      allow = function() .aui_package_watch_allows_restore(package_watch)
     )
   } else NULL
+  # Plan 210: package-change events go to diagnostics too.
+  if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
+    package_watch$set_emit(diagnostics_service$emit)
   export_capability <- .diagnostics_export_capability()
   export_root <- .normalize_diagnostics_config(
     if (isTRUE(diagnostics_config)) list(enabled = TRUE) else diagnostics_config %||% list(enabled = TRUE),
@@ -812,6 +817,10 @@
         session, "chat_input",
         on_quit = function() if (!is.null(viewer_restore)) viewer_restore$disable()
       )
+    }
+    # Plan 210: a banner when the package is reinstalled while this Job runs.
+    if (!is.null(package_watch)) {
+      ui_addons$packageWatch <- .bind_package_watch(package_watch, session, "chat_input")
     }
     # Plan 201: the Job shows its page again when an IDE reload leaves the Viewer blank.
     if (!is.null(viewer_restore)) {
@@ -1802,6 +1811,8 @@
   outcome <- "stopped"
   failure_summary <- NULL
   stop_instance <- function() invisible(FALSE)
+  package_watch <- NULL
+  on.exit(if (!is.null(package_watch)) package_watch$stop(), add = TRUE)
   on.exit(.claude_bg_remove_startup_dir(startup_dir), add = TRUE)
   # Plan 204: a Job killed by a signal earlier left its instance file behind.
   if (!is.null(log_path)) tryCatch(.aui_sweep_stale_instances(dirname(log_path)), error = function(e) NULL)
@@ -1835,6 +1846,10 @@
     # legacy records without an id) keep the historical argument list.
     backend_id <- spec[[paste0(prefix, "backend")]] %||% "claude"
     backend_args <- if (identical(backend_id, "claude")) list() else list(backend = backend_id)
+    # Plan 210: own copy of the page assets + watch for a reinstall of the package.
+    package_watch <- tryCatch(.aui_package_watch_start(
+      log_path = log_path, mode = mode, nonce = nonce, port = port
+    ), error = function(e) NULL)
     app <- .call_compatible_callback(.claude_chat_app, c(list(
       project = spec$project,
       options = spec$options,
@@ -1849,7 +1864,8 @@
       memory_guard_config = .memory_guard_default_config(),
       diagnostics = diagnostics_value,
       launch_contract = launch_contract,
-      viewer_restore_request = .viewer_restore_request_path(log_path)
+      viewer_restore_request = .viewer_restore_request_path(log_path),
+      package_watch = package_watch
     ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
     # Plan 204: what addin_status() reads; refreshed every minute, removed at exit.
@@ -1867,7 +1883,8 @@
       package_version = as.character(utils::packageVersion("shinyAssistantUI")),
       started_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
       log = log_path
-    ))
+    ), interval = .aui_instance_refresh_secs(),
+    on_tick = if (!is.null(package_watch)) package_watch$check else NULL)
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
     result

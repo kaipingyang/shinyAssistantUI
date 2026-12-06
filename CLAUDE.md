@@ -107,6 +107,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   名称注意：`R/storage-layout.R` 已有 `.aui_write_json_atomic(value, path)` / `.aui_read_json`，实例代码用 `.aui_instance_*`。
   门禁 `verify_idle_cli_reclaim.R`（假 CLI，短空闲）。
 
+- **运行中重装包（Plan 210，9052，`R/addin-package-watch.R`）**：Job 启动时把 `www` 复制到私有临时目录，option `shinyAssistantUI.job_assets`
+  让 `.assistantui_dependency()`/`.katex_dependency()` 从副本提供（重装时 `addResourcePath` 曾找不到 www → 白屏）。安装指纹在实例定时器
+  （option `shinyAssistantUI.instance_refresh_secs`，默认 60）和新页面连上时比对，变化发 `<id>:package-changed` / addon `packageWatch` → 顶部提示条 + Quit。
+  门禁 `verify_package_reinstall.R` 只动它自己复制的私有库。**用户在 Home 库跑插件时，门禁一律装临时库，不重装 Home 库。**
+
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
 > 本文档后半是**逐批次 changelog**（保留作历史）。若与本节冲突，**以本节 + `package.json` + `tests/` 为准**。

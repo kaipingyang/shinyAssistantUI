@@ -5,6 +5,7 @@ export const DIAGNOSTICS_EVENT_SPEC = {
   connection_gap: { durationMs: "safe-int", visibility: ["visible", "hidden", "unknown"], recovery: ["auto_reload", "manual_reload", "page_reload"] },
   page_session: { phase: ["start", "end", "restore"], openSessions: "safe-int", durationMs: "safe-int", unload: ["ide_unload", "none"], visibility: ["visible", "hidden", "unknown"], idleMs: "safe-int" },
   cli_idle_close: { idleMinutes: "safe-int" },
+  package_changed: { state: ["unchanged", "updated", "reinstalling"] },
   run_state: { phase: ["queued", "connecting", "running", "complete", "error", "cancelled", "detached", "reattached"] },
   run_stage: { stage: ["streaming", "finalizing"] },
   claude_startup_summary: {

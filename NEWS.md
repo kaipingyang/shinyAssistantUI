@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9052
+
+- **修复：插件运行中重装包后 Viewer 白屏**。插件的 Background Job 运行时，如果有人重装了 shinyAssistantUI（例如 `R CMD INSTALL` 装进同一个库），旧 Job 再打开页面时找不到页面资源（`Couldn't normalize path in addResourcePath`），Viewer 一直白屏，Quit 按钮也点不到，只能去 Background Jobs 面板手动停止。现在 Job 启动时把页面资源复制一份，从自己的副本提供页面，重装期间和之后新打开的页面照常显示。
+- **包被重装时页面顶部提示**：Job 每分钟（以及每个新页面连上时）检查安装目录。正在重装时显示 “shinyAssistantUI is being reinstalled …”，装好后显示 “shinyAssistantUI was updated to X; this window still runs Y …”，带 Quit 按钮；不会自动重启，正在进行的回复由你决定何时结束。Job 输出和生命周期日志各记一条（`event=package_changed`）。
+- 包被重装且页面资源副本不可用时，Viewer 自动恢复不再反复重开一个注定打不开的页面，Job 输出里提示停止后从 Addins 菜单重新打开。
+- 已知限制：Job 里还没用过的 R 函数，在包被替换后第一次调用时仍可能报 “lazy-load database is corrupt”。看到提示条后尽快 Quit 并重新打开即可。
+
 # shinyAssistantUI 0.5.7.9051
 
 - **修复：侧栏多出空的 “New chat” 行**。插件打开时自带一个空对话，此前在它还空着时点项目旁的 “New chat”，或者切到别的对话，空对话都会留在侧栏里，越积越多（例如 Workspace 里切换项目再切回后多出一行）。现在：当前对话还空着时点 “New chat” 直接沿用它，不再新加一行；离开一个从未发过消息的空对话时，它的行会被去掉。已经写了草稿、带附件、改过名字、改过权限模式或模型，或者已经发过消息的对话都会保留。

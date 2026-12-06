@@ -512,3 +512,13 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 否则新建并去掉其余空白线程；侧栏切换线程前去掉其余空白线程（`isBlankLocalThread`：本页新建、未进目录、无消息/排队/待发送/运行/线程动作
 （权限、模型等）/草稿/附件/手动标题）。门禁 verify_no_duplicate_threads 第 0 段（9050 上复现：同项目再点 New chat 变 2 行，离开后仍 3 行）。
 
+### OPT-047 插件运行中重装包导致白屏　【完成，P1；LOCAL-005 / Plan 210；0.5.7.9052】
+2026-12-06 实测两次：Job 运行中 Home 库被 `R CMD INSTALL .` 重装（R 先把旧包目录移进 `00LOCK-<pkg>` 再新建），旧 Job 渲染页面时
+`addResourcePath` 找不到 `<lib>/shinyAssistantUI/www` → Viewer 白屏、Quit 也点不到；Viewer 恢复还反复重开这个页面。现在 Job 启动时把
+`www`（脚本、样式、KaTeX）复制到 Job 私有临时目录，`.assistantui_dependency()`/`.katex_dependency()` 读 option `shinyAssistantUI.job_assets`
+从副本提供，退出时删除。安装指纹（DESCRIPTION Version/Built + `R/<pkg>.rdb` 大小与 mtime）在实例文件定时器（默认 60 s，option
+`shinyAssistantUI.instance_refresh_secs`）和每个新页面连上时比对：unchanged / reinstalling（目录缺失，或有锁且指纹已变）/ updated；变化时发
+`<id>:package-changed`，addon `packageWatch` 带当前状态给新页面，前端顶部提示条 + Quit；写生命周期日志与诊断事件 `package_changed`。检查用到的
+函数在 Job 启动时强制加载。副本不可用时 Viewer 恢复不再重开。未覆盖：未用过的 R 函数在包被替换后首次调用仍可能 lazy-load 失败。
+门禁 verify_package_reinstall（9051 上复现：重装期间页面 HTML 为 “An error has occurred!”、Job 输出 addResourcePath 报错）。
+

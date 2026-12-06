@@ -182,7 +182,8 @@
                                   timer <- later::later(callback, delay = delay)
                                   function() .cancel_later_timer(timer)
                                 },
-                                grace = 20, now = function() as.numeric(Sys.time())) {
+                                grace = 20, now = function() as.numeric(Sys.time()),
+                                allow = function() TRUE) {
   state <- new.env(parent = emptyenv())
   state$open <- 0L
   state$started_at <- list()
@@ -236,6 +237,12 @@
     state$cancel <- schedule(function() {
       state$cancel <- NULL
       if (state$disabled || state$open > 0L) return(invisible(NULL))
+      # Plan 210: the package was reinstalled and this Job cannot render its page.
+      if (!isTRUE(tryCatch(allow(), error = function(e) TRUE))) {
+        say(paste("[ADDIN] shinyAssistantUI was reinstalled while the addin ran, so its page",
+                  "is not shown again. Stop this job and reopen the addin from the Addins menu."))
+        return(invisible(NULL))
+      }
       ok <- tryCatch({ .call_reopen(reopen, left_at); TRUE }, error = function(e) FALSE)
       if (ok) {
         record("restore")

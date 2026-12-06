@@ -212,6 +212,13 @@
       ],
       "note": ""
     },
+    "package-changed": {
+      "direction": "r_to_js",
+      "js": [
+        "package-watch-addon.ts"
+      ],
+      "note": "Addin Job: package reinstalled/updated while running (Plan 210). {version: 1, state, running, installed}."
+    },
     "proactive-messages": {
       "direction": "r_to_js",
       "js": [
@@ -782,6 +789,14 @@
         "memory_monitor_visible"
       ],
       "note": "Performance Orb samples (protocol v5, Plan 147/181)."
+    },
+    "packageWatch": {
+      "js": "package-watch-addon.ts",
+      "messages": [
+        "package-changed"
+      ],
+      "inputs": [],
+      "note": "Addin Job only: the installed package changed while the Job runs (Plan 210). {version: 1, status: {version, state: unchanged|updated|reinstalling, running, installed}}; banner with Quit."
     },
     "runROutputReview": {
       "js": "run-r-review-addon.ts",

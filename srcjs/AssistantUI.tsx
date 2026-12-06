@@ -31,6 +31,8 @@ import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
 import { useViewerRestore } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
+import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
+import { usePackageWatch } from "./package-watch-addon";
 import {
   InspectorDrawer, InspectorProvider, InspectorToggleButton, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
   type InspectorTab,
@@ -88,6 +90,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
   const viewerZoom = useViewerZoom(inputId, config);
   const addinQuit = useAddinQuit(inputId, config);
+  // Plan 210: the package was reinstalled while this addin runs.
+  const packageWatch = usePackageWatch(inputId, config);
   // Plan 201: tell the Job when the IDE page unloads, so it can show this page again.
   useViewerRestore(inputId, config);
   // Plan 196: right-hand inspector drawer (Activity, Performance).
@@ -319,6 +323,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
         <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
           <ConnectionLostBanner recovery={connection} />
+          <PackageChangedBanner status={packageWatch} quit={addinQuit}
+            activeReplies={rt.activeReplyCount} backgroundTasks={rt.backgroundTaskCount} />
           {showThreadList && (
             <ThreadSidebar
               collapsed={sidebar.collapsed}
