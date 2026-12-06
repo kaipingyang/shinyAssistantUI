@@ -4,6 +4,7 @@ import {
   reuseThreadMetadata,
   sessionsToWorkspaceThreads,
   groupWorkspaceThreads,
+  adoptLocalAliases,
 } from "./workspace-threads";
 
 describe("workspace thread metadata", () => {
@@ -140,4 +141,35 @@ it("materializes empty active Workspace projects from registry order", () => {
       { project: "/work/a", count: 1 },
       { project: "/work/empty", count: 0 },
     ]);
+});
+
+describe("adoptLocalAliases (Plan 208)", () => {
+  const base = { preview: "", createdAt: "" };
+  it("lists a session under the local id of a thread created in this page", () => {
+    const local = new Set(["t_1_abc"]);
+    const { sessions, adopted } = adoptLocalAliases([
+      { ...base, id: "uuid-1", title: "AI title", aliases: ["t_1_abc"] },
+      { ...base, id: "uuid-2", title: "Other", aliases: ["t_9_zzz"] },
+      { ...base, id: "uuid-3", title: "Plain" },
+    ], (id) => local.has(id));
+    expect(sessions.map((s) => s.id)).toEqual(["t_1_abc", "uuid-2", "uuid-3"]);
+    expect(sessions[0].title).toBe("AI title");
+    expect(sessions[0].sessionId).toBe("uuid-1");
+    expect(adopted).toEqual(["t_1_abc"]);
+  });
+  it("adopts one local id once and ignores malformed aliases", () => {
+    const { sessions, adopted } = adoptLocalAliases([
+      { ...base, id: "uuid-1", title: "A", aliases: ["t_1", "t_1"] as string[] },
+      { ...base, id: "uuid-2", title: "B", aliases: ["t_1"] },
+      { ...base, id: "uuid-3", title: "C", aliases: "t_1" as unknown as string[] },
+    ], () => true);
+    expect(sessions.map((s) => s.id)).toEqual(["t_1", "uuid-2", "uuid-3"]);
+    expect(adopted).toEqual(["t_1"]);
+  });
+  it("leaves the snapshot untouched without a matching local thread", () => {
+    const input = [{ ...base, id: "uuid-1", title: "A", aliases: ["t_1"] }];
+    const { sessions, adopted } = adoptLocalAliases(input, () => false);
+    expect(sessions).toEqual(input);
+    expect(adopted).toEqual([]);
+  });
 });

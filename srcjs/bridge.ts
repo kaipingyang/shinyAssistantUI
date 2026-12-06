@@ -94,6 +94,10 @@ export type SessionItem = {
   archived?: boolean; // server-authoritative soft-hide (方案B)
   project?: string;
   projectLabel?: string;
+  /** Plan 208: local thread ids (`t_…`) that map to this session. */
+  aliases?: string[];
+  /** Set when the entry was adopted under a local thread id (the session id). */
+  sessionId?: string;
 };
 
 export type RunCallbacks = {

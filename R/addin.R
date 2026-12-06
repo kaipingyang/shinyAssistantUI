@@ -1008,15 +1008,26 @@
         # 仅服务端持久化软隐藏；前端已本地乐观更新（移入/移出归档区）。
         # 不再重推会话列表——重推会把"当前对话已生成的 server session"与其客户端新线程
         # 双显（同标题两条）。重开时初始推送（带 archived 标记）才是权威来源。
-        .toggle_archived_id(
-          archived_path, project_for(session_id, project), session_id, archived
-        )
+        # Plan 208: a chat created in this page archives by its local id; store
+        # the session it maps to so the catalog keeps the mark after a reload.
+        if (is_claude) {
+          .claude_archive_session(archived_path, session_map_path,
+                                  project_for(session_id, project), session_id, archived)
+        } else {
+          .toggle_archived_id(
+            archived_path, project_for(session_id, project), session_id, archived
+          )
+        }
       },
       on_delete_session = if (adapter_supports(adapter, "delete_session")) {
         function(session_id, project = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
+        # Plan 208: a local thread id deletes the session it maps to.
+        target <- if (is_claude) .claude_resolve_session_id(session_map_path, session_id) else session_id
+        # A local chat that never reached a session has nothing to delete on disk.
+        if (is_claude && identical(target, session_id) && isTRUE(startsWith(as.character(session_id)[1], "t_"))) return(invisible(FALSE))
         adapter$delete_session(
-          session_id, project = project_for(session_id, project),
+          target, project = project_for(session_id, project),
           on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
           diagnostics_service = diagnostics_service
         )
@@ -1073,6 +1084,15 @@
           adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
         )
         list(sessions = sessions)
+      }
+      # Plan 208: list the local thread ids of each session so a chat created in
+      # this page and its catalog entry show as one row.
+      if (is_claude) {
+        aliases <- .claude_session_aliases(.read_claude_session_map(session_map_path))
+        payload$sessions <- .addin_attach_session_aliases(
+          payload$sessions, aliases,
+          archived_ids_for = function(project) .read_archived_ids(archived_path, project %||% cur_dir())
+        )
       }
       ctrl$send_sessions(payload)
     }

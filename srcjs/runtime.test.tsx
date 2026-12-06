@@ -5228,3 +5228,101 @@ describe("Plan 207: a reply kept running in the background", () => {
     expect(result.current.runtime.thread.getState().isRunning).toBe(false);
   });
 });
+
+describe("Plan 208: a new chat and its catalog session stay one thread", () => {
+  const loadRequests = () => inputs.filter((item) => item.value?.type === "load_session").length;
+  const threadState = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.threads.getState();
+
+  it("lists the session under the local id, keeps the current thread and loads nothing", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    const before = loadRequests();
+    await fireR("sessions", { sessions: [
+      { id: "11111111-2222-4333-8444-555555555555", title: "Summarised title", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).toContain(local);
+    expect(state.threadIds).not.toContain("11111111-2222-4333-8444-555555555555");
+    expect(state.threadIds.filter((id) => id === local)).toHaveLength(1);
+    expect(currentThreadId(result)).toBe(local);
+    expect(result.current.runtime.threads.getItemById(local).getState().title).toBe("Summarised title");
+    expect(loadRequests()).toBe(before);
+    // A later snapshot keeps it single as well.
+    await fireR("sessions", { sessions: [
+      { id: "11111111-2222-4333-8444-555555555555", title: "Renamed", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    expect(threadState(result).threadIds.filter((id) => id === local || id.startsWith("11111111"))).toEqual([local]);
+    expect(result.current.runtime.threads.getItemById(local).getState().title).toBe("Renamed");
+  });
+
+  it("places an archived session in the archive under the local id", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    await act(async () => result.current.switchToNewThread());
+    await fireR("sessions", { sessions: [
+      { id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Archived one", aliases: [local], archived: true },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.archivedThreadIds).toContain(local);
+    expect(state.archivedThreadIds).not.toContain("aaaaaaaa-2222-4333-8444-555555555555");
+    expect(state.threadIds).not.toContain(local);
+  });
+
+  it("keeps a deleted local thread and its session out of the list", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
+    await act(async () => result.current.runtime.threads.getItemById(local).delete());
+    await fireR("sessions", { sessions: [
+      { id: "bbbbbbbb-2222-4333-8444-555555555555", title: "Deleted one", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).not.toContain(local);
+    expect(state.threadIds).not.toContain("bbbbbbbb-2222-4333-8444-555555555555");
+  });
+
+  it("deleting an adopted chat asks R to delete it; a blank new chat stays local", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const adopted = currentThreadId(result);
+    await act(async () => result.current.switchToNewThread());
+    const blank = currentThreadId(result);
+    await fireR("sessions", { sessions: [
+      { id: "dddddddd-2222-4333-8444-555555555555", title: "Adopted", aliases: [adopted] },
+      { id: "other-session", title: "Other" },
+    ] });
+    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
+    const deletes = () => inputs.filter((item) => item.id.endsWith("_delete_session"))
+      .map((item) => item.value?.sessionId);
+    await act(async () => result.current.runtime.threads.getItemById(adopted).delete());
+    expect(deletes()).toEqual([adopted]);
+    await act(async () => result.current.runtime.threads.getItemById(blank).delete());
+    expect(deletes()).toEqual([adopted]);
+  });
+
+  it("without aliases a session from another page is listed by its own id", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    await fireR("sessions", { sessions: [
+      { id: "cccccccc-2222-4333-8444-555555555555", title: "Elsewhere" },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).toContain(local);
+    expect(state.threadIds).toContain("cccccccc-2222-4333-8444-555555555555");
+  });
+});

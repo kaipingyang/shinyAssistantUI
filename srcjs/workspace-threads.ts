@@ -41,6 +41,32 @@ export function projectForThread(
   return nonEmptyString(custom?.project) ? custom.project : fallback;
 }
 
+/**
+ * Plan 208: a thread created in this page keeps its local id (`t_…`) while the
+ * catalog lists the same conversation by its session id. Each catalog entry
+ * carries the local ids that map to it; an entry whose alias is a live local
+ * thread is listed under that local id, so the sidebar shows one row and the
+ * running thread keeps its identity.
+ */
+export function adoptLocalAliases(
+  sessions: SessionItem[],
+  isLocal: (id: string) => boolean,
+): { sessions: SessionItem[]; adopted: string[] } {
+  const adopted: string[] = [];
+  const used = new Set<string>();
+  const out = sessions.map((session) => {
+    const aliases = Array.isArray(session.aliases) ? session.aliases : [];
+    const local = aliases.find((alias) =>
+      typeof alias === "string" && alias.length > 0 && alias !== session.id &&
+      !used.has(alias) && isLocal(alias));
+    if (!local) return session;
+    used.add(local);
+    adopted.push(local);
+    return { ...session, id: local, sessionId: session.id };
+  });
+  return { sessions: adopted.length ? out : sessions, adopted };
+}
+
 export function sessionsToWorkspaceThreads<T extends ThreadStatus>(
   sessions: SessionItem[],
   status: T,

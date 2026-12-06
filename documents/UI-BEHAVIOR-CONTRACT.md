@@ -72,6 +72,8 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 0c. Plan 207 (0.5.7.9048): reopening a conversation whose reply is still running in the background (the page left, the Job kept the reply) shows it running with Stop; later output streams in live and the final text appears once after the reply ends. Stop interrupts the CLI. Sending in that conversation meanwhile explains that the previous reply is still running in the background.
 
+0d. Plan 208 (0.5.7.9049): a conversation started in the page is one sidebar row for its whole life. When the session list is pushed again while the page is open, the row keeps its place, current selection, messages and draft, and takes the session's title (the AI title or a rename); archive and delete from that row act on the stored session.
+
 1. Background agents and shells are summarized in one line under the composer ("2 agents · 3 shells running · 1 just finished"); the line is absent when nothing runs and nothing finished in the last minute. Task cards are not stacked in the message area.
 2. Clicking the line opens a panel above the composer that overlays the thread without moving the composer or the scroll position; Escape, an outside click, or a second click close it; in a short pane the panel scrolls inside the window.
 3. A shell started by a sub-agent is nested under that agent. An agent reported completed while its own shells still run is shown as "waiting on N shells" and has no Stop of its own; every running task has Stop / Retry Stop.
