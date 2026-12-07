@@ -2,7 +2,8 @@
 # Plan 201 (OPT-040) — when the IDE page reloads and the Viewer does not show the
 # addin again, the Background Job shows it again by itself; it never takes the
 # Viewer back when only the addin page was replaced, and never after Quit.
-# Plan 211 (0.5.7.9053): the default wait is 10 s (main session checks every 1 s),
+# Plan 211 (0.5.7.9053): the default wait is 6 s since 9054 (10 s in 9053; main
+# session checks every 1 s),
 # and the page the restore brings back reopens the conversation (and draft) the
 # previous page showed; a page the IDE restored by itself starts as before.
 #
@@ -119,8 +120,8 @@ defaults <- callr::r(function() {
       formals(get(".new_viewer_restore", ns))$grace,
     interval = formals(get(".watch_viewer_restore", ns))$interval)
 })
-chk("default wait is 10 s and the main session checks every 1 s",
-    identical(unname(defaults), c(10, 1)), paste(names(defaults), defaults, collapse = " "))
+chk("default wait is 6 s and the main session checks every 1 s",
+    identical(unname(defaults), c(6, 1)), paste(names(defaults), defaults, collapse = " "))
 
 in_frame <- function(js) ev(paste0("(()=>{try{const d=document.getElementById('viewer').contentDocument;", js, "}catch(e){return null}})()"))
 frame_text_has <- function(text) isTRUE(in_frame(sprintf("return !!d.querySelector('.aui-thread-viewport, [data-slot=aui_thread-viewport]')?.textContent.includes(%s) || d.body.textContent.includes(%s)", toJSON(text, auto_unbox = TRUE), toJSON(text, auto_unbox = TRUE))))

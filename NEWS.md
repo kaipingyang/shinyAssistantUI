@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.7.9054
+
+- **Viewer 白屏恢复再快一些**：插件页面离开 Viewer 后的等待从 10 秒缩短到 6 秒（主会话仍每 1 秒检查一次）。门禁里测得：连接正常时 Viewer 被清空，约 6 秒后插件请求重新显示，约 8 秒后新页面在 Viewer 里显示（含页面加载）。option `shinyAssistantUI.viewer_restore_grace_secs` 仍可调。
+- **白屏前后的网络诊断**（仅插件的 Background Job 方式）：为了确认白屏是不是网络波动引起的，页面现在会记录：
+  - 浏览器断网 / 恢复联网的时刻；
+  - 插件连接（WebSocket）断开的时刻和关闭代码，以及重新连上时断了多久；
+  - 每 15 秒一次心跳的往返延迟（option `shinyAssistantUI.network_heartbeat_secs`，0 关闭），以及页面离开前最后一次心跳是多久以前。
+  这些先存在浏览器本地；白屏时旧页面直接被清掉来不及上报，恢复后的新页面会把它们补报进诊断（`network_event`、`heartbeat_summary`，补报的记录带 `delayMs`，真实时刻 = ts − delayMs），页面会话结束行（`page_session` end）也带上最后一次心跳的摘要。只记时间、次数和关闭代码，不记地址或内容。
+  下次白屏后可在 R 里运行 `shinyAssistantUI:::.addin_network_report()`，列出最近一次页面离开前后 60 秒内的网络记录。
+
 # shinyAssistantUI 0.5.7.9053
 
 - **Viewer 白屏恢复更快**：插件页面离开 Viewer 后，等待从 20 秒缩短到 10 秒，主会话检查从每 2 秒改为每 1 秒，从白屏到恢复大约 12–16 秒。可用 option `shinyAssistantUI.viewer_restore_grace_secs` 调整等待时间。

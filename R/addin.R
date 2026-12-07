@@ -319,6 +319,8 @@
       allow = function() .aui_package_watch_allows_restore(package_watch)
     )
   } else NULL
+  # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
+  network_watch <- if (!is.null(viewer_restore)) .new_network_watch() else NULL
   # Plan 210: package-change events go to diagnostics too.
   if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
     package_watch$set_emit(diagnostics_service$emit)
@@ -821,7 +823,13 @@
     }
     # Plan 201: the Job shows its page again when an IDE reload leaves the Viewer blank.
     if (!is.null(viewer_restore)) {
-      ui_addons$viewerRestore <- .bind_viewer_restore(viewer_restore, session, "chat_input")
+      network_binding <- if (!is.null(network_watch))
+        .bind_network_watch(network_watch, session, "chat_input") else NULL
+      if (!is.null(network_binding)) ui_addons$networkWatch <- network_binding$addon
+      ui_addons$viewerRestore <- .bind_viewer_restore(
+        viewer_restore, session, "chat_input",
+        network = if (!is.null(network_binding)) network_binding$stats else NULL
+      )
     }
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.

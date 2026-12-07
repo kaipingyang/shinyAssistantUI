@@ -156,17 +156,19 @@ test_that("session lifecycle is written to diagnostics without identifiers", {
   for (event in h$events) {
     # Plan 204 added the page's visibility and idle time when it left.
     expect_setequal(names(event), c("event", "phase", "openSessions", "durationMs", "unload",
-                                    "visibility", "idleMs"))
+                                    "visibility", "idleMs", "pings", "pingAgoMs", "rttP50Ms",
+                                    "rttMaxMs", "offlineCount", "offlineAgoMs"))
   }
 })
 
 test_that("page_session rows pass the canonical diagnostics schema", {
   row <- getFromNamespace(".diagnostics_safe_event", "shinyAssistantUI")
-  ok <- row("backend", "page_session", list(phase = "end", openSessions = 0, durationMs = 1500, unload = "ide_unload",
-                                             visibility = "hidden", idleMs = 2500))
+  net <- list(pings = 3, pingAgoMs = 9000, rttP50Ms = 40, rttMaxMs = 120, offlineCount = 1, offlineAgoMs = 4000)
+  ok <- row("backend", "page_session", c(list(phase = "end", openSessions = 0, durationMs = 1500, unload = "ide_unload",
+                                             visibility = "hidden", idleMs = 2500), net))
   expect_false(is.null(ok))
-  bad <- row("backend", "page_session", list(phase = "teleport", openSessions = 0, durationMs = 1, unload = "none",
-                                              visibility = "visible", idleMs = 0))
+  bad <- row("backend", "page_session", c(list(phase = "teleport", openSessions = 0, durationMs = 1, unload = "none",
+                                              visibility = "visible", idleMs = 0), net))
   expect_null(bad)
 })
 
@@ -177,7 +179,7 @@ test_that("the restorer is wired into the Job page server", {
                   schedule = function(callback, delay) function() NULL)
   bind <- getFromNamespace(".bind_viewer_restore", "shinyAssistantUI")
   restore$session_started <- function() seen <<- c(seen, "start")
-  restore$session_ended <- function(reason, page_state = NULL) {
+  restore$session_ended <- function(reason, page_state = NULL, network = NULL) {
     seen <<- c(seen, paste0("end:", reason %||% "none", ":", page_state$visibility %||% "none"))
   }
   config <- NULL

@@ -182,7 +182,7 @@
                                   timer <- later::later(callback, delay = delay)
                                   function() .cancel_later_timer(timer)
                                 },
-                                grace = 10, now = function() as.numeric(Sys.time()),
+                                grace = 6, now = function() as.numeric(Sys.time()),
                                 allow = function() TRUE, target_ttl = 30 * 60) {
   state <- new.env(parent = emptyenv())
   state$open <- 0L
@@ -197,16 +197,21 @@
   # Plan 204: `visibility` and `idleMs` describe the page when it left (the last
   # page-state report: visible/hidden, ms since the user last did something);
   # "unknown" with idleMs 0 when the page never reported.
-  record <- function(phase, duration_ms = 0, unload = "none", visibility = "unknown", idle_ms = 0) {
+  # Plan 212: `network` is the page's last heartbeat report (.bind_network_watch);
+  # zeros when there is none (start/restore rows, heartbeat off).
+  record <- function(phase, duration_ms = 0, unload = "none", visibility = "unknown", idle_ms = 0,
+                     network = NULL) {
     if (!is.function(emit)) return(invisible(NULL))
     if (!visibility %in% c("visible", "hidden")) visibility <- "unknown"
     idle_ms <- suppressWarnings(as.numeric(idle_ms))
     if (length(idle_ms) != 1L || is.na(idle_ms) || !is.finite(idle_ms) || idle_ms < 0) idle_ms <- 0
-    tryCatch(emit("page_session", list(
+    net <- .network_empty_stats()
+    if (is.list(network)) for (name in names(net)) net[[name]] <- .network_ms(network[[name]])
+    tryCatch(emit("page_session", c(list(
       phase = phase, openSessions = state$open,
       durationMs = max(0, round(duration_ms)), unload = unload,
       visibility = visibility, idleMs = min(2^53 - 1, round(idle_ms))
-    )), error = function(e) NULL)
+    ), net)), error = function(e) NULL)
     invisible(NULL)
   }
   say <- function(text) tryCatch(notify(text), error = function(e) NULL)
@@ -236,7 +241,7 @@
     invisible(NULL)
   }
 
-  session_ended <- function(reason = NULL, page_state = NULL) {
+  session_ended <- function(reason = NULL, page_state = NULL, network = NULL) {
     if (state$open < 1L) return(invisible(NULL))  # unmatched end: nothing was open
     started <- if (length(state$started_at)) state$started_at[[1L]] else now()
     if (length(state$started_at)) state$started_at[[1L]] <- NULL
@@ -246,7 +251,7 @@
     idle_ms <- if (is.list(page_state) && is.numeric(page_state$last_activity_at))
       (now() - page_state$last_activity_at) * 1000 else 0
     record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none",
-           visibility = visibility, idle_ms = idle_ms)
+           visibility = visibility, idle_ms = idle_ms, network = network)
     if (state$open > 0L || state$disabled) return(invisible(NULL))
     left_at <- now()
     cancel_pending()
@@ -295,7 +300,8 @@
 }
 
 # Per Shiny session: count the page and read why it went away.
-.bind_viewer_restore <- function(restore, session, input_id, now = function() as.numeric(Sys.time())) {
+.bind_viewer_restore <- function(restore, session, input_id, now = function() as.numeric(Sys.time()),
+                                 network = NULL) {
   input_name <- paste0(as.character(input_id)[[1L]], "_page_unload")
   # Plan 204: `<id>_page_state` = list(visibility, lastActivityAgoMs), sent by the
   # page when its visibility changes and (throttled) after user activity.
@@ -324,7 +330,9 @@
     msg <- tryCatch(shiny::isolate(session$input[[input_name]]), error = function(e) NULL)
     reason <- if (is.list(msg) && is.character(msg$reason) && length(msg$reason) == 1L)
       msg$reason else NULL
-    restore$session_ended(reason, page_state$value)
+    # Plan 212: the page's last network report, read when the page goes away.
+    net <- if (is.function(network)) tryCatch(network(), error = function(e) NULL) else NULL
+    restore$session_ended(reason, page_state$value, net)
   })
   if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target)
   else list(version = 1L)
@@ -351,8 +359,9 @@
   out
 }
 
-# Grace period before the Job asks for its page again (Plan 211: 10 s, was 20 s).
+# Grace period before the Job asks for its page again (Plan 212: 6 s; 10 s in
+# 9053, 20 s before).
 .viewer_restore_grace_secs <- function() {
-  grace <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.viewer_restore_grace_secs", 10))[1L])
-  if (length(grace) != 1L || is.na(grace) || !is.finite(grace) || grace < 0) 10 else grace
+  grace <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.viewer_restore_grace_secs", 6))[1L])
+  if (length(grace) != 1L || is.na(grace) || !is.finite(grace) || grace < 0) 6 else grace
 }

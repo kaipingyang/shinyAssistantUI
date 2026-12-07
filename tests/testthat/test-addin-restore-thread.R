@@ -1,4 +1,4 @@
-# Plan 211 (0.5.7.9053): the Viewer restore comes back faster (10 s grace, 1 s
+# Plan 211 (0.5.7.9053): the Viewer restore comes back faster (6 s grace since 9054, 10 s in 9053; 1 s
 # main-session checks) and reopens the conversation the page was showing.
 
 new_thread_harness <- function(grace = 10) {
@@ -31,14 +31,14 @@ new_thread_harness <- function(grace = 10) {
 }
 
 test_that("the grace period and the watcher interval are shorter by default", {
-  expect_identical(formals(shinyAssistantUI:::.new_viewer_restore)$grace, 10)
+  expect_identical(formals(shinyAssistantUI:::.new_viewer_restore)$grace, 6)
   expect_identical(formals(shinyAssistantUI:::.watch_viewer_restore)$interval, 1)
   expect_identical(formals(shinyAssistantUI:::.watch_viewer_restore)$alive_every, 20)
-  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 10)
+  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 6)
   withr::local_options(shinyAssistantUI.viewer_restore_grace_secs = 3)
   expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 3)
   withr::local_options(shinyAssistantUI.viewer_restore_grace_secs = -1)
-  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 10)
+  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 6)
 })
 
 test_that("the page brought back by the restore reopens the last conversation", {
