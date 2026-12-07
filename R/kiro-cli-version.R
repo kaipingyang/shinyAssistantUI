@@ -133,7 +133,7 @@
 # list(available, current, latest); available = FALSE when no update is listed.
 .kiro_cli_parse_update_check <- function(text) {
   text <- paste(as.character(text), collapse = "\n")
-  pattern <- "Update available:\\s*([0-9][0-9A-Za-z.+-]*)\\s*(→|->)\\s*([0-9][0-9A-Za-z.+-]*)"
+  pattern <- "Update available:\\s*([0-9][0-9A-Za-z.+-]*)\\s*(\u2192|->)\\s*([0-9][0-9A-Za-z.+-]*)"
   m <- regmatches(text, regexec(pattern, text, perl = TRUE))[[1L]]
   if (length(m) == 4L) return(list(available = TRUE, current = m[[2L]], latest = m[[4L]]))
   list(available = FALSE, current = NULL, latest = NULL)
@@ -194,7 +194,7 @@
   text <- trimws(paste(c(result$stderr, result$stdout), collapse = "\n"))
   text <- gsub("\033\\[[0-9;]*[A-Za-z]", "", text)
   if (!nzchar(text)) text <- empty
-  if (nchar(text) > limit) text <- paste0("…", substr(text, nchar(text) - limit + 1L, nchar(text)))
+  if (nchar(text) > limit) text <- paste0("\u2026", substr(text, nchar(text) - limit + 1L, nchar(text)))
   text
 }
 

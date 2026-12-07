@@ -25,7 +25,10 @@ export(make_kiro_handler)
 export(plot_data_uri)
 export(renderAssistantUI)
 importFrom(stats,setNames)
-importFrom(utils,head)
-importFrom(utils,modifyList)
-importFrom(utils,tail)
+importFrom(utils,
+  file_test,
+  head,
+  modifyList,
+  tail
+)
 useDynLib(shinyAssistantUI, .registration = TRUE)

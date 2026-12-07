@@ -3675,6 +3675,18 @@ make_ellmer_session_loader <- function(store) {
   )
 }
 
+# Original function given to coro::async(): coro 1.1.0 keeps it as `fn` in the wrapper
+# environment; later versions capture it in the closure body instead.
+.coro_source <- function(async_fn) {
+  fn <- get0("fn", envir = environment(async_fn), inherits = FALSE)
+  if (is.function(fn)) return(fn)
+  # coro > 1.1.0: `_static <- <environment>` is the first statement of the wrapper.
+  first <- tryCatch(body(async_fn)[[2L]], error = function(e) NULL)
+  static <- if (is.call(first) && length(first) == 3L) first[[3L]] else NULL
+  fn <- if (is.environment(static)) get0("fn", envir = static, inherits = FALSE)
+  if (is.function(fn)) fn else NULL
+}
+
 #' Create a ClaudeAgentSDK handler for assistantUIServer
 #'
 #' Wraps `ClaudeAgentSDK` into an `assistantUIServer`-compatible handler.
@@ -3728,20 +3740,6 @@ make_ellmer_session_loader <- function(store) {
 #' }
 #' }
 #'
-
-
-# Original function given to coro::async(): coro 1.1.0 keeps it as `fn` in the wrapper
-# environment; later versions capture it in the closure body instead.
-.coro_source <- function(async_fn) {
-  fn <- get0("fn", envir = environment(async_fn), inherits = FALSE)
-  if (is.function(fn)) return(fn)
-  # coro > 1.1.0: `_static <- <environment>` is the first statement of the wrapper.
-  first <- tryCatch(body(async_fn)[[2L]], error = function(e) NULL)
-  static <- if (is.call(first) && length(first) == 3L) first[[3L]] else NULL
-  fn <- if (is.environment(static)) get0("fn", envir = static, inherits = FALSE)
-  if (is.function(fn)) fn else NULL
-}
-
 #' @export
 make_claude_handler <- function(options       = NULL,
                                 cwd_provider     = NULL,
@@ -7672,7 +7670,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     # request for the same session superseded it. After `history_index_max_wait`
     # the request ends with "history-index-timeout" (the browser allows a retry).
     wait_for_index <- function(transcript_path, sdk_version) {
-      report_status("history-indexing", "Indexing large conversation history…")
+      report_status("history-indexing", "Indexing large conversation history\u2026")
       started <- Sys.time()
       wait_budget <- suppressWarnings(as.numeric(
         getOption("shinyAssistantUI.history_index_wait", 12)
@@ -7729,7 +7727,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         ))[[1L]])
         if (!is.finite(large) || large < 0) large <- 16 * 1024^2
         if (isTRUE(file.size(transcript_path) > large)) {
-          report_status("history-reading", "Reading a large conversation history…")
+          report_status("history-reading", "Reading a large conversation history\u2026")
         }
         requested <- tryCatch(
           .request_claude_history_index(

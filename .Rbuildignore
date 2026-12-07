@@ -37,3 +37,4 @@
 ^\.codegraph$
 ^\.codegraph/
 ^release-notes$
+^cran-comments\.md$

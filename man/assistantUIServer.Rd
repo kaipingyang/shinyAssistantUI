@@ -211,6 +211,14 @@ advertises the workspace mention capability.}
 trigger server-side logic (e.g. toggle a setting, open a URL, call
 \code{clear()}). \code{NULL} (default) means no handler is registered.}
 
+\item{a2ui_action_handler}{Optional function called with a validated A2UI
+user action (a button or form in an A2UI surface rendered in the chat).
+\code{NULL} (the default) ignores A2UI actions.}
+
+\item{a2ui_error_handler}{Optional function called when the browser reports
+that an A2UI surface failed to render. \code{NULL} (the default) ignores these
+reports.}
+
 \item{on_session_load}{Optional \verb{function(session_id, thread_id, send_thread)}
 called when the frontend requests messages for a historical session thread.}
 
@@ -452,6 +460,12 @@ cooperatively scheduled confirmation batches before inline file references becom
 Defaults to checking explicit paths or paths relative to \code{working_dir} when
 \code{on_open_file} is supplied. The Claude addin also uses its warm workspace index.
 It must not read file contents or build a recursive index.}
+
+\item{keep_runs_on_disconnect}{Logical (default \code{FALSE}). When \code{TRUE} and the
+handler supports it, a reply that is running when the page goes away (the
+page is reloaded or the Viewer is cleared) keeps running; a page opened
+later shows it. Only Stop or ending the app cancels it. Handlers that do not
+support it keep the previous behaviour (the reply is cancelled).}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,
