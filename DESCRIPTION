@@ -18,12 +18,15 @@ Imports:
     coro (>= 1.1.0),
     grDevices,
     htmltools,
+    methods,
     shiny,
+    stats,
     utils
 Suggests:
     bslib,
     testthat (>= 3.0.0),
     DBI,
+    digest,
     RSQLite,
     base64enc,
     jsonlite,
@@ -49,5 +52,5 @@ Suggests:
     rmarkdown
 VignetteBuilder: knitr
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.2
 NeedsCompilation: yes

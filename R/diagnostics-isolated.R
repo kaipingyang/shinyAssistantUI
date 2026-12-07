@@ -85,7 +85,7 @@
     callr::r_bg(
       function(parent_pid, parent_start) {
         suppressPackageStartupMessages(library(shinyAssistantUI))
-        if (!shinyAssistantUI:::.native_parent_guard_bootstrap(
+        if (!utils::getFromNamespace(".native_parent_guard_bootstrap", "shinyAssistantUI")(
           parent_pid, parent_start
         )) quit(status = 91L)
         Sys.sleep(0.05)
@@ -227,7 +227,7 @@
     function(config, socket_path, ready_name, ready_tmp, parent_pid,
              parent_start_token) {
       suppressPackageStartupMessages(library(shinyAssistantUI))
-      shinyAssistantUI:::.isolated_diagnostics_worker_main(
+      utils::getFromNamespace(".isolated_diagnostics_worker_main", "shinyAssistantUI")(
         config, socket_path, ready_name, ready_tmp, parent_pid,
         parent_start_token
       )

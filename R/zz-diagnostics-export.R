@@ -194,7 +194,7 @@
   process <- tryCatch(callr::r_bg(
     function(root, destination, parent_pid, parent_start) {
       suppressPackageStartupMessages(library(shinyAssistantUI))
-      shinyAssistantUI:::.diagnostics_export_worker_main(
+      utils::getFromNamespace(".diagnostics_export_worker_main", "shinyAssistantUI")(
         root, destination, parent_pid, parent_start
       )
     },

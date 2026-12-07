@@ -183,7 +183,7 @@
 .kiro_truncate_text <- function(text, n) {
   if (!is.character(text) || length(text) != 1L || is.na(text)) return("")
   if (nchar(text) <= n) return(text)
-  paste0(substr(text, 1L, n - 1L), "…")
+  paste0(substr(text, 1L, n - 1L), "\u2026")
 }
 
 # Display title / preview for a session header (OPT-017): Kiro's title, else

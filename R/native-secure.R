@@ -1,5 +1,6 @@
 .native_call <- function(name, ...) {
-  tryCatch(.Call(name, ..., PACKAGE = "shinyAssistantUI"), error = function(error) NULL)
+  tryCatch(do.call(".Call", c(list(name), list(...), list(PACKAGE = "shinyAssistantUI"))),
+           error = function(error) NULL)
 }
 
 .native_secure_capabilities <- function() {

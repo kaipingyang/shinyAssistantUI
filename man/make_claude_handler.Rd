@@ -12,7 +12,8 @@ make_claude_handler(
   session_map_path = ".claude_session_map.rds",
   memory_guard_config = NULL,
   on_memory_observation = NULL,
-  memory_sampler = NULL
+  memory_sampler = NULL,
+  backend_provider = NULL
 )
 }
 \arguments{
@@ -42,6 +43,11 @@ sampled observation and state transition.}
 
 \item{memory_sampler}{Optional internal sampler injection used by deterministic
 verification; production callers should leave it \code{NULL}.}
+
+\item{backend_provider}{Optional \verb{function(thread_id)} returning the model
+backend for a new connection: \verb{list(settings_env = <named list>, env = <named list>)} or \code{NULL} for the CLI's own configuration. \code{settings_env} is
+merged into the single \code{--settings} value (including Strict mode), and \code{env}
+is added to the CLI process environment. The RStudio addin uses it for Kiro.}
 }
 \value{
 A \code{coro::async} handler function compatible with \code{\link[=assistantUIServer]{assistantUIServer()}}.

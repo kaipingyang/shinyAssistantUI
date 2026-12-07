@@ -325,6 +325,17 @@
 #' @param diagnostics Optional diagnostics configuration. `NULL` (the default)
 #'   disables telemetry for generic widgets; `TRUE` or a validated named list
 #'   enables bounded privacy-filtered diagnostics.
+#' @param a2ui_action_handler Optional function called with a validated A2UI
+#'   user action (a button or form in an A2UI surface rendered in the chat).
+#'   `NULL` (the default) ignores A2UI actions.
+#' @param a2ui_error_handler Optional function called when the browser reports
+#'   that an A2UI surface failed to render. `NULL` (the default) ignores these
+#'   reports.
+#' @param keep_runs_on_disconnect Logical (default `FALSE`). When `TRUE` and the
+#'   handler supports it, a reply that is running when the page goes away (the
+#'   page is reloaded or the Viewer is cleared) keeps running; a page opened
+#'   later shows it. Only Stop or ending the app cancels it. Handlers that do not
+#'   support it keep the previous behaviour (the reply is cancelled).
 #' @return A list with a `clear()` function that creates a new thread in the UI,
 #'   `send_tool_call()` / `send_tool_result()` for manual tool card control, and
 #'   `send_sessions(sessions)` for injecting a list of historical session stubs

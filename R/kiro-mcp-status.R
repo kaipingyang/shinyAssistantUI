@@ -25,7 +25,7 @@
   text <- gsub("(?i)(bearer|token|key|secret|password)([=: ]+)[^[:space:],;]+", "\\1\\2<redacted>", text, perl = TRUE)
   text <- gsub("[A-Za-z0-9_\\-]{32,}", "<redacted>", text, perl = TRUE)
   text <- trimws(text)
-  if (nchar(text) > .MCP_ERROR_MAX_CHARS) text <- paste0(substr(text, 1L, .MCP_ERROR_MAX_CHARS), "…")
+  if (nchar(text) > .MCP_ERROR_MAX_CHARS) text <- paste0(substr(text, 1L, .MCP_ERROR_MAX_CHARS), "\u2026")
   text
 }
 
@@ -101,7 +101,7 @@
     err(conditionMessage(started))
     return(invisible(NULL))
   }
-  progress(paste0("Reconnecting ", action$name, "…"))
+  progress(paste0("Reconnecting ", action$name, "\u2026"))
   deadline <- Sys.time() + settle_max
   pending <- function() {
     servers <- tryCatch(status_of(thread_id), error = function(error) NULL) %||% list()

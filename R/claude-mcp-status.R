@@ -28,7 +28,7 @@
     if (!status %in% .MCP_STATUSES) status <- "unknown"
     error <- .claude_mcp_scalar(server$error)
     if (!is.null(error) && nchar(error) > .MCP_ERROR_MAX_CHARS) {
-      error <- paste0(substr(error, 1L, .MCP_ERROR_MAX_CHARS), "…")
+      error <- paste0(substr(error, 1L, .MCP_ERROR_MAX_CHARS), "\u2026")
     }
     info <- if (is.list(server$serverInfo)) server$serverInfo else list()
     tools <- server$tools
@@ -109,8 +109,8 @@
     FALSE
   })
   if (!sent) return(invisible(NULL))
-  progress(if (identical(action$kind, "reconnect")) paste0("Reconnecting ", action$name, "…")
-           else paste0(if (isTRUE(action$enabled)) "Enabling " else "Disabling ", action$name, "…"))
+  progress(if (identical(action$kind, "reconnect")) paste0("Reconnecting ", action$name, "\u2026")
+           else paste0(if (isTRUE(action$enabled)) "Enabling " else "Disabling ", action$name, "\u2026"))
   schedule(function() .claude_mcp_status_async(client, report, err), delay = settle_delay)
   invisible(NULL)
 }
