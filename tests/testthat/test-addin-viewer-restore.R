@@ -329,3 +329,34 @@ test_that("the watcher leaves the Viewer to content shown after the page left", 
   sched$run(1)
   expect_identical(shown, 1L)
 })
+
+test_that("content that pushed the page out of the Viewer is not replaced by the addin", {
+  # 0.5.8 release check: running a widget or app in the Viewer replaces the addin
+  # page; the page leaves a moment AFTER that call, so "foreign content after the
+  # page left" missed it and the addin took the Viewer back 6 s later.
+  ns <- asNamespace("shinyAssistantUI")
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "job.log.viewer-request")
+  withr::defer(if (exists(path, envir = ns$.viewer_restore_watchers, inherits = FALSE))
+    rm(list = path, envir = ns$.viewer_restore_watchers))
+  old_foreign <- ns$.viewer_restore_seen$foreign_at
+  old_own <- ns$.viewer_restore_seen$own_at
+  withr::defer({
+    assign("foreign_at", old_foreign, envir = ns$.viewer_restore_seen)
+    assign("own_at", old_own, envir = ns$.viewer_restore_seen)
+  })
+  shown <- 0L
+  sched <- new_manual_schedule()
+  ns$.watch_viewer_restore(path, "http://127.0.0.1:1/", show = function(u) shown <<- shown + 1L,
+                           alive = function() TRUE, schedule = sched$schedule)
+  ns$.viewer_restore_own(function() NULL, at = 100)               # the addin is shown
+  assign("foreign_at", 150, envir = ns$.viewer_restore_seen)      # a widget replaces it
+  ns$.viewer_restore_request(path, left_at = 150.4)               # ... so the page leaves
+  sched$run(1)
+  expect_identical(shown, 0L)
+  # The user reopens the addin; later the Viewer is emptied: show the addin again.
+  ns$.viewer_restore_own(function() NULL, at = 400)
+  ns$.viewer_restore_request(path, left_at = 500)
+  sched$run(1)
+  expect_identical(shown, 1L)
+})
