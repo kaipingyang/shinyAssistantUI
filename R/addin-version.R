@@ -79,7 +79,7 @@
 }
 
 .aui_version_line <- function(info) {
-  sprintf("[ADDIN] shinyAssistantUI %s · %s · %s", info$package, info$mode, info$library)
+  sprintf("[ADDIN] shinyAssistantUI %s \u00b7 %s \u00b7 %s", info$package, info$mode, info$library)
 }
 
 # Called just before shiny::runApp(): the callback runs on the first event-loop turn,
