@@ -7,7 +7,7 @@
 // `pagehide`, which fires before this frame unloads. When only this page is replaced
 // (the user cleared the Viewer or showed something else) the parent stays and
 // nothing is reported, so the Job never takes the Viewer back.
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 declare const Shiny: any;
@@ -117,4 +117,98 @@ export function useViewerRestore(inputId: string, config: Record<string, unknown
       report: (state) => Shiny.setInputValue(`${inputId}_page_state`, state, { priority: "event" }),
     });
   }, [enabled, inputId]);
+}
+
+// ── Plan 211 (0.5.7.9053): reopen the conversation the page showed ──────────────
+// The page tells the Job which conversation it shows (and the unsent draft); when
+// the Job brings its page back into the Viewer, the new page's config carries
+// `addons.viewerRestore.restore` and the runtime opens that conversation.
+
+export type PageView = { threadId: string; project?: string; draft?: string };
+
+export function parseViewerRestoreTarget(config: Record<string, unknown> | undefined): PageView | null {
+  if (!parseViewerRestoreAddon(config)) return null;
+  const addon = (config?.addons as Record<string, unknown>).viewerRestore as { restore?: unknown };
+  const restore = addon?.restore as Record<string, unknown> | undefined;
+  if (!restore || typeof restore !== "object") return null;
+  const threadId = restore.threadId;
+  if (typeof threadId !== "string" || threadId.length === 0) return null;
+  const out: PageView = { threadId };
+  if (typeof restore.project === "string" && restore.project.length > 0) out.project = restore.project;
+  if (typeof restore.draft === "string" && restore.draft.length > 0) out.draft = restore.draft;
+  return out;
+}
+
+const MAX_DRAFT = 50_000;
+
+/**
+ * Reports the page's view: a change of conversation or project at once, a draft
+ * change after `debounceMs` without typing. Identical views are not sent again.
+ */
+export function createPageViewReporter(report: (view: Required<PageView>) => void, debounceMs = 800) {
+  let last: Required<PageView> | null = null;
+  let pending: Required<PageView> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const same = (a: Required<PageView> | null, b: Required<PageView>) =>
+    !!a && a.threadId === b.threadId && a.project === b.project && a.draft === b.draft;
+  const send = (view: Required<PageView>) => {
+    if (same(last, view)) return;
+    last = view;
+    try { report(view); } catch { /* best effort */ }
+  };
+  const clear = () => { if (timer !== null) { clearTimeout(timer); timer = null; } pending = null; };
+  return {
+    update(view: PageView) {
+      const next: Required<PageView> = {
+        threadId: view.threadId, project: view.project ?? "",
+        draft: (view.draft ?? "").slice(0, MAX_DRAFT),
+      };
+      if (!last || last.threadId !== next.threadId || last.project !== next.project) {
+        clear();
+        send(next);
+        return;
+      }
+      if (same(last, next)) { clear(); return; }
+      pending = next;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const value = pending;
+        pending = null;
+        if (value) send(value);
+      }, debounceMs);
+    },
+    dispose: clear,
+  };
+}
+
+type ComposerLike = { getState: () => { text: string }; subscribe: (cb: () => void) => () => void };
+
+export function usePageViewReport(
+  inputId: string, config: Record<string, unknown> | undefined,
+  composer: ComposerLike | undefined, threadId: string, project: string | undefined,
+): void {
+  const enabled = useMemo(() => parseViewerRestoreAddon(config), [config]);
+  const reporterRef = useRef<ReturnType<typeof createPageViewReporter> | null>(null);
+  const viewRef = useRef({ threadId, project });
+  viewRef.current = { threadId, project };
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const reporter = createPageViewReporter((view) =>
+      Shiny.setInputValue(`${inputId}_page_view`, view, { priority: "event" }));
+    reporterRef.current = reporter;
+    return () => { reporter.dispose(); reporterRef.current = null; };
+  }, [enabled, inputId]);
+  useEffect(() => {
+    const reporter = reporterRef.current;
+    if (!enabled || !reporter || !threadId) return;
+    reporter.update({ threadId, project, draft: composer?.getState().text ?? "" });
+  }, [enabled, threadId, project, composer]);
+  useEffect(() => {
+    if (!enabled || !composer) return undefined;
+    return composer.subscribe(() => {
+      const { threadId: id, project: dir } = viewRef.current;
+      if (id) reporterRef.current?.update({ threadId: id, project: dir, draft: composer.getState().text });
+    });
+  }, [enabled, composer]);
 }

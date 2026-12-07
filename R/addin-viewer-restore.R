@@ -131,13 +131,13 @@
 }
 
 # Main session: one watcher per Job (keyed by its request file). It checks every
-# `interval` seconds (a file test; later callbacks only run while the console is
+# `interval` seconds (Plan 211: 1 s, was 2 s; a file test; later callbacks only run while the console is
 # idle, so it never interrupts code the user is running) and stops when the Job no
 # longer answers. `alive` is checked every `alive_every` ticks.
 .viewer_restore_watchers <- new.env(parent = emptyenv())
 
 .watch_viewer_restore <- function(request_path, url, show, alive,
-                                  interval = 2, alive_every = 10,
+                                  interval = 1, alive_every = 20,
                                   schedule = function(callback, delay) later::later(callback, delay = delay)) {
   if (is.null(request_path) || !is.function(show) || !is.function(alive)) return(invisible(FALSE))
   key <- request_path
@@ -182,13 +182,17 @@
                                   timer <- later::later(callback, delay = delay)
                                   function() .cancel_later_timer(timer)
                                 },
-                                grace = 20, now = function() as.numeric(Sys.time()),
-                                allow = function() TRUE) {
+                                grace = 10, now = function() as.numeric(Sys.time()),
+                                allow = function() TRUE, target_ttl = 30 * 60) {
   state <- new.env(parent = emptyenv())
   state$open <- 0L
   state$started_at <- list()
   state$cancel <- NULL
   state$disabled <- FALSE
+  # Plan 211: the conversation the pages last showed, and when the restore asked
+  # the main session for a new page (the first page after that reopens it).
+  state$view <- NULL
+  state$restore_at <- NULL
 
   # Plan 204: `visibility` and `idleMs` describe the page when it left (the last
   # page-state report: visible/hidden, ms since the user last did something);
@@ -213,11 +217,23 @@
     invisible(NULL)
   }
 
+  # Returns the conversation to reopen when this page is the one the restore
+  # brought back (within `target_ttl` seconds), else NULL.
   session_started <- function() {
     cancel_pending()
+    target <- NULL
+    if (is.numeric(state$restore_at) && !state$disabled &&
+        now() - state$restore_at <= target_ttl && is.list(state$view)) target <- state$view
+    state$restore_at <- NULL
     state$open <- state$open + 1L
     state$started_at[[length(state$started_at) + 1L]] <- now()
     record("start")
+    target
+  }
+
+  note_view <- function(view) {
+    state$view <- .viewer_restore_clean_view(view)
+    invisible(NULL)
   }
 
   session_ended <- function(reason = NULL, page_state = NULL) {
@@ -245,6 +261,7 @@
       }
       ok <- tryCatch({ .call_reopen(reopen, left_at); TRUE }, error = function(e) FALSE)
       if (ok) {
+        state$restore_at <- now()
         record("restore")
         say(paste("[ADDIN] The addin page went away; asking RStudio to show it in the Viewer again.",
                   "Use Quit addin to close it for good."))
@@ -264,6 +281,7 @@
   list(
     session_started = session_started,
     session_ended = session_ended,
+    note_view = note_view,
     disable = disable,
     snapshot = function() list(open_sessions = state$open, pending = is.function(state$cancel),
                                disabled = state$disabled)
@@ -294,12 +312,47 @@
     page_state$value <- list(visibility = visibility, last_activity_at = now() - ago / 1000)
     invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = FALSE)
-  restore$session_started()
+  # Plan 211: `<id>_page_view` = list(threadId, project, draft), sent when the page
+  # switches conversation and (debounced) while a draft is typed.
+  view_name <- paste0(as.character(input_id)[[1L]], "_page_view")
+  shiny::observeEvent(session$input[[view_name]], {
+    if (is.function(restore$note_view)) restore$note_view(session$input[[view_name]])
+    invisible(NULL)
+  }, ignoreNULL = TRUE, ignoreInit = FALSE)
+  target <- restore$session_started()
   session$onSessionEnded(function() {
     msg <- tryCatch(shiny::isolate(session$input[[input_name]]), error = function(e) NULL)
     reason <- if (is.list(msg) && is.character(msg$reason) && length(msg$reason) == 1L)
       msg$reason else NULL
     restore$session_ended(reason, page_state$value)
   })
-  list(version = 1L)
+  if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target)
+  else list(version = 1L)
+}
+
+# Plan 211: what a page may report about the conversation it shows. Unknown fields
+# are dropped; a draft is kept up to 50,000 characters.
+.viewer_restore_clean_view <- function(view) {
+  one <- function(value, max) {
+    if (!is.character(value) || length(value) != 1L || is.na(value) || !nzchar(value)) return(NULL)
+    if (nchar(value) > max) return(NA_character_)
+    value
+  }
+  if (!is.list(view)) return(NULL)
+  thread <- one(view$threadId, 200L)
+  if (is.null(thread) || is.na(thread)) return(NULL)
+  project <- one(view$project, 4096L)
+  if (!is.null(project) && is.na(project)) project <- NULL
+  draft <- if (is.character(view$draft) && length(view$draft) == 1L && !is.na(view$draft) &&
+               nzchar(view$draft)) substr(view$draft, 1L, 50000L) else NULL
+  out <- list(threadId = thread)
+  if (!is.null(project)) out$project <- project
+  if (!is.null(draft)) out$draft <- draft
+  out
+}
+
+# Grace period before the Job asks for its page again (Plan 211: 10 s, was 20 s).
+.viewer_restore_grace_secs <- function() {
+  grace <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.viewer_restore_grace_secs", 10))[1L])
+  if (length(grace) != 1L || is.na(grace) || !is.finite(grace) || grace < 0) 10 else grace
 }

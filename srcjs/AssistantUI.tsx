@@ -29,7 +29,7 @@ import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
-import { useViewerRestore } from "./viewer-restore";
+import { useViewerRestore, usePageViewReport } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
 import { usePackageWatch } from "./package-watch-addon";
@@ -94,6 +94,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const packageWatch = usePackageWatch(inputId, config);
   // Plan 201: tell the Job when the IDE page unloads, so it can show this page again.
   useViewerRestore(inputId, config);
+  // Plan 211: tell the Job which conversation this page shows, so a restored page reopens it.
+  usePageViewReport(inputId, config, rt.runtime.thread.composer, rt.currentThreadId, rt.currentProject);
   // Plan 196: right-hand inspector drawer (Activity, Performance).
   const rootRef = useRef<HTMLDivElement>(null);
   const inspectorTabs: InspectorTab[] = ["activity"];
