@@ -12,7 +12,7 @@ source("tests/verify/owned_process_cleanup.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   port <- httpuv::randomPort()
   log_file <- tempfile("plan91-proactive-", fileext = ".out")
   err_file <- tempfile("plan91-proactive-", fileext = ".err")

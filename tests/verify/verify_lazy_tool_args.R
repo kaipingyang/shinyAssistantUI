@@ -8,7 +8,7 @@ project <- "<shared>/shinyAssistantUI"
 setwd(project)
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
-home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9745L
 out_path <- "/tmp/aui-lazy-args.out"; err_path <- "/tmp/aui-lazy-args.err"
 unlink(c(out_path, err_path))

@@ -5,7 +5,7 @@ suppressPackageStartupMessages({
 })
 
 project <- "<shared>/shinyAssistantUI"
-home_lib <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 expected_package <- file.path(home_lib, "shinyAssistantUI")
 installed_package <- find.package(
   "shinyAssistantUI", lib.loc = home_lib, quiet = TRUE

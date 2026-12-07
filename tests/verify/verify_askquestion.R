@@ -21,7 +21,7 @@ cleanup_owned_supervisors <- function() {
   length(owned_children())
 }
 project <- "<shared>/shinyAssistantUI"
-home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9633L
 unlink(c("/tmp/aui-ask.out", "/tmp/aui-ask.err"))
 failures <- character()

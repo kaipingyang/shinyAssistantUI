@@ -11,7 +11,7 @@ register_owned_process_cleanup()
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"
-home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9622L
 stdout_path <- "/tmp/edit-diff-line-numbers.out"
 stderr_path <- "/tmp/edit-diff-line-numbers.err"

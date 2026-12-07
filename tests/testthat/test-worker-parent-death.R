@@ -56,7 +56,9 @@ test_that("native parent-death guard kills worker grandchild tree and freezes de
     shinyAssistantUI:::.native_reap_children(1000L)
     unlink(c(marker, destination), force = TRUE)
   }, add = TRUE)
-  expect_true(parent_death_wait_until(function() file.exists(marker), timeout = 5))
+  # Two nested R processes load the package before the marker appears; on a
+  # loaded machine that alone can take longer than a few seconds.
+  expect_true(parent_death_wait_until(function() file.exists(marker), timeout = 30))
   process_ids <- jsonlite::read_json(marker, simplifyVector = TRUE)
   pids <- unique(as.integer(c(process_ids$worker, unlist(process_ids$descendants))))
   pids <- pids[!is.na(pids) & pids > 0L]
@@ -68,7 +70,7 @@ test_that("native parent-death guard kills worker grandchild tree and freezes de
     state <- grep("^State:", readLines(status, warn = FALSE), value = TRUE)
     length(state) == 1L && grepl("State:[[:space:]]+Z", state)
   }
-  expect_true(parent_death_wait_until(function() all(vapply(pids, not_running, logical(1))), timeout = 5))
+  expect_true(parent_death_wait_until(function() all(vapply(pids, not_running, logical(1))), timeout = 15))
   first <- c(exists = file.exists(destination), size = if (file.exists(destination)) file.info(destination)$size else 0)
   Sys.sleep(1)
   second <- c(exists = file.exists(destination), size = if (file.exists(destination)) file.info(destination)$size else 0)

@@ -40,7 +40,7 @@ run_plan123_gate <- function() {
   })
 
   project <- normalizePath(getwd(), winslash = "/")
-  home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   installed <- normalizePath(find.package("shinyAssistantUI"), winslash = "/")
   expected_installed <- file.path(home_library, "shinyAssistantUI")
   if (!identical(installed, expected_installed)) {

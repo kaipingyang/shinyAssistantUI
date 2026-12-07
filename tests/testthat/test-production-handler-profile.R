@@ -1,4 +1,5 @@
 test_that("production handler profile executes the real handler path", {
+  skip_if_not_dev_tree("tests/verify/profile_plan119_layers.R")
   skip_if_not_installed("ClaudeAgentSDK")
   skip_if_not_installed("coro")
   skip_if_not_installed("later")

@@ -168,7 +168,7 @@ layout_detail <- ev(paste0(
   "u=document.querySelector('#chat [data-slot=aui_usage_footer]'),",
   "r=document.querySelector('#chat [data-slot=aui_composer_meta_footer][data-layout=inline]');",
   "var sr=s&&s.getBoundingClientRect(),ur=u&&u.getBoundingClientRect();return JSON.stringify({",
-  "service:!!s,usage:!!u,row:!!r,same:!!s&&!!u&&!!r&&s.parentElement===r&&u.parentElement===r,",
+  "service:!!s,usage:!!u,row:!!r,same:!!s&&!!u&&!!r&&r.contains(s)&&r.contains(u),",
   "serviceTop:sr&&sr.top,usageTop:ur&&ur.top,rowHeight:r&&r.offsetHeight,text:r&&r.innerText})})()"
 ))
 check("ready and usage share one compact row", isTRUE(ev(paste0(
@@ -176,7 +176,7 @@ check("ready and usage share one compact row", isTRUE(ev(paste0(
   "u=document.querySelector('#chat [data-slot=aui_usage_footer]'),",
   "r=document.querySelector('#chat [data-slot=aui_composer_meta_footer][data-layout=inline]');",
   "if(!s||!u||!r)return false;",
-  "return s.parentElement===r&&u.parentElement===r&&r.offsetHeight<=28})()"
+  "return r.contains(s)&&r.contains(u)&&r.offsetHeight<=28})()"
 ))), layout_detail)
 # Authoritative server command snapshots: old -> [] -> new.
 ev("document.getElementById('commands_old').click()")

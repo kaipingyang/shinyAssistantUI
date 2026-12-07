@@ -8,7 +8,7 @@ source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".")
-  home <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   shared <- "$AUI_SHARED_LIB"
   lib <- normalizePath(Sys.getenv("AUI_FOLLOW_LIBRARY", home))
   stopifnot(lib %in% c(home, shared))

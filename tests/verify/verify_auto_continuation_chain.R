@@ -3,7 +3,7 @@ site_library <- "/posit_share/site_library_u/4.4.3"
 if (dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 project <- "<shared>/shinyAssistantUI"
-home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 expected_version <- unname(read.dcf(file.path(project, "DESCRIPTION"), fields = "Version")[[1L]])
 port <- 9696L
 stdout_path <- "/tmp/aui-auto-chain.out"

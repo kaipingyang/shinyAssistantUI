@@ -21,7 +21,7 @@ main <- function() {
     Sys.setenv(AUI_THEME_HOST = host)
     library(shinyAssistantUI)
     installed <- normalizePath(find.package("shinyAssistantUI"))
-    stopifnot(startsWith(installed, paste0(normalizePath(path.expand("~")), "/")))
+    stopifnot(startsWith(installed, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
     message("INSTALL=", installed, " VERSION=", packageVersion("shinyAssistantUI"))
     shiny::runApp("tests/verify/theme_app.R", host = "127.0.0.1", port = port, launch.browser = FALSE)
   }, args = list(project = project, port = port, host = host), stdout = stdout, stderr = stderr)

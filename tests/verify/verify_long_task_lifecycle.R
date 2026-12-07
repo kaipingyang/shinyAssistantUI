@@ -2,7 +2,7 @@ run_long_task_lifecycle_verification <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
   sdk <- normalizePath(find.package("ClaudeAgentSDK"))
-  home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   stopifnot(
     identical(installed, file.path(home_library, "shinyAssistantUI")),
     identical(sdk, file.path(home_library, "ClaudeAgentSDK")),

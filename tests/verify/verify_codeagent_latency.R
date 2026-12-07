@@ -1,7 +1,7 @@
 # Installed-code gate; the local generator replaces the model, not codeagent.
 local({
   suppressPackageStartupMessages(library(shinyAssistantUI))
-  home <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   packages <- c("shinyAssistantUI", "codeagent")
   identities <- setNames(vapply(packages, function(package) {
     normalizePath(find.package(package))
