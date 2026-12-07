@@ -221,7 +221,8 @@ test_that("page_session end rows carry the page's visibility and idle time", {
   now <- 1010
   r$session_ended(NULL, list(visibility = "hidden", last_activity_at = 1004))
   end <- rows[[2L]]
-  expect_identical(names(end), c("phase", "openSessions", "durationMs", "unload", "visibility", "idleMs"))
+  expect_identical(names(end), c("phase", "openSessions", "durationMs", "unload", "visibility", "idleMs",
+                                 "pings", "pingAgoMs", "rttP50Ms", "rttMaxMs", "offlineCount", "offlineAgoMs"))
   expect_identical(end$visibility, "hidden")
   expect_equal(end$idleMs, 6000)
   expect_identical(rows[[1L]]$visibility, "unknown")

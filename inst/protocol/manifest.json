@@ -219,6 +219,13 @@
       ],
       "note": "Addin Job: package reinstalled/updated while running (Plan 210). {version: 1, state, running, installed}."
     },
+    "page-pong": {
+      "direction": "r_to_js",
+      "js": [
+        "network-watch.ts"
+      ],
+      "note": "Addin Job: answer to the page heartbeat (Plan 212). {seq}."
+    },
     "proactive-messages": {
       "direction": "r_to_js",
       "js": [
@@ -571,6 +578,13 @@
       ],
       "note": ""
     },
+    "page_ping": {
+      "direction": "js_to_r",
+      "js": [
+        "network-watch.ts"
+      ],
+      "note": "Addin Job: page heartbeat every heartbeatSecs (Plan 212). {seq, rttP50Ms, rttMaxMs, offlineCount, offlineAgoMs?}; the last one goes into the page_session end row."
+    },
     "page_state": {
       "direction": "js_to_r",
       "js": [
@@ -797,6 +811,16 @@
       ],
       "note": "Performance Orb samples (protocol v5, Plan 147/181)."
     },
+    "networkWatch": {
+      "js": "network-watch.ts",
+      "messages": [
+        "page-pong"
+      ],
+      "inputs": [
+        "page_ping"
+      ],
+      "note": "Background Job only: heartbeat and network events around a blank Viewer (Plan 212). {version: 1, key (random, names the browser storage), heartbeatSecs (default 15, 0 = off)}; events go to diagnostics network_event / heartbeat_summary, also from the previous page."
+    },
     "packageWatch": {
       "js": "package-watch-addon.ts",
       "messages": [
@@ -821,7 +845,7 @@
       "inputs": [
         "page_unload"
       ],
-      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 10 s (Plan 211; was 20 s) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 6 s (Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
     },
     "viewerZoom": {
       "js": "viewer-zoom-addon.ts",

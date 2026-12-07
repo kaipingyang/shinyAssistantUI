@@ -533,3 +533,13 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 写了 `vanished` 并删掉其实例文件。现在实例文件记 `host_id`（主机名 + pid 命名空间）；别的主机不判死、不写、不删，`addin_status()` 标
 “on another host”（超过 max(5 分钟, 5 个刷新周期) 未刷新再注明 may have ended）；复用时跳过别的主机的 Job；旧格式文件只在停止刷新且 pid 不在时清理。
 门禁 verify_viewer_restore（扩展：默认时长、回到原对话与草稿、IDE 自己恢复照旧）、verify_instance_remote_host（9052 上复现误判）。
+
+
+### OPT-049 白屏前后的网络诊断；恢复等待 6 s　【完成，P2；Plan 212；0.5.7.9054】
+用户问（2026-12-07）：白屏是不是本地电脑与服务器之间网络波动、IDE 重连时清空 Viewer 造成的？现有诊断只有页面离开时的可见性和空闲时长，
+看不到网络。现在（仅 Job）页面每 15 s 心跳（`<id>_page_ping`，Job 回 `<id>:page-pong`，页面算往返），断网/联网、WebSocket 关闭（关闭代码）/重连、
+pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 nonce）；能发时报 `network_event`（live），Viewer 清空毁掉的旧页面由同一 Job
+的下一个页面补报（previous_page + `heartbeat_summary`，`delayMs` 还原真实时刻）；`page_session` 行加最后一次心跳的摘要；
+`.addin_network_report()` 读诊断文件列出最近一次离开前后 60 s 的记录。顺带把 Viewer 恢复等待从 10 s 再缩到 6 s。
+未覆盖：页面所在的浏览器与 Workbench 之间的代理层、IDE 自身的重连看不到；隐藏标签页的定时器会被浏览器节流（心跳间隔可能被拉长到 1 分钟）。
+门禁 verify_network_watch。

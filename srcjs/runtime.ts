@@ -109,6 +109,7 @@ import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-t
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFileOpenClient } from "./file-open";
 import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
+import { useNetworkWatch, type RecordFn } from "./network-watch";
 import {
   AppMessageRepository,
   BROWSER_MESSAGE_WINDOW,
@@ -379,6 +380,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       monitor.close();
     };
   }, [diagnosticsKey]); // config identity is intentionally excluded; key contains every validated primitive.
+  // Plan 212: heartbeat + network events around a blank Viewer (Job only). Events
+  // wait in browser storage until the diagnostics monitor exists.
+  const networkRecordRef = useRef<() => RecordFn | undefined>(() => undefined);
+  networkRecordRef.current = () => {
+    const monitor = diagnosticsMonitorRef.current;
+    return monitor ? (event, metrics) => monitor.record(event, metrics) : undefined;
+  };
+  useNetworkWatch(inputId, config, networkRecordRef);
   const lazyToolResults = useRef<LazyToolResultClient>(null!);
   const lazyFullText = useRef<LazyFullTextClient>(null!);
   if (!lazyToolResults.current) {

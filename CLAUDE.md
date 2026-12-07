@@ -77,7 +77,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
   页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
   `R/addin-viewer-restore.R` 在最后一个页面**因任何原因**离开（Quit/disable 除外；9043 起，现场见过 Workbench 不重载 IDE、只清空 Viewer，
-  页面离开时 unload=none）且 10 s（9053 起；原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
+  页面离开时 unload=none）且 6 s（9054 起；9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
   **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
   `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
   `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
@@ -115,10 +115,17 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
   `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
   `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，
-  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 10。实例文件带 `host_id`
+  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 6（9054 起，9053 为 10）。实例文件带 `host_id`
   （`.aui_host_id()` = 主机名 + `/proc/self/ns/pid`）；`.aui_instance_gone_here()`：别的主机从不判死/写 vanished/删文件，旧格式文件须停止刷新
   （`.aui_instance_stale_secs()` = max(300, 5 × 刷新周期)）且 pid 不在才清理。门禁 `verify_viewer_restore.R`（主会话重显用重设框架地址，
   不要导航 IDE 页——往返缓存会留住带活页面的旧页）、`verify_instance_remote_host.R`。
+
+- **白屏前后的网络诊断（Plan 212，9054，`R/addin-network-watch.R`、`srcjs/network-watch.ts`）**：仅 Job（随 viewerRestore），addon `networkWatch`
+  （每进程随机 `key`，不是 nonce；`heartbeatSecs` = option `shinyAssistantUI.network_heartbeat_secs`，默认 15、最小 5、0 关）。页面心跳 `<id>_page_ping` →
+  `<id>:page-pong`；offline/online、WebSocket close（code）/重连、pagehide 同步写 localStorage `aui-net:v1:<key>`（≤ 50 条/页、≤ 4 页、≤ 32 KB），
+  有诊断 monitor 且已连接时报 `network_event`（live）；别的页面留下的（含 page_left 或静默 ≥ max(30 s, 2 个心跳)）作为 previous_page 补报并附 `heartbeat_summary`；
+  补报行带 `delayMs`（真实时刻 = ts − delayMs）。`page_session` 每行新增 pings/pingAgoMs/rttP50Ms/rttMaxMs/offlineCount/offlineAgoMs（start/restore 为 0）。
+  白屏后查：`shinyAssistantUI:::.addin_network_report()`。门禁 `verify_network_watch.R`（CDP 断网 + 关 WebSocket + 清空框架）。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
