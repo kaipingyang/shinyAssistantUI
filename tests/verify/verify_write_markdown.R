@@ -183,7 +183,9 @@ chk("history Write Source remains byte-identical", isTRUE(value(sprintf(
   as.character(toJSON(history_content, auto_unbox = TRUE))
 ))))
 chk("history is completed and has no approval form", isTRUE(value(
-  "!document.querySelector('.aui-shiny-approval') && document.body.innerText.includes('File written')"
+  # 9046 moved the result text behind the collapsed card header (summary only), so
+  # check the card state instead of the result text "File written".
+  "!document.querySelector('.aui-shiny-approval') && !document.querySelector('[data-status=running],[data-status=requires-action]') && document.querySelectorAll('[data-arg-view=markdown]').length>=1"
 )))
 chk("no browser console/runtime errors", length(console_errors) == 0,
     if (length(console_errors)) paste(console_errors, collapse = " | ") else "0 errors")

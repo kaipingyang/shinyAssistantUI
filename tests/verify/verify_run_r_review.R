@@ -49,7 +49,8 @@ main <- function() {
     shiny::runApp("tests/verify/run_r_review_app.R", host = "127.0.0.1",
                   port = port, launch.browser = FALSE)
   }, args = list(project = project, home_lib = home_lib, port = port),
-  env = c(callr::rcmd_safe_env(), HOME = fake_home, AUI_REVIEW_URL = review_url,
+  env = c(callr::rcmd_safe_env(), HOME = fake_home, SHINYASSISTANTUI_HOME = file.path(fake_home, ".shinyassistantui"),
+          AUI_REVIEW_URL = review_url,
           AUI_THREAD_FILE = thread_file, R_LIBS_USER = home_lib),
   stdout = logs[[1]], stderr = logs[[2]], user_profile = FALSE, system_profile = FALSE)
   for (i in seq_len(200L)) {

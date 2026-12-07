@@ -27,6 +27,9 @@ server <- function(input, output, session) {
   lastmsg <<- reactiveVal("")
   assistantUIServer(
     "chat", handler = handler,
+    # Plan 148: inline file references need a backend confirmation; this fixture
+    # treats every referenced path as openable.
+    file_reference_resolver = function(path, thread_id = NULL, project = NULL) path,
     on_open_file = function(path, line = NULL) opened(paste0(path, ":", line %||% "")),
     # 模拟捕获:返回 list(ok/output),触发 :console-result → 前端自动把结果喂给 Claude。
     on_run_in_console = function(code) { ran(code); list(ok = TRUE, output = "RESULT_42", error = "") }

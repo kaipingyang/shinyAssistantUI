@@ -182,7 +182,8 @@ verify_performance_observability <- function() {
     shiny::runApp(shinyApp(ui, server), host = "127.0.0.1", port = port, launch.browser = FALSE)
   }, args = list(home_lib = home_lib, root = root, port = port),
   stdout = stdout, stderr = stderr, supervise = TRUE,
-  env = c(R_LIBS_USER = home_lib, HOME = root))
+  # Pin storage under the fixture HOME even when the runner exports SHINYASSISTANTUI_HOME.
+  env = c(R_LIBS_USER = home_lib, HOME = root, SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui")))
   ready <- wait_until(function() app$is_alive() && any(grepl(
     "Listening on", read_log(stderr), fixed = TRUE
   )), 25)
@@ -273,8 +274,9 @@ verify_performance_observability <- function() {
 
   click("button[aria-label='Performance diagnostics']")
   check("memory v4 has a real timestamp", wait_until(function() timestamp("aui_memory_sample_time") > 0))
-  check("v4 envelope remains exact", isTRUE(value(
-    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===4&&v.sample===null&&Object.keys(v).length===6})()"
+  # OPT-007 made v5 the default protocol; the visible envelope keeps its v4 shape.
+  check("visible envelope keeps its exact shape (v4/v5)", isTRUE(value(
+    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return (v.version===4||v.version===5)&&v.sample===null&&Object.keys(v).length===6})()"
   )))
   check("performance panel is inside the viewport", isTRUE(value(
     "(()=>{const r=document.querySelector('[data-slot=aui_performance_orb] [role=status]').getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth})()"

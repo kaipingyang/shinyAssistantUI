@@ -83,7 +83,10 @@ start_app <- function(root, port, project, home, bin, sessions) {
   out <- file.path(root, "app.out"); err <- file.path(root, "app.err")
   app <- callr::r_bg(function(project, port, home, bin, sessions) {
     Sys.setenv(HOME = home, PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
-               SHINYASSISTANTUI_KIRO_SESSIONS_DIR = sessions)
+               SHINYASSISTANTUI_KIRO_SESSIONS_DIR = sessions,
+               # The runner may export its own SHINYASSISTANTUI_HOME; the gate reads
+               # the state from this fixture HOME, so pin storage there.
+               SHINYASSISTANTUI_HOME = file.path(home, ".shinyassistantui"))
     suppressPackageStartupMessages({ library(shiny); library(shinyAssistantUI) })
     app <- shinyAssistantUI:::.claude_chat_app(project, prewarm = FALSE, backend = "kiro")
     shiny::runApp(app, host = "127.0.0.1", port = port, launch.browser = FALSE)
