@@ -5,7 +5,10 @@
 #   a configured label  option `shinyAssistantUI.library_labels` (named character,
 #                   label = library path) or env var SHINYASSISTANTUI_LIBRARY_LABELS
 #                   ("Dev shared=/path;Stable shared=/path"),
+#   the LIBRARY_LABEL file  first line of <installed package>/LIBRARY_LABEL, written by
+#                   a publish script after installing into a shared library (9056),
 #   "other library" anything else.
+# Order: configured label > LIBRARY_LABEL file > Home library > other library.
 
 .aui_addin_mode_label <- function(backend, workspace) {
   kiro <- identical(backend, "kiro")
@@ -34,6 +37,17 @@
                   vapply(parts, function(p) trimws(p[[1L]]), ""))
 }
 
+# First line of <package>/LIBRARY_LABEL, trimmed, at most 40 characters; NULL if absent/empty.
+.aui_library_label_file <- function(package_path) {
+  if (!is.character(package_path) || length(package_path) != 1L || is.na(package_path)) return(NULL)
+  path <- file.path(package_path, "LIBRARY_LABEL")
+  if (!file.exists(path)) return(NULL)
+  first <- tryCatch(readLines(path, n = 1L, warn = FALSE), error = function(e) character())
+  label <- if (length(first)) trimws(first[[1L]]) else ""
+  if (!nzchar(label)) return(NULL)
+  substr(label, 1L, 40L)
+}
+
 # `package_path`: the installed package directory (find.package()).
 .aui_library_label <- function(package_path) {
   lib <- .aui_norm_dir(if (is.character(package_path) && length(package_path) == 1L &&
@@ -43,6 +57,8 @@
   for (label in names(labels)) {
     if (identical(.aui_norm_dir(labels[[label]]), lib)) return(label)
   }
+  file_label <- .aui_library_label_file(package_path)
+  if (!is.null(file_label)) return(file_label)
   user <- strsplit(Sys.getenv("R_LIBS_USER", ""), .Platform$path.sep, fixed = TRUE)[[1L]]
   if (length(user) && identical(.aui_norm_dir(user[[1L]]), lib)) return("Home library")
   "other library"

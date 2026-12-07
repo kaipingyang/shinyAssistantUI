@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.7.9056
+
+- **空闲的插件 Job 几乎不再占 CPU**：一个开着页面、什么都不做的插件 Job，原来每分钟要用约 12 秒 CPU，现在约 0.1–0.2 秒（同一台机器同一分钟对比）。两处原因：
+  - shiny 的主循环把 `later::next_op_secs()`（秒）当成毫秒传给 `httpuv::service()`，只要有 later 定时器在排队（内存守卫每 5 秒、实例刷新每 60 秒），每轮只等 1–5 毫秒，一分钟空转约 25,000 次。shiny 1.8.1、1.14.0、1.15.0.9000 都是这样。插件的 Background Job 现在只在自己的进程里修正这个单位，并且只认这几种已知写法，别的写法一律不动；option `shinyAssistantUI.fix_shiny_service_timeout = FALSE` 可关闭。
+  - run_r 审查服务原来每 100 毫秒轮询一次 nanonext 套接字，现在改成收到请求时由 nanonext 回调（旧版 nanonext 仍退回轮询）。
+- **后台任务的审批不再“点了没反应”**：一个审批如果在它所属的回复结束时还在等（比如前台回复结束后，后台任务才请求批准），以前回复结束时会把这个审批悄悄丢掉：卡片还在，点批准/拒绝却没有任何效果，任务一直等下去。现在回复结束后审批仍然有效，可以照常批准或拒绝；之后归档、删除对话或关闭页面，也会把它结算为拒绝。另外，对话归档或删除之后、页面关闭之后才到达的审批会立刻按拒绝处理，不再无人应答地挂起；页面断开但回复保持运行时（Job 方式），这类审批交给下一个打开的页面。`test-cross-session-concurrency.R` 里两个时好时坏的测试就是这个问题，现在在 4 路并发下连跑 16 次全部通过。
+- **默认展开的工具结果不再被合并收起**：工具结果自己要求默认展开时（`defaultOpen = TRUE`，例如 HTML 报告），不再被并进折叠的“工具 ×N”一行里，每个结果各自显示。
+- **共享库可以显示自己的名字**：Job 版本行和 Settings 里的库标签，除了 option / 环境变量之外，也会读取已安装包目录下的 `LIBRARY_LABEL` 文件（第一行，最多 40 个字符）。发布脚本装进共享库后写入一行（如 `Stable shared`）即可，仓库里不需要写任何库路径。优先级：option / 环境变量 > `LIBRARY_LABEL` 文件 > Home library > other library。
+- **门禁更新**（只改门禁，不改插件行为）：`verify_write_markdown`、`verify_styles`、`verify_performance_observability`、`verify_addin_runtime_refresh`、`verify_kiro_cli_version`、`verify_run_r_review`、`verify_markdown`、`verify_openfile_cwd_prefix` 等按现行行为更新，理由写在各自的改动旁。
+
 # shinyAssistantUI 0.5.7.9055
 
 - **打开和恢复时先显示加载画面**：插件页面一到就显示加载画面（转圈 + 一行字），不再先白屏几秒等插件脚本跑完。平时写 “Starting…”，连上 R 后写 “Loading conversations…”；白屏后被自动放回 Viewer 的页面写 “Restoring your conversation…”，插件挂载后接着显示历史骨架，直到原来的对话加载出来（最长 8 秒）。超过 30 秒还没加载出来，或者连接断了，加载画面会换成提示“如果一直不变，请从 Addins 菜单重新打开”，不会一直转圈。只改了插件页面：插件页面上的脚本改为延迟执行（`defer`），公开的 `assistantUIOutput()` 不变。

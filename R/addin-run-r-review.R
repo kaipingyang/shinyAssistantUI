@@ -237,31 +237,65 @@
     try(close(sock), silent = TRUE)
     invisible(TRUE)
   }
+  # One received request: keep its context for the reply, re-arm, hand it over.
+  # Returns FALSE when the server had to stop.
+  take <- function() {
+    data <- state$aio$data
+    respond <- responder_for(state$ctx)
+    if (nanonext::is_error_value(data)) {
+      # Receive failed (e.g. socket closing): re-arm once instead of spinning on
+      # immediately-failing receives.
+      if (!arm()) shutdown()
+      return(NA)
+    }
+    if (!arm()) {
+      respond(list(decision = "reject", reason = "unavailable"))
+      shutdown()
+      return(FALSE)
+    }
+    service$request(data, respond)
+    TRUE
+  }
+  # 9056: wait for the next request without polling. nanonext resolves a promise
+  # for the receive when it completes (posted to the later loop), so an idle Job
+  # does no work; the old 100 ms poll woke Shiny ~600 times a minute (~12 s CPU).
+  event_driven <- requireNamespace("promises", quietly = TRUE) &&
+    is.function(utils::getS3method("as.promise", "recvAio", optional = TRUE,
+                                   envir = asNamespace("promises")))
+  wait_next <- function() {
+    if (!isTRUE(state$active)) return(invisible(NULL))
+    p <- tryCatch(promises::as.promise(state$aio), error = function(e) NULL)
+    if (is.null(p)) return(later::later(service_loop, poll))
+    promises::then(p,
+      onFulfilled = function(value) {
+        if (!isTRUE(state$active)) return(invisible(NULL))
+        outcome <- take()
+        if (isTRUE(outcome)) wait_next()
+        else if (is.na(outcome) && isTRUE(state$active)) later::later(wait_next, 1)
+        invisible(NULL)
+      },
+      onRejected = function(error) {
+        if (!isTRUE(state$active)) return(invisible(NULL))
+        # The receive failed: re-arm and try again after a pause.
+        if (!arm()) shutdown() else later::later(wait_next, 1)
+        invisible(NULL)
+      })
+    invisible(NULL)
+  }
+  # Fallback without promise support in nanonext: poll.
   service_loop <- function() {
     if (!isTRUE(state$active)) return(invisible(NULL))
     delay <- poll
     while (isTRUE(state$active) &&
            !isTRUE(tryCatch(nanonext::unresolved(state$aio), error = function(e) FALSE))) {
-      data <- state$aio$data
-      respond <- responder_for(state$ctx)
-      if (nanonext::is_error_value(data)) {
-        # Receive failed (e.g. socket closing): re-arm once and back off instead of
-        # spinning on immediately-failing receives.
-        if (!arm()) shutdown()
-        delay <- max(poll, 1)
-        break
-      }
-      if (!arm()) {
-        respond(list(decision = "reject", reason = "unavailable"))
-        shutdown()
-        break
-      }
-      service$request(data, respond)
+      outcome <- take()
+      if (is.na(outcome)) { delay <- max(poll, 1); break }
+      if (!isTRUE(outcome)) break
     }
     if (isTRUE(state$active)) later::later(service_loop, delay)
     invisible(NULL)
   }
-  later::later(service_loop, poll)
+  if (event_driven) wait_next() else later::later(service_loop, poll)
   list(url = url, close = shutdown)
 }
 

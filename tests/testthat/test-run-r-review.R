@@ -348,3 +348,26 @@ test_that("a browser sync request resends every pending review and the setting",
     expect_identical(r$box$response$reason, "stopped")
   })
 })
+
+test_that("an idle review server does not poll (9056: it cost ~12 s CPU per minute in the Job)", {
+  skip_if_not_installed("nanonext")
+  skip_if_not_installed("later")
+  skip_if_not_installed("promises")
+  url <- paste0("ipc://", tempfile("review-idle-", fileext = ".sock"))
+  service <- shinyAssistantUI:::.new_run_r_review_service(enabled = function() TRUE)
+  calls <- 0L
+  real_later <- later::later
+  testthat::local_mocked_bindings(
+    later = function(func, delay = 0, loop = later::current_loop()) {
+      calls <<- calls + 1L
+      real_later(func, delay, loop)
+    },
+    .package = "later"
+  )
+  server <- shinyAssistantUI:::.start_run_r_review_server(url, service)
+  on.exit(server$close(), add = TRUE)
+  deadline <- Sys.time() + 1
+  while (Sys.time() < deadline) later::run_now(0.05)
+  # One second idle: a 100 ms poll schedules ~10 timers; an event-driven server none.
+  expect_lte(calls, 1L)
+})

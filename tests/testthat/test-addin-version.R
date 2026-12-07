@@ -70,3 +70,37 @@ test_that("the Job prints the version line once the app is serving", {
   scheduled[[1]][[1]]()
   expect_equal(printed, "[ADDIN] shinyAssistantUI 1.2.3 · Kiro Chat · other library")
 })
+
+test_that("a LIBRARY_LABEL file in the installed package names the library (9056)", {
+  lib <- withr::local_tempdir()
+  pkg <- file.path(lib, "shinyAssistantUI"); dir.create(pkg)
+  withr::local_options(shinyAssistantUI.library_labels = NULL)
+  withr::local_envvar(SHINYASSISTANTUI_LIBRARY_LABELS = "", R_LIBS_USER = withr::local_tempdir())
+  expect_identical(.aui_library_label(pkg), "other library")
+  writeLines("Stable shared", file.path(pkg, "LIBRARY_LABEL"))
+  expect_identical(.aui_library_label(pkg), "Stable shared")
+  # Only the first line, trimmed, and kept short.
+  writeLines(c("  Dev shared  ", "ignored"), file.path(pkg, "LIBRARY_LABEL"))
+  expect_identical(.aui_library_label(pkg), "Dev shared")
+  writeLines(strrep("x", 200), file.path(pkg, "LIBRARY_LABEL"))
+  expect_identical(nchar(.aui_library_label(pkg)), 40L)
+  writeLines("", file.path(pkg, "LIBRARY_LABEL"))
+  expect_identical(.aui_library_label(pkg), "other library")
+})
+
+test_that("a configured label wins over the LIBRARY_LABEL file", {
+  lib <- withr::local_tempdir()
+  pkg <- file.path(lib, "shinyAssistantUI"); dir.create(pkg)
+  writeLines("Stable shared", file.path(pkg, "LIBRARY_LABEL"))
+  withr::local_options(shinyAssistantUI.library_labels = c("Team test" = lib))
+  expect_identical(.aui_library_label(pkg), "Team test")
+})
+
+test_that("the LIBRARY_LABEL file wins over the Home library check", {
+  lib <- withr::local_tempdir()
+  pkg <- file.path(lib, "shinyAssistantUI"); dir.create(pkg)
+  writeLines("Pinned copy", file.path(pkg, "LIBRARY_LABEL"))
+  withr::local_options(shinyAssistantUI.library_labels = NULL)
+  withr::local_envvar(SHINYASSISTANTUI_LIBRARY_LABELS = "", R_LIBS_USER = lib)
+  expect_identical(.aui_library_label(pkg), "Pinned copy")
+})

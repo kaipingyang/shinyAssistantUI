@@ -112,6 +112,12 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   （option `shinyAssistantUI.instance_refresh_secs`，默认 60）和新页面连上时比对，变化发 `<id>:package-changed` / addon `packageWatch` → 顶部提示条 + Quit。
   门禁 `verify_package_reinstall.R` 只动它自己复制的私有库。**用户在 Home 库跑插件时，门禁一律装临时库，不重装 Home 库。**
 
+- **空闲 CPU 与后台审批（9056）**：shiny `serviceApp()` 把 `later::next_op_secs()`（秒）当毫秒，有 later 定时器排队时每轮只等 1–5 ms；
+  Job 进程里 `.aui_apply_shiny_service_fix()`（`R/addin-shiny-loop.R`）只对已知写法修正单位（option `shinyAssistantUI.fix_shiny_service_timeout`）。
+  不要再加短周期的 `later` 轮询（run_r 审查服务已改为 nanonext promise 回调）。`release_run_ownership()` 不再删掉仍在等的审批 resolver，
+  只解除 run 绑定；归档/删除/关页之后才注册的审批立即拒绝（保持运行时交给下一页）。`defaultOpen` 的结果不并进 `Tool ×N`。
+  库标签可读已安装包目录下的 `LIBRARY_LABEL` 文件（发布脚本写入）。
+
 - **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
   `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
   `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，

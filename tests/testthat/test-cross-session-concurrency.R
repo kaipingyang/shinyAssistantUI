@@ -541,7 +541,7 @@ test_that("session end settles an approval registered after foreground completio
 })
 
 
-# Plan 212 (9056): an approval that only registers after the thread was archived,
+# 9056: an approval that only registers after the thread was archived,
 # or after the page session ended, used to wait forever. Under load the two tests
 # above hit this window (the 20 ms timer fired after the archive / session end).
 # These pin the window open: registration is 0.5 s after the archive / close.
@@ -643,7 +643,7 @@ test_that("with kept replies, a late approval after the page ended goes to the n
   })
 })
 
-# Plan 212 (9056): root cause of the flaky "registered after foreground completion"
+# 9056: root cause of the flaky "registered after foreground completion"
 # tests. When the run's promise settled after a background approval had registered,
 # release_run_ownership() removed that resolver without settling it: the approval
 # promise hung forever and a click on the card found nothing. Pinned here by
