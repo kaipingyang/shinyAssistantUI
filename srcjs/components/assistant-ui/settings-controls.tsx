@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { AddinVersionLine } from "./addin-version-line";
 import { createPortal } from "react-dom";
 import { useInspector } from "../../inspector";
 import { SettingsIcon, XIcon } from "lucide-react";
@@ -672,6 +673,11 @@ export function SidebarSettings() {
             <p className="text-muted-foreground mt-6 text-[11px] leading-4">
               Settings apply only after backend confirmation.
             </p>
+            {config.addinVersion && (
+              <div className="mt-3 border-t pt-2">
+                <AddinVersionLine info={config.addinVersion} />
+              </div>
+            )}
           </div>
         </div>
       </div>

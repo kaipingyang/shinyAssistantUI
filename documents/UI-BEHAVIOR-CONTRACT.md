@@ -158,3 +158,10 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 1. A Background Job serves its page from its own copy of the page assets: reinstalling or updating the package while it runs never leaves a newly opened page blank.
 2. Within a minute of the change (and at once for a page that connects later) every page shows a banner at the top: "being reinstalled" while the installation is missing or locked, then "was updated to X; this window still runs Y". It names the running version, never the agent, and has a Quit button that asks for the usual confirmation. Nothing restarts by itself.
 3. When the Job could not make its copy, Viewer restore no longer reopens a page it cannot render; the Job output says to stop it and reopen from the Addins menu.
+
+## Boot screen, version and popover headers (0.5.7.9055; gate `verify_boot_and_version.R`)
+
+1. The addin page paints a boot screen (spinner + one line) before the bundle runs: "Starting…", then "Loading conversations…" once connected. A page the Viewer restore brought back says "Restoring your conversation…" from its first paint and then shows a history skeleton until the conversation it reopens has loaded (at most 8 s). The screen is gone once the app has mounted. If nothing happens for 30 s, or the connection drops first, it says how to recover (reopen from the Addins menu) instead of spinning forever. Pages built with the public `assistantUIOutput()` have no boot screen and load as before.
+2. The Background Job prints `[ADDIN] shinyAssistantUI <version> · <addin> · <library label>` after "Listening on". Settings ends with the same text in muted type and a copy button; the Quit confirmation shows it too. A library is named by a label (Home library, a configured label, other library), never by its path.
+3. Every quick popover (Background activity, MCP servers, Context usage, Performance) has a fixed header: title on the left, "Open in panel →" on the right as a blue pill on a light-blue ground. Only the body below the header scrolls.
+4. Tool tiles: Edit / Write are indigo; Agent stays a visibly different purple.

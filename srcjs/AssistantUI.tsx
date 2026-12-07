@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, forwardRef, lazy, Suspense, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, forwardRef, lazy, Suspense, type ReactNode } from "react";
 import { AssistantRuntimeProvider, AssistantModalPrimitive } from "@assistant-ui/react";
 
 // Build-time flag (vite define, default false). When false, the devtools dynamic import below
@@ -15,6 +15,8 @@ import { Thread } from "@/components/assistant-ui/thread";
 import { ThreadList } from "@/components/assistant-ui/thread-list";
 import { ThreadSidebar, SidebarToggleButton, useSidebarCollapse } from "@/components/assistant-ui/thread-sidebar";
 import { SidebarSettings } from "@/components/assistant-ui/settings-controls";
+import { parseAddinVersionAddon } from "./addin-version-addon";
+import { useBootScreen } from "./boot-screen";
 import { WorkingDirBar } from "@/components/assistant-ui/working-dir-bar";
 import { useShinyRuntime } from "./runtime";
 import { mergeSlashCommands, resolveAgentLabel } from "./helpers";
@@ -29,7 +31,7 @@ import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
-import { useViewerRestore, usePageViewReport } from "./viewer-restore";
+import { parseViewerRestoreTarget, useViewerRestore, usePageViewReport } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
 import { usePackageWatch } from "./package-watch-addon";
@@ -96,6 +98,14 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   useViewerRestore(inputId, config);
   // Plan 211: tell the Job which conversation this page shows, so a restored page reopens it.
   usePageViewReport(inputId, config, rt.runtime.thread.composer, rt.currentThreadId, rt.currentProject);
+  // LOCAL-010: remove the addin page's boot screen once mounted (after the restored
+  // conversation's history when this page came back through the Viewer restore).
+  const restoreThreadId = useMemo(() => parseViewerRestoreTarget(config)?.threadId ?? null, [config]);
+  const messageCount = useSyncExternalStore(
+    useCallback((notify: () => void) => rt.runtime.thread.subscribe(notify), [rt.runtime]),
+    () => rt.runtime.thread.getState().messages.length,
+  );
+  useBootScreen(restoreThreadId, { currentThreadId: rt.currentThreadId, readingHistory: rt.readingHistory, messageCount });
   // Plan 196: right-hand inspector drawer (Activity, Performance).
   const rootRef = useRef<HTMLDivElement>(null);
   const inspectorTabs: InspectorTab[] = ["activity"];
@@ -269,6 +279,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     runREnabled: rt.runREnabled,
     setRunREnabled: rt.setRunREnabled,
     agentLabel: resolveAgentLabel(config),
+    addinVersion: parseAddinVersionAddon(config),
     showClaudeEditsInRStudio: rt.showClaudeEditsInRStudio,
     setShowClaudeEditsInRStudio: rt.setShowClaudeEditsInRStudio,
     autoStartCopilotApi: rt.autoStartCopilotApi,

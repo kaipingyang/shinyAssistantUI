@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { useShinyConfig } from "../../shiny-config-context";
 import { useInspector } from "../../inspector";
 import type { McpApi, McpServerView } from "../../mcp-status";
+import { PopoverHeader } from "./popover-header";
 
 const STATUS_LABEL: Record<McpServerView["status"], string> = {
   connected: "Connected", failed: "Failed", "needs-auth": "Needs sign-in",
@@ -103,15 +104,12 @@ export const McpStatusChip: FC<{ api: McpApi; onOpenPanel?: () => void }> = ({ a
     <div ref={rootRef} data-slot="aui_mcp_root" className="shrink-0">
       {open && (
         <div role="dialog" aria-label="MCP servers" data-slot="aui_mcp_panel"
-          className="absolute inset-x-0 bottom-full z-30 mb-2 max-h-[50vh] overflow-y-auto rounded-xl border border-border bg-background p-2 shadow-lg">
-          <McpServerList api={api} />
-          {onOpenPanel && (
-            <button type="button" data-slot="aui_mcp_open_panel"
-              onClick={() => { setOpen(false); onOpenPanel(); }}
-              className="mt-1 w-full rounded-md px-2 py-1 text-left text-xs text-primary hover:bg-muted/60">
-              Open in panel →
-            </button>
-          )}
+          className="absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-lg">
+          <PopoverHeader title="MCP servers" chipSlot="aui_mcp_open_panel"
+            onOpenPanel={onOpenPanel ? () => { setOpen(false); onOpenPanel(); } : undefined} />
+          <div data-slot="aui_popover_body" className="min-h-0 flex-1 overflow-y-auto p-2">
+            <McpServerList api={api} />
+          </div>
         </div>
       )}
       <button type="button" data-slot="aui_mcp_status" data-severity={summary.severity}

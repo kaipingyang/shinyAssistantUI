@@ -177,6 +177,10 @@ chk("many tasks: Open in panel is in view and clickable at the top", isTRUE(ev(p
   "const p=document.querySelector('[data-slot=aui_background_panel]').getBoundingClientRect();",
   "const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);",
   "return r.top>=0&&r.bottom<=innerHeight&&r.top-p.top<40&&(hit===b||b.contains(hit))})()"))))
+# LOCAL-013 (0.5.7.9055): a blue pill, also on a page that loads Bootstrap.
+chk("Open in panel is a blue pill (LOCAL-013)", isTRUE(ev(paste0(
+  "(()=>{const s=getComputedStyle(document.querySelector('[data-slot=aui_background_open_panel]'));",
+  "return s.backgroundColor==='rgb(230, 239, 252)'&&s.color==='rgb(29, 78, 216)'&&parseFloat(s.borderTopLeftRadius)>=8})()"))))
 shot("07-many-tasks")
 close_panel()
 

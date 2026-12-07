@@ -2,6 +2,7 @@
 
 // Plan 199 (OPT-038 step 5): a small context ring in the status line, a quick
 // popover, and the inspector's Context tab (categories, breakdown, memory files).
+import { PopoverHeader } from "./popover-header";
 import { useEffect, useRef, useState, type FC } from "react";
 import { RefreshCwIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -113,15 +114,12 @@ export const ContextStatusEntry: FC<{ api: ContextViewApi; percent?: number; onO
     <div ref={rootRef} data-slot="aui_context_root" className="shrink-0">
       {open && (
         <div role="dialog" aria-label="Context usage" data-slot="aui_context_panel"
-          className="absolute inset-x-0 bottom-full z-30 mb-2 max-h-[50vh] overflow-y-auto rounded-xl border border-border bg-background p-2 shadow-lg">
-          {view ? <Summary view={view} /> : <EmptyText api={api} />}
-          {onOpenPanel && (
-            <button type="button" data-slot="aui_context_open_panel"
-              onClick={() => { setOpen(false); onOpenPanel(); }}
-              className="mt-1 w-full rounded-md px-2 py-1 text-left text-xs text-primary hover:bg-muted/60">
-              Open in panel →
-            </button>
-          )}
+          className="absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-lg">
+          <PopoverHeader title="Context usage" chipSlot="aui_context_open_panel"
+            onOpenPanel={onOpenPanel ? () => { setOpen(false); onOpenPanel(); } : undefined} />
+          <div data-slot="aui_popover_body" className="min-h-0 flex-1 overflow-y-auto p-2">
+            {view ? <Summary view={view} /> : <EmptyText api={api} />}
+          </div>
         </div>
       )}
       <button type="button" data-slot="aui_context_status" aria-expanded={open} aria-haspopup="dialog"

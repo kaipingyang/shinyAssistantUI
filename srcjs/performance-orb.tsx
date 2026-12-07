@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LongTaskObservation } from "./diagnostics";
 import { useAgentLabel } from "./shiny-config-context";
 import type { MemoryGuardState, MemoryMonitorCpu, MemoryMonitorSample } from "./memory-monitor-addon";
+import { PopoverHeader } from "./components/assistant-ui/popover-header";
 
 export type PerformanceOrbSnapshot = {
   expanded: boolean;
@@ -564,14 +565,12 @@ export function PerformanceOrb({
       </button>
       {state.expanded && !detailsInDrawer && (
         <div ref={panelRef} id={contentId} role="status" aria-live="polite" style={panelLimits}
-          className="bg-popover text-popover-foreground absolute end-0 bottom-11 w-64 overflow-y-auto rounded-lg border p-3 text-xs shadow-lg">
-          <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} />
-          {onOpenPanel && (
-            <button type="button" data-slot="aui_performance_open_panel" onClick={onOpenPanel}
-              className="text-primary hover:bg-muted/60 mt-2 w-full rounded px-1 py-1 text-left text-xs">
-              Open in panel →
-            </button>
-          )}
+          data-slot="aui_performance_panel"
+          className="bg-popover text-popover-foreground absolute end-0 bottom-11 flex w-64 flex-col overflow-hidden rounded-lg border text-xs shadow-lg">
+          <PopoverHeader title="Performance" chipSlot="aui_performance_open_panel" onOpenPanel={onOpenPanel} />
+          <div data-slot="aui_popover_body" className="min-h-0 flex-1 overflow-y-auto p-3">
+            <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} />
+          </div>
         </div>
       )}
     </div>

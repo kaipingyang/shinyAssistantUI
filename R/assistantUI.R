@@ -62,13 +62,15 @@ assistantUIOutput <- function(outputId, width = "100%", height = "600px",
   assets
 }
 
-.assistantui_dependency <- function() {
+# LOCAL-010: `defer = TRUE` only on the addin page (its boot screen paints first);
+# assistantUIOutput() keeps the synchronous script.
+.assistantui_dependency <- function(defer = FALSE) {
   assets <- .assistantui_job_assets()
   htmltools::htmlDependency(
     name       = "shinyAssistantUI",
     version    = if (!is.null(assets)) assets$version else .assistantui_widget_version(),
     src        = c(file = if (!is.null(assets)) assets$dir else system.file("www", package = "shinyAssistantUI")),
-    script     = "shinyAssistantUI.js",
+    script     = if (isTRUE(defer)) list(src = "shinyAssistantUI.js", defer = NA) else "shinyAssistantUI.js",
     stylesheet = "style.css"
   )
 }

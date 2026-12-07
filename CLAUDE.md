@@ -126,6 +126,13 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   有诊断 monitor 且已连接时报 `network_event`（live）；别的页面留下的（含 page_left 或静默 ≥ max(30 s, 2 个心跳)）作为 previous_page 补报并附 `heartbeat_summary`；
   补报行带 `delayMs`（真实时刻 = ts − delayMs）。`page_session` 每行新增 pings/pingAgoMs/rttP50Ms/rttMaxMs/offlineCount/offlineAgoMs（start/restore 为 0）。
   白屏后查：`shinyAssistantUI:::.addin_network_report()`。门禁 `verify_network_watch.R`（CDP 断网 + 关 WebSocket + 清空框架）。
+- **加载画面、版本号、弹出框标题栏（9055）**：插件页面（仅 `.claude_chat_ui()` / `.addin_page_ui()`，按请求生成）bundle 用
+  `.assistantui_dependency(defer = TRUE)`，body 第一个元素是 `.addin_boot_screen()`（`#aui-boot`，data-phase；Viewer 恢复待接的页面为 restoring，
+  `viewer_restore$restore_pending()`）；`srcjs/boot-screen.ts`：`initBootScreen()`（入口，跟随 shiny:connected/disconnected）+ `useBootScreen()`（挂载后移除；
+  恢复时历史骨架 ≤ 8 s）；内联定时器 30 s 后换提示。**公开 `assistantUIOutput()` 不要加 defer**（renderUI 场景）。版本：`R/addin-version.R`，
+  Job 在 runApp 前 `later` 排一行版本，addon `addinVersion` → Settings 底部（`AddinVersionLine`）与 Quit 确认框；库只显示标签，共享库标签来自
+  option `shinyAssistantUI.library_labels` / 环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（仓库里不写路径）。快速弹出框统一用 `PopoverHeader`
+  （`aui_popover_header` / `aui_popover_body`，胶囊 `.aui-open-panel-chip`）。Edit/Write 方块靛蓝，Agent 墨色 `#8E35C9`。门禁 `verify_boot_and_version.R`。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
