@@ -555,3 +555,11 @@ pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 non
 - 配色：Edit/Write 靛蓝 `#ECEEFE`/`#4338CA`；Agent 墨色挪到 `#8E35C9`（与靛蓝色相差 ≥ 25°，单元测试守住）。
 - 弹出框：共享 `PopoverHeader`（`data-slot=aui_popover_header`，内容 `aui_popover_body`），胶囊 `.aui-open-panel-chip` 用 Read 方块的蓝色。
 
+
+### OPT-051 空闲 Job CPU 与后台审批结算　【完成，P1；0.5.7.9056】
+- 空闲 CPU（LOCAL-014）：一个开着页面的空闲插件 Job 每分钟约 12 s CPU。Rprof 与 later/httpuv 计数显示：run_r 审查服务每 100 ms 轮询（约 600 次/分钟），且 shiny `serviceApp()` 把 `later::next_op_secs()`（秒）当毫秒传给 `httpuv::service()`，只要有 later 定时器排队就每轮只等 1–5 ms（约 25,000 轮/分钟）。shiny 1.8.1 / 1.14.0 / 1.15.0.9000 都是这样，应向上游报告。
+  处理：Job 进程里 `.aui_apply_shiny_service_fix()` 只对已知写法把该项乘 1000（`R/addin-shiny-loop.R`，option 可关）；审查服务改为 nanonext 的 promise 回调（旧 nanonext 退回轮询）。同机同分钟：关 7.0 s/分钟、开 0.13 s/分钟。
+  未改：主会话的 R 控制台服务（`.addin_start_r_console_server`）仍每 100 ms 轮询并每次最多阻塞 150 ms 等待，在用户的 R 会话里，留作后续。
+- 审批：`release_run_ownership()` 删掉仍在等的审批 resolver 而不结算 → 后台任务的审批卡片点了无效、任务永远等待。改为解除与回复的绑定（run = NULL），cancel 句柄按 resolver 比较；归档/删除/关页之后才注册的审批立即拒绝（保持运行时交给下一页）。
+- `Tool ×N` 合并跳过 `defaultOpen = TRUE` 的结果（HTML 报告等），`verify_html_lazy_mount.R` 由此恢复通过。
+- 库标签：已安装包目录下 `LIBRARY_LABEL` 文件（发布脚本写入）。

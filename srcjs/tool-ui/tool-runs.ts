@@ -69,8 +69,9 @@ export function computeMessageRuns(messages: readonly MessageLike[]): Map<string
     let i = 0;
     while (i < seq.length) {
       let j = i + 1;
-      while (j < seq.length && keys[j] === keys[i]) j++;
-      if (j - i >= 2) {
+      // A null key (a result shown open, 9056) never joins a run.
+      while (j < seq.length && keys[i] !== null && keys[j] === keys[i]) j++;
+      if (keys[i] !== null && j - i >= 2) {
         const members = seq.slice(i, j);
         const parts = members.map((m) => m.part);
         const { name, count } = runToolName(parts.map((p) => p.toolName));

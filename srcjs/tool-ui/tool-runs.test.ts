@@ -61,3 +61,25 @@ describe("Plan 207: total web search results on a run", () => {
     expect(bash.get("a")).not.toHaveProperty("results");
   });
 });
+
+// 9056: a result its tool asked to show open (artifact.defaultOpen, e.g. HTML
+// reports) never hides inside a collapsed "Tool ×N" run (verify_html_lazy_mount).
+describe("results meant to be shown open", () => {
+  it("do not join a run", () => {
+    const open = { artifact: { resultType: "html", defaultOpen: true } };
+    const runs = computeMessageRuns([msg("a", "render_report", open), msg("b", "render_report", open), msg("c", "render_report", open)]);
+    expect(runs.size).toBe(0);
+  });
+  it("split a run without joining it", () => {
+    const runs = computeMessageRuns([msg("a", "Bash"), msg("b", "Bash"),
+      msg("h", "Bash", { artifact: { defaultOpen: true } }), msg("c", "Bash"), msg("d", "Bash")]);
+    expect(runs.get("a")).toMatchObject({ role: "head", count: 2 });
+    expect(runs.has("h")).toBe(false);
+    expect(runs.get("c")).toMatchObject({ role: "head", count: 2 });
+  });
+  it("defaultOpen false still joins", () => {
+    const closed = { artifact: { defaultOpen: false } };
+    const runs = computeMessageRuns([msg("a", "Read", closed), msg("b", "Read", closed)]);
+    expect(runs.get("a")).toMatchObject({ role: "head", count: 2 });
+  });
+});

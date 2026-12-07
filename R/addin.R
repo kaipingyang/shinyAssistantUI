@@ -1898,6 +1898,9 @@
     # LOCAL-011: which shinyAssistantUI this Job runs (after Shiny's "Listening on").
     tryCatch(.aui_announce_version(.aui_addin_version_info(backend_id, identical(mode, "workspace"))),
              error = function(e) NULL)
+    # LOCAL-014 (9056): shiny's loop mixes seconds and milliseconds; without this an
+    # idle Job used ~7 s CPU a minute. Job process only (R/addin-shiny-loop.R).
+    .aui_apply_shiny_service_fix()
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
     result

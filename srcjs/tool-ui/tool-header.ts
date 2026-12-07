@@ -215,6 +215,9 @@ const parentOf = (p: PartLike): string => {
  * the same tool under the same parent share a key; an internal step (ToolSearch)
  * takes the key of the next real tool in the sequence, else the previous one.
  */
+const showsOpen = (p: PartLike): boolean =>
+  (p.artifact as { defaultOpen?: unknown } | undefined)?.defaultOpen === true;
+
 export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {
   const keys: (string | null)[] = parts.map(() => null);
   let i = 0;
@@ -225,6 +228,9 @@ export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {
     const own = (k: number) => `group-run:${parts[k]!.toolName ?? "tool"}::${parentOf(parts[k]!)}`;
     for (let k = i; k < j; k++) {
       const p = parts[k]!;
+      // 9056: a result shown open on purpose (artifact.defaultOpen, e.g. HTML
+      // reports) stays a card of its own instead of hiding in a collapsed run.
+      if (showsOpen(p)) { keys[k] = null; continue; }
       if (!INTERNAL_TOOLS.has(p.toolName ?? "")) { keys[k] = own(k); continue; }
       let found: string | null = null;
       for (let n = k + 1; n < j && !found; n++) {
