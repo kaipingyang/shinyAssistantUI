@@ -7,7 +7,7 @@ suppressPackageStartupMessages({
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project_root <- "<shared>/shinyAssistantUI"
-home_library <- "~/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9327L
 stdout_path <- "/tmp/claude-workspace-browser.out"
 stderr_path <- "/tmp/claude-workspace-browser.err"

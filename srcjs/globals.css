@@ -1,7 +1,9 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @source ".";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.aui-dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -43,6 +45,8 @@
 
 :root {
   --radius: 0.625rem;
+  --aui-link-color: #2563eb;
+  --aui-link-hover-color: #1d4ed8;
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
   --card: oklch(1 0 0);
@@ -71,7 +75,9 @@
   --sidebar-ring: oklch(0.705 0.015 286.067);
 }
 
-.dark {
+.aui-dark {
+  --aui-link-color: #60a5fa;
+  --aui-link-hover-color: #93c5fd;
   --background: oklch(0.141 0.005 285.823);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.21 0.006 285.885);
@@ -104,6 +110,13 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* OPT-018 (Plan 186): the widget owns its text colour. A host page in Bootstrap dark
+     mode (bslib input_dark_mode) sets a light inherited body colour that would otherwise
+     paint light-on-light inside our light surfaces. Base layer: utilities still win. */
+  .assistantUI,
+  .aui-root {
+    color: var(--foreground);
+  }
 }
 
 /* Bootstrap 5 defines .grid { grid-template-columns: repeat(12, 1fr) } which overrides
@@ -112,6 +125,63 @@
   grid-template-columns: revert-layer;
   --bs-columns: revert-layer;
   --bs-gap: revert-layer;
+}
+
+
+/* Bootstrap's spacing utilities share Tailwind's class names but use another scale for
+   3-5 (1rem / 1.5rem / 3rem vs 0.75rem / 1rem / 1.25rem) and are unlayered !important,
+   so inside the widget they silently won (e.g. Markdown lists indented by 3rem + 2rem).
+   Roll them back to the Tailwind utilities; 0-2 and auto are identical in both. */
+.aui-root :is(.m-3,.m-4,.m-5) { margin: revert-layer !important; }
+.aui-root :is(.mt-3,.mt-4,.mt-5) { margin-top: revert-layer !important; }
+.aui-root :is(.mb-3,.mb-4,.mb-5) { margin-bottom: revert-layer !important; }
+.aui-root :is(.ms-3,.ms-4,.ms-5) { margin-left: revert-layer !important; }
+.aui-root :is(.me-3,.me-4,.me-5) { margin-right: revert-layer !important; }
+.aui-root :is(.mx-3,.mx-4,.mx-5) { margin-left: revert-layer !important; margin-right: revert-layer !important; }
+.aui-root :is(.my-3,.my-4,.my-5) { margin-top: revert-layer !important; margin-bottom: revert-layer !important; }
+.aui-root :is(.p-3,.p-4,.p-5) { padding: revert-layer !important; }
+.aui-root :is(.pt-3,.pt-4,.pt-5) { padding-top: revert-layer !important; }
+.aui-root :is(.pb-3,.pb-4,.pb-5) { padding-bottom: revert-layer !important; }
+.aui-root :is(.ps-3,.ps-4,.ps-5) { padding-left: revert-layer !important; }
+.aui-root :is(.pe-3,.pe-4,.pe-5) { padding-right: revert-layer !important; }
+.aui-root :is(.px-3,.px-4,.px-5) { padding-left: revert-layer !important; padding-right: revert-layer !important; }
+.aui-root :is(.py-3,.py-4,.py-5) { padding-top: revert-layer !important; padding-bottom: revert-layer !important; }
+/* Bootstrap's reboot indents every list by 2rem; Markdown lists set their own indent. */
+.aui-root :is(ul, ol) { padding-left: revert-layer; }
+/* Bootstrap's reboot makes controls inherit font-size/line-height, unlayered, beating text-xs. */
+.aui-root :is(button, input, select, textarea) { font-size: revert-layer; line-height: revert-layer; }
+
+/* Roll back Bootstrap's unlayered !important colors, not Tailwind's hover variants. */
+.aui-root .bg-primary {
+  background-color: revert-layer !important;
+}
+
+.aui-root .text-primary {
+  color: revert-layer !important;
+}
+
+/* Web links stay distinct from the neutral button primary and the host theme. */
+.aui-root a.aui-web-link[href] {
+  color: var(--aui-link-color);
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+.aui-root a.aui-web-link[href]:hover,
+.aui-root a.aui-web-link[href]:focus-visible {
+  color: var(--aui-link-hover-color);
+}
+
+.aui-root a.aui-web-link[href]:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* bslib's unlayered code colors must not hide confirmed vs unresolved references. */
+.aui-root code.aui-md-inline-code {
+  background-color: revert-layer;
+  color: revert-layer;
 }
 
 /* Image-only user messages render an empty text part (<p><span data-status></span></p>)
@@ -174,6 +244,16 @@
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] {
   font-size: var(--aui-assistant-font-size);
   line-height: var(--aui-assistant-line-height);
+}
+
+/* Plan 172: message rows own the vertical spacing; outer Markdown block margins must not
+   leak through the row and widen text<->tool or turn gaps. !important: a bslib host
+   ships Bootstrap `.my-3 { margin: 1rem !important }`, which beats the Tailwind utilities. */
+[data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] .aui-md > :first-child {
+  margin-top: 0 !important;
+}
+[data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] .aui-md > :last-child {
+  margin-bottom: 0 !important;
 }
 
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] :is(pre, code),
@@ -239,4 +319,263 @@
   .aui-md-h5, .aui-md-h6
 ) {
   font-size: 0.875em !important;
+}
+
+/* Plan 166: the assistant-ui A2UI vocabulary renders unstyled markup; give every
+   A2UI surface (AskUserForm and others) a readable, theme-aware layout. */
+[data-slot="aui_a2ui_surface"] {
+  margin-block: 0.5rem;
+  max-width: 40rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: var(--color-background);
+  padding: 0.875rem 1rem;
+  font-size: 0.875rem;
+}
+[data-slot="aui_a2ui_surface"] [data-aui="col"] { display: flex; flex-direction: column; gap: 0.5rem; }
+[data-slot="aui_a2ui_surface"] [data-aui="row"] { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+/* Side-by-side form cells share the row and wrap on narrow viewers. */
+[data-slot="aui_a2ui_surface"] [data-aui="row"] > [data-aui="col"] { flex: 1 1 14rem; min-width: 0; align-self: stretch; }
+[data-slot="aui_a2ui_surface"] [data-aui="card"] {
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+/* AskUserForm uses the full chat column, like the AskUserQuestion card. */
+[data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"] { max-width: none; }
+[data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"]
+  :is([data-aui="input"], [data-aui="datepicker"], [data-aui="select"]) { max-width: none; }
+/* A long AskUserForm keeps its button row visible at the bottom of the chat viewport. */
+[data-slot="aui_a2ui_surface"][data-surface-id^="ask-form-"] [data-aui="col"] > [data-aui="row"]:last-child:has(> [data-aui="button"]) {
+  position: sticky;
+  /* Stop above the sticky composer footer (published by useFooterHeightVar). */
+  bottom: var(--aui-thread-footer-height, 0px);
+  /* No z-index: the composer footer (later in the DOM) stays on top when the form
+     itself is still below the visible area. */
+  background: var(--color-background);
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+/* Inside a section or a side-by-side cell, inputs line up with the full width. */
+[data-slot="aui_a2ui_surface"] :is([data-aui="card"], [data-aui="row"] > [data-aui="col"])
+  :is([data-aui="input"], [data-aui="datepicker"], [data-aui="select"]) { max-width: none; }
+[data-slot="aui_a2ui_surface"] [data-aui="header"] { font-size: 1rem; font-weight: 600; margin: 0 0 0.25rem; }
+[data-slot="aui_a2ui_surface"] [data-aui="caption"] { margin: 0; font-size: 0.75rem; color: var(--color-muted-foreground); }
+[data-slot="aui_a2ui_surface"] [data-aui="markdown"] { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-slot="aui_a2ui_surface"] [data-aui="markdown"]:empty { display: none; }
+[data-slot="aui_a2ui_surface"] :is([data-aui="input"], [data-aui="datepicker"], [data-aui="select"]) {
+  width: 100%;
+  max-width: 28rem;
+  border: 1px solid var(--color-input);
+  border-radius: 0.375rem;
+  background: var(--color-background);
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+}
+[data-slot="aui_a2ui_surface"] [data-aui="input"][data-aui-multiline="true"] { min-height: 4rem; resize: vertical; }
+[data-slot="aui_a2ui_surface"] :is([data-aui="input"], [data-aui="datepicker"], [data-aui="select"]):focus-visible,
+[data-slot="aui_a2ui_surface"] [data-aui="button"]:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 1px;
+}
+[data-slot="aui_a2ui_surface"] :is([data-aui="radiogroup"], [data-aui="checkboxgroup"]) {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; border: 0; margin: 0; padding: 0;
+}
+[data-slot="aui_a2ui_surface"] :is([data-aui="radiogroup-option"], [data-aui="checkboxgroup-option"], [data-aui="checkbox"]) {
+  display: inline-flex; align-items: center; gap: 0.375rem; cursor: pointer;
+}
+[data-slot="aui_a2ui_surface"] [data-aui="button"] {
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-background);
+  padding: 0.3rem 0.875rem;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+[data-slot="aui_a2ui_surface"] [data-aui="row"] > [data-aui="button"]:first-child {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+[data-slot="aui_a2ui_surface"] [data-aui="button"]:hover { filter: brightness(0.96); }
+[data-slot="aui_a2ui_surface"] [data-aui="divider"] { border: 0; border-top: 1px solid var(--color-border); }
+
+/* Plan 191: a reasoning block keeps its gap only before answer text. Before a
+   tool card it uses the tool spacing, and at the end of a message (the tool
+   card follows as the next message) it adds nothing: the message gap applies.
+   !important: Bootstrap ships its own `.mb-4{margin-bottom:1.5rem!important}`. */
+.aui-root [data-slot="aui_chain-of-thought"] > [data-slot="reasoning-root"]:not(:last-child) {
+  margin-bottom: 0.5rem !important;
+}
+
+.aui-root [data-slot="aui_assistant-message-content"] > [data-slot="aui_chain-of-thought"]:last-child > [data-slot="reasoning-root"]:last-child {
+  margin-bottom: 0 !important;
+}
+
+/* Settings: a section whose rows all render nothing (capability absent) hides. */
+.aui-root .aui-settings-section:not(:has(> :not(.aui-settings-section-title))) {
+  display: none;
+}
+
+/* Plan 192 polish: the reasoning block follows the assistant text size like the
+   tool cards (default 14 px, unchanged). Its trigger and content used a fixed
+   text-sm before. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger,
+[data-slot="aui_assistant-message-content"] .aui-reasoning-content {
+  font-size: var(--aui-tool-primary-size);
+  line-height: var(--aui-tool-primary-line-height);
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-content :is(p, li, pre, code) {
+  font-size: inherit;
+  line-height: inherit;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger-icon {
+  width: calc(var(--aui-tool-primary-size) + 2px);
+  height: calc(var(--aui-tool-primary-size) + 2px);
+}
+
+/* Plan 192 polish: notice bars (service status, claude-kiro, kiro-cli, interrupted
+   turn) wrap their buttons below the text in a narrow pane instead of squeezing
+   the text into a one-word column. */
+.aui-root .aui-notice-text {
+  /* The basis is capped too: line breaking uses it, so the icon stays on the text row. */
+  flex: 1 1 min(14rem, calc(100% - 1.75rem));
+  min-width: 0;
+}
+
+/* Plan 195: the whole reasoning block (frame, header row, opened text) scales
+   with the assistant text size, not only its letters. Spacing is in em of the
+   tool size, so Default (14 px) keeps exactly the old 8/12/6/24 px values.
+   !important: bslib's Bootstrap ships `.px-3/.py-2 { … !important }`. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-root {
+  font-size: var(--aui-tool-primary-size);
+  padding: 0.5715em 0.857em !important;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-trigger {
+  padding-block: 0.4286em !important;
+  gap: 0.5715em !important;
+}
+[data-slot="aui_assistant-message-content"] .aui-reasoning-text {
+  padding-inline-start: 1.7143em !important;
+  padding-block: 0.5715em !important;
+}
+/* space-y-4 puts margin-block-end on all but the last paragraph. */
+[data-slot="aui_assistant-message-content"] .aui-reasoning-text-content > :not(:last-child) {
+  margin-block-end: 1.1428em !important;
+}
+
+/* Plan 200 (OPT-038 step 6): one style for every status-line entry under the
+   composer (MCP, context ring, artifacts). Bootstrap's reboot gives <button> an
+   unlayered `font-size: inherit` that beats Tailwind's text-xs. */
+.aui-root .aui-status-entry {
+  font-size: 0.75rem !important;
+  line-height: 1rem !important;
+  white-space: nowrap;
+}
+/* Section headings inside the inspector drawer (Bootstrap sizes h4 at 1.5rem). */
+.aui-root [data-slot="aui_inspector"] h4 {
+  font-size: 11px !important;
+  line-height: 1rem !important;
+  font-weight: 500 !important;
+  margin: 0 0 0.25rem !important;
+}
+
+/* Plan 202 / LOCAL-003: the background activity line under the composer shows each
+   state as a light chip with a darker text of the same hue: running (blue, with a
+   slow breathing dot), waiting for an approval (amber), failed (red), just finished
+   (grey). Widget variables, so the host's Bootstrap utilities cannot change them;
+   each text/background pair is at least 4.5:1. */
+.aui-root {
+  --aui-chip-running-bg: #DBEAFE; --aui-chip-running-fg: #1D4ED8;
+  --aui-chip-approval-bg: #FEF3C7; --aui-chip-approval-fg: #92400E;
+  --aui-chip-failed-bg: #FEE2E2; --aui-chip-failed-fg: #B91C1C;
+  --aui-chip-finished-bg: #F1F5F9; --aui-chip-finished-fg: #475569;
+}
+/* LOCAL-004 (0.5.7.9050): the tool kind icon in a 24px light tile tinted by kind,
+   the same light-ground / deep-ink family as the activity chips above. Running →
+   spinner in the tile; failed → red dot in the tile's top-right corner. Light
+   palette only while the built-in dark palette is paused (OPT-018). */
+.aui-root {
+  --aui-tile-shell-bg: #ECEFF3; --aui-tile-shell-fg: #3D4656;
+  --aui-tile-read-bg: #E6EFFC;  --aui-tile-read-fg: #1D4ED8;
+  --aui-tile-edit-bg: #ECEEFE;  --aui-tile-edit-fg: #4338CA;
+  --aui-tile-web-bg: #E1F4FB;   --aui-tile-web-fg: #0B6B8F;
+  --aui-tile-agent-bg: #F4E8FD; --aui-tile-agent-fg: #8E35C9;
+  --aui-tile-mcp-bg: #DEF5EE;   --aui-tile-mcp-fg: #0F7A5C;
+  --aui-tile-other-bg: #EEF0F3; --aui-tile-other-fg: #5B6474;
+  --aui-tile-failed: #DC2626;
+}
+.aui-root .aui-tool-tile {
+  position: relative; display: inline-grid; place-items: center; flex-shrink: 0;
+  width: 24px; height: 24px; border-radius: 7px;
+  background-color: var(--aui-tile-other-bg); color: var(--aui-tile-other-fg);
+}
+.aui-root .aui-tool-tile .aui-tool-tile-icon { width: 15px; height: 15px; }
+.aui-root .aui-tool-tile[data-tone="shell"] { background-color: var(--aui-tile-shell-bg); color: var(--aui-tile-shell-fg); }
+.aui-root .aui-tool-tile[data-tone="read"]  { background-color: var(--aui-tile-read-bg);  color: var(--aui-tile-read-fg); }
+.aui-root .aui-tool-tile[data-tone="edit"]  { background-color: var(--aui-tile-edit-bg);  color: var(--aui-tile-edit-fg); }
+.aui-root .aui-tool-tile[data-tone="web"]   { background-color: var(--aui-tile-web-bg);   color: var(--aui-tile-web-fg); }
+.aui-root .aui-tool-tile[data-tone="agent"] { background-color: var(--aui-tile-agent-bg); color: var(--aui-tile-agent-fg); }
+.aui-root .aui-tool-tile[data-tone="mcp"]   { background-color: var(--aui-tile-mcp-bg);   color: var(--aui-tile-mcp-fg); }
+.aui-root .aui-tool-tile-failed {
+  position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
+  background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);
+}
+/* LOCAL-013 (0.5.7.9055): "Open in panel →" chip in every quick popover header. */
+.aui-root .aui-open-panel-chip {
+  /* Unlayered on purpose: Bootstrap's reboot sets button { border-radius: 0 } outside
+     any layer, which would square the pill on host pages that load Bootstrap. */
+  border-radius: 999px;
+  background-color: var(--aui-tile-read-bg); color: var(--aui-tile-read-fg);
+  transition: background-color 120ms ease;
+}
+.aui-root .aui-open-panel-chip:hover { background-color: #D6E4FA; }
+.aui-root .aui-open-panel-chip:focus-visible { outline: 2px solid var(--aui-tile-read-fg); outline-offset: 1px; }
+.aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
+.aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.aui-root .aui-activity-sep { display: none; }
+.aui-root .aui-activity-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 18px; padding: 0 7px; border-radius: 999px;
+  font-size: 11.5px; line-height: 16px; font-weight: 500; white-space: nowrap;
+  background-color: var(--aui-chip-finished-bg); color: var(--aui-chip-finished-fg);
+}
+.aui-root .aui-activity-chip[data-segment="running"] { background-color: var(--aui-chip-running-bg); color: var(--aui-chip-running-fg); font-weight: 600; }
+.aui-root .aui-activity-chip[data-segment="approval"] { background-color: var(--aui-chip-approval-bg); color: var(--aui-chip-approval-fg); font-weight: 600; }
+.aui-root .aui-activity-chip[data-segment="failed"] { background-color: var(--aui-chip-failed-bg); color: var(--aui-chip-failed-fg); font-weight: 600; }
+.aui-root .aui-activity-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0;
+  background-color: currentColor;
+  animation: aui-activity-breathe 2.4s ease-in-out infinite;
+}
+@keyframes aui-activity-breathe {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aui-root .aui-activity-bar .aui-activity-dot { animation: none !important; }
+}
+/* "Open in panel →" in the activity popover header uses the link colour. */
+.aui-root .aui-web-link-color { color: var(--aui-link-color); }
+.aui-root .aui-web-link-color:hover { color: var(--aui-link-hover-color); }
+
+/* Plan 205: a merged run of the same tool. Collapsed, its cards stay mounted but
+   hidden, except those that need the user (running, awaiting approval, failed). */
+.aui-root .aui-tool-run[data-open="false"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool:not([data-tool-attention="true"]) {
+  display: none;
+}
+/* The run header and a card header scale with the assistant text size, like the cards. */
+[data-slot="aui_assistant-message-content"] .aui-tool-run-trigger {
+  font-size: var(--aui-tool-primary-size);
+  line-height: var(--aui-tool-primary-line-height);
+}
+/* Cross-message runs (one tool call per message): the first message carries the
+   run header; when closed, its card and every member row hide unless they need
+   the user. */
+.aui-root [data-tool-run-open="false"] .aui-shiny-tool:not([data-tool-attention="true"]) {
+  display: none;
+}
+.aui-root [data-slot="aui_message-slot"]:has([data-tool-run-role="member"][data-tool-run-open="false"]):not(:has([data-tool-attention="true"])) {
+  display: none !important;
 }

@@ -12,7 +12,7 @@ test_that("release_session 断开并移除该 session 对应线程的 client", {
   saveRDS(list(t1 = "sid-1"), smap)   # thread t1 → session sid-1
 
   testthat::local_mocked_bindings(.new_claude_client = function(options) client)
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", permission_prompt_tool_name = "stdio",
                    include_partial_messages = TRUE),
     session_map_path = smap

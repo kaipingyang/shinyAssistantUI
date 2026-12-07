@@ -1,10 +1,397 @@
-# shinyAssistantUI 0.5.7
+# shinyAssistantUI 0.5.8
+
+面向用户的更新摘要（0.5.7 之后的全部开发版）。
+
+## Kiro 后端与上手
+
+- 新增 **Kiro Chat** 和 **Kiro Workspace** 两个插件入口，使用 `kiro-cli acp`；会话与终端里的 kiro-cli 共享，历史直接从会话文件显示。
+- Kiro 默认使用新引擎（v3），旧版 kiro-cli 会提示升级；找不到 kiro-cli 时可以一键安装，没有 Kiro API key 时给出设置入口。
+- 随包附带 claude-kiro 安装器，在 Settings 里随时打开；保存 key 后自动重连 Kiro 代理。
+- Kiro 页面的文案不再提 Claude；Kiro 也有 MCP 标签。
+
+## 页面断开，后台不中断
+
+- 插件以 Background Job 运行时，Viewer 被清空、页面刷新或断开，正在进行的回复继续在后台执行；重新打开页面会接回这条回复，显示运行中和 Stop。
+- 中途被打断的会话（例如 R 会话重启）能接着做：点提示条或输入“继续”。
+- 断线后自动重连；重启 R 后重新打开插件，能接上仍在运行的后台 Job。
+- 后台任务请求批准时，审批卡片在新页面上照常可用；回复结束后才到的审批也能正常批准或拒绝，不会再“点了没反应”。
+
+## Viewer 白屏自动恢复
+
+- Workbench 或 RStudio 把 Viewer 清空时，插件约 6 秒后自动重新显示，直接回到原来的对话，输入框里没发出去的草稿也会带回来。
+- 恢复和打开时先显示加载画面（“Starting…” / “Restoring your conversation…”），不再是一片空白；超过 30 秒仍未加载出来时给出提示。
+- 记录白屏前后的网络情况（断网、连接断开、往返延迟），排查时可用 `shinyAssistantUI:::.addin_network_report()` 查看。
+- 插件运行中包被重装时，页面不再白屏，顶部提示“已更新”，点 Quit 后从 Addins 菜单重新打开即可用上新版本。
+- 想彻底关闭插件请用左上角的 **Quit addin**。
+
+## 推荐：把插件放进 RStudio Sidebar
+
+- RStudio 2026.10 及以上：在命令面板（Ctrl+Shift+P）运行 **Show/Hide Sidebar**，在空的 Sidebar 里点 **Configure Panes…**（或 **Tools → Global Options → Pane Layout**），在 Sidebar 一列勾选 **Viewer** 并确定。插件就会显示在全高度的侧边栏里，Console 保持空闲；这是一次性的 RStudio 布局设置。Viewer 全屏按钮在 Sidebar 中同样可用。
+
+## 工具卡与界面
+
+- 工具卡标题改成 Claude Code CLI 的写法，右侧显示结果摘要（行数、增删行、退出码、搜索结果数）；连续的同一工具合并成“工具 ×N”一行。
+- 每类工具的图标放在浅色小方块里：命令行灰、读文件蓝、改写文件靛蓝、网页天蓝、子代理紫、MCP 青绿；运行中显示转圈，失败时右上角红点。
+- 展开和收起工具卡、思考过程不再闪烁。
+- 新增右侧检查器抽屉：Activity、MCP、Context、Performance、子代理实时输出、Artifacts 都在这里；状态行的小图标弹出摘要，弹出框顶部的蓝色 “Open in panel →” 打开抽屉。
+- 输入框下方的后台活动栏用浅色小块显示各类任务的状态，失败数标红。
+- Settings 改为分类设置页，底部显示当前版本和所在库；Quit 确认框里也显示版本。
+- 网页搜索与抓取的工具卡显示摘要；修复插件里的间距和字号被 Bootstrap 改掉。
+
+## 侧栏与历史
+
+- 侧栏同一个对话不再显示成两条；切换项目或新建对话不再堆出空的 “New chat” 行。
+- 历史搜索可以跳到命中的消息；切换到很大的会话不再一片空白，超大历史分页加载更快。
+
+## 性能与资源
+
+- 空闲的插件 Job 几乎不再占 CPU（每分钟约 12 秒降到约 0.1 秒）；原因是 Shiny 的事件循环把秒当毫秒用，已在插件 Job 里修正并报告上游（rstudio/shiny#4498）。
+- 空闲 30 分钟的 Claude Code 进程自动关闭，下次发消息时自动接上；关闭时不再留下孤儿进程。
+- Performance 面板增加 CPU 与卡顿监控；大工具卡和含大量内容的历史不再卡顿。
+
+## 诊断与运维
+
+- 新增 `addin_status()`：查看插件 Job 的状态、端口、版本和最近的启停记录；在别的 Workbench 会话或 Pod 里查看时，不再把正在运行的 Job 误判为已退出。
+- Background Job 面板启动时打印一行版本、模式和所在库。
+- 存储目录统一为 `~/.shinyassistantui/`，旧目录自动迁移且保留不删。
+
+## 修复
+
+- 修复恢复会话时误报 “did not produce a user-visible response”；回复结束后输入框上方不再残留 “Initializing…”。
+- 修复 Quit 确认框被挡住、窄窗口下提示条和工具条重叠；深色系统主题下保持浅色、可读。
+- 修复机器繁忙时诊断日志静默关闭。
+- 随包的 claude-kiro 安装器不再包含任何绝对路径。
+
+逐条的开发版记录见下方 0.5.7.9001 – 0.5.7.9056 各节。
+
+# shinyAssistantUI 0.5.7.9056
+
+- **空闲的插件 Job 几乎不再占 CPU**：一个开着页面、什么都不做的插件 Job，原来每分钟要用约 12 秒 CPU，现在约 0.1–0.2 秒（同一台机器同一分钟对比）。两处原因：
+  - shiny 的主循环把 `later::next_op_secs()`（秒）当成毫秒传给 `httpuv::service()`，只要有 later 定时器在排队（内存守卫每 5 秒、实例刷新每 60 秒），每轮只等 1–5 毫秒，一分钟空转约 25,000 次。shiny 1.8.1、1.14.0、1.15.0.9000 都是这样。插件的 Background Job 现在只在自己的进程里修正这个单位，并且只认这几种已知写法，别的写法一律不动；option `shinyAssistantUI.fix_shiny_service_timeout = FALSE` 可关闭。
+  - run_r 审查服务原来每 100 毫秒轮询一次 nanonext 套接字，现在改成收到请求时由 nanonext 回调（旧版 nanonext 仍退回轮询）。
+- **后台任务的审批不再“点了没反应”**：一个审批如果在它所属的回复结束时还在等（比如前台回复结束后，后台任务才请求批准），以前回复结束时会把这个审批悄悄丢掉：卡片还在，点批准/拒绝却没有任何效果，任务一直等下去。现在回复结束后审批仍然有效，可以照常批准或拒绝；之后归档、删除对话或关闭页面，也会把它结算为拒绝。另外，对话归档或删除之后、页面关闭之后才到达的审批会立刻按拒绝处理，不再无人应答地挂起；页面断开但回复保持运行时（Job 方式），这类审批交给下一个打开的页面。`test-cross-session-concurrency.R` 里两个时好时坏的测试就是这个问题，现在在 4 路并发下连跑 16 次全部通过。
+- **默认展开的工具结果不再被合并收起**：工具结果自己要求默认展开时（`defaultOpen = TRUE`，例如 HTML 报告），不再被并进折叠的“工具 ×N”一行里，每个结果各自显示。
+- **共享库可以显示自己的名字**：Job 版本行和 Settings 里的库标签，除了 option / 环境变量之外，也会读取已安装包目录下的 `LIBRARY_LABEL` 文件（第一行，最多 40 个字符）。发布脚本装进共享库后写入一行（如 `Stable shared`）即可，仓库里不需要写任何库路径。优先级：option / 环境变量 > `LIBRARY_LABEL` 文件 > Home library > other library。
+- **门禁更新**（只改门禁，不改插件行为）：`verify_write_markdown`、`verify_styles`、`verify_performance_observability`、`verify_addin_runtime_refresh`、`verify_kiro_cli_version`、`verify_run_r_review`、`verify_markdown`、`verify_openfile_cwd_prefix` 等按现行行为更新，理由写在各自的改动旁。
+
+# shinyAssistantUI 0.5.7.9055
+
+- **打开和恢复时先显示加载画面**：插件页面一到就显示加载画面（转圈 + 一行字），不再先白屏几秒等插件脚本跑完。平时写 “Starting…”，连上 R 后写 “Loading conversations…”；白屏后被自动放回 Viewer 的页面写 “Restoring your conversation…”，插件挂载后接着显示历史骨架，直到原来的对话加载出来（最长 8 秒）。超过 30 秒还没加载出来，或者连接断了，加载画面会换成提示“如果一直不变，请从 Addins 菜单重新打开”，不会一直转圈。只改了插件页面：插件页面上的脚本改为延迟执行（`defer`），公开的 `assistantUIOutput()` 不变。
+- **显示当前版本**：插件的 Background Job 启动后，在 “Listening on …” 下面打印一行，例如 `[ADDIN] shinyAssistantUI 0.5.7.9055 · Claude Code Workspace · Home library`；Settings 底部有同样一行浅灰字和复制按钮，Quit 确认框里也会显示。只显示库的标签，不显示路径：用户库显示 “Home library”，其他库显示 “other library”；共享库的名字可用 option `shinyAssistantUI.library_labels`（如 `c("Stable shared" = "<库路径>")`）或环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（`"Dev shared=<路径>;Stable shared=<路径>"`）设置。
+- **Edit / Write 改成靛蓝**：工具卡里 Edit / Write 的小方块从琥珀色改成靛蓝底（`#ECEEFE` / `#4338CA`），和其他冷色调更协调。为了和靛蓝分得开，Agent（子代理）的紫色往紫红方向挪了一点（`#F4E8FD` / `#8E35C9`）。
+- **“Open in panel →” 统一放到弹出框顶部**：Background activity、MCP servers、Context usage、Performance 四个快速弹出框都用同一个固定标题栏，左边标题，右边是蓝字浅蓝底的 “Open in panel →” 小胶囊；只有下面的内容滚动。
+
+# shinyAssistantUI 0.5.7.9054
+
+- **Viewer 白屏恢复再快一些**：插件页面离开 Viewer 后的等待从 10 秒缩短到 6 秒（主会话仍每 1 秒检查一次）。门禁里测得：连接正常时 Viewer 被清空，约 6 秒后插件请求重新显示，约 8 秒后新页面在 Viewer 里显示（含页面加载）。option `shinyAssistantUI.viewer_restore_grace_secs` 仍可调。
+- **白屏前后的网络诊断**（仅插件的 Background Job 方式）：为了确认白屏是不是网络波动引起的，页面现在会记录：
+  - 浏览器断网 / 恢复联网的时刻；
+  - 插件连接（WebSocket）断开的时刻和关闭代码，以及重新连上时断了多久；
+  - 每 15 秒一次心跳的往返延迟（option `shinyAssistantUI.network_heartbeat_secs`，0 关闭），以及页面离开前最后一次心跳是多久以前。
+  这些先存在浏览器本地；白屏时旧页面直接被清掉来不及上报，恢复后的新页面会把它们补报进诊断（`network_event`、`heartbeat_summary`，补报的记录带 `delayMs`，真实时刻 = ts − delayMs），页面会话结束行（`page_session` end）也带上最后一次心跳的摘要。只记时间、次数和关闭代码，不记地址或内容。
+  下次白屏后可在 R 里运行 `shinyAssistantUI:::.addin_network_report()`，列出最近一次页面离开前后 60 秒内的网络记录。
+
+# shinyAssistantUI 0.5.7.9053
+
+- **Viewer 白屏恢复更快**：插件页面离开 Viewer 后，等待从 20 秒缩短到 10 秒，主会话检查从每 2 秒改为每 1 秒，从白屏到恢复大约 12–16 秒。可用 option `shinyAssistantUI.viewer_restore_grace_secs` 调整等待时间。
+- **恢复后回到原来的对话**：页面切换对话或输入草稿时会告诉插件的 Background Job；Job 把页面放回 Viewer 后，新页面直接打开原来的对话（Workspace 里同时切到它的项目），加载历史，输入框里还没发出的草稿也会回来；如果这个对话的回复还在后台跑，照常显示运行中和 Stop。对话已被删除或归档时照旧打开新对话（草稿放进新对话）。RStudio 自己恢复的页面、从 Addins 菜单打开的页面行为不变。
+- **修复：在别的 Workbench 会话或 Pod 里查看插件状态，会把正在运行的插件 Job 误记为已退出**。插件按进程号判断 Job 是否活着，但另一个容器看不到这个进程，于是写了一条 `vanished` 并删掉 Job 的状态文件（最长 60 秒后才会恢复），这期间从 Addins 菜单打开可能起第二个 Job。现在状态文件记录所在主机，别的主机不再判断、记录或删除；`addin_status()` 显示 “on another host”。
+- 包检查：代码里的非 ASCII 字符改为 `\u` 转义；`methods`、`stats` 写进 Imports，`digest` 写进 Suggests；不再用 `:::` 调用本包函数；补齐 `make_claude_handler(backend_provider=)` 与 `assistantUIServer(a2ui_action_handler=, a2ui_error_handler=, keep_runs_on_disconnect=)` 的文档；新增 `cran-comments.md` 说明 C 代码里 `_exit` 的用途。
+
+# shinyAssistantUI 0.5.7.9052
+
+- **修复：插件运行中重装包后 Viewer 白屏**。插件的 Background Job 运行时，如果有人重装了 shinyAssistantUI（例如 `R CMD INSTALL` 装进同一个库），旧 Job 再打开页面时找不到页面资源（`Couldn't normalize path in addResourcePath`），Viewer 一直白屏，Quit 按钮也点不到，只能去 Background Jobs 面板手动停止。现在 Job 启动时把页面资源复制一份，从自己的副本提供页面，重装期间和之后新打开的页面照常显示。
+- **包被重装时页面顶部提示**：Job 每分钟（以及每个新页面连上时）检查安装目录。正在重装时显示 “shinyAssistantUI is being reinstalled …”，装好后显示 “shinyAssistantUI was updated to X; this window still runs Y …”，带 Quit 按钮；不会自动重启，正在进行的回复由你决定何时结束。Job 输出和生命周期日志各记一条（`event=package_changed`）。
+- 包被重装且页面资源副本不可用时，Viewer 自动恢复不再反复重开一个注定打不开的页面，Job 输出里提示停止后从 Addins 菜单重新打开。
+- 已知限制：Job 里还没用过的 R 函数，在包被替换后第一次调用时仍可能报 “lazy-load database is corrupt”。看到提示条后尽快 Quit 并重新打开即可。
+
+# shinyAssistantUI 0.5.7.9051
+
+- **修复：侧栏多出空的 “New chat” 行**。插件打开时自带一个空对话，此前在它还空着时点项目旁的 “New chat”，或者切到别的对话，空对话都会留在侧栏里，越积越多（例如 Workspace 里切换项目再切回后多出一行）。现在：当前对话还空着时点 “New chat” 直接沿用它，不再新加一行；离开一个从未发过消息的空对话时，它的行会被去掉。已经写了草稿、带附件、改过名字、改过权限模式或模型，或者已经发过消息的对话都会保留。
+
+# shinyAssistantUI 0.5.7.9050
+
+- **工具卡图标换成浅色小方块**：每行开头的类型图标放进 24px 的圆角浅色方块，按类型着色：命令行石板灰、读文件与代码搜索蓝、编辑/写入琥珀、网页与搜索天蓝、子代理紫、MCP 青绿、其他灰，和输入框下方活动栏的浅色小块同一色系。工具名加粗，参数改为浅灰等宽字。连续同一工具合并的 “工具 ×N” 行用同样的方块。
+- 工具正在运行时，方块里的图标换成转圈；失败的工具在方块右上角显示红点（合并行里有任何一次失败也显示）。取消的工具不显示红点。
+- **修复：展开或收起工具卡、思考过程时的闪烁**。原来的动画从“自动高度”开始，浏览器无法逐帧过渡：展开时内容先空着再一下子撑开，收起时先保持原高度、约 0.1 秒后整块消失，下面的内容跟着跳。现在高度按实际尺寸逐帧变化，内容不再带模糊效果。
+
+# shinyAssistantUI 0.5.7.9049
+
+- **修复：侧栏里同一个对话显示成两条**。新建对话发出第一条消息后，如果页面没刷新而会话列表又被推送了一次（例如 Workspace 里切换项目再切回来），侧栏会出现两条内容相同、名字不同的对话：一条是第一条消息的开头，另一条是 AI 生成的标题。现在它们合并为一条，显示 AI 标题；正在进行的回复、已显示的消息、草稿和当前选中的对话都不受影响，继续对话仍在同一个会话里。
+- 用刚新建的对话做归档、取消归档和删除，现在作用在它对应的会话上：归档在重新打开插件后仍然有效，删除会真正删掉磁盘上的会话记录（此前用新建对话删除可能删不到、之后又冒出来）。
+
+# shinyAssistantUI 0.5.7.9048
+
+- **重开页面能接回仍在后台运行的回复**：Background Job 方式下页面刷新、白屏或 Viewer 被清空后，正在进行的回复会在后台继续（0.5.7.9044 起）。现在重新打开这个对话时，它会显示为“正在回复”，Stop 按钮可用（点了会真正中断 Claude Code）；之后产生的文字、工具调用等实时显示在新页面上，回复结束时再用完整历史校正一次，最终文字不会重复。
+- 这个回复还没结束时在同一个对话里再发消息，提示改为“上一条回复仍在后台运行，请等它结束或按 Stop 后再发送”，不再只说已有回复在运行。
+- **网页搜索与抓取的工具卡显示摘要**：WebSearch 显示结果条数和最多 3 个来源域名（如 “8 results · example.org, docs.example.com”），连续多次搜索合并成 “WebSearch ×4” 时显示总条数；WebFetch 显示目标域名，失败时附状态码。只显示域名，不显示网址里的查询参数；结果格式认不出时不显示。
+
+# shinyAssistantUI 0.5.7.9047
+
+- **后台活动栏改成浅色小块**：输入框下方的摘要（如 “1 shell running · 1 just finished”）每种状态显示为一个浅色底圆角小块，文字用同色系深色：运行中浅蓝底（块内带缓慢呼吸的圆点）、等待审批浅琥珀底、失败浅红底、刚结束浅灰底。各块形状一致，窄窗口自动换行；文字与底色对比度都在 4.5:1 以上，颜色不受宿主页面样式影响。
+
+# shinyAssistantUI 0.5.7.9046
+
+- **工具卡标题改成 Claude Code CLI 的写法**：去掉每行开头的 “Used tool:”，标题直接是 `工具(参数)`，参数用等宽字体、过长时截断（鼠标悬停看全）；前面加一个线条图标区分工具类型（终端、文件、编辑、搜索、网页、代码搜索、子代理、待办、MCP），MCP 工具显示为 `服务器 · 工具`。
+- **标题右侧显示结果摘要**：Bash 显示退出码（非 0 时红色），Read 显示读了几行，Edit / Write 显示增删行数，其余工具不显示，拿不到可靠数据时也不显示。耗时仍在最右边。
+- **连续的同一工具合并成一行**：例如连续 4 次网页搜索显示为 “WebSearch ×4 · 3.4s”，点开看每一次；中间夹了别的工具就分开；ToolSearch 这类内部步骤并入相邻的那一组。合并行收起时，正在运行、等待审批、已有审批结果（✓ Approved 或 ✕ Denied）或出错的那一条仍然显示在下面，不会被藏起来；子代理里的调用按原来的层级缩进。
+- 修复：实时回复中失败的工具调用（is_error）此前没有被当作失败，现在卡片标题与合并行都会标出失败；展开后的结果显示保持不变。
+
+# shinyAssistantUI 0.5.7.9045
+
+- **新增 `shinyAssistantUI::addin_status()`**：Viewer 白了也能在 Console 里看清插件状态。它列出正在运行的插件后台 Job：进程是否还在、自己的端口能否应答（只检查插件自己的端口，从不连接 RStudio 的端口）、它下面的 Claude Code 进程以及各自空闲了多久；还显示最近的启动和退出记录，以及这个 R 会话最近几次往 Viewer 放了什么（只记录地址和端口）。插件页面空白时，先运行它看原因，再从 Addins 菜单重新打开。
+- **后台 Job 留下完整的启停记录**：分到端口时就记录（`port_allocated`）；退出时记录原因（正常、Quit、出错、被中止，或者事后发现进程已不在 `vanished`）、退出码或信号、运行时长，出错时附一句简短的错误摘要（不含密钥）。
+- **Viewer 调用记录**：打开过插件的 R 会话里，每一次往 Viewer 放内容（插件自己的和其他的）都记一行到 `logs/viewer.log`（最近约 500 行），只记录目标的主机和端口，用来查明“Viewer 指向了一个没人监听的端口”这种白屏是谁造成的。
+- **空闲的 Claude Code 进程自动关闭**：一个对话 30 分钟没有活动，就关掉它的 Claude Code 进程以节省内存；下次在这个对话里发消息会自动恢复会话。正在回复、有后台任务、有待审批、页面断开后仍在跑的回复都不会被关。可用 option `shinyAssistantUI.cli_idle_minutes` 调整（0 表示不关）。
+- **关闭 Claude Code 进程时不再留下孤儿进程**：以前 CLI 被强制结束时，它启动的 MCP 服务器、后台命令可能残留；现在会一并结束。
+- **重启 R 后重新打开插件，能接上仍在运行的后台 Job**：只要那个 Job 还活着、自己的端口能应答，就直接复用；否则清理掉旧记录，不会沿用旧地址。
+- 页面离开的诊断记录增加离开时页面是否可见、距最后一次操作多久。
+
+# shinyAssistantUI 0.5.7.9044
+
+- **页面断开后，后台回复不再中断**：用 Background Job 启动的插件，页面因为白屏、刷新、Viewer 被清空等原因断开时，正在进行的回复不再被取消，Claude Code 会继续做完。重新打开插件并打开这个对话：回复已结束则直接看到完整结果；还没结束则先看到已有内容，结束时整段刷新。断开期间如果有工具在等你审批，会一直等着，不会被自动拒绝；重新打开后审批卡片会再次出现，批准后继续。只有点 Stop 或 Quit addin 才会中断。普通嵌入的组件保持原样（关页面即停止）；Kiro 后端暂保持原行为。
+- 修复：没有任何工具调用的对话，回复结束后的历史同步会失败（内部索引在无工具结果时报错）。
+
+# shinyAssistantUI 0.5.7.9043
+
+- **Viewer 被清空时插件也会自己回来**：9041 只在 IDE 页面整个重新加载时恢复。实际遇到的白屏还有另一种：Workbench 没有重新加载页面，只是把 Viewer 清空了（右键检查只剩空的 body，刷新 Viewer 也没用），这种情况以前不会恢复。现在插件页面不管因为什么离开（Quit 除外），20 秒内没有页面重新连上，就会被放回 Viewer。如果这期间你在 Viewer 里打开了别的内容（例如显示一个图表组件或另一个 Shiny 应用），插件不会把它挤掉。注意：手动清掉 Viewer 里的插件页面后，它也会在 20 秒后回来；要彻底关闭请用 Quit addin。
+- **活动栏只把失败数标红**：有任务失败时，输入框下方的摘要不再整行变红；“N running” 保持蓝色加粗，只有 “N failed” 是红色，“waiting for approval” 是琥珀色，“just finished” 是灰色。
+
+# shinyAssistantUI 0.5.7.9042
+
+- **右侧面板也有开关按钮了**：插件右上角新增一个按钮（和左侧边栏的开关对称），点一下打开右侧检查器面板，回到上次看的标签页（第一次是 Activity）；面板打开时用它自己的关闭按钮收起。
+- **Quit addin 按钮移到左上角最左边**：侧栏展开时在侧栏顶部最左，侧栏收起时在主面板顶部最左；确认框贴着按钮弹出并完整显示。
+- **后台任务状态更醒目**：输入框下方那行按状态上色——有任务在运行时是蓝色加粗并带一个缓慢呼吸的圆点；有审批在等你时是琥珀色并写明 “waiting for approval”；一分钟内有任务失败时是红色并写出失败数；只剩刚结束的任务时恢复灰色。正常运行不会用红色。系统设置了“减少动态效果”时圆点不闪。
+- **任务很多时也能直接打开面板**：后台任务浮层顶部固定一行标题和 **Open in panel →**，下面的任务列表单独滚动，不会再把按钮挤出视野。
+
+# shinyAssistantUI 0.5.7.9041
+
+- **IDE 重新加载后 Viewer 白屏，插件会自己回来**：刷新 Workbench 页面或重新登录后，RStudio 有时不会把插件重新放回 Viewer，Viewer 一片白，但后台 Job 仍在运行（以前只能从 Addins 菜单再打开）。现在插件页面在 IDE 页面卸载时通知后台；若 20 秒内没有页面重新连上，后台请 RStudio 主会话把插件重新显示到 Viewer（后台 Job 本身无法控制 Viewer，所以由打开它的主会话来做；主会话正在运行代码时会等空闲再显示）。只关闭或替换 Viewer 里的插件页、在 Viewer 里看别的内容时不会抢回；Quit addin 之后也不会。
+- **修复：机器繁忙时诊断日志静默关闭**：诊断写入进程启动后插件只等 2 秒，负载高时仅加载包就需要 2–3 秒，导致开启了诊断却没有日志。现在最多等 10 秒（可用 option `shinyAssistantUI.diagnostics_ready_timeout` 调整），只在开启诊断时才会等待。
+
+# shinyAssistantUI 0.5.7.9040
+
+- **Kiro 也有 MCP 标签了**：用 Kiro Chat / Kiro Workspace 时，输入框下方状态行同样显示 **MCP 已连接/总数**，有服务器连不上时变琥珀色；浮层列出每个服务器的状态和失败原因，**Open in panel →** 进入检查器的 MCP 标签，可以对单个服务器 **Reconnect**（通过 Kiro 的 `_kiro/mcp/resetServer`，先显示“Reconnecting…”，连上后变回 Connected）。Kiro 没有启用/停用 MCP 服务器的接口，所以 Kiro 下不显示 Enable/Disable（改 kiro-cli 的 MCP 配置会影响终端里的 kiro-cli）。只把服务器名称、状态、工具数和失败原因发到浏览器；失败原因会截短并去掉网址和像令牌的字符串，服务器的命令、环境变量不会离开 R。
+
+# shinyAssistantUI 0.5.7.9039
+
+- **修复插件里的间距和字号被 Bootstrap 悄悄改掉**：RStudio 插件页面用的 Bootstrap 自带一套和本插件同名的间距类（如 `ms-5`、`px-3`、`p-4`），3–5 档尺寸更大且强制生效，导致列表缩进约 80 px（聊天回复和 Artifacts 里的项目符号列表都偏右）、部分边距偏大、检查器标签和部分按钮文字是 16 px 而不是 12 px。现在插件内统一以自身尺寸为准：列表缩进 20 px，检查器标签 12 px。
+- 公开仓库不再包含内部主机地址：README 里的内部链接改为文字说明；随包的 claude-kiro 安装器副本不再包含团队内部的快速上手文档（安装器本身不受影响）。
+
+# shinyAssistantUI 0.5.7.9038
+
+- **检查器新增 MCP 标签（UI 重构第三步）**：输入框下方状态行出现 **MCP 3/4**（已连接/已启用；有服务器失败时变琥珀色，每轮回答结束后自动刷新）。点开浮层看各服务器状态与失败原因，**Open in panel →** 进右侧检查器的 MCP 标签，可对单个服务器 **Reconnect**、**Enable / Disable**，不用再重开会话。服务器配置（可能含令牌）不会发到浏览器。目前仅 Claude 后端。
+- **子代理实时输出（第四步）**：子代理（Agent 工具）自己写的文字现在会实时转发到检查器的 Activity 标签：每个子代理显示 “Output · 3s ago — 最后一行”，点开看完整内容，结束后在 Recently finished 里保留。这些文字不会混进聊天。
+- **Context 标签（第五步）**：状态行新增上下文圆环和百分比（来自本轮用量）；浮层显示已用/上限和按类别的堆叠条，检查器 Context 标签列出各类别（系统提示、工具、消息、空闲等）、消息构成、记忆文件（只显示文件名）和自动压缩阈值。
+- **Artifacts 并入检查器（第六步）**：不再单独占用右侧 45% 的面板；新 artifact 会打开检查器的 Artifacts 标签（比其他标签宽），多个 artifact 可切换，× 关闭。状态行的 **N artifacts** 可随时重新打开。状态行的各个入口统一为同一字号和样式。
+
+# shinyAssistantUI 0.5.7.9037
+
+- **设置改为分类设置页（UI 重构第二步）**：Settings 不再是侧栏里一长串控件，而是一个居中的设置窗口：左侧是分类目录（Permissions / Model / R and RStudio / Appearance / Diagnostics，只显示有内容的分类），点分类跳到对应位置，滚动时目录高亮跟随；窄窗口时目录变成顶部标签。设置页只放偏好；原来的 “Memory monitor” 实时内存信息移到右侧检查器的 Performance 标签，设置里保留一个 **Open the Performance panel →** 链接。Performance 标签新增守护阈值一行（PSS/RSS 的 soft/hard 上限）。
+
+# shinyAssistantUI 0.5.7.9036
+
+- **右侧检查器抽屉（第一步）**：后台活动和性能信息有了一个可以边聊边看的地方。点输入框下方的活动栏或右下角的 Orb，在小浮层里点 **Open in panel →**，右侧会打开检查器，顶部有 Activity / Performance 标签页。插件够宽（≥ 840 px）时抽屉和聊天区并排、输入框照常可用，打开或关闭时正在读的那一行不会跳动；窄窗口（如 RStudio Viewer 面板）时抽屉浮在聊天区上方，很窄时铺满整个插件。按 Esc 或 × 关闭。
+
+# shinyAssistantUI 0.5.7.9035
+
+- **断线后自动恢复**：离开电脑很久（休眠、网络切换、代理断开空闲连接）后，插件页面与后台的连接会断开，之前只会变灰、什么都点不了。现在页面顶部提示 “Connection to the addin was lost”，回到页面时自动确认后台是否还在，在就重新加载页面并恢复会话（历史、后台任务、审批都由服务端恢复）；后台已停止时提示从 Addins 菜单重新打开。也可以点 **Reconnect** 手动重连。Quit addin 不会触发重连；5 分钟内最多自动重载 3 次。
+- **诊断日志记录断线时长**：断线后重新加载时写入一条 `connection_gap`（时长、断线时页面是否可见、恢复方式，不含任何内容）。顺带修复：Shiny 的连接/断线事件经 jQuery 派发，原生监听从未收到，诊断里的 `shiny_connected`/`shiny_disconnected` 以前从未被记录。
+- 注：Viewer 面板整页变成纯白（IDE 自身重载后没恢复 Viewer 内容）时页面内代码无法介入，从 Addins 菜单重新打开即可，会复用仍在运行的后台。
+- **修复 Quit 确认框被挡住**：侧栏展开时，Quit addin 的确认框被侧栏边界裁掉、按钮点不到。现在确认框浮在最上层、定位在按钮下方并限制在窗口内。
+- **思考块整体跟随字号**：选 Medium / Small 时，思考块的外框内边距、标题行高度、展开内容的缩进和段落间距都按比例缩小（之前只有文字变小）；Default 档外观不变。
+- **存储目录更干净**：全新用户首次打开插件就直接使用 `~/.shinyassistantui`，不再先建一个 `~/.claude_addin`；设置了 `SHINYASSISTANTUI_HOME` 且它不在 HOME 下时，不会再读取或改写那个 HOME 的 `~/.claude_addin`（之前测试环境会改写其中的 MIGRATED.txt）。
+
+# shinyAssistantUI 0.5.7.9034
+
+- **切换到大会话不再一片空白**：打开很大的历史会话（例如 300 MB 以上的记录）时，若 R 正忙（同时有回复在跑、首次建索引），历史可能超过 15 秒才返回。之前浏览器到 15 秒就放弃这次请求、页面留白，迟到的历史也被丢掉，只能切走再切回来。现在超时后显示 “History is taking longer than expected…” 和 **Retry**，迟到的历史到达后自动显示；大会话在开始读取前就会告诉浏览器延长等待。
+- 没有 `~/.bashrc` 的用户打开 Kiro 插件时不再出现 `cannot open file ... .bashrc` 警告。
+
+# shinyAssistantUI 0.5.7.9033
+
+- **Quit addin**：用 Background Job 启动插件时，关掉 Viewer 只关页面，后台 Job 会继续运行（再次打开可秒开复用，后台子代理和长任务也能跑完）。现在全屏按钮旁新增电源按钮 **Quit addin**（侧栏折叠后同样可见），确认后真正结束后台 Job；确认框会写明还有几个回复在进行、几个后台任务在运行。退出后页面显示 “The addin has stopped”，从 Addins 菜单重新打开即可。Kiro 代理按原设计继续常驻（与终端 claude-kiro 共用）。
+- **输入框下方显示项目绝对路径**：和 git 分支在同一行，路径用绿色加粗（类似终端提示符），文件夹名始终可见、上级路径过长时截断；鼠标悬停看完整路径，点击复制。Workspace 模式显示当前会话所属项目。git 分支也略加粗。
+- **修复回复结束后输入框上方残留 “Initializing…”**：Claude Code 每开始一个回合（包括后台任务完成后自己唤醒的回合）都会发一条 init 消息，插件之前把它当作常驻状态显示。现在它和 Thinking… 一样只在回合进行中显示。
+- **思考块跟随 Assistant text size**：思考块的标题行和展开后的内容原来固定 14 px，现在和工具卡一起按 Default / Medium / Small 缩放（14 / 12 / 11 px）。
+- **窄窗口下提示条不再一个词一行**：Kiro proxy、claude-kiro、kiro-cli、中断续接提示条在窄窗口里正文保持可读宽度，按钮换到下一行。
+
+# shinyAssistantUI 0.5.7.9032
+
+- **中途被打断的会话能接着做**：Claude Code 进程在一轮中途结束（例如会话被杀）后，再打开这个会话，输入框上方会提示 “The previous reply stopped at 12:31 before it finished (last step: Bash)”。点 **Continue from where it stopped**，或直接输入“继续 / continue”，才会让 Claude 从中断处接着做（会告诉它这是意外中断、不要重复已完成的工具调用）；发别的消息或点 Dismiss 则不续接。只想看历史时不会自动开始运行。
+- **修复恢复会话时误报 “did not produce a user-visible response”**：恢复中途被杀的会话时，Claude Code 会先跑一个自己的内部回合，插件之前把它当成了用户这一轮的结束，随即补发 “Please provide the final user-visible response”。现在会等真正的回复。
+- **后台活动栏**：后台子代理和 shell 不再一张张卡片堆在消息区下方，改为输入框下方一行汇总（如 “2 agents · 3 shells running”），点击在输入框上方展开详情：子代理开的 shell 缩进在它下面，子代理在等自己的 shell 时显示 “waiting on 2 shells”，每项可单独 Stop，下面列出最近完成的任务和摘要。用 SendMessage 继续已停止的子代理时，它会重新显示为运行中（之前会看不到）。
+- **思考过程和工具调用之间不再多出一行空白**：思考块后面紧跟工具卡时，间距和“工具卡 → 思考块”一致；后面是正文时保留原来的间隔。原因是 Bootstrap 自带的同名 `.mb-4`（带 `!important`）把思考块下边距撑到了 24 px。
+- **Settings 重新排版**：每一项都是“标题 → 一行说明 → 占满整行的控件”，复选框统一为“勾选框 + 标题 + 说明”，并按 Permissions / Model / R and RStudio / Appearance / Diagnostics 分组（没有内容的分组自动隐藏）。Kiro 后端的 “claude-kiro setup” 不再挤在一行里把说明文字折成好几行。“Show Claude edits in RStudio”“Enable R console tool”“Automatically start copilot-api” 补上了说明。
+
+# shinyAssistantUI 0.5.7.9031
+
+- **前端依赖升级（只升补丁/小版本，界面与功能不变）**：`@assistant-ui/react` 0.15.38（core 0.3.38、store 0.3.25、tap 0.9.27）、`react-lexical` 0.2.25、`react-generative-ui` 0.1.12、`@base-ui/react` 1.9.0、tailwindcss 4.3.5 等。按回归清单与优化清单逐项对比：升级前通过的浏览器门禁全部仍通过，前端测试 979/979。Lexical、React、Vite 的大一点的升级单独进行。
+
+# shinyAssistantUI 0.5.7.9030
+
+- **审批框不再被挤出视野**：审批卡下面还在不断追加内容时（并行的子代理、其他工具卡），跟随到底部会把 Approve / Deny 推到顶部、藏在置顶的“当前提问”栏下面，用户得往回翻才能找到。现在有审批等待时，跟随只滚到“审批框刚好在置顶栏下方”为止，下面的新内容由 ↓ 按钮提示；做出决定后恢复正常跟随。真实 Claude 的“卡片先出现、随后转为审批”也同样可靠显示。用户主动往上翻时不受影响。
+
+# shinyAssistantUI 0.5.7.9029
+
+- **Kiro Chat 帮新用户装好 kiro-cli**：没装 kiro-cli 时，打开 Kiro Chat 就提示 “Kiro CLI (kiro-cli) is not installed.” 并提供 **Install kiro-cli**。点击后先确认（显示要执行的官方命令 `curl -fsSL https://cli.kiro.dev/install | bash`，并提示会修改 `~/.bashrc`、向 `~/.local/bin` 添加文件），确认后在后台安装，装好即可聊天，不用刷新。可用 `options(shinyAssistantUI.kiro_cli_install_command = "")` 关闭安装按钮（只显示说明）。
+- **找得到 `~/.local/bin` 里的 kiro-cli**：R 会话的 PATH 里没有 `~/.local/bin` 时（常见于会话启动后才安装），插件也能找到 kiro-cli，不再误报 “not found”。
+- **没有 Kiro API key 时给出入口**：Kiro 返回 “Authentication required” 时，提示条显示 **Set Kiro API key**，打开包内安装器的第 2 部分填写 key；保存后插件自动重启 Kiro，重发消息即可。聊天里的错误也附上了这一步提示。
+
+# shinyAssistantUI 0.5.7.9028
+
+- **claude-kiro 安装器（随包副本同步团队版本）**：
+  - “Install / repair / upgrade” 某一步失败时不再中止，继续执行其余步骤，最后列出未完成的步骤。此前例如 Claude Code 下载失败或 `~/.claude.json` 损坏会让 claude-kiro 永远停在旧版本，那一行一直显示感叹号。
+  - 判断 claude-kiro 是否最新改用 `sha256sum`（前置检查已保证存在），不再依赖未必安装的 `cmp`。
+  - 第 2 部分：已有 Kiro API key 时只显示“已保存”，填写表单收起，点 “Replace it with a new key…” 才展开，避免误以为还需要填 key。
+
+# shinyAssistantUI 0.5.7.9027
+
+- **Kiro Chat 能用 `~/.bashrc` 里的 Kiro API key**：R 会话的环境里没有 `KIRO_API_KEY` 时（例如 key 是在 Workbench 会话启动后才用安装器写进 `~/.bashrc` 的），插件启动 `kiro-cli acp` 时按 claude-kiro 的同一规则从 `~/.bashrc` 读取 key 传给 kiro-cli（最后一行生效，只认字面值，不记录、不显示），不再报 “Authentication required. Not logged in”。环境里已有 key 或调用方在 `options$env` 中指定时不变。
+- `make_kiro_handler(env = )` 也接受函数，每次启动 ACP 进程时调用。
+
+# shinyAssistantUI 0.5.7.9026
+
+- **claude-kiro 安装器不再中途关闭**：装好 claude-kiro 后，插件不再丢掉安装器进程，安装器保持打开，用户可以继续在第 2 步粘贴 Kiro API key（此前安装器会在粘贴 key 时被回收，页面“没有反应”，key 也没保存）。插件页面刷新也不会关闭它。
+- **保存 key 后自动重连 Kiro 代理**：安装器打开期间，claude-kiro 装好或 `~/.bashrc` / `~/.Renviron` 中的 key 变化时自动重试 Kiro 代理，不需要再点 Retry。
+- **随时可以打开安装器**：Settings 中 Model backend 为 Kiro 时常驻 “claude-kiro setup” 按钮（安装、升级、设置 API key、端到端测试）；Kiro 代理未就绪时，状态栏 Retry 旁新增 “Open setup”。
+
+# shinyAssistantUI 0.5.7.9025
+
+- **Performance Orb 不再压住发送按钮**：输入框伸到右下角时（窄 Viewer，或 Kiro / Claude 页面有对话后），Orb 自动移到输入框上方；宽布局仍在右下角。
+- **Viewer 全屏按钮**：插件在 RStudio Viewer 窗格中时，侧栏顶部折叠按钮旁新增 “Fullscreen / Exit fullscreen”，等同 RStudio 的 Zoom Viewer（Ctrl+Shift+9）与 Show All Panes（Ctrl+Shift+0）；Viewer 放在 Sidebar 时同样有效。浏览器、对话框模式和普通 Shiny 应用中不显示。
+
+# shinyAssistantUI 0.5.7.9024
+
+- **深色时保持浅色、可读**：系统 / RStudio / 宿主 bslib 为深色时，聊天界面（插件与通用 widget）仍为浅色，输入框与工具结果文字清晰。`assistantUIServer(dark_mode = TRUE / "auto")` 暂时也显示浅色（每个 R 会话提示一次），完整深色主题之后再提供。
+- **Kiro 文案不再提 Claude**：Kiro 审批卡显示 “Deny & tell Kiro…”，启动/等待提示、checklist、run_r 审核等也按后端显示 Kiro。
+- **窄窗口工具条不重叠**：RStudio Viewer 约 420 px 宽且侧栏展开时，输入框下方的权限 / 模型等控件自动换行，不再互相压住。
+- **测试可单进程跑完**：修复多个测试遗留的后台定时器，`devtools::test()` 不再卡在 plugin-boundary 测试（不影响插件本身）。
+
+# shinyAssistantUI 0.5.7.9023
+
+- **大工具卡不再卡顿**：Write/Edit 卡仍默认展开，但超长内容按 200 行分块、滚到附近才渲染（5,000 行的 Write 历史卡主线程从 44.6 s 降到 0.35 s）；超过 64 KB 的工具参数与 html/表格/图片结果只先发预览、展开时再取；HTML 结果只在视口附近挂载 iframe。
+- **重内容历史秒开**：打开大量长消息的会话时先显示最新一轮，较早的消息在空闲时自下而上补齐；冷开最长卡顿 2.8 s → 约 0.2 s。
+- **CPU 与卡顿监控**：Performance Orb 新增 “Backend CPU”（cgroup CPU 压力与 R 事件循环延迟）；CPU 紧张或刚卡顿时只暂停后台预热，不影响前台对话。
+- **搜索跳转**：在侧栏搜索结果中打开会话会滚到匹配的那条消息并高亮，找不到时最多再加载 4 页。
+- **Kiro 更快、更稳**：固定使用最新 v3 引擎；修复首轮白等 20 s（新会话 Stop 出现从约 28 s 降到约 7 s）；插件启动时后台预热；“Starting Kiro…”阶段可取消；历史直接读转录文件（54 MB 会话约 0.8 s 打开），只在继续对话时才加载会话；侧栏不再显示 UUID，空会话隐藏，标题取首条提问。
+- **kiro-cli 版本要求与升级提示**：Kiro Chat 需要支持 v3 引擎的 kiro-cli（≥ 3.0，`acp --agent-engine`）；旧版本时不开始对话，显示“需要支持 v3 的 kiro-cli（当前 x.y）”和“Upgrade kiro-cli”，旧会话历史仍可查看。支持时每天最多后台检查一次更新，有新版时提示“kiro-cli b 可用（当前 a）”，可升级或“以后再说”（按版本记住）。升级先确认，再在后台运行 `kiro-cli update`；成功后重启插件内的 Kiro 进程，失败时显示原因和终端命令。
+
+# shinyAssistantUI 0.5.7.9022
+
+- **统一存储目录 `~/.shinyassistantui/`**：插件的设置、项目收藏、会话映射、归档、Job 日志、诊断和缓存集中到一个父文件夹，按 `shared/`、`claude/`、`kiro/` 分开。新版本先兼容旧的 `~/.claude_addin`，插件启动后在后台自动迁移（逐项复制并校验、不覆盖、可续跑），旧目录原样保留并留下 `MIGRATED.txt`；下次打开插件时切到新目录。其他通道的旧版本继续写旧目录时，新版本启动会把会话映射、归档、项目等按并集合并过来。后台 Job 日志保留 30 天、最多 200 个。删除 `~/.shinyassistantui/layout.json` 即回到旧布局。
+- **超大会话**：每轮结束后仍可继续 “Load older”；首次为大会话建索引时显示 “Indexing large conversation history…”，建好后历史自动出现，不再提示重开。
+- **Kiro**：注入的 run_r / AskUserForm 固定在 Kiro 工具列表里，模型可直接调用（不再先“加载工具”）；只有 Kiro 真正发出权限请求时才显示审批按钮（修复审批后整轮挂起）；权限模式（每次询问 / 全部信任）切换生效并按用户保存。
+- **修复**：`/compact` 期间输入框仍可编辑。
+
+# shinyAssistantUI 0.5.7.9021
+
+- **Kiro Chat / Kiro Workspace 插件入口**：与 Claude Code Chat 共用同一外壳（侧栏历史、工作目录、设置、run_r、AskUserForm、后台 Job），后端为 `kiro-cli acp`。侧栏与终端 kiro-cli 共享 `~/.kiro/sessions/cli` 中属于当前项目的会话，打开历史用 `session/load` 回放；权限模式为“每次询问 / 全部信任”；Claude 专属控件（模型、context 环、compact 等）在 Kiro 中隐藏。Kiro 额度等错误会显示具体原因。
+- **后端解耦**：插件外壳通过 S3 后端适配器访问后端（设置、会话、slash、MCP、后台 Job 记录）；成员出错不再静默，写入诊断后按原方式降级。旧的 `.claude_bg_*` 后台 Job 记录仍可复用。
+- **消息间距**：工具卡之间 2px，用户消息前后 24px（Compact 8px），审批结果仍单独一行；复制/重试栏只在最后一轮末尾显示，鼠标移到之前的轮次时临时展开。
+- **超大会话历史**：历史索引改为增量更新，回合结束的核对只读新增部分；首次为大文件建索引在后台进程进行并提示 “Indexing large conversation history…”。300 MB 会话追加一轮后核对约 1 秒，不再卡住插件。
+- **修复**：`/compact` 期间输入框仍可编辑；`make_claude_handler()` 重连时丢弃调用方的 `cli_path` 等选项；Kiro 中 Stop 后工具卡不收尾、审批卡参数为空、回复混入下一轮更新。
+
+# shinyAssistantUI 0.5.7.9020
+
+- **Claude addin 默认使用 Kiro 模型**：通过 `claude-kiro --ensure-proxy` 非阻塞启动本地 kiro.rs 代理；Settings → Model backend 可切回即将停用的 copilot-api。未安装或版本过旧时，提示可打开包内附带的安装器完成安装或升级。
+- **Kiro ACP handler**：新增 `make_kiro_handler()`，通过 `kiro-cli acp` 为 `assistantUIServer()` 提供 Agent Client Protocol 后端。
+- **coro 开发版兼容**：适配异步关闭顺序及测试中的 coroutine source，保持当前 coro 开发版可用。
+
+# shinyAssistantUI 0.5.7.9019
+
+- **切换文件夹一次生效**：插件从后台 Job 打开 RStudio 目录选择框时，rstudioapi 默认只等 10 秒；选得慢就超时、不切换，而晚到的结果会被下一次点击读到，所以要点两次。现在目录选择框和“导出支持包”文件框都等待最长 10 分钟，并在打开前清掉上次遗留的结果。
+- **插件默认更紧凑**：新安装的 addin 默认文字为 Small、输入框为 Compact（已保存的设置不变；无效值回落到新默认）。Compact 时消息之间的间距从 24px 缩到 8px。普通 widget 的默认值不变。
+
+# shinyAssistantUI 0.5.7.9018
+
+- **AskUserForm 宽度与 AskUserQuestion 一致**：表单不再限制为 40rem，和问题卡片一样占满聊天消息区，未分组字段的输入框也占满宽度（只作用于 AskUserForm 表面）。
+- **长表单按钮不再盖住输入框**：按钮行粘在聊天输入框上方，表单还在可视区域下方时不再浮在输入框之上；输入框高度变化（或输入框稍后才出现）时位置同步更新。
+- **AskUserForm 表单定义文件**：新增 `form_file`（.json 文件，含 title/submit_label/fields，最大 64 KB；只读取项目或 `~/.claude` 目录内的普通文件，符号链接按真实位置判断）和 `defaults`（按字段名预填；字符串、数字或 true/false，数组只用于多选，null 保留文件里的默认值；用户原样提交的预填值会作为答案返回给 Claude）。skill 可以自带表单定义，Claude 只传预填值。未知字段名、文件缺失或格式错误会直接返回给 Claude，不弹表单。不再要求必须传 `title`/`fields`。
+- **AskUserForm 路径字段**：新增 `type: "path"`，可设 `kind`（any/file/dir）、`must_exist`（默认 true；为 false 时要求父目录存在）和 `extensions`。提交时由 R 只检查文件元数据（不读内容），要求以 `/`、`~` 或 `~/` 开头（不接受 `~user`），设了 `extensions` 时目标必须是文件，返回去掉末尾斜杠的规范路径。AskUserForm 很长时，按钮行固定在可视区域底部、聊天输入框上方（只作用于 AskUserForm 表面）。
+- **AskUserForm 分组布局**：字段可设 `section`（同名字段放进一张带标题的卡片，卡片出现在该组第一个字段的位置）和 `width: "half"`（同组相邻的两个半宽字段并排一行，窄视图下自动换行；落单的半宽字段仍占整行）。A2UI 表面里的 Card 现在有边框。
+- **AskUserForm 字段选项**：新增 `placeholder`；数字字段 `min`/`max`/`step`；文本字段 `pattern`（POSIX 扩展正则；为保证匹配耗时与输入长度成线性，不接受反向引用和 `\A`、`\z` 等 PCRE 专有写法；正则最长 200 字符，最多 19 个 `|`，`{n}` 最大 50 且嵌套展开不超过 100，带正则的答案最长 500 字符）和 `pattern_hint`；单选字段 `allow_other`（额外的“其他值”输入框）。这些检查在提交时由 R 执行，不通过时在表单内提示。超过 8 个选项的单选自动显示为下拉框。
+
+# shinyAssistantUI 0.5.7.9017
+
+- **assistant-ui 升级**：`@assistant-ui/react` 0.15.23 → 0.15.37、`react-generative-ui` 0.0.22 → 0.1.11（新增传递依赖 `@assistant-ui/generative-ui` 0.0.12）、`react-lexical` 0.2.15 → 0.2.24、`react-markdown` 0.14.18 → 0.14.26、`react-devtools` 1.2.22 → 1.2.27，精确锁定；`radix-ui` 随之升到 1.8.1。依赖快照为 `dependency-snapshots/js-0.5.7.9017.json`。
+- **单一滚动 owner**：新版 assistant-ui 把粘性 footer 高度计入"已在底部"。滚动到底按钮与审批卡自动滚动改为使用本线程自己的原生底部判断（与流式跟随相同的 8 px 容差），按钮点击恢复同一跟随状态；不再依赖上游 `isAtBottom`。
+- **ResizeObserver 推迟补丁迁移**：上游把视口内容观察移到 `@assistant-ui/store` 的 `observeContentResize`；Plan 145 的单帧合并补丁改为作用于该模块，形状变化时构建失败。
+- **询问默认用表单**：UI 优先提示词和 AskUserForm 工具描述改为：一次问 3 个及以上问题、需要多选、超过 4 个选项，或需要文本、数字、日期、必填项时用 AskUserForm，并列出完整选项；AskUserQuestion 只用于 1–2 道、每道不超过 4 个选项的单选题（例如确认）。删除了 AskUserQuestion 支持 `kind` text/number 的说明，当前 CLI 未向模型开放这些题型。
+- **AskUserForm 不再重复弹出、长 run_r 不再重复执行**：nanonext REQ socket 默认每 60 秒重发未应答的请求。表单或输出审阅等待超过 60 秒时，每次重发都会再显示一份（实测 12 份后报“Too many forms”），运行超过 60 秒的 run_r 代码会被执行第二次。所有 REQ socket 现在关闭自动重发；表单和审阅服务对同一 `request_id` 只显示一次。run_r 单次执行仍有 60 秒等待上限：超时后代码可能仍在 R 会话里运行，返回给 Claude 的错误现在明确说明这一点，并要求不要自动重跑。
+- **Follow-up 建议 chip 点击可靠发送**：调度器在许可空闲时同步取得许可再启动 run，不再等待一个已完成的 promise 回合；此前点击建议 chip 后 run 会卡住，直到下一次客户端输入。排队中的 run 仍按 FIFO 等待。
+- **长结果懒加载贴底修复**：在工具结果底部继续加载下一块时，若下一块到达与加载结束发生在同一次渲染，此前会失去贴底；现在该次渲染仍遵守贴底状态，回收旧块后继续向下滚动保持在逻辑底部。
+- 自动续写时，工具卡在新版中保持挂载（稳定 part key），展开状态与滚动位置不受影响。
+
+# shinyAssistantUI 0.5.7.9016
+
+- **UI 优先询问**：Claude Code addin 在系统提示末尾（不覆盖原有内容）加入规则：需要用户输入、决定、确认或在方案中选择时，优先用 AskUserQuestion（1-4 个简短问题，支持 text/number）或 AskUserForm（多个参数、日期、长文本、超过 4 个选项或必填项），只有卡片无法表达时才用纯文本提问；表单未提交时不得继续执行。表单服务不可用时只提示 AskUserQuestion。真实 Claude CLI 对照实验中，加入规则后两个测试场景都通过界面卡片询问（基线有一个场景用纯文本提问）。
+
+- **AskUserForm（Claude addin，真正的 A2UI 交互）**：Claude 可调用 MCP 工具 `mcp__ui__AskUserForm`（参数与结果契约与 codeagent 的 AskUserForm 一致：`title`、最多 20 个 `fields`，类型 text/textarea/number/select/multiselect/checkbox/date，支持 `default`/`required`/`help`；结果为 `{"submitted": true|false, "values": {...}}`）。表单由服务端生成 A2UI surface，经当前 run 的 `on_a2ui` 显示在对话中，用户提交/取消通过 A2UI action 回传；服务端按声明校验必填、数字、日期与选项，错误显示在表单内，成功后表单变为只读摘要。Stop、10 分钟超时、该 run 结束、浏览器断开或关闭时一律以“未提交”返回。每个对话最多 12 个未完成表单；只有拥有该 run 的浏览器会话可以作答。仅当 addin 自己成功安装表单服务时才把该工具加入免审批列表，已有名为 `ui` 的 MCP server 时不覆盖并关闭此功能。A2UI surface 新增作用域样式；stdio MCP 配置增加 CLI 工具超时，避免长时间审阅/表单被截断。
+
+- **AskUserQuestion 新题型兼容（Claude Code 2.1.3xx）**：交互卡与历史摘要支持顶部 `title`、每题 `description`、`kind = "text"`（多行文本框与 placeholder）和 `kind = "number"`（数字输入、单位、`min`/`max`/`step`/`defaultValue`，越界或不符合步长时禁用提交）。答案仍以问题文字为键、值为字符串，SDK 与审批回传不变。显式带 `kind` 的问题按 CLI schema 严格校验；不带 `kind` 的旧格式保持原行为。历史中逗号拼接的多选答案按 CLI 语法正确高亮。选择题使用 `fieldset`/`legend` 分组，数字错误关联到输入框。
+- **run_r 回传完整中间输出**：`run_r` MCP 与 Run in Console 现在像 R console 一样逐个顶层表达式执行：每个可见值都会自动打印，`message`/`warning` 保持实际顺序；出错时保留之前已打印的输出，停止后续表达式，并在多表达式代码中标出出错行与代码。语法错误以 `Parse error:` 返回且不执行任何代码。MCP 错误结果同时包含部分输出与错误。
+- **run_r 输出审阅（默认开启）**：Claude Code addin 中 `run_r` 执行完成后，输出先显示在输入框上方的审阅卡片中；用户可“Send output”、编辑后“Send edited output”或“Don't send”，只有确认的文本才会返回给 Claude。拒绝、10 分钟超时、Stop、无已连接浏览器、端点不可用或回复异常时一律不回传输出，并告知 Claude 代码已运行、不要为取得输出而重跑。其它对话的待审阅项会提示数量，页面重载后自动恢复。Run in Console 的结果在自动作为消息发送前也经过同一审阅。Settings 中可关闭“Review R output before sending to Claude”，该选择保存在 `~/.claude_addin/run_r_output_review.json`（缺失或损坏时视为开启），不改变 settings v2 文件，因此旧版本仍可读取原设置。审阅只控制回传，不控制执行；执行前审批保持不变。
+- **实验 A2UI over Shiny**：在现有 Shiny WebSocket 与 `ExternalStoreRuntime` 上接入经过审查的 A2UI v0.9/v0.9.1 子集，支持 surface create/update/delete、数据绑定、动作、严格双端校验、逐线程 sequence/event ledger、gap recovery、checkpoint 与 installed-package Chromium 门禁；不引入或宣称完整 AG-UI runtime、HTTP/SSE、A2UI v1.0、远程 catalog 或动态组件代码。
+- **标准 present history**：新写入使用 assistant-ui synthetic `present` tool part 与 `artifact.a2ui`，项目 marker 保存在 `artifact.shinyA2ui`；旧 `generative-ui + a2ui` 历史永久双读。恢复以 snapshot/checkpoint 为 authority，不信任派生 args；delete-all tombstone、older-page、超过 240 消息的 surface pin、client/server/none persistence 均有回归覆盖，synthetic present 不作为真实 backend tool 回传。
+- **AG-UI A2UI activity adapter**：handler 新增 `on_ag_ui_activity()`，server controller 新增 `send_ag_ui_activity()`，接受标准 `ACTIVITY_SNAPSHOT` / `activityType="a2ui-surface"` / `content.a2ui_operations`。按 message bucket 实现 replace、`replace=false`、last-bucket-wins 与 repeated-create reset，并原子复用现有 A2UI authority、eventId/recovery/action 安全边界；这只是 activity event 入口，不是通用 AG-UI client/server/runtime。
+- **A2UI 安全收口**：真实 Image renderer 强制 `referrerPolicy="no-referrer"`；canonical marker 精确字段校验；本地 `openUrl` 仅允许无凭据 HTTP(S) 并使用 `noopener,noreferrer`。后台只能原子替换或删除已有 surface；任何完整 activity projection 若会新建 surface，仍要求 matching active run，不能借 stale bucket 绕过。
+
+# shinyAssistantUI 0.5.7.9005
+
+- **AskUserQuestion 提交后可靠收起**：提交或跳过答案时，先保存工具卡的收起状态，再分发审批更新；消息更新导致卡片重新挂载时也不再遗失收起动作，之后仍可手动展开查看答案。普通工具的展开策略不变，审批决策仍不代表工具执行完成。
+
+# shinyAssistantUI 0.5.7.9004
+
+- **顶部 Question 与历史阅读位置一致**：滚到第一条消息上方的留白时，当前问题条显示首个问题，不再回退到最后一轮；重新打开历史也采用同一规则。保留虚拟化和缓存高度定位，不增加逐消息 DOM 扫描或输入时重算。
+
+# shinyAssistantUI 0.5.7.9003
+
+- **历史会话冷连接不再阻塞其它会话**：前台连接改为等待 SDK 的单个异步初始化结果；另一个历史会话首次启动 CLI 时，已有会话仍可持续更新和处理 Shiny 事件。保留每线程 FIFO、全局并发上限、单 reader、审批和原性能边界。连接中 Stop 会取消自己的初始化，不发送用户消息，也不因取消而回退到全新会话；正常恢复失败的兼容回退及严格恢复限制不变。需要 ClaudeAgentSDK `>= 0.2.5.9001`，更新后须重启已有 Job。
+
+# shinyAssistantUI 0.5.7.9002
+
+- **冷历史与后来到达的审批**：只读历史绑定也建立当前浏览器的审批等待通道。全新浏览器尚未发起前台请求时，可接收已知线程的无 runId 后台工具事件；不创建伪前台 run，不猜测缺失 threadId，不接收旧浏览器的 run-scoped 帧。历史 owner 交接清除旧浏览器的 run 标记并失效旧同步作业，但保留已确认的后台任务来源。用户测试快照 `0.5.7.9001` 保持不变。
+
+# shinyAssistantUI 0.5.7.9001
+
+- **长任务不再被后台总时长误杀**：健康 CLI 的静默、长工具和审批没有两分钟硬截止；等待阈值只提示状态。子 Agent 的 parented 消息不会占住一个不存在的顶层 Result。审批期间由同一 owner 低频接收控制回包和 Task 状态，聊天/工具帧暂存，不新增竞争 stdout reader。
+- **取消和失败后的安全交接**：中断先消费旧 Result 再放行下一轮；有界 drain、进程退出或 compact 截止仍无终态时退役旧连接，不自动重放工具。关闭/删除会结算等待者和过期审批；配置重连则等待仍在运行的后台 Task。已确认终态后的回调失败不再触发第二次中断。
+- **错误回复与迟写历史恢复**：匹配轮次的权威历史在 error 后仍能恢复，错误提示保留；本地 Stop、旧轮次、新输入和删除保护不放宽。终态同步先释放短窗口等待，再最多追补 30 秒，覆盖先落盘用户消息、后落盘回复；通知后释放完成回调，不长期留住整个 turn。发送失败不会把旧历史标成未发送问题的回复。
+- **Task Stop 真实反馈**：控制拒绝或未收到终态时允许重试，ACK 只表示请求已确认；迟到回执不能覆盖新请求或真实终态。断连明确显示状态不可继续追踪，不伪造工具已停止。后台审批归属仅从结构化调用和活跃 Task 继承，完成后撤销。
+- **后台审批跨线程恢复**：历史刷新和主动快照保留仍待用户决策的审批卡，按准确 tool-call ID 合并而不重复工具；同一浏览器重新读取历史不再误使审批失效。真实 UI owner 更换仍会取消旧审批并进入安全 drain。后台 UserMessage 的真实工具结果现在也能回传；前端记录“用户已提交决策”，不把它冒充执行完成。
+- **配套 SDK**：需要 ClaudeAgentSDK `>= 0.2.5.9000` 的存活查询、EOF 尾帧和异步 Stop 支持。更新两包后须重启已有 addin Background Job；本开发版本不代表共享通道已发布。保留单完成 promise、单 timer、正常前台 32 条/8ms 批次、JIT、深栈与权限保护。
+
+# shinyAssistantUI 0.5.7.9000
+
+- **codeagent 首块延迟与后端清理**：本地适配器把同步状态和回调移出大协程，与上游 codeagent 的共享小流式驱动配合降低每轮编译开销；不关闭 JIT、深栈、Shield 或引用保护。ellmer/codeagent 在 stream 创建或终态回调抛错时也会释放本轮引用，并等待 iterator 异步关闭后才完成。Shiny session 关闭仅取消自己的注册请求，不清空其他会话复用的 ellmer 历史。remote 增加有界批次、完整 UTF-8/JSONL 分帧、审批 promise 和定时器清理；连接/回调错误明确结算，不再失败后又报告正常完成。worker 仅空闲时 sleep，不再逐回调固定等待。remote 的独立 `libpath` 仍由调用方选择，上游 codeagent 也需更新才能获得对应优化。高频流仍受 ellmer 内部逐片段协程成本影响，并非所有吞吐门禁都已通过。
+- **Claude 慢流与长等待内存**：前台改为每轮只 await 一个完成 promise，保留单 consumer 与 32 条/8ms 批次，用单个 `later` timer 调度空队列等待及批次让出；审批时暂停，结束时释放引用，迟到回调不再继续调度。保留 Shiny promise domain、默认深栈、JIT 与原审批/取消/历史协议。延迟的 context usage 发布器只保留已求值的用量快照，不再额外留住已结束的整个 turn。公共 timer 取消助手改为调用 `later` 返回的取消函数，真正移除 guard、usage deadline 等待执行回调，不再吞掉错误的内部取消调用。新增慢流、长静默及迟到/不回复 usage 的真实 SDK/Chromium 门禁。
+- **Claude SDK handler 内存与延迟**：保留统一 handler 和既有功能，将同步消息处理移出大型 `coro` 状态机，降低 Shiny 默认异步深栈捕获导致的分配与驻留高水位；不关闭深栈调试或 JIT。前台按最多 32 条/8ms 消费并让出事件循环，移除逐消息固定 10ms 等待，审批和 Result 边界立即暂停，继续逐条检查取消。普通完整文本快照不再重复构造流式过滤器，可能含协议标记或代码围栏的内容仍走原守卫。真实 SDK 的历史工具恢复、审批、停止、并发线程及内存/延迟门禁覆盖这条生产路径；安装后须重启已有 addin Background Job 才能加载新实现。
+- **Performance 快照与诊断修复**：修复 full GC settle 后周期采样停止的问题，忙碌、恢复和暂时无法采样的路径也会继续观测。面板分别显示 Refresh 回应时间、进程实际采样时间及年龄，并标注树/session 缓存的原采样时间；点击 Refresh 不会伪造新采样时间，也不会额外触发 GC。修复默认 R 16 KiB 事件上限被前端旧 8 KiB 校验拒绝，恢复真实前端日志；长任务由单一采集器共享给日志和浮球，未采集/不支持不再冒充零。帧统计限定最近 600 帧，全局内存日志仅按实际接收端去重。快速开关、重复刷新和发送失败重试保持同一未确认请求，失败后按钮仍可重试。时间字段使用内存 addon v3，新版客户端/服务端仍兼容 v2 无时间快照。
+- **长历史消息虚拟化**：超过 60 条消息时只挂载视口附近、最新尾部及正在编辑/聚焦的消息，减少打字时被唤醒的消息组件；已测高度与消息 ID 锚点共同保持翻页、变高和缩放时的阅读位置。输入不再订阅整份消息数组，顶部 Question 仍按完整消息顺序定位。修复 JS 挂载覆盖 `assistantUIOutput(height=...)` 导致视口被长历史撑高的问题。历史保留上限与 R↔JS 协议不变；浏览器 Ctrl+F 和跨消息拖选仅覆盖当前已挂载的内容。
+- **长历史输入状态隔离**：移除已过期的 tap 全局开发模式补丁，并在构建时定点稳定 store 的事件上下文，避免每次输入重算全部历史消息资源；消息自身更新与事件分发保持实时。兼容补丁对上游模块形状做严格校验，依赖升级后不匹配时显式中止构建。
+- **默认本地诊断与 Performance Orb**：Claude addin 默认显示可关闭的性能浮球，并默认将严格隐私白名单内的内存 guard、运行阶段和前端摘要写入 `~/.claude_addin/diagnostics`；日志全局限制为 50 MiB/7 天，支持安全导出，Settings 可关闭且重启 Background Job 后生效。普通 `assistantUIServer()` 继续默认不启用 diagnostics。
+- **Background Job 内存与生命周期保护**：复用同一次现有 sampler observation 显示 process PSS/RSS、session cgroup 和阈值；折叠时不向浏览器持续推样本。Background Job 从项目外中立目录启动，固定主 session 的 package/library identity，并增加 owner-scoped cleanup、bounded history 与大 tool result 按需加载。
+- **AskUserQuestion 与窄面板兼容**：支持 Claude Code 新增的 option `preview` 字段，以有界纯文本预览安全呈现；其他未知字段仍严格拒绝。Thread viewport 不再产生 RStudio Viewer 底部全局横向滚动条，代码块和表格仍保留各自局部横向滚动。
+- **内存留存诊断更可定位**：不增加 sampler、timer 或 GC，复用现有 `smaps_rollup`/cgroup sample 和 hard-guard full GC，记录 private dirty、anonymous、cgroup pressure events、post-GC R heap 以及 SDK client/queue/消息与 payload bytes 聚合计数；不记录聊天内容、路径或 ID。Streaming text 与 tool JSON delta 改为分块累积，避免每个 delta 重复制完整前缀造成 O(n²) 内存分配；transcript reconciler 不再长期保留完整历史 snapshot 和 raw serialization，只保存 64 字符 SHA-256；idle coordinator 也不再阻止 hard episode 的既有 GC。Orb 增加用户可操作的 session headroom 和按需 **Refresh** 按钮；每次点击只请求一个最新 backend sample，内部计数仅写入本地 diagnostics。
+- **Memory guard 不再在 cgroup 充足时锁死聊天**：process PSS/RSS 超过 soft/hard 阈值仍会触发 GC、Orb 警告并暂停 warmup/proactive/auto-continue；显式 foreground、compact、resume、reload 仅在 session cgroup 达到 90% 或剩余不超过 1 GiB（cgroup 不可用时保持保守）才拒绝。`hard_idle` 会继续采样并可按 hysteresis 自动恢复。
+- **Orb 新增 addin 进程树内存**：此前 `PSS · RSS` 只统计 Background Job R 进程自身，SDK 拉起的 Claude Code CLI 子进程不计入，用户只能在"几百 MB 的 RSS"和"几 GiB 的 session cgroup"之间猜测差额归属。现新增 `Process tree`（R 进程 + 其递归子进程的 RSS 之和及进程数），与 cgroup 同频节流采样并复用同一次 observation，不新增 sampler、timer 或轮询；任一 `/proc` 读取失败即回落为 `Unavailable`，绝不阻塞聊天。进程间共享页按进程各计一次，因此该值是上界。**guard 阈值仍只评估单进程**，守卫行为不变。
+- **修复 usage probe 永久挂起导致 full GC 从不执行**：callback 模式下 probe 以 `timeout_ms = Inf` 发出，若 SDK 两个回调都不触发（CLI 子进程无响应、传输中断、消息丢失），`in_flight` 会永久为 `TRUE`。现场诊断日志中该标志在 addin **完全空闲**（`activeTurnCount = 0`）时仍连续挂起 26 分钟，使 `busy_snapshot()` 恒为忙，`begin_settle()` 每次直接返回——1295 次采样中 full GC **一次都没执行**，guard 永久停在 `hard`。现在 `probe_loop` 上挂独立兜底定时器（默认 30 秒），逾期强制结算；交给 SDK 的 `timeout_ms` 保持 `Inf` 不变，慢而仍活的 probe 依旧能完成并发布。`settle()` 原有的 `sequence` 守卫使迟到的真回调无害，正常结算时定时器被取消。
+- **pending usage probe 不再有资格阻断 GC**：`busy` 此前一个标志同时决定采样节奏和能否 GC。usage probe 是等待 CLI 回应的 IPC 往返而非 R 计算，现仅影响采样节奏；真正的 R 工作（active turn、compact、model switch、coordinator）照旧推迟 full GC。未携带新字段的旧 snapshot 保持原语义，向后兼容。
+
+- **assistant-ui 核心依赖对齐**：`@assistant-ui/react` 升至 0.15.17，Lexical/Markdown
+  适配包分别升至 0.2.11/0.14.13，Lexical 核心统一为 0.49.0；React 仍保持 19.2.7。
+  A2UI/AG-UI 可选包未引入，后续按独立 PoC 评估。
 
 - **RStudio Claude edits 可配置**：Settings 新增默认开启的 **Show Claude edits in RStudio**。
   关闭后不再向 RStudio `sourceMarkers()` 发布新的 “Claude edits”，也不再自动打开编辑后的
   文件；聊天 diff、`diffStartLine` metadata、历史恢复与已有 markers 均不受影响。
 - **用量圆环保持稳定**：Claude 尚未回报真实 context usage 时显示不猜测数值的 `—` 占位环，
   收到 `contextTokens/contextWindow` 后原位更新，避免首次回执前或 widget 恢复期间整块消失。
+
+- **消息分支操作不再丢数据**：Refresh 会重用当前 runtime 中该用户轮次已有的 quote 与可重放附件；若历史二进制内容已被剥离则明确拒绝重跑，不伪造缺失数据。Edit 会在最新线程快照上原子校验原消息与 parent，清除旧 queue，且不会覆盖其他线程同时到达的 chunk。
+- **Feedback 按后端能力显示**：仅当 `on_feedback` 是可调用回调时暴露正/负反馈按钮并转发选择；未配置回调的 widget 不再显示无效操作。
+- **LaTeX 与金额可同时安全渲染**：启用 LaTeX 时使用 assistant-ui 官方 `preprocess` 契约归一化 `\\(...\\)`、`\\[...\\]` 和自定义 math delimiters，并保护 `$5`/`$10` 等货币文本及 inline code。
+- **`/context` 保持异步且诊断准确**：按已加载 namespace（而非磁盘上可能已更新的副本）判断 ClaudeAgentSDK；不兼容时要求 `>= 0.2.5` 与重启 R。完整 library path 仅写服务器日志，不回显到浏览器。
 - **Model 切换超时恢复**：SDK 精确报告 `Control request timeout: set_model` 时，在同一 client
   和 pending request 仍有效的前提下透明幂等重试一次；普通拒绝、stale acknowledgement 与
   client replacement 仍保持失败语义和旧 model。

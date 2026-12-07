@@ -2,8 +2,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./globals.css";
 import AssistantUI from "./AssistantUI";
-import { createRemovalWatcher, themeToCssVars } from "./helpers";
+import { createRemovalWatcher } from "./helpers";
+import { applyWidgetTheme } from "./widget-theme";
 import { ErrorBoundary } from "./error-boundary";
+import { initBootScreen } from "./boot-screen";
 
 // P1(组件形态,dev):从 htmlwidget 迁移到原生 Shiny OutputBinding + HTMLDependency
 // (对齐 shinychat)。挂载点是普通 <div class="assistantUI assistantUI-output">;R 侧
@@ -25,22 +27,10 @@ type MountState = {
 };
 const _mounts = new WeakMap<HTMLElement, MountState>();
 
-// 主题注入:把 config.theme 的 token 写成 el 的 inline CSS 变量(scoped 到本实例),
-// 并按 config.dark_mode 切换 `dark` 类("auto" 跟随系统)。
+// 主题注入(scoped CSS 变量)+ 配色:见 widget-theme.ts(Plan 186 / OPT-018:暂时只用浅色)。
 const applyTheme = (el: HTMLElement, st: MountState, config: Record<string, unknown>) => {
   if (st.mqCleanup) { st.mqCleanup(); st.mqCleanup = null; }
-  const vars = themeToCssVars(config?.theme as Record<string, unknown> | undefined);
-  for (const [cssVar, value] of vars) el.style.setProperty(cssVar, value);
-  const dm = config?.dark_mode;
-  if (dm === "auto") {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => el.classList.toggle("dark", mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    st.mqCleanup = () => mq.removeEventListener("change", sync);
-  } else {
-    el.classList.toggle("dark", dm === true);
-  }
+  st.mqCleanup = applyWidgetTheme(el, config);
 };
 
 const teardown = (el: HTMLElement) => {
@@ -60,8 +50,6 @@ const mount = (el: HTMLElement, data: RenderData) => {
     _mounts.set(el, st);
   }
   if (!st.root) {
-    el.style.height = "100%";
-    el.style.minHeight = "400px";
     st.root = ReactDOM.createRoot(el);
     st.disconnect = createRemovalWatcher(el, () => teardown(el));
   }
@@ -86,5 +74,8 @@ class AssistantUIOutputBinding extends Shiny.OutputBinding {
   renderError() { /* no-op: errors surfaced via bridge on_error */ }
   clearError() { /* no-op */ }
 }
+
+// LOCAL-010: the addin page's boot screen follows the connection until React mounts.
+initBootScreen();
 
 Shiny.outputBindings.register(new AssistantUIOutputBinding(), "shinyAssistantUI.assistantUIOutput");

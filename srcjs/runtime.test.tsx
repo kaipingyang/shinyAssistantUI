@@ -1,7 +1,309 @@
 // @vitest-environment jsdom
+import React from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useShinyRuntime } from "./runtime";
+import {
+  A2uiProtocolController,
+  classifyCanonicalPart,
+  getCanonicalA2uiMarker,
+  toPresentA2uiPart,
+} from "./a2ui/protocol";
+
+describe("confirmed file references", () => {
+  it("keeps an open pending until its matching backend acknowledgement arrives", async () => {
+    const { result } = setup({ file_open: true, file_open_protocol: 1 });
+    const threadId = currentThreadId(result);
+    let opened: Promise<boolean> | void;
+    act(() => { opened = result.current.openFile("R/app.R", 17); });
+    const request = inputs.filter((item) => item.id === "test_open_file").at(-1)!.value;
+    expect(request).toMatchObject({ version: 1, path: "R/app.R", line: 17, threadId });
+    expect(typeof request.requestId).toBe("string");
+    await fireR("file-open-result", {
+      version: 1, requestId: request.requestId, threadId, ok: true,
+    });
+    await expect(opened).resolves.toBe(true);
+  });
+
+  it("uses structured hints but not Bash guesses after history load and isolates threads", async () => {
+    const { result } = setup({ persistence: "server", file_open: true, file_reference_protocol: 1 });
+    await fireR("sessions", { sessions: [{ id: "file-history", title: "File history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("file-history"));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", {
+      threadId: "file-history", requestId: request.requestId,
+      messages: [
+        { id: "file-history-text", role: "assistant",
+          content: [{ type: "text", text: "Now update `settings.json:7`." }] },
+        { id: "file-history-bash", role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "history-bash", toolName: "Bash",
+            args: { command: "ls -l ~/.config/example/settings.json" }, result: "Listed" }] },
+        { id: "file-history-read", role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "history-read", toolName: "Read",
+            args: { file_path: "~/.config/example/known.json" }, result: "Read" }] },
+      ],
+    });
+    expect(result.current.fileReferences?.candidate("settings.json")).toBe("settings.json");
+    expect(result.current.fileReferences?.candidate("known.json")).toBe("~/.config/example/known.json");
+    const view = result.current.fileReferences!;
+    const unsubscribe = view.client.subscribe(view, "settings.json", () => {});
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const check = inputs.filter((item) => item.id === "test_resolve_files").at(-1)!.value;
+    expect(check).toMatchObject({ version: 1, threadId: "file-history", paths: ["settings.json"] });
+    await fireR("file-references", {
+      version: 1, requestId: check.requestId, threadId: "file-history",
+      files: [{ path: "settings.json", resolvedPath: null }],
+    });
+    expect(view.client.getSnapshot(view, "settings.json")).toBeNull();
+    unsubscribe();
+    await act(async () => result.current.switchToNewThread());
+    const freshId = currentThreadId(result);
+    expect(result.current.fileReferences?.threadId).toBe(freshId);
+    expect(result.current.fileReferences?.candidate("known.json")).toBe("known.json");
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("List the active config");
+      await result.current.runtime.thread.composer.send();
+    });
+    await fireR("tool-call", {
+      threadId: freshId, toolCallId: "live-read", toolName: "Read",
+      args: { file_path: "/tmp/other-project/known.json" },
+    });
+    await act(async () => result.current.openFile("/tmp/other-project/known.json", 9));
+    expect(inputs.filter((item) => item.id === "test_open_file").at(-1)?.value)
+      .toMatchObject({ path: "/tmp/other-project/known.json", line: 9, threadId: freshId });
+  });
+});
+
+describe("long-task error recovery", () => {
+  it("renders background approval after cold history load without starting a foreground run", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "cold-background";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Cold history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const requests = inputs.filter((item) => item.value?.type === "load_session");
+    await fireR("load-thread", {
+      threadId, requestId: requests[requests.length - 1].value.requestId,
+      messages: [{ id: "existing", role: "assistant", content: [{ type: "text", text: "History" }] }],
+    });
+    await fireR("tool-call", {
+      threadId, toolCallId: "cold-permission", toolName: "Bash", args: {},
+      argsText: "{}", annotations: { requiresApproval: true, inputId: "test" },
+    });
+    expect(JSON.stringify(messages(result))).toContain("cold-permission");
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+    await act(async () => result.current.sendToolApproval("cold-permission", true));
+    await fireR("tool-result", { threadId, toolCallId: "cold-permission", result: "Recovered tool result" });
+    expect(JSON.stringify(messages(result))).toContain("Recovered tool result");
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1, afterRunId: null,
+      messages: [{ id: "cold-reply", role: "assistant",
+        content: [{ type: "text", text: "Cold recovered reply" }] }],
+    });
+    expect(JSON.stringify(messages(result))).toContain("Cold recovered reply");
+    expect(inputs.filter((item) => item.id === "test" && item.value?.text)).toHaveLength(0);
+    await fireR("tool-call", {
+      threadId, runId: "old-browser-run", toolCallId: "stale-tool", toolName: "Bash", args: {},
+    });
+    await fireR("tool-call", {
+      threadId: "unknown-history", toolCallId: "unknown-tool", toolName: "Bash", args: {},
+    });
+    expect(JSON.stringify(messages(result))).not.toContain("stale-tool");
+    expect(result.current.runtime.threads.getState().threadIds).not.toContain("unknown-history");
+    await act(async () => result.current.runtime.threads.getItemById(threadId).delete());
+    await fireR("tool-call", {
+      threadId, toolCallId: "deleted-tool", toolName: "Bash", args: {},
+    });
+    expect(result.current.runtime.threads.getState().threadIds).not.toContain(threadId);
+  });
+
+  it("applies matching authoritative history after an error and retains the error notice", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Progress question");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const runId = inputs.find((item) => item.id === "test" && item.value?.text === "Progress question")!.value.runId;
+    const replacement = {
+      version: 1, operation: "replace", threadId, revision: 1, afterRunId: runId,
+      messages: [
+        { id: "canonical-user", role: "user", content: [{ type: "text", text: "Progress question" }] },
+        { id: "canonical-answer", role: "assistant", content: [{ type: "text", text: "Completed progress report" }] },
+      ],
+    };
+    await fireR("proactive-messages", replacement);
+    await fireR("error", { threadId, runId, message: "Synthetic upstream failure" });
+    expect(messages(result).some((message) => message.id === "canonical-answer")).toBe(true);
+    expect(JSON.stringify(messages(result))).toContain("Synthetic upstream failure");
+    await fireR("proactive-messages", {
+      ...replacement, revision: 2,
+      messages: [...replacement.messages,
+        { id: "late-detail", role: "assistant", content: [{ type: "text", text: "Late detail" }] }],
+    });
+    expect(messages(result).some((message) => message.id === "late-detail")).toBe(true);
+    expect(JSON.stringify(messages(result))).toContain("Synthetic upstream failure");
+  });
+
+  it("does not apply the failed run's history over a later foreground question", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("First question");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const runId = inputs.find((item) => item.id === "test")!.value.runId;
+    await fireR("error", { threadId, runId, message: "First failure" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Second question");
+      await result.current.runtime.thread.composer.send();
+    });
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 99, afterRunId: runId,
+      messages: [{ id: "obsolete", role: "assistant", content: [{ type: "text", text: "Old answer" }] }],
+    });
+    expect(messages(result).some((message) => message.id === "obsolete")).toBe(false);
+    expect(JSON.stringify(messages(result))).toContain("Second question");
+  });
+
+  it("allows retrying a Task Stop after an explicit action failure", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = currentThreadId(result);
+    await fireR("task", { threadId, taskId: "background", kind: "started" });
+    await act(async () => result.current.stopTask("background"));
+    const request = inputs.find((item) => item.id === "test_action")!.value;
+    await fireR("action-result", {
+      threadId, requestId: request.requestId, actionId: "stoptask:background",
+      status: "error", message: "Stop was rejected",
+    });
+    expect(result.current.tasks[0].stopping).toBe(false);
+    await act(async () => result.current.stopTask("background"));
+    expect(inputs.filter((item) => item.id === "test_action")).toHaveLength(2);
+  });
+
+  it("does not restore a cancelled run when its drain ends with an error", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Cancel this question");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const runId = inputs.find((item) => item.id === "test")!.value.runId;
+    await act(async () => result.current.cancelRun());
+    const replacement = {
+      version: 1, operation: "replace", threadId, revision: 1, afterRunId: runId,
+      messages: [{ id: "cancelled-answer", role: "assistant",
+        content: [{ type: "text", text: "Must not restore after Stop" }] }],
+    };
+    await fireR("proactive-messages", replacement);
+    await fireR("error", { threadId, runId, message: "Connection closed during Stop" });
+    await fireR("proactive-messages", { ...replacement, revision: 2 });
+    expect(messages(result).some((message) => message.id === "cancelled-answer")).toBe(false);
+    expect(JSON.stringify(messages(result))).toContain("Cancel this question");
+  });
+
+  it("keeps Stop unconfirmed after ACK and allows a retry after the terminal deadline", async () => {
+    vi.useFakeTimers();
+    const { result } = setup({ persistence: "server" });
+    const threadId = currentThreadId(result);
+    await fireR("task", { threadId, taskId: "background", kind: "started" });
+    await act(async () => result.current.stopTask("background"));
+    const first = inputs.find((item) => item.id === "test_action")!.value;
+    await fireR("action-result", {
+      threadId, requestId: first.requestId, actionId: "stoptask:background",
+      status: "ok", message: "Stop requested",
+    });
+    expect(result.current.tasks[0].stopping).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_001); });
+    expect(result.current.tasks[0]).toMatchObject({
+      stopping: false, stopError: expect.stringContaining("not confirmed"),
+    });
+    await act(async () => result.current.stopTask("background"));
+    const requests = inputs.filter((item) => item.id === "test_action");
+    expect(requests).toHaveLength(2);
+    expect(result.current.tasks[0]).toMatchObject({ stopping: true });
+    expect(result.current.tasks[0].stopError).toBeUndefined();
+
+    await fireR("action-result", {
+      threadId, requestId: first.requestId, actionId: "stoptask:background",
+      status: "error", message: "Late failure from old request",
+    });
+    expect(result.current.tasks[0].stopping).toBe(true);
+    await fireR("task", {
+      threadId, taskId: "background", kind: "notification", status: "stopped",
+    });
+    await fireR("action-result", {
+      threadId, requestId: requests[1].value.requestId, actionId: "stoptask:background",
+      status: "error", message: "Late failure after terminal",
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_001); });
+    expect(result.current.tasks).toHaveLength(0);
+    await act(async () => result.current.stopTask("background"));
+    expect(inputs.filter((item) => item.id === "test_action")).toHaveLength(2);
+    expect(JSON.stringify(messages(result))).toContain("Task is stopped");
+    expect(JSON.stringify(messages(result))).not.toContain("Late failure");
+  });
+
+  it("marks disconnected task status as terminal without claiming Stop succeeded", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = currentThreadId(result);
+    await fireR("task", { threadId, taskId: "background", kind: "started" });
+    await act(async () => result.current.stopTask("background"));
+    await fireR("task", {
+      threadId, taskId: "background", kind: "updated", status: "disconnected",
+      summary: "Connection closed; task outcome is unknown.",
+    });
+    expect(result.current.tasks).toHaveLength(0);
+    await act(async () => result.current.stopTask("background"));
+    expect(inputs.filter((item) => item.id === "test_action")).toHaveLength(1);
+    expect(JSON.stringify(messages(result))).toContain("disconnected");
+    expect(JSON.stringify(messages(result))).not.toContain("Task is stopped");
+  });
+
+  it("preserves an unanswered background approval across history refresh and proactive snapshots", async () => {
+    const { result } = setup({ persistence: "server" });
+    const original = currentThreadId(result);
+    const threadId = "approval-history";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Background approval" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const initial = inputs.filter((item) => item.value?.type === "load_session");
+    await fireR("load-thread", {
+      threadId, requestId: initial[initial.length - 1].value.requestId, messages: [],
+    });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Start a background task");
+      await result.current.runtime.thread.composer.send();
+    });
+    const outbound = inputs.filter((item) => item.id === "test" && item.value?.runId);
+    const runId = outbound[outbound.length - 1].value.runId;
+    await fireR("done", { threadId, runId });
+    await fireR("tool-call", {
+      threadId, toolCallId: "background-permission", toolName: "Bash",
+      args: { command: "echo synthetic" }, argsText: '{"command":"echo synthetic"}',
+      annotations: { requiresApproval: true, inputId: "test" },
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(original));
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const refreshes = inputs.filter((item) => item.value?.type === "load_session");
+    await fireR("load-thread", {
+      threadId, requestId: refreshes[refreshes.length - 1].value.requestId, messages: [],
+    });
+    expect(JSON.stringify(messages(result))).toContain("background-permission");
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1, afterRunId: runId, messages: [],
+    });
+    expect(JSON.stringify(messages(result))).toContain("background-permission");
+    await act(async () => result.current.sendToolApproval("background-permission", true));
+    expect(JSON.stringify(messages(result))).toContain('"approvalResult":"approved"');
+    await fireR("tool-result", {
+      threadId, toolCallId: "background-permission", result: "Actual background result",
+    });
+    expect(JSON.stringify(messages(result))).toContain("Actual background result");
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 2, afterRunId: runId, messages: [],
+    });
+    expect(messages(result)).toHaveLength(0);
+  });
+});
 
 // mock 全局 Shiny：捕获注册的 customMessageHandler + 记录 setInputValue
 type Handler = (data: unknown) => void;
@@ -22,6 +324,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 // 模拟 R 发送 customMessage（带 inputId 前缀 "test:"）
@@ -219,10 +522,224 @@ describe("useShinyRuntime — per-thread composer drafts", () => {
 
 
 
+describe("useShinyRuntime — globally bounded server thread windows", () => {
+  it("evicts inactive windows and orphan localStorage keys across session snapshots", async () => {
+    setup({ persistence: "client" });
+    const makeSessions = (prefix: string) => Array.from({ length: 20 }, (_, index) => ({
+      id: `${prefix}-${index}`,
+      title: `${prefix} ${index}`,
+    }));
+    const seed = (sessions: Array<{ id: string }>) => {
+      for (const session of sessions) {
+        localStorage.setItem(
+          `shinyAssistantUI:test:msgs:${session.id}`,
+          JSON.stringify([{
+            id: `message-${session.id}`,
+            role: "user",
+            content: [{ type: "text", text: session.id }],
+          }]),
+        );
+      }
+    };
+    const messageKeys = () => Object.keys(localStorage)
+      .filter((key) => key.startsWith("shinyAssistantUI:test:msgs:"));
+
+    const first = makeSessions("first");
+    seed(first);
+    await fireR("sessions", { sessions: first });
+    expect(messageKeys().length).toBeLessThanOrEqual(8);
+
+    const second = makeSessions("second");
+    seed(second);
+    await fireR("sessions", { sessions: second });
+    const retained = messageKeys();
+    expect(retained.length).toBeLessThanOrEqual(8);
+    expect(retained.some((key) => key.includes(":first-"))).toBe(false);
+  });
+});
+
+
+describe("useShinyRuntime — optional memory monitor addin", () => {
+  it("keeps manual refresh available if a queued retry fails after a fast reopen", () => {
+    vi.useFakeTimers();
+    const inputId = "memory-runtime-failed-reopen";
+    let available = false;
+    vi.stubGlobal("Shiny", {
+      addCustomMessageHandler: (type: string, handler: Handler) => handlers.set(type, handler),
+      setInputValue: (id: string, value: unknown) => {
+        if (id === `${inputId}_memory_monitor_visible` && !available) throw new Error("transport unavailable");
+        inputs.push({ id, value });
+      },
+    });
+    const rendered = renderHook(() => useShinyRuntime(inputId, {
+      addons: { memoryMonitor: { version: 2, ownerSeed: 71, lastRevision: 0 } },
+    }));
+    try {
+      act(() => {
+        rendered.result.current.memoryMonitor?.setVisible(true);
+        rendered.result.current.memoryMonitor?.setVisible(false);
+        rendered.result.current.memoryMonitor?.setVisible(true);
+      });
+      act(() => vi.runOnlyPendingTimers());
+      expect(rendered.result.current.memoryMonitor?.refreshing).toBe(false);
+      available = true;
+      act(() => rendered.result.current.memoryMonitor?.refresh());
+      expect(rendered.result.current.memoryMonitor?.refreshing).toBe(true);
+      expect(inputs.find((input) => input.id === `${inputId}_memory_monitor_visible`)?.value)
+        .toMatchObject({ version: 2, ownerId: 71, openId: 1, revision: 0 });
+    } finally {
+      rendered.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("freezes one exact v2 snapshot per opening and cleans visibility", async () => {
+    const inputId = "memory-runtime";
+    const enabled = { addons: { memoryMonitor: { version: 2, ownerSeed: 10, lastRevision: 0 } } };
+    const rendered = renderHook(
+      ({ config }) => useShinyRuntime(inputId, config),
+      { initialProps: { config: enabled as Record<string, unknown> }, reactStrictMode: true },
+    );
+    expect(rendered.result.current.memoryMonitor?.state).toBe("waiting");
+    const dispatch = handlers.get(`${inputId}:memory-monitor-sample`);
+    expect(dispatch).toBeTypeOf("function");
+
+    act(() => rendered.result.current.memoryMonitor?.setVisible(true));
+    const opens = () => inputs.filter((item) => item.id === `${inputId}_memory_monitor_visible`);
+    const open1Envelope = opens().at(-1)?.value as { ownerId: number; openId: number };
+    const open1 = { ownerId: open1Envelope.ownerId, openId: open1Envelope.openId };
+    expect(open1.ownerId).toBeGreaterThanOrEqual(10);
+    expect(open1.openId).toBe(1);
+    const sample = { state: "normal", pssBytes: 80, rssBytes: 90,
+      treeRssBytes: 260, treeProcessCount: 3,
+      cgroupCurrentBytes: 2465 * 1024 ** 2, cgroupMaxBytes: 29296 * 1024 ** 2,
+      cgroupLimited: true,
+      softPssBytes: 100, hardPssBytes: 200, softRssBytes: 125, hardRssBytes: 225 };
+    await act(async () => dispatch?.({ version: 2, ...open1, revision: 7, sample }));
+    await act(async () => dispatch?.({ version: 2, ...open1, revision: 8, sample: { ...sample, pssBytes: 99 } }));
+    expect(rendered.result.current.memoryMonitor?.sample?.pssBytes).toBe(80);
+    expect(rendered.result.current.memoryMonitor?.frame?.revision).toBe(7);
+
+    act(() => rendered.result.current.memoryMonitor?.setVisible(false));
+    expect(opens().at(-1)?.value).toMatchObject({ visible: false, revision: 7 });
+    act(() => rendered.result.current.memoryMonitor?.setVisible(true));
+    const open2Envelope = opens().at(-1)?.value as { ownerId: number; openId: number };
+    const open2 = { ownerId: open2Envelope.ownerId, openId: open2Envelope.openId };
+    expect(open2.openId).toBe(open1.openId + 1);
+    await act(async () => dispatch?.({ version: 2, ...open2, revision: 7, sample }));
+    expect(rendered.result.current.memoryMonitor?.sample?.pssBytes).toBe(80);
+
+    rendered.rerender({ config: {} });
+    expect(rendered.result.current.memoryMonitor).toBeUndefined();
+    expect(opens().at(-1)?.value).toMatchObject({ visible: false });
+    await act(async () => dispatch?.({ version: 2, ...open2, revision: 9, sample }));
+    expect(rendered.result.current.memoryMonitor).toBeUndefined();
+    rendered.unmount();
+  });
+
+  it("exposes refresh that advances openId in place and accepts one new frame", async () => {
+    const inputId = "memory-runtime-refresh";
+    const enabled = { addons: { memoryMonitor: { version: 2, ownerSeed: 20, lastRevision: 0 } } };
+    const rendered = renderHook(
+      ({ config }) => useShinyRuntime(inputId, config),
+      { initialProps: { config: enabled as Record<string, unknown> }, reactStrictMode: true },
+    );
+    const dispatch = handlers.get(`${inputId}:memory-monitor-sample`);
+    const opens = () => inputs.filter((item) => item.id === `${inputId}_memory_monitor_visible`);
+    const sample = { state: "normal", pssBytes: 80, rssBytes: 90,
+      treeRssBytes: 260, treeProcessCount: 3,
+      cgroupCurrentBytes: 2465 * 1024 ** 2, cgroupMaxBytes: 29296 * 1024 ** 2,
+      cgroupLimited: true,
+      softPssBytes: 100, hardPssBytes: 200, softRssBytes: 125, hardRssBytes: 225 };
+
+    expect(rendered.result.current.memoryMonitor?.refresh).toBeTypeOf("function");
+    act(() => rendered.result.current.memoryMonitor?.setVisible(true));
+    const open1Envelope = opens().at(-1)?.value as { ownerId: number; openId: number };
+    const open1 = { ownerId: open1Envelope.ownerId, openId: open1Envelope.openId };
+    await act(async () => dispatch?.({ version: 2, ...open1, revision: 3, sample }));
+    expect(rendered.result.current.memoryMonitor?.sample?.pssBytes).toBe(80);
+
+    act(() => rendered.result.current.memoryMonitor?.refresh?.());
+    const open2 = opens().at(-1)?.value as
+      { ownerId: number; openId: number; visible: boolean; revision: number };
+    expect(open2.openId).toBe(open1.openId + 1);
+    expect(open2.visible).toBe(true);
+    expect(open2.revision).toBe(3);
+
+    await act(async () => dispatch?.({ version: 2, ...open1, revision: 4, sample: { ...sample, pssBytes: 55 } }));
+    expect(rendered.result.current.memoryMonitor?.sample?.pssBytes).toBe(80);
+    await act(async () => dispatch?.({
+      version: 2, ownerId: open2.ownerId, openId: open2.openId,
+      revision: 5, sample: { ...sample, pssBytes: 120 },
+    }));
+    expect(rendered.result.current.memoryMonitor?.sample?.pssBytes).toBe(120);
+    rendered.unmount();
+  });
+});
+
+describe("useShinyRuntime — optional diagnostics settings addin", () => {
+  it("uses exact owner-ready/CAS ack, canonical visibility, and immutable launch state", async () => {
+    const inputId = "diagnostics-settings-runtime";
+    const config = { addons: { diagnosticsSettings: {
+      version: 2, kind: "settings_bind", ownerSeed: 41, ownerId: 41, fields: {
+      autoStartCopilotApi: { value: true, revision: 0 },
+      defaultPermissionMode: { value: "default", revision: 0 },
+      modeVisibility: { value: { showBypass: true, showYolo: true }, revision: 0 },
+      composerDensity: { value: "comfortable", revision: 0 },
+      assistantTextSize: { value: "medium", revision: 0 },
+      runREnabled: { value: true, revision: 0 },
+      showClaudeEditsInRStudio: { value: true, revision: 0 },
+      diagnosticsEnabled: { value: true, revision: 0 },
+      showPerformanceOrb: { value: true, revision: 0 },
+    },
+    }, diagnosticsLaunch: {
+      version: 2, launchEnabled: false, environmentOverride: "none",
+      launchKind: "job", writerStartup: "off",
+    } } };
+    const rendered = renderHook(() => useShinyRuntime(inputId, config));
+    const ready = inputs.find((item) => item.id === `${inputId}_diagnostics_settings_ready`);
+    expect(ready?.value).toEqual({ version: 2, kind: "settings_ready", ownerId: 41 });
+    expect(rendered.result.current.diagnosticsLogging).toMatchObject({
+      desired: true, launchEnabled: false, writerStartup: "off", saving: false,
+    });
+    expect(rendered.result.current.showPerformanceOrb).toBe(true);
+
+    act(() => rendered.result.current.diagnosticsLogging?.setEnabled(false));
+    const request = inputs.find((item) => item.id === `${inputId}_diagnostics_setting`);
+    expect(request?.value).toEqual({
+      version: 2, kind: "settings_request", field: "diagnosticsEnabled", ownerId: 41,
+      requestId: 1, expectedRevision: 0, value: false,
+    });
+    expect(rendered.result.current.diagnosticsLogging?.desired).toBe(true);
+    expect(rendered.result.current.diagnosticsLogging?.saving).toBe(true);
+
+    await act(async () => handlers.get(`${inputId}:diagnostics-settings-canonical`)?.({
+      version: 2, kind: "settings_canonical", field: "diagnosticsEnabled", revision: 1, value: false,
+    }));
+    expect(rendered.result.current.diagnosticsLogging).toMatchObject({
+      desired: false, launchEnabled: false, writerStartup: "off", saving: true,
+    });
+    await act(async () => handlers.get(`${inputId}:diagnostics-settings-result`)?.({
+      version: 2, kind: "settings_result", field: "diagnosticsEnabled", ownerId: 41,
+      requestId: 1, revision: 1, ok: true, category: "ok", value: false,
+    }));
+    expect(rendered.result.current.diagnosticsLogging?.saving).toBe(false);
+
+    act(() => rendered.result.current.setShowPerformanceOrb?.(false));
+    await act(async () => handlers.get(`${inputId}:diagnostics-settings-canonical`)?.({
+      version: 2, kind: "settings_canonical", field: "showPerformanceOrb", revision: 1, value: false,
+    }));
+    expect(rendered.result.current.showPerformanceOrb).toBe(false);
+    expect(rendered.result.current.diagnosticsLogging?.launchEnabled).toBe(false);
+    rendered.unmount();
+  });
+});
+
 describe("useShinyRuntime — optional copilot addin", () => {
   it("registers no copilot channels and applies no readiness barrier without the addon", async () => {
     const { result } = setup();
     expect(handlers.has("test:copilot-service-status")).toBe(false);
+
     expect(inputs.some((item) => item.id === "test_copilot_service_ready")).toBe(false);
 
     await act(async () => {
@@ -718,6 +1235,9 @@ describe("useShinyRuntime — onError / thinking", () => {
     await fireR("status", { threadId, status: "thinking_tokens" });
     expect(result.current.statusText).toBeNull();
     await fireR("status", { threadId, status: "requesting" });
+    expect(result.current.statusText).toBeNull();
+    // The CLI starts every turn (also background wake-ups) with a system init.
+    await fireR("status", { threadId, status: "init" });
     expect(result.current.statusText).toBeNull();
 
     await fireR("status", { threadId, status: "working", text: "Background task ready" });
@@ -1383,6 +1903,109 @@ describe("useShinyRuntime — ordinary action correlation", () => {
 });
 
 
+describe("useShinyRuntime — action acknowledgements across history replacement", () => {
+  it.each([
+    ["history", "progress", "compacting"],
+    ["history", "ok", "complete"],
+    ["history", "error", "error"],
+    ["proactive", "progress", "compacting"],
+    ["proactive", "ok", "complete"],
+    ["proactive", "error", "error"],
+  ] as const)("retains the pending card when %s is batched with %s", async (source, status, phase) => {
+    const { result } = setup({ persistence: "server" });
+    const original = currentThreadId(result);
+    const threadId = "compact-history";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Compact history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const initialLoads = inputs.filter((item) => item.value?.type === "load_session");
+    await fireR("load-thread", {
+      threadId, requestId: initialLoads[initialLoads.length - 1].value.requestId, messages: [],
+    });
+    await act(async () => result.current.invokeAction({ id: "compact", label: "Compact conversation" }));
+    const request = inputs.find((item) => item.id === "test_action")!.value;
+    const ackId = `ack-${request.requestId}`;
+    let loadRequestId: string | undefined;
+    if (source === "history") {
+      await act(async () => result.current.runtime.threads.switchToThread(original));
+      await act(async () => result.current.runtime.threads.switchToThread(threadId));
+      const refreshes = inputs.filter((item) => item.value?.type === "load_session");
+      loadRequestId = refreshes[refreshes.length - 1].value.requestId;
+    }
+    const canonical = [
+      { id: "canonical-command", role: "user", content: [{ type: "text", text: "/compact" }] },
+      { id: "canonical-summary", role: "assistant", content: [{ type: "text", text: "Compacted summary" }] },
+    ];
+    const progress = {
+      threadId, requestId: request.requestId, actionId: "compact",
+      status: "progress", message: "Compacting conversation",
+      value: { kind: "compact", phase: "compacting", startedAt: Date.now() },
+    };
+    await act(async () => {
+      handlers.get("test:action-result")?.(progress);
+      if (source === "history") {
+        handlers.get("test:load-thread")?.({ threadId, requestId: loadRequestId, messages: canonical });
+      } else {
+        handlers.get("test:proactive-messages")?.({
+          version: 1, operation: "replace", threadId, revision: 1, messages: canonical,
+        });
+      }
+      handlers.get("test:action-result")?.({
+        ...progress, status, value: { ...progress.value, phase },
+      });
+    });
+    expect(messages(result).map((message) => message.id))
+      .toEqual(["canonical-command", "canonical-summary", ackId]);
+    expect(messages(result).find((message) => message.id === ackId)?.content[0]).toMatchObject({
+      type: "data", name: "action-progress", data: { kind: "compact", phase },
+    });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+    if (status === "progress") {
+      expect(result.current.blockingAction).toMatchObject({ kind: "compact", phase });
+      await fireR("action-result", {
+        ...progress, status: "ok", value: { ...progress.value, phase: "complete" },
+      });
+    }
+    expect(result.current.blockingAction).toBeUndefined();
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 2, messages: canonical,
+    });
+    expect(messages(result).map((message) => message.id))
+      .toEqual(["canonical-command", "canonical-summary"]);
+  });
+
+  it("retains an inactive thread's pending card without switching or mixing another action", async () => {
+    localStorage.setItem("shinyAssistantUI:test:threads", JSON.stringify([
+      { id: "owner", status: "regular", title: "Owner" },
+      { id: "other", status: "regular", title: "Other" },
+    ]));
+    const { result } = setup({ persistence: "client" });
+    await act(async () => result.current.invokeAction({ id: "compact", label: "Compact" }));
+    const request = inputs.find((item) => item.id === "test_action")!.value;
+    await act(async () => result.current.runtime.threads.switchToThread("other"));
+    await act(async () => result.current.invokeAction({ id: "context", label: "Other context" }));
+    const otherMessages = messages(result).map((message) => message.id);
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId: "owner", revision: 1,
+      messages: [{ id: "owner-summary", role: "assistant", content: [{ type: "text", text: "Summary" }] }],
+    });
+    expect(currentThreadId(result)).toBe("other");
+    expect(messages(result).map((message) => message.id)).toEqual(otherMessages);
+    expect(result.current.blockingAction).toBeUndefined();
+    await act(async () => result.current.runtime.threads.switchToThread("owner"));
+    expect(messages(result).map((message) => message.id))
+      .toEqual(["owner-summary", `ack-${request.requestId}`]);
+    expect(result.current.blockingAction).toMatchObject({ kind: "compact" });
+    await fireR("action-result", {
+      threadId: "owner", requestId: request.requestId, actionId: "compact",
+      status: "ok", message: "Conversation compacted",
+      value: { kind: "compact", phase: "complete", startedAt: Date.now() },
+    });
+    expect(messages(result)[1]?.content[0]).toMatchObject({
+      type: "data", name: "action-progress", data: { phase: "complete" },
+    });
+  });
+});
+
 describe("useShinyRuntime — permission progress correlation", () => {
 
   it.each([
@@ -1498,6 +2121,43 @@ describe("useShinyRuntime — permission progress correlation", () => {
     } else {
       expect(result.current.permissionMode).toMatchObject({ value: "default", error: "denied" });
     }
+  });
+
+  it("sends backend-specific permission modes offered by the server (Kiro ask / trust_all)", async () => {
+    const { result } = setup({
+      ui_capabilities: {
+        permission_mode: {
+          value: "ask",
+          options: [
+            { value: "ask", label: "Ask every time" },
+            { value: "trust_all", label: "Trust all" },
+          ],
+        },
+      },
+    });
+    await act(async () => { result.current.permissionMode?.setValue("trust_all"); });
+    const request = inputs.find((item) => item.id === "test_action")?.value;
+    expect(request?.id).toBe("permissions:trust_all");
+    // A value the server did not offer is still refused.
+    inputs.length = 0;
+    await act(async () => { result.current.permissionMode?.setValue("bypassPermissions"); });
+    expect(inputs.find((item) => item.id === "test_action")).toBeUndefined();
+  });
+
+  it("ignores a saved Claude default mode that the current backend does not offer", async () => {
+    const { result } = setup({
+      default_permission_mode: "default",
+      ui_capabilities: {
+        permission_mode: {
+          value: "trust_all",
+          options: [
+            { value: "ask", label: "Ask every time" },
+            { value: "trust_all", label: "Trust all" },
+          ],
+        },
+      },
+    });
+    expect(result.current.permissionMode?.value).toBe("trust_all");
   });
 });
 
@@ -1682,6 +2342,438 @@ describe("useShinyRuntime — live IDE context capability", () => {
     expect(reload).toBeDefined();
     expect(reload!.value.ideContext).toBeUndefined();
   });
+
+  it("reload preserves replayable metadata supplied by a server-loaded message", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-reload-fidelity";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Reload fidelity" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        {
+          id: "quoted-user", role: "user", content: [{ type: "text", text: "analyze" }],
+          attachments: [{
+            name: "notes.txt", contentType: "text/plain",
+            content: [{ type: "text", text: "ATTACHMENT_BODY" }],
+          }],
+          metadata: { custom: { quote: { text: "ORIGINAL_QUOTE", messageId: "source-1" } } },
+        },
+        {
+          id: "quoted-answer", role: "assistant",
+          status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "answer" }],
+        },
+      ],
+    });
+
+    await act(async () => {
+      result.current.runtime.thread.getMessageById("quoted-answer").reload();
+    });
+    const reload = inputs.find((item) => item.id === "test" && item.value.type === "reload");
+    expect(reload?.value.attachments).toEqual([{
+      type: "text", name: "notes.txt", data: "ATTACHMENT_BODY", contentType: "text/plain",
+    }]);
+    expect(reload?.value.quote).toEqual({ text: "ORIGINAL_QUOTE", messageId: "source-1" });
+  });
+
+  it("reload from a later row of a multi-row turn replays the turn's user message", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-reload-turn-end";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Reload turn end" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        { id: "turn-user", role: "user", content: [{ type: "text", text: "run adpc" }] },
+        {
+          id: "turn-text", role: "assistant", status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "running" }],
+        },
+        {
+          id: "turn-tool", role: "assistant", status: { type: "complete", reason: "stop" },
+          content: [{
+            type: "tool-call", toolCallId: "tc-end", toolName: "Bash",
+            args: { command: "ls" }, argsText: "{\"command\":\"ls\"}", result: "ok",
+          }],
+        },
+      ],
+    });
+
+    await act(async () => {
+      result.current.runtime.thread.getMessageById("turn-tool").reload();
+    });
+    const reload = inputs.find((item) => item.id === "test" && item.value.type === "reload");
+    expect(reload?.value.text).toBe("run adpc");
+    expect(result.current.runtime.thread.getState().messages.map((m) => m.id).slice(0, 1))
+      .toEqual(["turn-user"]);
+    expect(result.current.runtime.thread.getState().messages.some((m) => m.id === "turn-tool"))
+      .toBe(false);
+  });
+
+  it("reload fails closed when server-loaded binary attachment data was stripped", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-reload-stripped";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Stripped" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        {
+          id: "binary-user", role: "user", content: [{ type: "text", text: "inspect" }],
+          attachments: [{
+            name: "plot.png", contentType: "image/png",
+            content: [{ type: "image", image: "" }],
+          }],
+        },
+        {
+          id: "binary-answer", role: "assistant",
+          status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "original answer" }],
+        },
+      ],
+    });
+
+    await act(async () => {
+      result.current.runtime.thread.getMessageById("binary-answer").reload();
+    });
+    expect(inputs.filter((item) => item.id === "test" && item.value.type === "reload"))
+      .toHaveLength(0);
+    expect(messages(result).some((message) => message.id === "binary-answer")).toBe(true);
+    expect(messages(result).some((message) =>
+      message.role === "assistant" && message.content.some((part) =>
+        part.type === "text" && part.text.includes("attachment data is no longer available"),
+      ),
+    )).toBe(true);
+  });
+
+  it("reload fails closed when its source vanished before the adapter ran", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-reload-stale-source";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Stale reload" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        { id: "stale-reload-user", role: "user", content: [{ type: "text", text: "old prompt" }] },
+        {
+          id: "stale-reload-answer", role: "assistant",
+          status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "old answer" }],
+        },
+      ],
+    });
+    const reload = result.current.runtime.thread.getMessageById("stale-reload-answer").reload;
+
+    await act(async () => {
+      handlers.get("test:proactive-messages")?.({
+        version: 1,
+        operation: "replace",
+        threadId,
+        revision: 1,
+        messages: [{
+          id: "authoritative-replacement", role: "user",
+          content: [{ type: "text", text: "new history" }],
+        }],
+      });
+      await reload();
+    });
+
+    expect(inputs.some((item) => item.id === "test" && item.value.type === "reload"))
+      .toBe(false);
+    expect(messages(result).map((message) => message.id)).toEqual(["authoritative-replacement"]);
+  });
+
+  it("reload preserves a concurrent chunk written to another thread", async () => {
+    const { result } = setup({ persistence: "server" });
+    const reloadThread = "session-reload-concurrent-a";
+    const streamingThread = "session-reload-concurrent-b";
+    await fireR("sessions", {
+      sessions: [
+        { id: reloadThread, title: "Reloaded" },
+        { id: streamingThread, title: "Streaming" },
+      ],
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(reloadThread));
+    await fireR("load-thread", {
+      threadId: reloadThread,
+      messages: [
+        { id: "reload-concurrent-user", role: "user", content: [{ type: "text", text: "retry me" }] },
+        {
+          id: "reload-concurrent-answer", role: "assistant",
+          status: { type: "complete", reason: "stop" },
+          content: [{ type: "text", text: "answer" }],
+        },
+      ],
+    });
+    const reload = result.current.runtime.thread.getMessageById("reload-concurrent-answer").reload;
+
+    await act(async () => result.current.runtime.threads.switchToThread(streamingThread));
+    await fireR("load-thread", { threadId: streamingThread, messages: [] });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("background run");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(reloadThread));
+    await act(async () => {
+      handlers.get("test:chunk")?.({ text: "reload concurrent chunk", threadId: streamingThread });
+      await reload();
+    });
+
+    await act(async () => result.current.runtime.threads.switchToThread(streamingThread));
+    const backgroundText = messages(result).flatMap((message) =>
+      (message.content as Array<{ type: string; text?: string }>))
+      .filter((part) => part.type === "text")
+      .map((part) => part.text ?? "")
+      .join("\n");
+    expect(backgroundText).toContain("reload concurrent chunk");
+  });
+
+  it("reload clears stale clock-queued text before starting the replacement run", async () => {
+    const { result } = setup(config);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("original");
+      await result.current.runtime.thread.composer.send();
+    });
+    const tid = currentThreadId(result);
+    const firstRun = inputs.find((item) => item.id === "test")!.value.runId;
+    await fireR("chunk", { text: "answer", threadId: tid });
+    await fireR("done", { threadId: tid, runId: firstRun });
+    const assistant = messages(result).find((message) => message.role === "assistant")!;
+    await act(async () => {
+      result.current.enqueueMessage("stale queued text");
+      result.current.runtime.thread.getMessageById(assistant.id).reload();
+    });
+    const reload = inputs.find((item) => item.id === "test" && item.value.type === "reload")!;
+    await fireR("done", { threadId: tid, runId: reload.value.runId });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+    expect(inputs.filter((item) => item.id === "test").map((item) => item.value.text))
+      .not.toContain("stale queued text");
+  });
+
+  it("edit clears stale clock-queued text before starting the replacement run", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-edit-queue";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Edit queue" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        { id: "edit-parent", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "parent" }] },
+        { id: "edit-user", role: "user", content: [{ type: "text", text: "before" }] },
+        { id: "edit-answer", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "answer" }] },
+      ],
+    });
+    const editor = result.current.runtime.thread.getMessageById("edit-user").composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("after edit");
+      result.current.enqueueMessage("stale after edit");
+      editor.send();
+    });
+    const editRun = inputs.find((item) => item.id === "test" && item.value.text === "after edit")!;
+    expect(editRun).toBeDefined();
+    await fireR("done", { threadId, runId: editRun.value.runId });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+    expect(inputs.filter((item) => item.id === "test").map((item) => item.value.text))
+      .not.toContain("stale after edit");
+  });
+
+  it("edit fails closed when its parent vanished after the editor opened", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "session-edit-stale-parent";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Stale edit" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    await fireR("load-thread", {
+      threadId,
+      messages: [
+        { id: "initial-user", role: "user", content: [{ type: "text", text: "first" }] },
+        { id: "stale-parent", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "parent" }] },
+        { id: "stale-user", role: "user", content: [{ type: "text", text: "before" }] },
+        { id: "stale-answer", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "answer" }] },
+      ],
+    });
+    const editor = result.current.runtime.thread.getMessageById("stale-user").composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("must not send");
+    });
+    await act(async () => {
+      handlers.get("test:proactive-messages")?.({
+        version: 1,
+        operation: "replace",
+        threadId,
+        revision: 1,
+        messages: [{
+          id: "replacement", role: "user",
+          content: [{ type: "text", text: "new history" }],
+        }],
+      });
+      await editor.send();
+    });
+
+    expect(inputs.some((item) => item.id === "test" && item.value.text === "must not send"))
+      .toBe(false);
+    expect(messages(result).map((message) => message.id)).toEqual(["replacement"]);
+  });
+
+  it("edit preserves a concurrent chunk written to another thread", async () => {
+    const { result } = setup({ persistence: "server" });
+    const editedThread = "session-edit-concurrent-a";
+    const streamingThread = "session-edit-concurrent-b";
+    await fireR("sessions", {
+      sessions: [
+        { id: editedThread, title: "Edited" },
+        { id: streamingThread, title: "Streaming" },
+      ],
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(editedThread));
+    await fireR("load-thread", {
+      threadId: editedThread,
+      messages: [
+        { id: "concurrent-initial-user", role: "user", content: [{ type: "text", text: "first" }] },
+        { id: "concurrent-parent", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "parent" }] },
+        { id: "concurrent-user", role: "user", content: [{ type: "text", text: "before" }] },
+        { id: "concurrent-answer", role: "assistant", status: { type: "complete", reason: "stop" }, content: [{ type: "text", text: "answer" }] },
+      ],
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(streamingThread));
+    await fireR("load-thread", { threadId: streamingThread, messages: [] });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("background run");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(editedThread));
+    const editor = result.current.runtime.thread.getMessageById("concurrent-user").composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("edited while background streams");
+      handlers.get("test:chunk")?.({ text: "concurrent chunk", threadId: streamingThread });
+      await editor.send();
+    });
+
+    await act(async () => result.current.runtime.threads.switchToThread(streamingThread));
+    const backgroundText = messages(result).flatMap((message) =>
+      (message.content as Array<{ type: string; text?: string }>))
+      .filter((part) => part.type === "text")
+      .map((part) => part.text ?? "")
+      .join("\n");
+    expect(backgroundText).toContain("concurrent chunk");
+  });
+
+  it("queues an edit submitted during cancelled-run drain and sends it once after terminal", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("cancel then edit");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const first = inputs.find((item) => item.id === "test" && item.value.text === "cancel then edit")!;
+    await fireR("chunk", { threadId, runId: first.value.runId, text: "partial answer" });
+    const user = messages(result).find((message) => message.role === "user")!;
+
+    await act(async () => result.current.cancelRun());
+    const editor = result.current.runtime.thread.getMessageById(user.id).composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("edited after cancel");
+      await editor.send();
+    });
+
+    expect(inputs.filter((item) => item.id === "test" && item.value.text === "edited after cancel"))
+      .toHaveLength(0);
+    await fireR("done", { threadId, runId: first.value.runId, cancelled: true });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const edited = inputs.filter(
+      (item) => item.id === "test" && item.value.text === "edited after cancel",
+    );
+    expect(edited).toHaveLength(1);
+    expect(messages(result).filter((message) => message.role === "user"))
+      .toHaveLength(1);
+    expect(JSON.stringify(messages(result))).toContain("edited after cancel");
+    expect(JSON.stringify(messages(result))).not.toContain("partial answer");
+  });
+
+  it("releases a cancelled-run edit after an error terminal without retaining old output", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("cancel before error");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const first = inputs.find((item) => item.id === "test" && item.value.text === "cancel before error")!;
+    await fireR("chunk", { threadId, runId: first.value.runId, text: "old partial" });
+    const user = messages(result).find((message) => message.role === "user")!;
+    await act(async () => result.current.cancelRun());
+    const editor = result.current.runtime.thread.getMessageById(user.id).composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("edited after error terminal");
+      await editor.send();
+    });
+    await fireR("error", { threadId, runId: first.value.runId, message: "cancel drain closed" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(inputs.filter((item) => item.id === "test" && item.value.text === "edited after error terminal"))
+      .toHaveLength(1);
+    expect(JSON.stringify(messages(result))).toContain("edited after error terminal");
+    expect(JSON.stringify(messages(result))).not.toContain("old partial");
+    expect(JSON.stringify(messages(result))).not.toContain("cancel drain closed");
+  });
+
+  it("keeps a delayed cancelled-run edit bound to its original thread", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("thread A cancel");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadA = currentThreadId(result);
+    const first = inputs.find((item) => item.id === "test" && item.value.text === "thread A cancel")!;
+    const user = messages(result).find((message) => message.role === "user")!;
+    await act(async () => result.current.cancelRun());
+    const editor = result.current.runtime.thread.getMessageById(user.id).composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("thread A edited");
+      await editor.send();
+      result.current.switchToNewThread();
+    });
+    const threadB = currentThreadId(result);
+    expect(threadB).not.toBe(threadA);
+    await fireR("done", { threadId: threadA, runId: first.value.runId, cancelled: true });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const edited = inputs.filter((item) => item.id === "test" && item.value.text === "thread A edited");
+    expect(edited).toHaveLength(1);
+    expect(edited[0].value.threadId).toBe(threadA);
+    expect(currentThreadId(result)).toBe(threadB);
+    expect(messages(result)).toHaveLength(0);
+  });
+
+  it("drops a queued cancelled-run edit when its thread is deleted", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("delete cancelled thread");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const first = inputs.find((item) => item.id === "test" && item.value.text === "delete cancelled thread")!;
+    const user = messages(result).find((message) => message.role === "user")!;
+    await act(async () => result.current.cancelRun());
+    const editor = result.current.runtime.thread.getMessageById(user.id).composer;
+    await act(async () => {
+      editor.beginEdit();
+      editor.setText("must not escape deleted thread");
+      await editor.send();
+      await result.current.runtime.threads.getItemById(threadId).delete();
+    });
+    await fireR("done", { threadId, runId: first.value.runId, cancelled: true });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(inputs.some((item) => item.id === "test" && item.value.text === "must not escape deleted thread"))
+      .toBe(false);
+  });
+
 });
 
 
@@ -2140,6 +3232,44 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     const state = result.current.runtime.threads.getState();
     expect(state.threadIds).not.toContain("server-history");
     expect(state.mainThreadId).not.toBe("server-history");
+  });
+
+  it("keeps large replayed session catalogs metadata-only without formatting unused dates", async () => {
+    const { result } = setup({ persistence: "server" });
+    const selected = currentThreadId(result);
+    const formatDate = vi.spyOn(Date.prototype, "toLocaleDateString");
+    const sessions = Array.from({ length: 2001 }, (_, index) => ({
+      id: `catalog-${index}`,
+      title: `Conversation ${index}`,
+      preview: `Existing preview ${index}`,
+      createdAt: "2026-09-01T00:00:00Z",
+      archived: index === 2000,
+    }));
+
+    await fireR("sessions", { sessions });
+    const firstCustom = result.current.runtime.threads.getItemById("catalog-1999").getState().custom;
+    await fireR("sessions", { sessions });
+
+    const state = result.current.runtime.threads.getState();
+    expect(state.mainThreadId).toBe(selected);
+    expect(state.threadIds).toHaveLength(2001);
+    expect(new Set(state.threadIds).size).toBe(state.threadIds.length);
+    expect(state.archivedThreadIds).toEqual(["catalog-2000"]);
+    expect(result.current.runtime.threads.getItemById("catalog-1999").getState())
+      .toMatchObject({
+        title: "Conversation 1999",
+        custom: { preview: "Existing preview 1999" },
+      });
+    expect(inputs.filter((item) => item.value?.type === "load_session")).toHaveLength(0);
+    expect(formatDate.mock.calls.length).toBe(0);
+    expect(result.current.runtime.threads.getItemById("catalog-1999").getState().custom).toBe(firstCustom);
+
+    await act(async () => result.current.runtime.threads.switchToThread("catalog-1999"));
+    const requests = inputs.filter((item) => item.value?.type === "load_session");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].value).toMatchObject({
+      sessionId: "catalog-1999", threadId: "catalog-1999",
+    });
   });
 
   it("方案B：按 archived 标记把会话分流到 active / archived 区", async () => {
@@ -3328,5 +4458,963 @@ describe("useShinyRuntime — Claude edit marker preference", () => {
   it("is absent when the host does not advertise RStudio capability", () => {
     const { result } = setup();
     expect(result.current.showClaudeEditsInRStudio).toBeUndefined();
+  });
+});
+
+
+describe("useShinyRuntime — bounded browser repository", () => {
+  it("evicts missing history ids from assistant-ui's internal repository", async () => {
+    const { BROWSER_MESSAGE_WINDOW } = await import("./message-repository");
+    const { result } = setup({ persistence: "server" });
+    const threadId = "bounded-history-thread";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Bounded" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const request = [...inputs].reverse().find((item) =>
+      item.id === "test" && item.value.type === "load_session" &&
+      item.value.threadId === threadId,
+    );
+    const incoming = Array.from({ length: BROWSER_MESSAGE_WINDOW + 60 }, (_, index) => ({
+      id: `history-${index}`,
+      role: index % 2 === 0 ? "user" as const : "assistant" as const,
+      content: [{ type: "text" as const, text: `message ${index}` }],
+      ...(index % 2 === 1
+        ? { status: { type: "complete" as const, reason: "stop" as const } }
+        : {}),
+    }));
+    await fireR("load-thread", {
+      threadId,
+      requestId: request?.value.requestId,
+      messages: incoming,
+      cursor: "older-page",
+      hasMore: true,
+    });
+
+    const visible = messages(result);
+    expect(visible.length).toBeLessThanOrEqual(BROWSER_MESSAGE_WINDOW);
+    expect(visible[visible.length - 1]?.id).toBe(`history-${incoming.length - 1}`);
+    expect(visible.some((message) => message.id === "history-0")).toBe(false);
+    expect(() => result.current.runtime.thread.getMessageById("history-0")).toThrow();
+    expect(result.current.historyHasMore).toBe(false);
+  });
+
+  it("rewrites oversized client persistence with only the bounded window", async () => {
+    const { BROWSER_MESSAGE_WINDOW } = await import("./message-repository");
+    const threadId = "persisted-bounded-thread";
+    localStorage.setItem("shinyAssistantUI:test:threads", JSON.stringify([
+      { id: threadId, status: "regular", title: "Persisted" },
+    ]));
+    const stored = Array.from({ length: BROWSER_MESSAGE_WINDOW + 40 }, (_, index) => ({
+      id: `stored-${index}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: [{ type: "text", text: `stored ${index}` }],
+    }));
+    localStorage.setItem(
+      `shinyAssistantUI:test:msgs:${threadId}`,
+      JSON.stringify(stored),
+    );
+
+    const { result } = setup();
+    expect(messages(result).length).toBeLessThanOrEqual(BROWSER_MESSAGE_WINDOW);
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("new bounded turn");
+      await result.current.runtime.thread.composer.send();
+    });
+
+    const rewritten = JSON.parse(
+      localStorage.getItem(`shinyAssistantUI:test:msgs:${threadId}`) ?? "[]",
+    );
+    expect(rewritten.length).toBeLessThanOrEqual(BROWSER_MESSAGE_WINDOW);
+    expect(rewritten.some((message: { id?: string }) => message.id === "stored-0"))
+      .toBe(false);
+  });
+});
+
+
+describe("useShinyRuntime — diagnostics committed lifecycle", () => {
+  const diagnostics = (overrides: Record<string, unknown> = {}) => ({
+    version: 2,
+    enabled: true,
+    schema: 1,
+    batchMax: 100,
+    queueMax: 100,
+    batchMaxBytes: 65536,
+    eventMaxBytes: 8192,
+    ...overrides,
+  });
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <React.StrictMode>{children}</React.StrictMode>
+  );
+  const telemetry = () => inputs.filter((item) => item.id === "test_telemetry");
+
+  it("keeps one live collector and a working Orb through StrictMode and config replacement", () => {
+    vi.useFakeTimers();
+    type Entries = { getEntries(): Array<{ duration: number; startTime: number }> };
+    const observers: Observer[] = [];
+    class Observer {
+      active = false;
+      constructor(readonly callback: (entries: Entries) => void) { observers.push(this); }
+      observe() { this.active = true; }
+      disconnect() { this.active = false; }
+    }
+    vi.stubGlobal("PerformanceObserver", Observer);
+    const config = {
+      diagnostics: diagnostics({ eventMaxBytes: 16384 }),
+      addons: { diagnosticsSettings: {
+        version: 2, kind: "settings_bind", ownerSeed: 61, ownerId: 61, fields: {
+          autoStartCopilotApi: { value: true, revision: 0 },
+          defaultPermissionMode: { value: "default", revision: 0 },
+          modeVisibility: { value: { showBypass: true, showYolo: true }, revision: 0 },
+          composerDensity: { value: "comfortable", revision: 0 },
+          assistantTextSize: { value: "medium", revision: 0 },
+          runREnabled: { value: true, revision: 0 },
+          showClaudeEditsInRStudio: { value: true, revision: 0 },
+          diagnosticsEnabled: { value: true, revision: 0 },
+          showPerformanceOrb: { value: true, revision: 0 },
+        },
+      } },
+    };
+    const hook = renderHook(({ value }) => useShinyRuntime("test", value), {
+      initialProps: { value: config }, reactStrictMode: true,
+    });
+    try {
+      expect(observers.filter((observer) => observer.active)).toHaveLength(1);
+      const controller = hook.result.current.performanceOrbController!;
+      act(() => controller.setExpanded(true));
+      expect(controller.snapshot().expanded).toBe(true);
+      expect(controller.snapshot().longTaskState).toBe("supported");
+      act(() => observers.find((observer) => observer.active)?.callback({
+        getEntries: () => [{ startTime: 1, duration: 80 }],
+      }));
+      expect(controller.snapshot().longTaskCount).toBe(1);
+      act(() => controller.setExpanded(false));
+      act(() => vi.runOnlyPendingTimers());
+      const longtasks = telemetry().flatMap((batch) => batch.value.rows as Array<{ event: string; metrics: { count: number } }>)
+        .filter((row) => row.event === "longtask_summary");
+      expect(longtasks.map((row) => row.metrics.count)).toEqual([1]);
+
+      hook.rerender({ value: { ...config, diagnostics: diagnostics({ eventMaxBytes: 16384, batchMax: 50 }) } });
+      expect(observers.filter((observer) => observer.active)).toHaveLength(1);
+      const replacement = hook.result.current.performanceOrbController!;
+      expect(replacement).not.toBe(controller);
+      act(() => replacement.setExpanded(true));
+      act(() => observers.find((observer) => observer.active)?.callback({
+        getEntries: () => [{ startTime: 2, duration: 90 }],
+      }));
+      expect(replacement.snapshot().longTaskCount).toBe(1);
+      act(() => controller.setExpanded(true));
+      expect(controller.snapshot().expanded).toBe(false);
+    } finally {
+      hook.unmount();
+      vi.runOnlyPendingTimers();
+      vi.unstubAllGlobals();
+    }
+    expect(observers.every((observer) => !observer.active)).toBe(true);
+  });
+
+  it("does not create timers/listeners or send when config is absent/malformed", () => {
+    vi.useFakeTimers();
+    const absent = renderHook(() => useShinyRuntime("test", {}), { wrapper });
+    absent.unmount();
+    const malformed = renderHook(
+      () => useShinyRuntime("test", { diagnostics: { ...diagnostics(), prompt: "secret" } }),
+      { wrapper },
+    );
+    malformed.unmount();
+    expect(telemetry()).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it("uses committed StrictMode effects and recreates only for relevant primitive changes", () => {
+    vi.useFakeTimers();
+    const initial = { diagnostics: diagnostics(), unrelated: { identity: 1 } };
+    const hook = renderHook(
+      ({ value }) => useShinyRuntime("test", value),
+      { initialProps: { value: initial }, wrapper, reactStrictMode: true },
+    );
+    // Development StrictMode performs setup -> cleanup -> setup. Neither the
+    // cleanup nor the active mount may serialize/send on the React callback stack.
+    expect(telemetry()).toHaveLength(0);
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(telemetry()).toHaveLength(2);
+
+    hook.rerender({ value: { diagnostics: { ...diagnostics() }, unrelated: { identity: 2 } } });
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(telemetry()).toHaveLength(2);
+
+    hook.rerender({ value: { diagnostics: diagnostics({ batchMax: 50 }), unrelated: { identity: 3 } } });
+    expect(telemetry()).toHaveLength(2);
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(telemetry()).toHaveLength(4);
+
+    hook.unmount();
+    expect(telemetry()).toHaveLength(4);
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(telemetry()).toHaveLength(5);
+    const rows = telemetry().flatMap((item) => item.value.rows as Array<{ event: string }>);
+    expect(rows.filter((row) => row.event === "frontend_mount")).toHaveLength(3);
+    expect(rows.filter((row) => row.event === "frontend_unmount")).toHaveLength(3);
+    for (const item of telemetry()) {
+      const json = JSON.stringify(item.value);
+      expect(json).not.toMatch(/threadId|runId|prompt|response|toolCallId|path|stack/);
+    }
+    vi.useRealTimers();
+  });
+});
+
+
+describe("useShinyRuntime — A2UI protocol integration", () => {
+  const createSurface = (surfaceId: string, text: string) => [
+    { version: "v0.9", createSurface: { surfaceId } },
+    { version: "v0.9", updateComponents: {
+      surfaceId,
+      components: [{ id: "root", component: "Text", text }],
+    } },
+  ];
+  const envelope = (threadId: string, runId: string, sequence: number, operations: unknown[]) => ({
+    transportVersion: 1, threadId, runId,
+    eventId: `a2ui-event-${sequence}`, sequence, operations,
+  });
+  const a2uiParts = (result: ReturnType<typeof setup>["result"]) =>
+    messages(result).flatMap((message) => (message.content as any[]).filter(
+      (part) => classifyCanonicalPart(part) === "valid",
+    ));
+
+  it("anchors create to the active assistant message and replaces updates without duplicates", async () => {
+    const { result } = setup({ persistence: "server", a2ui: true });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("show surface");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const runId = inputs.find((item) => item.id === "test" && item.value.text === "show surface")!.value.runId;
+    await fireR("a2ui", envelope(threadId, runId, 1, createSurface("surface-1", "first")));
+    expect(a2uiParts(result)).toHaveLength(1);
+    expect(a2uiParts(result)[0]).toMatchObject({
+      type: "tool-call", toolName: "present", toolCallId: "a2ui:surface-1",
+      artifact: {
+        a2ui: expect.any(Array),
+        shinyA2ui: { surfaceId: "surface-1", epoch: 1, revision: 1, anchor: { runId } },
+      },
+    });
+
+    await fireR("a2ui", envelope(threadId, runId, 2, [{
+      version: "v0.9", updateComponents: {
+        surfaceId: "surface-1",
+        components: [{ id: "root", component: "Text", text: "second" }],
+      },
+    }]));
+    expect(a2uiParts(result)).toHaveLength(1);
+    expect(a2uiParts(result)[0]).toMatchObject({
+      args: { $type: "Markdown", value: "second" },
+      artifact: { shinyA2ui: { revision: 2, lastSequence: 2 } },
+    });
+    expect(result.current.dispatchA2uiAction(threadId, a2uiParts(result)[0], {
+      type: "a2ui:action", name: "confirm", surfaceId: "surface-1",
+      sourceComponentId: "root", context: { source: "test" }, $input: { accepted: true },
+    })).toBe(true);
+    expect(inputs.find((item) => item.id === "test_a2ui_action")?.value).toMatchObject({
+      transportVersion: 1, threadId, surfaceId: "surface-1", sourceComponentId: "root",
+      name: "confirm", epoch: 1, revision: 2, input: { accepted: true },
+    });
+    const currentPart = a2uiParts(result)[0];
+    const currentMarker = getCanonicalA2uiMarker(currentPart)!;
+    const stale = {
+      ...currentPart,
+      artifact: {
+        ...currentPart.artifact,
+        shinyA2ui: { ...currentMarker, revision: 1 },
+      },
+    };
+    expect(result.current.dispatchA2uiAction(threadId, stale, {
+      type: "a2ui:action", name: "confirm", surfaceId: "surface-1", sourceComponentId: "root",
+    })).toBe(false);
+
+    await fireR("a2ui", envelope(threadId, runId, 3, [{
+      version: "v0.9", deleteSurface: { surfaceId: "surface-1" },
+    }]));
+    expect(a2uiParts(result)).toHaveLength(0);
+  });
+
+  it("requests the complete rejected range on a sequence gap without applying it", async () => {
+    const { result } = setup({ persistence: "server", a2ui: true });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("gap surface");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const runId = inputs.find((item) => item.id === "test" && item.value.text === "gap surface")!.value.runId;
+    await fireR("a2ui", envelope(threadId, runId, 2, createSurface("surface-gap", "late")));
+    expect(a2uiParts(result)).toHaveLength(0);
+    expect(inputs.find((item) => item.id === "test_a2ui_recovery")?.value).toMatchObject({
+      transportVersion: 1, threadId, expectedSequence: 1,
+      receivedSequence: 2, eventId: "a2ui-event-2",
+    });
+  });
+});
+
+
+describe("useShinyRuntime — A2UI history authority", () => {
+  const canonicalFixture = () => {
+    const controller = new A2uiProtocolController();
+    controller.activateRun("history-a2ui", "history-run", "history-message");
+    const accepted = controller.acceptEnvelope({
+      transportVersion: 1, threadId: "history-a2ui", runId: "history-run",
+      eventId: "history-event-1", sequence: 1,
+      operations: [
+        { version: "v0.9", createSurface: { surfaceId: "history-surface" } },
+        { version: "v0.9", updateComponents: { surfaceId: "history-surface", components: [
+          { id: "root", component: "Text", text: "authoritative history" },
+        ] } },
+      ],
+    });
+    expect(accepted.status).toBe("accepted");
+    return {
+      part: controller.canonicalParts("history-a2ui")[0]!,
+      checkpoint: controller.exportCheckpoint("history-a2ui")!,
+    };
+  };
+
+  it("hydrates server history from snapshot+checkpoint and enables current actions", async () => {
+    const fixture = canonicalFixture();
+    const { result } = setup({ persistence: "server", a2ui: true });
+    await fireR("sessions", { sessions: [{ id: "history-a2ui", title: "A2UI history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("history-a2ui"));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", {
+      threadId: "history-a2ui", requestId: request.requestId,
+      messages: [{ id: "history-message", role: "assistant", content: [
+        { ...fixture.part, spec: { $type: "Image", src: "javascript:alert(1)" } },
+      ] }],
+      a2uiCheckpoint: fixture.checkpoint,
+    });
+    const restored = messages(result)[0].content[0] as any;
+    expect(restored).toMatchObject({
+      type: "tool-call", toolName: "present", toolCallId: "a2ui:history-surface",
+      args: { $type: "Markdown", value: "authoritative history" },
+    });
+    expect(result.current.dispatchA2uiAction("history-a2ui", restored, {
+      type: "a2ui:action", name: "open", surfaceId: "history-surface", sourceComponentId: "root",
+    })).toBe(true);
+  });
+
+  it("keeps server history without a checkpoint unconfirmed and read-only", async () => {
+    const fixture = canonicalFixture();
+    const { result } = setup({ persistence: "server", a2ui: true });
+    await fireR("sessions", { sessions: [{ id: "history-a2ui", title: "A2UI history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("history-a2ui"));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", {
+      threadId: "history-a2ui", requestId: request.requestId,
+      messages: [{ id: "history-message", role: "assistant", content: [
+        toPresentA2uiPart(fixture.part),
+      ] }],
+      a2uiCheckpoint: null,
+    });
+    const restored = messages(result)[0].content[0] as any;
+    expect(result.current.dispatchA2uiAction("history-a2ui", restored, {
+      type: "a2ui:action", name: "open", surfaceId: "history-surface", sourceComponentId: "root",
+    })).toBe(false);
+  });
+
+  it("rebuilds older-page present args from the authoritative snapshot", async () => {
+    const fixture = canonicalFixture();
+    const { result } = setup({ persistence: "server", a2ui: true });
+    await fireR("sessions", { sessions: [{ id: "history-a2ui", title: "A2UI history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("history-a2ui"));
+    await fireR("load-thread", {
+      threadId: "history-a2ui",
+      messages: [{ id: "newer-message", role: "user", content: [{ type: "text", text: "newer" }] }],
+      cursor: 1, hasMore: true, prepend: false,
+    });
+    await act(async () => result.current.loadOlderHistory());
+    const poisoned = {
+      ...toPresentA2uiPart(fixture.part),
+      args: { $type: "Markdown", value: "POISONED OLDER PAGE ARGS" },
+    };
+    await fireR("load-thread", {
+      threadId: "history-a2ui",
+      messages: [{ id: "history-message", role: "assistant", content: [poisoned] }],
+      cursor: null, hasMore: false, prepend: true,
+    });
+    const restored = messages(result)[0].content[0] as any;
+    expect(restored).toMatchObject({
+      type: "tool-call", toolName: "present",
+      args: { $type: "Markdown", value: "authoritative history" },
+    });
+  });
+});
+
+
+describe("useShinyRuntime — A2UI client checkpoint persistence", () => {
+  const createOps = [
+    { version: "v0.9", createSurface: { surfaceId: "client-surface" } },
+    { version: "v0.9", updateComponents: {
+      surfaceId: "client-surface",
+      components: [{ id: "root", component: "Text", text: "client snapshot" }],
+    } },
+  ];
+
+  it("stores a separate checkpoint and restores local surfaces read-only", async () => {
+    const first = setup({ persistence: "client", a2ui: true });
+    await act(async () => {
+      first.result.current.runtime.thread.composer.setText("client a2ui");
+      await first.result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(first.result);
+    const run = inputs.find((item) => item.id === "test" && item.value.text === "client a2ui")!.value.runId;
+    await fireR("a2ui", {
+      transportVersion: 1, threadId, runId: run, eventId: "client-event-1",
+      sequence: 1, operations: createOps,
+    });
+    const checkpointKey = `shinyAssistantUI:test:a2ui-checkpoint:${threadId}`;
+    expect(localStorage.getItem(checkpointKey)).toContain('"lastAcceptedSequence":1');
+    first.unmount();
+
+    const second = setup({ persistence: "client", a2ui: true });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const part = second.result.current.runtime.thread.getState().messages
+      .flatMap((message) => message.content as any[])
+      .find((item) => classifyCanonicalPart(item) === "valid");
+    expect(part).toMatchObject({
+      type: "tool-call", toolName: "present",
+      args: { $type: "Markdown", value: "client snapshot" },
+    });
+    expect(second.result.current.dispatchA2uiAction(threadId, part, {
+      type: "a2ui:action", name: "open", surfaceId: "client-surface", sourceComponentId: "root",
+    })).toBe(false);
+    expect(inputs.some((item) => item.id === "test_a2ui_restore")).toBe(true);
+  });
+
+  it("restores a tombstone-only checkpoint after the last surface is deleted", async () => {
+    const first = setup({ persistence: "client", a2ui: true });
+    await act(async () => {
+      first.result.current.runtime.thread.composer.setText("client tombstone");
+      await first.result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(first.result);
+    const runId = inputs.find((item) => item.id === "test" && item.value.text === "client tombstone")!.value.runId;
+    await fireR("a2ui", {
+      transportVersion: 1, threadId, runId, eventId: "client-create",
+      sequence: 1, operations: createOps,
+    });
+    await fireR("a2ui", {
+      transportVersion: 1, threadId, runId, eventId: "client-delete",
+      sequence: 2, operations: [
+        { version: "v0.9", deleteSurface: { surfaceId: "client-surface" } },
+      ],
+    });
+    expect(messages(first.result).flatMap((message) => message.content as any[])
+      .some((part) => classifyCanonicalPart(part) === "valid")).toBe(false);
+    first.unmount();
+    inputs.length = 0;
+
+    setup({ persistence: "client", a2ui: true });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(inputs.find((item) => item.id === "test_a2ui_restore")?.value).toMatchObject({
+      threadId,
+      checkpoint: {
+        lastAcceptedSequence: 2,
+        lineage: [{
+          surfaceId: "client-surface", epoch: 1, revision: 2, deletedAtSequence: 2,
+        }],
+      },
+      surfaces: [],
+    });
+  });
+
+  it("does not persist A2UI checkpoints in none mode", async () => {
+    const { result } = setup({ persistence: "none", a2ui: true });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("none a2ui");
+      await result.current.runtime.thread.composer.send();
+    });
+    const threadId = currentThreadId(result);
+    const run = inputs.find((item) => item.id === "test" && item.value.text === "none a2ui")!.value.runId;
+    await fireR("a2ui", {
+      transportVersion: 1, threadId, runId: run, eventId: "none-event-1",
+      sequence: 1, operations: createOps,
+    });
+    expect(Object.keys(localStorage).some((key) => key.includes("a2ui-checkpoint"))).toBe(false);
+  });
+});
+
+
+describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
+  const text = (id: string, body: string, role: "user" | "assistant" = "user") => ({
+    id,
+    role,
+    ...(role === "assistant" ? { status: { type: "complete", reason: "stop" } } : {}),
+    content: [{ type: "text", text: body }],
+  });
+  const ids = (result: ReturnType<typeof setup>["result"]) =>
+    messages(result).map((message) => message.id);
+  const lastRequest = (type: string) => {
+    const matching = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === type,
+    );
+    return matching[matching.length - 1]!.value;
+  };
+
+  async function openHistory(threadId: string, otherIds: string[] = []) {
+    const hook = setup({ persistence: "server" });
+    await fireR("sessions", {
+      sessions: [threadId, ...otherIds].map((id) => ({ id, title: id })),
+    });
+    await act(async () => hook.result.current.runtime.threads.switchToThread(threadId));
+    return hook;
+  }
+
+  it("keeps paging available after a bounded tail replacement and dedupes the older page", async () => {
+    const threadId = "huge-tail";
+    const { result } = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId,
+      messages: [text("h-u10", "q10"), text("h-b10", "a10", "assistant")],
+      cursor: "initial-cursor", hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(true);
+
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1,
+      messages: [
+        text("h-u10", "q10"), text("h-b10", "a10", "assistant"),
+        text("h-u11", "q11"), text("h-b11", "a11", "assistant"),
+      ],
+      cursor: "tail-cursor", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u10", "h-b10", "h-u11", "h-b11"]);
+    expect(result.current.historyHasMore).toBe(true);
+    expect(result.current.historyCursor).toBe("tail-cursor");
+
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    expect(page.cursor).toBe("tail-cursor");
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true,
+      messages: [text("h-u9", "q9"), text("h-b9", "a9", "assistant"), text("h-u10", "q10")],
+      cursor: null, hasMore: false,
+    });
+    expect(ids(result)).toEqual(["h-u9", "h-b9", "h-u10", "h-b10", "h-u11", "h-b11"]);
+    expect(result.current.historyHasMore).toBe(false);
+  });
+
+  it("does not offer a tail cursor when the replacement overflows the browser window", async () => {
+    const threadId = "huge-overflow";
+    const { result } = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId, messages: [],
+    });
+    const many = Array.from({ length: 300 }, (_, index) =>
+      text(`m-${index}`, `m${index}`, index % 2 ? "assistant" : "user"));
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1,
+      messages: many, cursor: "tail-cursor", hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(false);
+    expect(result.current.historyCursor).toBeNull();
+  });
+
+  it("shows an indexing placeholder, outlives the 15 s timeout and accepts the late history", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-indexing";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await fireR("status", {
+      threadId, status: "history-indexing", text: "Indexing large conversation history…",
+    });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+    expect(result.current.statusText).toBeNull();
+
+    await act(async () => { vi.advanceTimersByTime(30_000); });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "late question"), text("h-b1", "late answer", "assistant")],
+      cursor: "c1", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u1", "h-b1"]);
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+    expect(result.current.historyHasMore).toBe(true);
+  });
+
+  // Plan 193: R was busy (large transcript, another reply streaming) and both the
+  // indexing status and the page arrived after the 15 s initial wait. The thread
+  // must not stay blank: the wait shows a retry and the late reply is accepted.
+  it("accepts a page that arrives after the 15 s wait expired, and offers Retry meanwhile", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-history";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyStalled).toBe(true);
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "slow question"), text("h-b1", "slow answer", "assistant")],
+    });
+    expect(ids(result)).toEqual(["h-u1", "h-b1"]);
+    expect(result.current.historyStalled).toBe(false);
+  });
+
+  it("resumes waiting when the indexing status arrives after the 15 s wait", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-indexing";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.historyStalled).toBe(true);
+    await fireR("status", { threadId, status: "history-indexing" });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(true);
+    expect(result.current.historyStalled).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await fireR("load-thread", { threadId, requestId: request.requestId, messages: [text("h-u2", "indexed")] });
+    expect(ids(result)).toEqual(["h-u2"]);
+  });
+
+  it("a history-reading status extends the wait without the indexing placeholder", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-reading";
+    const { result } = await openHistory(threadId);
+    const request = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-reading", text: "Reading a large conversation history…" });
+    await act(async () => { vi.advanceTimersByTime(40_000); });
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyIndexing).toBe(false);
+    expect(result.current.historyStalled).toBe(false);
+    expect(result.current.statusText).toBeNull();
+    await fireR("load-thread", { threadId, requestId: request.requestId, messages: [text("h-r1", "read")] });
+    expect(ids(result)).toEqual(["h-r1"]);
+  });
+
+  it("Retry after a stalled wait sends a new request and ignores the old one", async () => {
+    vi.useFakeTimers();
+    const threadId = "slow-retry";
+    const { result } = await openHistory(threadId);
+    const first = lastRequest("load_session");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    await act(async () => result.current.retryHistory());
+    const retry = lastRequest("load_session");
+    expect(retry.requestId).not.toBe(first.requestId);
+    expect(result.current.readingHistory).toBe(true);
+    expect(result.current.historyStalled).toBe(false);
+    await fireR("load-thread", { threadId, requestId: first.requestId, messages: [text("old", "old")] });
+    expect(ids(result)).not.toContain("old");
+    await fireR("load-thread", { threadId, requestId: retry.requestId, messages: [text("new", "new")] });
+    expect(ids(result)).toEqual(["new"]);
+  });
+
+  it("keeps a late indexed history in its own thread after the user switched away", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-switch";
+    const otherId = "small-other";
+    const { result } = await openHistory(threadId, [otherId]);
+    const request = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-indexing" });
+
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    await fireR("load-thread", {
+      threadId: otherId, requestId: lastRequest("load_session").requestId,
+      messages: [text("other-1", "other history")],
+    });
+    expect(result.current.historyIndexing).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [text("h-u1", "indexed question")],
+    });
+    expect(ids(result)).toEqual(["other-1"]);
+
+    const before = inputs.length;
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    expect(ids(result)).toContain("h-u1");
+    // The explicit revisit may refresh, but the delivered page is already present.
+    expect(inputs.length).toBeGreaterThanOrEqual(before);
+  });
+
+  it("ignores a superseded indexing reply after its long wait expired and a retry started", async () => {
+    vi.useFakeTimers();
+    const threadId = "huge-superseded";
+    const otherId = "small-superseded";
+    const { result } = await openHistory(threadId, [otherId]);
+    const first = lastRequest("load_session");
+    await fireR("status", { threadId, status: "history-indexing" });
+    await act(async () => { vi.advanceTimersByTime(11 * 60_000); });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const retry = lastRequest("load_session");
+    expect(retry.requestId).not.toBe(first.requestId);
+    await fireR("load-thread", {
+      threadId, requestId: first.requestId, messages: [text("stale", "stale")],
+    });
+    expect(ids(result)).not.toContain("stale");
+    expect(result.current.readingHistory).toBe(true);
+  });
+
+  it("ends the indexing state on an index timeout status and ignores indexing without a request", async () => {
+    const threadId = "huge-timeout";
+    const otherId = "small-timeout";
+    const { result } = await openHistory(threadId, [otherId]);
+    await fireR("status", { threadId, status: "history-indexing" });
+    expect(result.current.historyIndexing).toBe(true);
+    await fireR("status", {
+      threadId, status: "history-index-timeout",
+      text: "Indexing is taking longer than expected. Reopen the conversation to retry.",
+    });
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyIndexing).toBe(false);
+
+    await fireR("status", { threadId: otherId, status: "history-indexing" });
+    await act(async () => result.current.runtime.threads.switchToThread(otherId));
+    expect(result.current.historyIndexing).toBe(false);
+  });
+});
+
+describe("Plan 207: a reply kept running in the background", () => {
+  const openHistory = async (result: ReturnType<typeof setup>["result"], threadId: string) => {
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Kept" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", {
+      threadId, requestId: request.requestId,
+      messages: [
+        { id: "u1", role: "user", content: [{ type: "text", text: "Write a long report" }] },
+        { id: "a1", role: "assistant", content: [{ type: "text", text: "Part one." }] },
+      ],
+    });
+  };
+
+  it("shows the thread running and streams the rest in without sending anything", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-thread");
+    const sentBefore = inputs.filter((item) => item.id === "test").length;
+    await fireR("background-run", { threadId: "kept-thread", running: true });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(true);
+    expect(inputs.filter((item) => item.id === "test").length).toBe(sentBefore);   // no message sent
+    await fireR("chunk", { threadId: "kept-thread", text: "Part two" });
+    await fireR("chunk", { threadId: "kept-thread", text: " continues." });
+    const texts = () => result.current.runtime.thread.getState().messages
+      .flatMap((m) => m.content).filter((p) => p.type === "text").map((p) => (p as { text: string }).text);
+    expect(texts()).toEqual(["Write a long report", "Part one.", "Part two continues."]);
+    await fireR("done", { threadId: "kept-thread", suggestions: [] });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+  });
+
+  it("Stop on the reopened page cancels the background reply", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-stop");
+    await fireR("background-run", { threadId: "kept-stop", running: true });
+    await act(async () => { await result.current.cancelRun(); });
+    expect(inputs.filter((item) => item.id === "test_cancel").at(-1)?.value)
+      .toMatchObject({ threadId: "kept-stop" });
+  });
+
+  it("ignores the notice when a run is already active or running is false", async () => {
+    const { result } = setup({ persistence: "server" });
+    await openHistory(result, "kept-idle");
+    await fireR("background-run", { threadId: "kept-idle", running: false });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+    await fireR("background-run", { threadId: "kept-idle", running: true });
+    await fireR("background-run", { threadId: "kept-idle", running: true });   // second notice: no second run
+    await fireR("done", { threadId: "kept-idle", suggestions: [] });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+  });
+});
+
+describe("Plan 208: a new chat and its catalog session stay one thread", () => {
+  const loadRequests = () => inputs.filter((item) => item.value?.type === "load_session").length;
+  const threadState = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.threads.getState();
+
+  it("lists the session under the local id, keeps the current thread and loads nothing", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    const before = loadRequests();
+    await fireR("sessions", { sessions: [
+      { id: "11111111-2222-4333-8444-555555555555", title: "Summarised title", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).toContain(local);
+    expect(state.threadIds).not.toContain("11111111-2222-4333-8444-555555555555");
+    expect(state.threadIds.filter((id) => id === local)).toHaveLength(1);
+    expect(currentThreadId(result)).toBe(local);
+    expect(result.current.runtime.threads.getItemById(local).getState().title).toBe("Summarised title");
+    expect(loadRequests()).toBe(before);
+    // A later snapshot keeps it single as well.
+    await fireR("sessions", { sessions: [
+      { id: "11111111-2222-4333-8444-555555555555", title: "Renamed", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    expect(threadState(result).threadIds.filter((id) => id === local || id.startsWith("11111111"))).toEqual([local]);
+    expect(result.current.runtime.threads.getItemById(local).getState().title).toBe("Renamed");
+  });
+
+  it("places an archived session in the archive under the local id", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    await act(async () => result.current.switchToNewThread());
+    await fireR("sessions", { sessions: [
+      { id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Archived one", aliases: [local], archived: true },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.archivedThreadIds).toContain(local);
+    expect(state.archivedThreadIds).not.toContain("aaaaaaaa-2222-4333-8444-555555555555");
+    expect(state.threadIds).not.toContain(local);
+  });
+
+  it("keeps a deleted local thread and its session out of the list", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    // Plan 209: only a chat that got a message is kept when it is left.
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
+    await act(async () => result.current.runtime.threads.getItemById(local).delete());
+    await fireR("sessions", { sessions: [
+      { id: "bbbbbbbb-2222-4333-8444-555555555555", title: "Deleted one", aliases: [local] },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).not.toContain(local);
+    expect(state.threadIds).not.toContain("bbbbbbbb-2222-4333-8444-555555555555");
+  });
+
+  it("deleting an adopted chat asks R to delete it; a blank new chat stays local", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const adopted = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.switchToNewThread());
+    const blank = currentThreadId(result);
+    expect(blank).not.toBe(adopted);
+    await fireR("sessions", { sessions: [
+      { id: "dddddddd-2222-4333-8444-555555555555", title: "Adopted", aliases: [adopted] },
+      { id: "other-session", title: "Other" },
+    ] });
+    const deletes = () => inputs.filter((item) => item.id.endsWith("_delete_session"))
+      .map((item) => item.value?.sessionId);
+    // The blank chat is deleted while open: local only.
+    await act(async () => result.current.runtime.threads.getItemById(blank).delete());
+    expect(deletes()).toEqual([]);
+    await act(async () => result.current.runtime.threads.switchToThread("other-session"));
+    await act(async () => result.current.runtime.threads.getItemById(adopted).delete());
+    expect(deletes()).toEqual([adopted]);
+  });
+
+  it("without aliases a session from another page is listed by its own id", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "other-session", title: "Other" }] });
+    await act(async () => result.current.switchToNewThread());
+    const local = currentThreadId(result);
+    await fireR("sessions", { sessions: [
+      { id: "cccccccc-2222-4333-8444-555555555555", title: "Elsewhere" },
+      { id: "other-session", title: "Other" },
+    ] });
+    const state = threadState(result);
+    expect(state.threadIds).toContain(local);
+    expect(state.threadIds).toContain("cccccccc-2222-4333-8444-555555555555");
+  });
+});
+
+describe("Plan 209: a blank new chat is reused, not stacked", () => {
+  const ws = () => setup({ workspace_mode: true, persistence: "server", working_dir: "/work/a" });
+  const listed = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.threads.getState().threadIds;
+  const blankRows = (result: ReturnType<typeof setup>["result"]) =>
+    listed(result).filter((id) => result.current.runtime.threads.getItemById(id).getState().title === "New chat");
+  const catalog = {
+    sessions: [
+      { id: "a-history", title: "A", project: "/work/a" },
+      { id: "b-history", title: "B", project: "/work/b" },
+    ],
+    projectOrder: ["/work/a", "/work/b"],
+  };
+
+  it("New chat in the same project while the current chat is blank keeps one blank row", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.newThreadInProject("/work/a"));
+    expect(currentThreadId(result)).toBe(first);
+    expect(blankRows(result)).toEqual([first]);
+  });
+
+  it("New chat in another project drops the blank row left behind", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.newThreadInProject("/work/b"));
+    const second = currentThreadId(result);
+    expect(second).not.toBe(first);
+    expect(listed(result)).not.toContain(first);
+    expect(blankRows(result)).toEqual([second]);
+    expect(result.current.runtime.threads.getItemById(second).getState().custom)
+      .toMatchObject({ project: "/work/b" });
+  });
+
+  it("switching to a history chat drops the blank row; switching back to it is not needed", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const first = currentThreadId(result);
+    await act(async () => result.current.runtime.threads.switchToThread("b-history"));
+    expect(listed(result)).not.toContain(first);
+    expect(blankRows(result)).toEqual([]);
+    // Project switches and catalog pushes add no blank rows either.
+    await fireR("working-dir", { dir: "/work/b", recent: [] });
+    await fireR("sessions", catalog);
+    await fireR("working-dir", { dir: "/work/a", recent: [] });
+    await fireR("sessions", catalog);
+    expect(blankRows(result)).toEqual([]);
+  });
+
+  it("keeps a new chat that has a draft, a message or a manual title", async () => {
+    const { result } = ws();
+    await fireR("sessions", catalog);
+    const drafted = currentThreadId(result);
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("unsent words");
+      result.current.newThreadInProject("/work/a");
+    });
+    const sent = currentThreadId(result);
+    expect(sent).not.toBe(drafted);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("hello");
+      await result.current.runtime.thread.composer.send();
+    });
+    await act(async () => result.current.runtime.threads.switchToThread("a-history"));
+    expect(listed(result)).toEqual(expect.arrayContaining([drafted, sent]));
+    await act(async () => result.current.runtime.threads.switchToThread(drafted));
+    expect(result.current.runtime.thread.composer.getState().text).toBe("unsent words");
+  });
+
+  it("ordinary Chat: New chat on a blank chat stays on it", async () => {
+    const { result } = setup();
+    const first = currentThreadId(result);
+    await act(async () => result.current.switchToNewThread());
+    expect(currentThreadId(result)).toBe(first);
+    expect(listed(result).filter((id) => id === first)).toHaveLength(1);
+    expect(blankRows(result)).toHaveLength(1);
   });
 });

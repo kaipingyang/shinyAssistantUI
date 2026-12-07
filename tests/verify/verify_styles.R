@@ -14,7 +14,9 @@ cases <- list(
 
 port <- 8980; npass <- 0
 for (c in cases) {
-  expect <- shinyAssistantUI:::.color_to_hsl_components(c$hex)
+  # Colours are passed through as CSS colours now (.color_to_hsl_components was
+  # replaced by .color_to_css): expect the CSS value, not HSL components.
+  expect <- shinyAssistantUI:::.color_to_css(c$hex)
   proc <- callr::r_bg(function(proj, app, port) {
     setwd(proj); suppressMessages(library(shiny))
     shiny::runApp(file.path("examples", app), host="127.0.0.1", port=port, launch.browser=FALSE)

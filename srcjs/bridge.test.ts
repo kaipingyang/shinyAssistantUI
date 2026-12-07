@@ -125,6 +125,42 @@ describe("bridge 多线程路由", () => {
     expect(evt2!.value).toMatchObject({ path: "R/util.R", line: null });
   });
 
+  it("routes file confirmation batches independently from open actions", () => {
+    const a = createShinyBridge("file-a");
+    const b = createShinyBridge("file-b");
+    const receiveA = vi.fn();
+    const receiveB = vi.fn();
+    a.onFileReferences(receiveA);
+    b.onFileReferences(receiveB);
+    const request = { version: 1 as const, requestId: "check-1", threadId: "thread-a",
+      project: "/project-a", paths: ["file.R"] };
+    a.resolveFiles(request);
+    expect(inputValues.find((item) => item.id === "file-a_resolve_files")?.value).toEqual(request);
+    const reply = { version: 1, requestId: "check-1", threadId: "thread-a",
+      files: [{ path: "file.R", resolvedPath: "/project-a/file.R" }] };
+    handlers["file-a:file-references"](reply);
+    expect(receiveA).toHaveBeenCalledWith(reply);
+    expect(receiveB).not.toHaveBeenCalled();
+    expect(inputValues.some((item) => item.id.endsWith("_open_file"))).toBe(false);
+  });
+
+  it("adds opening acknowledgement IDs without changing the legacy opening envelope", () => {
+    const bridge = createShinyBridge("file-open");
+    const receive = vi.fn();
+    bridge.onFileOpenResult(receive);
+    bridge.sendOpenFile("R/app.R", 4, "thread-a", "/project", "open-1");
+    expect(inputValues.at(-1)?.value).toMatchObject({
+      version: 1, requestId: "open-1", path: "R/app.R", line: 4,
+      threadId: "thread-a", project: "/project",
+    });
+    const reply = { version: 1, requestId: "open-1", threadId: "thread-a", ok: true };
+    handlers["file-open:file-open-result"](reply);
+    expect(receive).toHaveBeenCalledWith(reply);
+    bridge.sendOpenFile("R/app.R");
+    expect(inputValues.at(-1)?.value).not.toHaveProperty("requestId");
+    expect(inputValues.at(-1)?.value).not.toHaveProperty("version");
+  });
+
   it("sendArchiveSession / sendDeleteSession 发出对应事件（方案B）", () => {
     const b = createShinyBridge("chat");
     b.sendArchiveSession("sess-1", true);
@@ -154,6 +190,47 @@ describe("bridge inputId 前缀隔离（多 widget）", () => {
     handlers["chatB:chunk"]({ text: "B", threadId: "t" });
     expect(cbA.calls.chunk).toEqual([["A"]]);
     expect(cbB.calls.chunk).toEqual([["B"]]);
+  });
+
+  describe("cold-history background tool routing", () => {
+    it("uses an explicit thread-only tool route without inventing a foreground run", () => {
+      const bridge = createShinyBridge("chat");
+      const callbacks = mkCallbacks();
+      bridge.setBackgroundToolCallbacks((threadId) => threadId === "history" ? callbacks : undefined);
+      handlers["chat:tool-call"]({
+        threadId: "history", toolCallId: "background-tool", toolName: "Bash", args: {}, argsText: "{}",
+      });
+      handlers["chat:tool-result"]({
+        threadId: "history", toolCallId: "background-tool", result: "actual result",
+      });
+      expect(callbacks.calls.toolCall).toHaveLength(1);
+      expect(callbacks.calls.toolResult).toEqual([["background-tool", "actual result", false]]);
+      handlers["chat:chunk"]({ threadId: "history", text: "not a live run" });
+      handlers["chat:tool-call"]({
+        threadId: "history", runId: "old-browser-run", toolCallId: "stale", toolName: "Bash",
+      });
+      handlers["chat:tool-call"]({ toolCallId: "ambiguous", toolName: "Bash" });
+      expect(callbacks.calls.toolCall).toHaveLength(1);
+      expect(callbacks.calls.chunk).toBeUndefined();
+      bridge.setBackgroundToolCallbacks(null);
+      handlers["chat:tool-result"]({ threadId: "history", toolCallId: "background-tool", result: "late" });
+      expect(callbacks.calls.toolResult).toHaveLength(1);
+    });
+
+    it("does not alter active or legacy single-thread callback routing", () => {
+      const bridge = createShinyBridge("chat");
+      const active = mkCallbacks();
+      const background = mkCallbacks();
+      bridge.setBackgroundToolCallbacks(() => background);
+      bridge.setRunCallbacks("foreground", active);
+      handlers["chat:tool-call"]({
+        threadId: "foreground", toolCallId: "live", toolName: "Bash", args: {}, argsText: "{}",
+      });
+      handlers["chat:chunk"]({ text: "legacy single-thread" });
+      expect(active.calls.toolCall).toHaveLength(1);
+      expect(active.calls.chunk).toEqual([["legacy single-thread"]]);
+      expect(background.calls.toolCall).toBeUndefined();
+    });
   });
 });
 
@@ -478,5 +555,82 @@ describe("Claude edit marker settings bridge", () => {
     );
     expect(event).toBeTruthy();
     expect(event!.value).toMatchObject({ value: false });
+  });
+});
+
+
+describe("bridge diagnostics telemetry", () => {
+  it("sends the already-sanitized batch on the isolated telemetry input", () => {
+    const b = createShinyBridge("chat");
+    const batch = {
+      version: 2 as const,
+      schema: 1 as const,
+      rows: [{ schema: 1 as const, event: "frontend_mount" as const, ts: 1, metrics: {} }],
+    };
+    b.sendDiagnostics(batch);
+    expect(inputValues.at(-1)).toEqual({ id: "chat_telemetry", value: batch });
+  });
+});
+
+
+describe("bridge A2UI transport", () => {
+  it("routes envelope, recovery and failure channels to the registered owner", () => {
+    const bridge = createShinyBridge("a2ui-chat");
+    const envelope = vi.fn();
+    const recovery = vi.fn();
+    const failure = vi.fn();
+    bridge.onA2ui(envelope);
+    bridge.onA2uiRecovery(recovery);
+    bridge.onA2uiRecoveryFailed(failure);
+
+    const event = { transportVersion: 1, threadId: "thread-1", runId: "run-1", eventId: "event-1", sequence: 1, operations: [] };
+    const replay = { transportVersion: 1, threadId: "thread-1", fromSequence: 1, toSequence: 1, envelopes: [event] };
+    handlers["a2ui-chat:a2ui"](event);
+    handlers["a2ui-chat:a2ui-recovery"](replay);
+    handlers["a2ui-chat:a2ui-recovery-failed"]({ threadId: "thread-1", reason: "missing ledger" });
+    expect(envelope).toHaveBeenCalledExactlyOnceWith(event);
+    expect(recovery).toHaveBeenCalledExactlyOnceWith(replay);
+    expect(failure).toHaveBeenCalledExactlyOnceWith({ threadId: "thread-1", reason: "missing ledger" });
+  });
+
+  it("sends action, recovery, validation error and restore on namespaced event inputs", () => {
+    const bridge = createShinyBridge("a2ui-chat");
+    bridge.sendA2uiAction({
+      transportVersion: 1, actionId: "action-1", threadId: "thread-1",
+      surfaceId: "surface-1", sourceComponentId: "button-1", name: "confirm",
+      epoch: 1, revision: 2, input: { accepted: true },
+    });
+    bridge.sendA2uiRecovery({
+      transportVersion: 1, threadId: "thread-1", expectedSequence: 2,
+      receivedSequence: 4, eventId: "event-4",
+    });
+    bridge.sendA2uiError({
+      transportVersion: 1, threadId: "thread-1", version: "v0.9.1",
+      error: {
+        code: "VALIDATION_FAILED", surfaceId: "surface-1",
+        path: "/operations/0", message: "A2UI envelope failed renderer validation.",
+      },
+    });
+    bridge.sendA2uiRestore("thread-1", { transportVersion: 1 }, [
+      { surfaceId: "surface-1", epoch: 1, revision: 2 },
+    ]);
+    expect(inputValues.at(-4)?.id).toBe("a2ui-chat_a2ui_action");
+    expect(inputValues.at(-3)?.id).toBe("a2ui-chat_a2ui_recovery");
+    expect(inputValues.at(-2)?.id).toBe("a2ui-chat_a2ui_error");
+    expect(inputValues.at(-1)?.id).toBe("a2ui-chat_a2ui_restore");
+    expect(inputValues.at(-1)?.value).toMatchObject({ threadId: "thread-1" });
+  });
+
+  it("keeps identical thread and surface ids isolated by widget prefix", () => {
+    const left = createShinyBridge("left");
+    const right = createShinyBridge("right");
+    const receiveLeft = vi.fn();
+    const receiveRight = vi.fn();
+    left.onA2ui(receiveLeft);
+    right.onA2ui(receiveRight);
+    const event = { threadId: "same", runId: "run", eventId: "event", sequence: 1, operations: [] };
+    handlers["left:a2ui"](event);
+    expect(receiveLeft).toHaveBeenCalledWith(event);
+    expect(receiveRight).not.toHaveBeenCalled();
   });
 });

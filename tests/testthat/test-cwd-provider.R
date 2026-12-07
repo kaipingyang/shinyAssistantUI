@@ -9,7 +9,7 @@ test_that("cwd_provider 覆盖 options$cwd 且随之变化（切目录后重连�
   testthat::local_mocked_bindings(.new_claude_client = function(options) { received <<- options; client })
 
   dir <- "/tmp/dir-A"
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(cwd = "/tmp/static", permission_mode = "default",
                    permission_prompt_tool_name = "stdio", include_partial_messages = TRUE),
     cwd_provider = function() dir,
@@ -34,7 +34,7 @@ test_that("reset_clients 断开并清空所有 client", {
     cl
   }
   testthat::local_mocked_bindings(.new_claude_client = function(options) make_client())
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", permission_prompt_tool_name = "stdio",
                    include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
@@ -55,7 +55,7 @@ test_that("cwd_provider=NULL 时回退 options$cwd（非 addin 兼容）", {
   client <- new.env(parent = emptyenv())
   client$connect <- function() invisible(NULL); client$disconnect <- function() invisible(NULL)
   testthat::local_mocked_bindings(.new_claude_client = function(options) { received <<- options; client })
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(cwd = "/tmp/static", permission_mode = "default",
                    permission_prompt_tool_name = "stdio", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
@@ -65,7 +65,7 @@ test_that("cwd_provider=NULL 时回退 options$cwd（非 addin 兼容）", {
 })
 
 
-test_that("reset_clients waits for every concurrent normal turn and runs once", {
+test_that("reset_clients waits for every concurrent confirmed turn and runs once", {
   skip_if_not_installed("ClaudeAgentSDK")
   cancelled <- list(a = FALSE, b = FALSE)
   finished <- list(a = FALSE, b = FALSE)
@@ -78,8 +78,19 @@ test_that("reset_clients waits for every concurrent normal turn and runs once", 
       invisible(NULL)
     }
     client$send <- function(...) invisible(NULL)
-    client$interrupt <- function(...) invisible(NULL)
-    client$poll_messages <- function() list()
+    client$queue <- list()
+    client$interrupt <- function(...) {
+      client$queue <- list(ClaudeAgentSDK::ResultMessage(
+        subtype = "error_during_execution", duration_ms = 1, duration_api_ms = 1,
+        is_error = TRUE, num_turns = 1, session_id = paste0("cancel-", id)
+      ))
+      invisible(NULL)
+    }
+    client$poll_messages <- function() {
+      batch <- client$queue
+      client$queue <- list()
+      batch
+    }
     client$get_server_info <- function() list()
     client
   })
@@ -92,7 +103,7 @@ test_that("reset_clients waits for every concurrent normal turn and runs once", 
     },
     .claude_drain_timeout_seconds = function() 0
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
   )
@@ -160,7 +171,7 @@ test_that("reset_clients waits for compact terminal before disconnecting", {
       invisible(NULL)
     }
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
   )

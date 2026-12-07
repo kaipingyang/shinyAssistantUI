@@ -196,10 +196,19 @@
 #'   renames a thread in the sidebar. The new title is already persisted
 #'   client-side (localStorage); use this to sync server-side session stores.
 #' @param on_open_file Optional `function(path, line = NULL)` called when the
-#'   user clicks a file reference in a tool card, or after the assistant edits a
+#'   user clicks a file reference in a tool card or confirmed inline code, or after the assistant edits a
 #'   file (the most recent successful edit of a run is revealed). The Claude
 #'   addin wires this to `rstudioapi::navigateToFile()`; leave `NULL` (default)
 #'   in browser contexts where no editor is available.
+#'   An optional `focus` argument is `TRUE` for an explicit click and `FALSE`
+#'   for automatic edit reveal. Return `FALSE` (or a promise resolving to it)
+#'   to report failure; other completed return values preserve legacy success.
+#' @param file_reference_resolver Optional `function(path, thread_id = NULL,
+#'   project = NULL)` returning an existing openable path or `NULL`. Used for
+#'   cooperatively scheduled confirmation batches before inline file references become clickable.
+#'   Defaults to checking explicit paths or paths relative to `working_dir` when
+#'   `on_open_file` is supplied. The Claude addin also uses its warm workspace index.
+#'   It must not read file contents or build a recursive index.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -217,9 +226,13 @@
 #'   converted to assistant-ui's HSL-component format. Applied as scoped CSS
 #'   variables on this widget only (multiple widgets can have different themes).
 #'   Example: `theme = assistant_theme(primary = "#2563eb")`.
-#' @param dark_mode Dark color scheme control: `FALSE` (light, default), `TRUE`
-#'   (dark), or `"auto"` (follow the OS/browser `prefers-color-scheme`). A custom
-#'   `theme` overrides individual tokens in either mode.
+#' @param dark_mode Dark color scheme control: `FALSE` (light, default), `TRUE`,
+#'   or `"auto"`. **Dark mode is temporarily disabled**: the built-in dark palette
+#'   left the composer and tool results unreadable, so `TRUE` and `"auto"` currently
+#'   render the light theme (with a one-time warning per R session) and the widget
+#'   stays light even when the OS/browser or a host bslib page is dark. The argument
+#'   is kept so apps need no change when a complete dark theme returns. A custom
+#'   `theme` still overrides individual tokens.
 #' @param show_timestamps Logical. If `TRUE`, each user/assistant message shows
 #'   its send time (HH:MM), derived from the message id. Defaults to `FALSE`.
 #'
@@ -309,6 +322,20 @@
 #'   `attr(handler, "supports_concurrent_threads") <- TRUE`; all other handlers
 #'   remain globally serial for backward compatibility. Invocations within one
 #'   thread are always strict FIFO and never overlap.
+#' @param diagnostics Optional diagnostics configuration. `NULL` (the default)
+#'   disables telemetry for generic widgets; `TRUE` or a validated named list
+#'   enables bounded privacy-filtered diagnostics.
+#' @param a2ui_action_handler Optional function called with a validated A2UI
+#'   user action (a button or form in an A2UI surface rendered in the chat).
+#'   `NULL` (the default) ignores A2UI actions.
+#' @param a2ui_error_handler Optional function called when the browser reports
+#'   that an A2UI surface failed to render. `NULL` (the default) ignores these
+#'   reports.
+#' @param keep_runs_on_disconnect Logical (default `FALSE`). When `TRUE` and the
+#'   handler supports it, a reply that is running when the page goes away (the
+#'   page is reloaded or the Viewer is cleared) keeps running; a page opened
+#'   later shows it. Only Stop or ending the app cancels it. Handlers that do not
+#'   support it keep the previous behaviour (the reply is cancelled).
 #' @return A list with a `clear()` function that creates a new thread in the UI,
 #'   `send_tool_call()` / `send_tool_result()` for manual tool card control, and
 #'   `send_sessions(sessions)` for injecting a list of historical session stubs
@@ -325,6 +352,8 @@ assistantUIServer <- function(id, handler,
                               ide_context_provider = NULL,
                               workspace_search_provider = NULL,
                               on_action         = NULL,
+                              a2ui_action_handler = NULL,
+                              a2ui_error_handler = NULL,
                               on_session_load   = NULL,
                               on_feedback       = NULL,
                               on_rename         = NULL,
@@ -375,7 +404,10 @@ assistantUIServer <- function(id, handler,
                               modal             = FALSE,
                               prewarm           = FALSE,
                               allow_warmup      = TRUE,
-                              max_concurrent_runs = 1L) {
+                              max_concurrent_runs = 1L,
+                              diagnostics       = NULL,
+                              file_reference_resolver = NULL,
+                              keep_runs_on_disconnect = FALSE) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -385,10 +417,22 @@ assistantUIServer <- function(id, handler,
     )
   )
   force(tools); force(action_items); force(on_action); force(on_session_load)
+  force(a2ui_action_handler)
+  force(a2ui_error_handler)
+  if (!is.null(a2ui_action_handler) && !is.function(a2ui_action_handler)) {
+    stop("`a2ui_action_handler` must be a function or NULL.", call. = FALSE)
+  }
+  if (!is.null(a2ui_error_handler) && !is.function(a2ui_error_handler)) {
+    stop("`a2ui_error_handler` must be a function or NULL.", call. = FALSE)
+  }
   force(ide_context_provider); force(workspace_search_provider)
   force(on_feedback); force(modal)
   force(on_rename)
   force(on_open_file)
+  force(file_reference_resolver)
+  if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
+    stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
+  }
   force(on_archive_session)
   force(on_delete_session); force(workspace_mode)
   # 若 handler 暴露了内置动作分发器(如 make_claude_handler 的 ClaudeSDKClient 控制操作)
@@ -428,7 +472,97 @@ assistantUIServer <- function(id, handler,
   effective_concurrency <- .effective_max_concurrent_runs(handler, requested_concurrency)
   session  <- shiny::getDefaultReactiveDomain()
   input_id <- paste0(id, "_input")
+  session_token <- tryCatch(as.character(session$token %||% "")[[1L]], error = function(e) "")
+  if (!nzchar(session_token)) {
+    session_token <- sub("^<environment: (.*)>$", "\\1", format(session))
+  }
+  ui_owner <- paste0(input_id, ":", session_token)
+  handler_attach_ui_owner <- attr(handler, "attach_ui_owner")
+  handler_detach_ui_owner <- attr(handler, "detach_ui_owner")
+  # Plan 203: a Background Job keeps a running reply when the page goes away
+  # (Viewer cleared, page reloaded); only Stop or Quit end it. Needs a handler
+  # that supports it; otherwise closing the page cancels as before.
+  keep_runs_on_disconnect <- isTRUE(keep_runs_on_disconnect) &&
+    isTRUE(attr(handler, "keep_runs_on_disconnect")) &&
+    is.function(handler_detach_ui_owner) &&
+    "keep_active" %in% names(formals(handler_detach_ui_owner))
+  handler_adopt_pending_approval <- attr(handler, "adopt_pending_approval")
+  handler_cancel_kept_turn <- attr(handler, "cancel_kept_turn")
+  handler_thread_running <- attr(handler, "thread_running")
+
+  diagnostics_service <- attr(handler, "diagnostics_service")
+  if (!is.list(diagnostics_service) ||
+      !all(c("emit", "ingest_frontend_batch", "bind_session", "snapshot") %in% names(diagnostics_service))) {
+    diagnostics_service <- NULL
+  }
+  diagnostics_owned <- is.null(diagnostics_service)
+  diagnostics_config <- if (diagnostics_owned) {
+    .normalize_diagnostics_config(diagnostics)
+  } else {
+    .normalize_diagnostics_config(TRUE, sample_uniform = function() 0)
+  }
+  diagnostics_context <- NULL
+  diagnostics_writer <- NULL
+  diagnostics_active <- FALSE
+  diagnostics_closing <- FALSE
+  diagnostics_unbind <- NULL
+  telemetry_observer <- NULL
+  if (!diagnostics_owned) {
+    diagnostics_active <- identical(
+      tryCatch(diagnostics_service$snapshot()$state, error = function(error) "failed"),
+      "started"
+    )
+    if (diagnostics_active) {
+      diagnostics_unbind <- tryCatch(diagnostics_service$bind_session(), error = function(error) NULL)
+      diagnostics_writer <- list(
+        write_event = function(source, event, metrics = list(), ...) {
+          diagnostics_service$emit(event, metrics)
+        },
+        ingest_frontend_batch = diagnostics_service$ingest_frontend_batch,
+        stop_timer = function() TRUE,
+        close = function() TRUE,
+        snapshot = diagnostics_service$snapshot
+      )
+    }
+  } else if (isTRUE(diagnostics_config$enabled)) {
+    started <- .start_diagnostics_writer(diagnostics_config)
+    diagnostics_context <- started$context
+    diagnostics_writer <- started$writer
+    diagnostics_active <- identical(started$state, "started")
+  }
+  diagnostics_emit <- function(event, metrics = list(), thread_id = NULL,
+                               run_id = NULL, source = "backend",
+                               flush_now = FALSE) {
+    if (!diagnostics_active || diagnostics_closing || is.null(diagnostics_writer)) {
+      return(invisible(FALSE))
+    }
+    tryCatch(
+      diagnostics_writer$write_event(
+        source, event, metrics,
+        thread_id = thread_id, run_id = run_id, flush_now = flush_now
+      ),
+      error = function(error) FALSE
+    )
+  }
+  if (diagnostics_active && diagnostics_owned) {
+    diagnostics_emit("diagnostics_start", list(success = TRUE))
+  }
+
   lazy_tool_results <- .new_lazy_tool_result_store()
+  # OPT-005 (Plan 179): large arguments and html/table/image results are fetched
+  # whole on demand; separate quota and larger chunks than progressive results.
+  lazy_full_threshold <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.lazy_tool_full_threshold_bytes", 64 * 1024
+  ))[[1L]])
+  if (!is.finite(lazy_full_threshold) || lazy_full_threshold < 1) lazy_full_threshold <- 64 * 1024
+  lazy_tool_full <- .new_lazy_tool_result_store(
+    root = tempfile("shinyAssistantUI-tool-full-"), prefix = "full-",
+    threshold_bytes = lazy_full_threshold, chunk_bytes = 256 * 1024
+  )
+  lazy_store_for_handle <- function(handle) {
+    if (startsWith(handle, "full-")) lazy_tool_full else lazy_tool_results
+  }
+  tool_delta_bytes <- new.env(parent = emptyenv())
   tool_result_annotations <- new.env(parent = emptyenv())
   tool_result_key <- function(thread_id, tool_call_id) {
     paste0(thread_id, "\u001f", tool_call_id)
@@ -441,34 +575,10 @@ assistantUIServer <- function(id, handler,
       if (!is.list(message) || !is.list(message$content)) next
       for (part_index in seq_along(message$content)) {
         part <- message$content[[part_index]]
-        if (!is.list(part) || !identical(part$type, "tool-call") ||
-            !is.character(part$toolCallId) || length(part$toolCallId) != 1L) next
-        artifact <- if (is.list(part$artifact)) part$artifact else list()
-        result_type <- as.character(artifact$resultType %||% "auto")[[1L]]
-        progressive_type <- !(result_type %in% c("html", "image", "file", "table"))
-        source_bytes <- tryCatch(
-          .claude_tool_result_source_bytes(part$result),
-          error = function(e) NA_real_
+        if (!is.list(part)) next
+        message$content[[part_index]] <- .prepare_lazy_tool_part(
+          part, thread_id, input_id, lazy_tool_results, lazy_tool_full
         )
-        ui_result <- tryCatch(
-          .claude_ui_tool_result(part$result),
-          error = function(e) "[UI preview unavailable because the tool result could not be bounded safely.]"
-        )
-        descriptor <- if (progressive_type) tryCatch(
-          lazy_tool_results$put(
-            ui_result, thread_id, part$toolCallId, source_bytes = source_bytes
-          ),
-          error = function(e) NULL
-        ) else NULL
-        if (!is.null(descriptor)) {
-          artifact$inputId <- input_id
-          artifact$threadId <- thread_id
-          part$artifact <- artifact
-          part$result <- descriptor
-        } else {
-          part$result <- ui_result
-        }
-        message$content[[part_index]] <- part
       }
       messages[[message_index]] <- message
     }
@@ -485,6 +595,9 @@ assistantUIServer <- function(id, handler,
   if (is.logical(dark_mode)) dark_mode <- isTRUE(dark_mode)
   else if (!identical(dark_mode, "auto"))
     stop("`dark_mode` must be TRUE, FALSE, or \"auto\".")
+  # OPT-018 (Plan 186): the built-in dark palette is incomplete (unreadable composer
+  # and tool results), so dark is temporarily disabled: TRUE and "auto" render light.
+  dark_mode <- .aui_resolve_dark_mode(dark_mode)
 
   config <- list(
     show_thread_list = show_thread_list,
@@ -496,6 +609,7 @@ assistantUIServer <- function(id, handler,
     code_theme       = code_theme,
     dark_mode        = dark_mode,
     show_timestamps  = show_timestamps,
+    feedback_enabled = is.function(on_feedback),
     modal            = modal,
     workspace_mode   = isTRUE(workspace_mode),
     run_state_protocol = 1L,
@@ -503,6 +617,27 @@ assistantUIServer <- function(id, handler,
   )
   normalized_theme <- .normalize_theme(theme)
   if (!is.null(.ui_addons))       config$addons           <- .ui_addons
+  config$a2ui <- list(
+      transportVersion = 1L,
+      protocolVersion = "v0.9",
+      wireVersions = list("v0.9.1", "v0.9"),
+      mimeType = "application/a2ui+json",
+      supportedCatalogIds = list("urn:shinyassistantui:a2ui:catalog:v1"),
+      acceptedCatalogIds = list(
+        "urn:shinyassistantui:a2ui:catalog:v1",
+        "https://a2ui.org/specification/v0_9_1/catalogs/basic/catalog.json",
+        "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+      ),
+      supportedComponents = as.list(c(
+        "Text", "Image", "Icon", "Row", "Column", "List", "Card", "Divider",
+        "Button", "TextField", "CheckBox", "ChoicePicker", "DateTimeInput", "Slider"
+      )),
+      supportedLocalFunctions = list("openUrl"),
+      validationChecks = FALSE,
+      sendDataModel = FALSE,
+      schemaVersion = 1L,
+      experimental = TRUE
+    )
   if (!is.null(normalized_theme))  config$theme            <- normalized_theme
   if (!is.null(strings))          config$strings          <- strings
   if (!is.null(warming_label))    config$warming_label    <- as.character(warming_label)[[1L]]
@@ -568,11 +703,43 @@ assistantUIServer <- function(id, handler,
   if (isTRUE(latex)) config$latex <- TRUE
   # R console 交互（addin/RStudio）：提供 on_run_in_console 时,前端在 R 代码块上显示"Run in Console"。
   if (is.function(on_run_in_console)) config$console_run <- TRUE
+  if (is.function(on_open_file)) {
+    config$file_open <- TRUE
+    config$file_open_protocol <- 1L
+    config$file_reference_protocol <- 1L
+  }
+  if (diagnostics_active) {
+    config$diagnostics <- list(
+      version = 2L,
+      enabled = TRUE,
+      schema = 1L,
+      batchMax = diagnostics_config$frontend_batch_max,
+      queueMax = diagnostics_config$frontend_queue_max,
+      batchMaxBytes = diagnostics_config$frontend_batch_max_bytes,
+      eventMaxBytes = diagnostics_config$event_max_bytes
+    )
+  }
 
   session$output[[id]] <- renderAssistantUI(
     config   = config,
     outputId = id
   )
+
+  if (diagnostics_active) {
+    telemetry_observer <- shiny::observeEvent(
+      session$input[[paste0(input_id, "_telemetry")]],
+      {
+        if (diagnostics_closing) return()
+        batch <- session$input[[paste0(input_id, "_telemetry")]]
+        tryCatch(
+          diagnostics_writer$ingest_frontend_batch(batch),
+          error = function(error) FALSE
+        )
+      },
+      ignoreNULL = TRUE,
+      ignoreInit = TRUE
+    )
+  }
 
   # 每线程 active run ID：取消只能触碰与请求 runId 匹配的当前 owner。
   active_run_ids <- new.env(parent = emptyenv())
@@ -583,6 +750,9 @@ assistantUIServer <- function(id, handler,
   # Run-scoped project snapshots keep cancellation refreshes correlated even if
   # the visible workspace changes while a run is settling.
   run_projects <- new.env(parent = emptyenv())
+  a2ui_transport <- .new_a2ui_transport(
+    session, input_id, ui_owner, a2ui_action_handler
+  )
   forget_run_project <- function(run_id) {
     if (!is.null(run_id) && exists(run_id, envir = run_projects, inherits = FALSE)) {
       rm(list = run_id, envir = run_projects)
@@ -663,7 +833,17 @@ assistantUIServer <- function(id, handler,
       settled <<- TRUE
       invisible(accepted)
     }
+    on_diagnostics <- function(event, metrics = list()) {
+      diagnostics_emit(event, metrics, thread_id = thread_id, run_id = run_id)
+    }
+    # Global observations use the sink identity, not the per-run wrapper identity.
+    attr(on_diagnostics, "diagnostics_sink") <- if (!diagnostics_owned) {
+      diagnostics_service$emit
+    } else {
+      diagnostics_writer$write_event
+    }
     list(
+      on_diagnostics = on_diagnostics,
       on_run_phase = function(stage) {
         if (settled) return(invisible(FALSE))
         phase <- if (stage %in% c("streaming", "finalizing")) "running" else "connecting"
@@ -676,6 +856,7 @@ assistantUIServer <- function(id, handler,
       },
       on_done = function(suggestions = list()) {
         if (!settle_run("complete")) return(invisible(NULL))
+        diagnostics_emit("turn_done", list(success = TRUE), thread_id, run_id)
         refresh_git_branch(project)
         forget_run_project(run_id)
         reveal_path <- edit_reveal$flush()
@@ -696,7 +877,8 @@ assistantUIServer <- function(id, handler,
             path = reveal_path,
             line = NULL,
             thread_id = thread_id,
-            project = project
+            project = project,
+            focus = FALSE
           )), error = function(e) NULL)
         }
         session$sendCustomMessage(paste0(input_id, ":done"),
@@ -711,6 +893,10 @@ assistantUIServer <- function(id, handler,
       },
       on_error_fn = function(msg) {
         if (!settle_run("error")) return(invisible(NULL))
+        diagnostics_emit(
+          "turn_error", list(success = FALSE, reason_category = "closed"),
+          thread_id, run_id
+        )
         refresh_git_branch(project)
         forget_run_project(run_id)
         session$sendCustomMessage(paste0(input_id, ":error"),
@@ -765,13 +951,29 @@ assistantUIServer <- function(id, handler,
           )
         }
         edit_reveal$note_call(tool_call_id, tool_name, args)
+        args_text <- as.character(jsonlite::toJSON(args, auto_unbox = TRUE, pretty = FALSE))
+        delta_key <- tool_result_key(thread_id, tool_call_id)
+        if (exists(delta_key, envir = tool_delta_bytes, inherits = FALSE)) {
+          rm(list = delta_key, envir = tool_delta_bytes)
+        }
+        # OPT-005: everything above (metadata, diff start line, edit reveal) used the
+        # complete args; the browser gets a bounded preview plus a lazy descriptor.
+        lazy_args <- if (is.list(args) && !.lazy_tool_args_exempt(tool_name)) .lazy_tool_args_part(
+          args, args_text, lazy_tool_full, thread_id, tool_call_id
+        ) else NULL
+        ui_args <- args
+        if (!is.null(lazy_args)) {
+          ui_args <- lazy_args$args
+          args_text <- lazy_args$argsText
+          annotations$lazyArgs <- lazy_args$descriptor
+        }
         session$sendCustomMessage(
           paste0(input_id, ":tool-call"),
           list(
             toolCallId  = tool_call_id,
             toolName    = tool_name,
-            args        = args,
-            argsText    = as.character(jsonlite::toJSON(args, auto_unbox = TRUE, pretty = FALSE)),
+            args        = ui_args,
+            argsText    = args_text,
             annotations = annotations,
             threadId    = thread_id
           )
@@ -798,6 +1000,15 @@ assistantUIServer <- function(id, handler,
       },
       on_tool_call_delta = function(tool_call_id, delta) {
         mark_running()
+        # OPT-005: stop forwarding input_json_delta once the streamed preview reaches
+        # the lazy threshold; the final tool-call replaces it with preview + descriptor.
+        delta_key <- tool_result_key(thread_id, tool_call_id)
+        sent <- get0(delta_key, envir = tool_delta_bytes, inherits = FALSE) %||% 0
+        if (sent > lazy_full_threshold) return(invisible(NULL))
+        delta_bytes <- if (is.character(delta) && length(delta) == 1L && !is.na(delta)) {
+          nchar(delta, type = "bytes")
+        } else 0
+        assign(delta_key, sent + delta_bytes, envir = tool_delta_bytes)
         session$sendCustomMessage(
           paste0(input_id, ":tool-call-delta"),
           list(toolCallId = tool_call_id, delta = delta, threadId = thread_id)
@@ -828,7 +1039,10 @@ assistantUIServer <- function(id, handler,
             ),
             error = function(e) NULL
           )
-        } else NULL
+        } else .lazy_tool_full_result(
+          ui_result, result_type, lazy_tool_full, thread_id, tool_call_id,
+          source_bytes = source_bytes
+        )
         session$sendCustomMessage(
           paste0(input_id, ":tool-result"),
           list(
@@ -869,6 +1083,23 @@ assistantUIServer <- function(id, handler,
         session$sendCustomMessage(paste0(input_id, ":generative-ui"),
                                   list(spec = spec, threadId = thread_id))
       },
+      on_a2ui = function(operations, event_id = NULL, sequence = NULL) {
+        mark_running()
+        a2ui_transport$send(
+          thread_id, run_id, operations,
+          event_id = event_id, sequence = sequence
+        )
+      },
+      on_ag_ui_activity = function(event, event_id = NULL, sequence = NULL) {
+        mark_running()
+        a2ui_transport$send_activity(
+          thread_id, run_id, event,
+          event_id = event_id, sequence = sequence,
+          allow_new_surfaces = identical(
+            get0(thread_id, envir = active_run_ids, inherits = FALSE), run_id
+          )
+        )
+      },
       on_artifact = function(id, title, content, type = "markdown", lang = NULL) {
         mark_running()
         session$sendCustomMessage(paste0(input_id, ":artifact"),
@@ -880,26 +1111,33 @@ assistantUIServer <- function(id, handler,
       # Keep these closures alive after the handler returns, but never mutate run
       # state: the browser reconciles the full transcript independently.
       on_proactive_messages = function(messages, revision, after_run_id = NULL) {
+        # OPT-012: a bounded tail of a huge transcript carries the loader
+        # cursor for its older units; full snapshots carry none.
+        history_page <- attr(messages, "history_page", exact = TRUE)
+        attr(messages, "history_page") <- NULL
         messages <- prepare_lazy_history_results(messages, thread_id)
-        session$sendCustomMessage(
-          paste0(input_id, ":proactive-messages"),
-          list(
-            version = 1L,
-            operation = "replace",
-            threadId = thread_id,
-            revision = as.integer(revision),
-            afterRunId = after_run_id,
-            messages = messages
-          )
+        payload <- list(
+          version = 1L,
+          operation = "replace",
+          threadId = thread_id,
+          revision = as.integer(revision),
+          afterRunId = after_run_id,
+          messages = messages
         )
+        if (is.list(history_page) && isTRUE(history_page$has_more) &&
+            is.character(history_page$cursor) && length(history_page$cursor) == 1L &&
+            !is.na(history_page$cursor) && nzchar(history_page$cursor)) {
+          payload$cursor <- history_page$cursor
+          payload$hasMore <- TRUE
+        }
+        session$sendCustomMessage(paste0(input_id, ":proactive-messages"), payload)
       },
       on_proactive_task = function(task_id, kind, description = NULL, status = NULL,
-                                   tool_name = NULL, summary = NULL) {
+                                   tool_name = NULL, summary = NULL, ...) {
         session$sendCustomMessage(
           paste0(input_id, ":task"),
-          list(taskId = task_id, kind = kind, description = description,
-               status = status, toolName = tool_name, summary = summary,
-               threadId = thread_id, runId = NULL)
+          .task_message_payload(task_id, kind, description, status, tool_name, summary,
+                                thread_id, run_id = NULL, ...)
         )
       },
       on_proactive_rate_limit = function(status = NULL, resets_at = NULL,
@@ -928,11 +1166,12 @@ assistantUIServer <- function(id, handler,
       },
       # #2 子agent/Task 进度:kind = "started" | "progress" | "notification"。
       on_task = function(task_id, kind, description = NULL, status = NULL,
-                         tool_name = NULL, summary = NULL) {
-        session$sendCustomMessage(paste0(input_id, ":task"),
-                                  list(taskId = task_id, kind = kind, description = description,
-                                       status = status, toolName = tool_name, summary = summary,
-                                       threadId = thread_id, runId = run_id))
+                         tool_name = NULL, summary = NULL, ...) {
+        session$sendCustomMessage(
+          paste0(input_id, ":task"),
+          .task_message_payload(task_id, kind, description, status, tool_name, summary,
+                                thread_id, run_id = run_id, ...)
+        )
       },
       # #3 限流告警。
       on_rate_limit = function(status = NULL, resets_at = NULL, utilization = NULL, type = NULL) {
@@ -1156,6 +1395,10 @@ assistantUIServer <- function(id, handler,
   # 直接从 observeEvent 里启动 handler 则不会触发 reactive flush，导致审批 observer 死锁。
   # 每个 resolver 记录所属 thread_id，使 cancel 只否决本线程的挂起审批（多线程隔离）。
   approval_resolvers <- new.env(parent = emptyenv())
+  # 9056: threads archived or deleted on this page. An approval that
+  # only registers after that (a background task of the thread asking late) is
+  # refused at once instead of waiting for a card nobody will see.
+  closed_threads <- new.env(parent = emptyenv())
 
   shiny::observeEvent(session$input[[paste0(input_id, "_tool_approval")]], {
     msg <- session$input[[paste0(input_id, "_tool_approval")]]
@@ -1170,11 +1413,43 @@ assistantUIServer <- function(id, handler,
 
   # 工厂：绑定 thread_id + run_id，返回该 run 专用的 wait_for_approval。
   make_wait_for_approval <- function(thread_id, run_id) {
+    force(thread_id)
+    force(run_id)
     function(tool_call_id) {
-      promises::promise(function(resolve, reject) {
-        assign(tool_call_id, list(fn = resolve, thread = thread_id, run = run_id),
-               envir = approval_resolvers)
+      entry <- NULL
+      pending <- promises::promise(function(resolve, reject) {
+        refuse <- function() resolve(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
+        if (isTRUE(session_finalized)) {
+          # 9056: the page is gone. Kept replies hand it to the next page;
+          # otherwise nobody can answer it.
+          adopted <- keep_runs_on_disconnect && is.function(handler_adopt_pending_approval) &&
+            isTRUE(tryCatch(handler_adopt_pending_approval(thread_id, tool_call_id, resolve),
+                            error = function(e) FALSE))
+          if (!adopted) refuse()
+          return(invisible(NULL))
+        }
+        if (!is.null(thread_id) && exists(thread_id, envir = closed_threads, inherits = FALSE)) {
+          refuse()
+          return(invisible(NULL))
+        }
+        previous <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
+        if (!is.null(previous)) previous$fn(list(approved = FALSE, expired = TRUE))
+        entry <<- list(fn = resolve, thread = thread_id, run = run_id)
+        assign(tool_call_id, entry, envir = approval_resolvers)
       })
+      attr(pending, "cancel") <- function() {
+        if (is.null(entry)) return(invisible(FALSE))  # refused or adopted at once (9056)
+        # Compare the resolver, not the entry: a finished run detaches the entry
+        # (run = NULL, 9056) but it is still this promise's.
+        current <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
+        if (is.null(current) || !identical(current$fn, entry$fn)) {
+          return(invisible(FALSE))
+        }
+        rm(list = tool_call_id, envir = approval_resolvers)
+        entry$fn(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
+        invisible(TRUE)
+      }
+      pending
     }
   }
 
@@ -1226,18 +1501,94 @@ assistantUIServer <- function(id, handler,
   }
 
   # 点击文件引用 → on_open_file 回调（addin 用 rstudioapi::navigateToFile 在编辑器打开）。
-  if (!is.null(on_open_file)) {
+  file_reference_queue <- NULL
+  if (is.function(on_open_file)) {
     shiny::observeEvent(session$input[[paste0(input_id, "_open_file")]], {
       of <- session$input[[paste0(input_id, "_open_file")]]
-      if (is.null(of) || is.null(of$path) || !nzchar(of$path)) return()
+      if (is.null(of)) return()
+      acknowledged <- is.list(of) && !is.null(of$requestId)
+      if (!is.list(of) || !valid_reference_string(of$path) ||
+          (acknowledged && (!identical(of$version, 1L) ||
+                           !valid_reference_string(of$requestId) ||
+                           !valid_reference_string(of$threadId)))) {
+        warning("Invalid file-open request.", call. = FALSE)
+        return()
+      }
       line <- suppressWarnings(as.integer(of$line))
       if (length(line) != 1L || is.na(line)) line <- NULL
-      tryCatch(.call_compatible_callback(on_open_file, list(
-        path = of$path,
-        line = line,
-        thread_id = of$threadId,
-        project = of$project
-      )), error = function(e) NULL)
+      complete <- function(result) {
+        if (!session_finalized && acknowledged) {
+          session$sendCustomMessage(paste0(input_id, ":file-open-result"), list(
+            version = 1L, requestId = of$requestId, threadId = of$threadId,
+            ok = !identical(result, FALSE)
+          ))
+        }
+        invisible(NULL)
+      }
+      failed <- function(error) {
+        if (session_finalized) return(invisible(NULL))
+        detail <- "File navigation failed."
+        if (inherits(error, "condition")) detail <- conditionMessage(error)
+        else if (is.character(error) && length(error) == 1L && !is.na(error)) detail <- error
+        shiny::showNotification(paste0("Unable to open file: ", detail), type = "error", session = session)
+        complete(FALSE)
+      }
+      tryCatch({
+        result <- .call_compatible_callback(on_open_file, list(
+          path = of$path, line = line, thread_id = of$threadId, project = of$project, focus = TRUE
+        ))
+        if (promises::is.promise(result)) {
+          promises::then(result, onFulfilled = complete, onRejected = failed)
+        } else complete(result)
+      }, error = failed)
+      invisible(NULL)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  if (is.function(on_open_file)) {
+    resolve_file_reference <- file_reference_resolver
+    if (is.null(resolve_file_reference)) {
+      resolve_file_reference <- function(path, project = NULL) {
+        .addin_resolve_file_path(path, project %||% working_dir %||% getwd())
+      }
+    }
+    valid_reference_string <- function(value) {
+      is.character(value) && length(value) == 1L && !is.na(value) &&
+        nzchar(value) && nchar(value, type = "bytes") <= 4096L &&
+        !grepl("[\r\n]", value)
+    }
+    file_reference_queue <- .new_file_reference_queue(
+      resolve = function(path, request) shiny::withReactiveDomain(session, shiny::isolate({
+        resolved <- .call_compatible_callback(resolve_file_reference, list(
+          path = path, thread_id = request$threadId, project = request$project
+        ))
+        if (!is.null(resolved) && !valid_reference_string(resolved)) {
+          stop("Invalid file-reference resolver result.", call. = FALSE)
+        }
+        resolved
+      })),
+      deliver = function(request, files) {
+        session$sendCustomMessage(paste0(input_id, ":file-references"), list(
+          version = 1L, requestId = request$requestId, threadId = request$threadId, files = files
+        ))
+      },
+      on_error = function(error) shiny::withReactiveDomain(session, {
+        shiny::showNotification(paste0("Unable to check file reference: ", conditionMessage(error)),
+                                type = "error")
+      })
+    )
+    shiny::observeEvent(session$input[[paste0(input_id, "_resolve_files")]], {
+      msg <- session$input[[paste0(input_id, "_resolve_files")]]
+      if (is.null(msg)) return()
+      if (!is.list(msg) || !identical(msg$version, 1L) ||
+          !valid_reference_string(msg$requestId) || !valid_reference_string(msg$threadId) ||
+          !(is.list(msg$paths) || is.character(msg$paths)) ||
+          length(msg$paths) < 1L || length(msg$paths) > 32L ||
+          !all(vapply(msg$paths, valid_reference_string, logical(1))) ||
+          (!is.null(msg$project) && !valid_reference_string(msg$project))) {
+        warning("Invalid file-reference request.", call. = FALSE)
+        return()
+      }
+      file_reference_queue$submit(msg)
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
   # 代码块"Run in Console" → 在用户的活 R 会话执行,并把捕获结果回传前端(喂给 Claude)。
@@ -1304,7 +1655,6 @@ assistantUIServer <- function(id, handler,
     }
     invisible(NULL)
   }
-  session$onSessionEnded(function() cancel_pending_approvals())
 
   # 方案B：Archive 软隐藏（可恢复，持久化在服务端）。
   if (!is.null(on_archive_session)) {
@@ -1314,6 +1664,9 @@ assistantUIServer <- function(id, handler,
       if (isTRUE(ev$archived)) {
         cancel_warmup(ev$sessionId)
         cancel_thread_work(ev$sessionId)
+        assign(ev$sessionId, TRUE, envir = closed_threads)
+      } else if (exists(ev$sessionId, envir = closed_threads, inherits = FALSE)) {
+        rm(list = ev$sessionId, envir = closed_threads)
       }
       tryCatch(.call_compatible_callback(on_archive_session, list(
         session_id = ev$sessionId,
@@ -1331,6 +1684,7 @@ assistantUIServer <- function(id, handler,
       cancel_warmup(ev$sessionId)
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
+      assign(ev$sessionId, TRUE, envir = closed_threads)
       tryCatch(.call_compatible_callback(on_delete_session, list(
         session_id = ev$sessionId,
         project = ev$project
@@ -1342,7 +1696,14 @@ assistantUIServer <- function(id, handler,
   shiny::observeEvent(session$input[[paste0(input_id, "_cancel")]], {
     msg <- session$input[[paste0(input_id, "_cancel")]]
     if (is.null(msg)) return()
-    cancel_thread_work(msg$threadId %||% "default", msg$runId %||% NULL)
+    tid <- msg$threadId %||% "default"
+    # Plan 203: a reply kept running after its page left belongs to no page; Stop
+    # from the page now showing the thread ends it.
+    if (is.null(get0(tid, envir = active_run_ids, inherits = FALSE)) &&
+        is.function(handler_cancel_kept_turn)) {
+      tryCatch(handler_cancel_kept_turn(tid), error = function(e) FALSE)
+    }
+    cancel_thread_work(tid, msg$runId %||% NULL)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   # ── Per-thread ExtendedTask + bounded global scheduler ─────────────────────
@@ -1350,7 +1711,8 @@ assistantUIServer <- function(id, handler,
   # permit queue lets different threads progress cooperatively up to the effective
   # limit (forced to 1 for handlers without the explicit concurrency capability).
   execute_run <- function(thread_id, run_id, msg_text, is_reload, attachments,
-                          ide_context, project = NULL, continuation_kind = NULL) {
+                          ide_context, project = NULL, continuation_kind = NULL,
+                          resume_interrupted = FALSE) {
     run_project <- project %||% working_dir
     if (!is.null(run_id) && !is.null(run_project) && length(run_project) &&
         !is.na(run_project[[1L]]) && nzchar(as.character(run_project[[1L]]))) {
@@ -1358,12 +1720,18 @@ assistantUIServer <- function(id, handler,
     }
     # This invocation owns the thread-level cancellation resources until its
     # returned promise settles. Queued/stale run IDs must not touch that owner.
+    # 9056: a new run on an archived thread reopens it for approvals.
+    if (exists(thread_id, envir = closed_threads, inherits = FALSE)) rm(list = thread_id, envir = closed_threads)
     assign(thread_id, run_id, envir = active_run_ids)
     assign(thread_id, FALSE, envir = cancel_flags)
     if (exists(thread_id, envir = cancel_fns, inherits = FALSE)) {
       rm(list = thread_id, envir = cancel_fns)
     }
     cbs <- make_callbacks(thread_id, run_id, project)
+    diagnostics_emit(
+      "turn_admitted", list(active_turns = length(ls(active_run_ids))),
+      thread_id, run_id
+    )
     is_cancelled <- function() {
       identical(get0(thread_id, envir = active_run_ids), run_id) &&
         isTRUE(get0(thread_id, envir = cancel_flags))
@@ -1393,6 +1761,8 @@ assistantUIServer <- function(id, handler,
       on_image          = cbs$on_image,
       on_data_ui        = cbs$on_data_ui,
       on_generative_ui  = cbs$on_generative_ui,
+      on_a2ui           = cbs$on_a2ui,
+      on_ag_ui_activity = cbs$on_ag_ui_activity,
       on_artifact       = cbs$on_artifact,
       on_usage          = cbs$on_usage,
       on_task           = cbs$on_task,
@@ -1404,6 +1774,7 @@ assistantUIServer <- function(id, handler,
       on_proactive_status = cbs$on_proactive_status,
       on_warming        = cbs$on_warming,
       on_run_phase      = cbs$on_run_phase,
+      on_diagnostics    = cbs$on_diagnostics,
       on_state          = cbs$on_state,
       on_commands       = cbs$on_commands,
       on_suggestions    = cbs$on_suggestions,
@@ -1414,9 +1785,14 @@ assistantUIServer <- function(id, handler,
       register_cancel   = register_cancel,
       ide_context       = ide_context,
       project           = project,
-      continuation_kind = continuation_kind
+      continuation_kind = continuation_kind,
+      resume_interrupted = isTRUE(resume_interrupted)
     )
     handler_params <- names(formals(handler))
+    if ("ui_owner" %in% handler_params ||
+        ("..." %in% handler_params && is.function(handler_attach_ui_owner))) {
+      all_args$ui_owner <- ui_owner
+    }
     call_args <- if ("..." %in% handler_params) all_args
                  else all_args[names(all_args) %in% handler_params]
 
@@ -1442,10 +1818,15 @@ assistantUIServer <- function(id, handler,
           rm(list = thread_id, envir = cancel_fns)
         }
       }
+      # 9056: an approval still waiting when the run ends belongs to
+      # work that outlives it (a background task). Keep it answerable and let
+      # Stop of a later run leave it alone: detach it from this run instead of
+      # dropping the resolver (which left the approval waiting forever).
       for (key in ls(approval_resolvers)) {
         entry <- get0(key, envir = approval_resolvers)
         if (!is.null(entry) && identical(entry$run, run_id)) {
-          rm(list = key, envir = approval_resolvers)
+          entry$run <- NULL
+          assign(key, entry, envir = approval_resolvers)
         }
       }
       value
@@ -1467,6 +1848,9 @@ assistantUIServer <- function(id, handler,
       send_run_state(thread_id, run_id, phase, queue_position)
     },
     on_cancelled_settled = function(thread_id, run_id) {
+      diagnostics_emit(
+        "turn_cancelled", list(success = TRUE), thread_id, run_id
+      )
       refresh_git_branch(get0(run_id, envir = run_projects, inherits = FALSE))
       forget_run_project(run_id)
       if (exists(run_id, envir = run_states, inherits = FALSE)) {
@@ -1479,7 +1863,7 @@ assistantUIServer <- function(id, handler,
       )
     }
   )
-  session$onSessionEnded(function() run_scheduler$close())
+  # Session cleanup is consolidated after all resources are defined.
 
   # ── sessions ready 握手：JS handler 注册后补发 sessions ────────────────────
   # React 18 createRoot().render() 是异步的，Shiny 首次 flush 时 :sessions
@@ -1492,8 +1876,6 @@ assistantUIServer <- function(id, handler,
   # Handlers that own external resources (e.g. make_codeagent_remote_handler's
   # worker processes) may expose a `teardown` attribute; stop them on session end.
   .teardown_fn <- attr(handler, "teardown")
-  if (is.function(.teardown_fn))
-    session$onSessionEnded(function() tryCatch(.teardown_fn(), error = function(e) NULL))
   warmup_states <- new.env(parent = emptyenv())
   warmup_projects <- new.env(parent = emptyenv())
   warmup_queue <- character()
@@ -1630,14 +2012,7 @@ assistantUIServer <- function(id, handler,
     schedule_warmup_pump()
     invisible(TRUE)
   }
-  session$onSessionEnded(function() {
-    warmup_closed <<- TRUE
-    warmup_queue <<- character()
-    if (is.function(warmup_timer)) warmup_timer()
-    if (is.function(warmup_yield_timer)) warmup_yield_timer()
-    warmup_timer <<- NULL
-    warmup_yield_timer <<- NULL
-  })
+  # Warmup timers are cancelled by the consolidated session finalizer.
 
   shiny::observeEvent(session$input[[paste0(input_id, "_sessions_ready")]], {
     if (!is.null(pending_sessions)) {
@@ -1660,19 +2035,64 @@ assistantUIServer <- function(id, handler,
         length(msg$attachments %||% list()) == 0) return()
 
     if (is_history_request && !is.null(on_session_load)) {
-      send_thread <- function(messages, cursor = NULL, has_more = FALSE) {
+      if (is.function(handler_attach_ui_owner)) {
+        history_callbacks <- make_callbacks(msg$threadId, NULL, msg$project)
+        history_callbacks$wait_for_approval <- make_wait_for_approval(msg$threadId, NULL)
+        # Plan 207: a reply kept running in the background (its own page left)
+        # ends on this page. It was never a run here, so end it by thread.
+        history_thread <- msg$threadId
+        history_callbacks$on_done <- function(suggestions = list()) {
+          session$sendCustomMessage(paste0(input_id, ":done"),
+                                    list(suggestions = suggestions, threadId = history_thread))
+        }
+        history_callbacks$on_error_fn <- function(msg) {
+          session$sendCustomMessage(paste0(input_id, ":error"),
+                                    list(message = msg, threadId = history_thread))
+        }
+        history_callbacks$on_error <- history_callbacks$on_error_fn
+        tryCatch(
+          handler_attach_ui_owner(
+            msg$threadId, ui_owner, history_callbacks,
+            run_id = NULL, history_only = TRUE
+          ),
+          error = function(error) FALSE
+        )
+      }
+      kept_running <- is.function(handler_thread_running) &&
+        isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))
+      if (kept_running && is_initial_history) {
+        diagnostics_emit("run_state", list(phase = "reattached"), msg$threadId, NULL)
+      }
+      send_thread <- function(messages, cursor = NULL, has_more = FALSE,
+                              a2ui_checkpoint = NULL) {
+        # Plan 203: the reply is still running in the background, so the last
+        # tool call has not "stopped": no interrupted-turn notice.
+        if (kept_running && length(messages)) messages <- .mark_last_still_running(messages)
         messages <- prepare_lazy_history_results(messages, msg$threadId)
+        if (!is_older_history && !is.null(a2ui_checkpoint)) {
+          restored <- a2ui_transport$restore_authority(msg$threadId, messages, a2ui_checkpoint)
+          if (!isTRUE(restored)) a2ui_checkpoint <- NULL
+        }
+        payload <- list(
+          threadId = msg$threadId,
+          requestId = msg$requestId,
+          messages = messages,
+          cursor = cursor,
+          hasMore = isTRUE(has_more),
+          prepend = is_older_history
+        )
+        if (!is.null(a2ui_checkpoint)) payload$a2uiCheckpoint <- a2ui_checkpoint
         session$sendCustomMessage(
           paste0(input_id, ":load-thread"),
-          list(
-            threadId = msg$threadId,
-            requestId = msg$requestId,
-            messages = messages,
-            cursor = cursor,
-            hasMore = isTRUE(has_more),
-            prepend = is_older_history
-          )
+          payload
         )
+        # Plan 207: after the history, tell the page the reply is still running
+        # here, so it shows it as running (with Stop) and streams the rest in.
+        if (!is_older_history && is.function(handler_thread_running) &&
+            isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))) {
+          session$sendCustomMessage(paste0(input_id, ":background-run"),
+                                    list(threadId = msg$threadId, running = TRUE))
+        }
         # History browsing is transcript-only. The saved session mapping remains
         # available, and the first explicit send lazily resumes through get_client().
       }
@@ -1681,6 +2101,16 @@ assistantUIServer <- function(id, handler,
         thread_id = msg$threadId,
         project = msg$project,
         send_thread = send_thread,
+        # Optional: loaders that declare it may report a background index
+        # build ("history-indexing"). The browser shows its indexing placeholder
+        # and keeps this request (requestId) open; `send_thread` may be called
+        # later, when the build finishes (OPT-012).
+        on_status = function(status, text = NULL) {
+          session$sendCustomMessage(
+            paste0(input_id, ":status"),
+            list(status = status, text = text, threadId = msg$threadId)
+          )
+        },
         cursor = if (is_older_history) msg$cursor else NULL,
         limit = msg$limit %||% 50L
       ))
@@ -1713,11 +2143,11 @@ assistantUIServer <- function(id, handler,
         )
       else NULL
 
-    # 划词引用:UI 划选的文本经 msg$quote({text,messageId})随本次提交带来;非 reload 时
-    # 前置成 markdown blockquote 注入 prompt(对齐上游 injectQuoteContext,后端无关)。
+    # 划词引用：首次发送与 reload 都使用该 turn 自带的原始 quote；reload 不采样
+    # 当前 IDE selection，但必须保留原 turn 的引用上下文。
     user_text <- msg$text
     quote <- msg$quote
-    if (!is_reload && is.list(quote) && nzchar(trimws(quote$text %||% "")))
+    if (is.list(quote) && nzchar(trimws(quote$text %||% "")))
       user_text <- .prepend_quote(user_text, quote$text)
 
     incoming_run_id <- msg$runId %||% NULL
@@ -1738,8 +2168,31 @@ assistantUIServer <- function(id, handler,
       msg$attachments %||% list(),
       ide_context,
       msg$project,
-      normalize_continuation_kind(msg$continuationKind)
+      normalize_continuation_kind(msg$continuationKind),
+      isTRUE(msg$resumeInterrupted)
     )
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  shiny::observeEvent(session$input[[paste0(input_id, "_a2ui_recovery")]], {
+    a2ui_transport$recover(session$input[[paste0(input_id, "_a2ui_recovery")]])
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  shiny::observeEvent(session$input[[paste0(input_id, "_a2ui_action")]], {
+    a2ui_transport$handle_action(session$input[[paste0(input_id, "_a2ui_action")]])
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  shiny::observeEvent(session$input[[paste0(input_id, "_a2ui_error")]], {
+    .a2ui_handle_renderer_error(
+      a2ui_error_handler,
+      session$input[[paste0(input_id, "_a2ui_error")]],
+      a2ui_transport$has_surface
+    )
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  shiny::observeEvent(session$input[[paste0(input_id, "_a2ui_restore")]], {
+    # Browser/client restore is intentionally untrusted. Server authority is
+    # established only by send_thread(..., a2ui_checkpoint=).
+    invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   # Initial blank-thread warmup remains opt-in and one-shot. History loads are
@@ -1766,7 +2219,7 @@ assistantUIServer <- function(id, handler,
       return()
     }
     chunk <- tryCatch(
-      lazy_tool_results$read_chunk(
+      lazy_store_for_handle(handle)$read_chunk(
         handle = handle,
         generation = msg$generation,
         thread_id = thread_id,
@@ -1794,18 +2247,132 @@ assistantUIServer <- function(id, handler,
     session$sendCustomMessage(paste0(input_id, ":tool-result-chunk"), response)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
-  # Session-owned lazy artifacts and optional backend resources share one cleanup
-  # callback so both paths run even if backend cleanup is absent or interrupted.
+  # One ordered, idempotent session finalizer owns every session resource.
   handler_cleanup <- attr(handler, "cleanup")
-  session$onSessionEnded(function() {
+  session_finalized <- FALSE
+  teardown_session <- function() {
+    if (session_finalized) return(invisible(FALSE))
+    session_finalized <<- TRUE
+    diagnostics_closing <<- TRUE
+    if (!is.null(file_reference_queue)) {
+      tryCatch(file_reference_queue$close(), error = function(error) message(
+        "[shinyAssistantUI] File reference cleanup failed: ", conditionMessage(error)
+      ))
+    }
+
+    if (!is.null(telemetry_observer)) {
+      tryCatch(telemetry_observer$destroy(), error = function(error) NULL)
+      telemetry_observer <<- NULL
+    }
+    if (!is.null(diagnostics_writer)) {
+      tryCatch(diagnostics_writer$stop_timer(), error = function(error) NULL)
+    }
+    tryCatch(run_scheduler$close(), error = function(error) NULL)
+    warmup_closed <<- TRUE
+    warmup_queue <<- character()
+    if (is.function(warmup_timer)) tryCatch(warmup_timer(), error = function(error) NULL)
+    if (is.function(warmup_yield_timer)) {
+      tryCatch(warmup_yield_timer(), error = function(error) NULL)
+    }
+    warmup_timer <<- NULL
+    warmup_yield_timer <<- NULL
+    kept_threads <- character()
+    if (keep_runs_on_disconnect) {
+      # Plan 203: hand running replies over instead of cancelling them.
+      kept_threads <- ls(active_run_ids, all.names = TRUE)
+      for (thread_id in kept_threads) {
+        diagnostics_emit("run_state", list(phase = "detached"), thread_id,
+                         get0(thread_id, envir = active_run_ids, inherits = FALSE))
+      }
+      if (length(kept_threads)) rm(list = kept_threads, envir = cancel_fns)
+    } else {
+      for (thread_id in ls(active_run_ids, all.names = TRUE)) {
+        assign(thread_id, TRUE, envir = cancel_flags)
+      }
+    }
+    cancellations <- if (keep_runs_on_disconnect) list() else as.list(cancel_fns, all.names = TRUE)
+    if (length(cancellations)) rm(list = names(cancellations), envir = cancel_fns)
+    for (cancel in cancellations) {
+      tryCatch(
+        suspendInterrupts(cancel()),
+        interrupt = function(error) message(
+          "[shinyAssistantUI] Session cancellation interrupted: ", conditionMessage(error)
+        ),
+        error = function(error) message(
+          "[shinyAssistantUI] Session cancellation failed: ", conditionMessage(error)
+        )
+      )
+    }
+    if (is.function(.teardown_fn)) {
+      tryCatch(.teardown_fn(), error = function(error) NULL)
+    }
+
+    if (diagnostics_active && diagnostics_owned && !is.null(diagnostics_writer)) {
+      tryCatch(diagnostics_writer$write_event(
+        "backend", "cleanup_start", list(cleanup_state = "start"),
+        flush_now = TRUE
+      ), error = function(error) NULL)
+    }
+    if (keep_runs_on_disconnect) {
+      .run_handler_cleanup(function() handler_detach_ui_owner(ui_owner, keep_active = TRUE))
+      # Approvals this page was asked for wait for the next page instead of being
+      # refused; the handler shows them again there.
+      for (key in ls(approval_resolvers)) {
+        entry <- get0(key, envir = approval_resolvers)
+        adopted <- !is.null(entry) && entry$thread %in% kept_threads &&
+          is.function(handler_adopt_pending_approval) &&
+          isTRUE(tryCatch(handler_adopt_pending_approval(entry$thread, key, entry$fn),
+                          error = function(e) FALSE))
+        if (adopted) rm(list = key, envir = approval_resolvers)
+      }
+    }
+    cancel_pending_approvals()
     lazy_tool_results$cleanup()
-    if (is.function(handler_cleanup)) .run_handler_cleanup(handler_cleanup)
-  })
+    lazy_tool_full$cleanup()
+    if (keep_runs_on_disconnect) {
+      NULL  # already detached above, keeping running replies
+    } else if (is.function(handler_detach_ui_owner)) {
+      .run_handler_cleanup(function() handler_detach_ui_owner(ui_owner))
+    } else if (is.function(handler_cleanup)) {
+      .run_handler_cleanup(handler_cleanup)
+    }
+    if (diagnostics_active && diagnostics_owned && !is.null(diagnostics_writer)) {
+      tryCatch(diagnostics_writer$write_event(
+        "backend", "cleanup_end", list(cleanup_state = "end"),
+        flush_now = TRUE
+      ), error = function(error) NULL)
+      tryCatch(diagnostics_writer$close(), error = function(error) NULL)
+    }
+    if (is.function(diagnostics_unbind)) {
+      tryCatch(diagnostics_unbind(), error = function(error) NULL)
+      diagnostics_unbind <<- NULL
+    }
+    invisible(TRUE)
+  }
+  session$onSessionEnded(teardown_session)
 
   invisible(list(
     clear = function() {
       session$sendCustomMessage(paste0(input_id, ":clear"), list())
     },
+    send_a2ui = function(operations, thread_id = "default", run_id,
+                         event_id = NULL, sequence = NULL) {
+      a2ui_transport$send(thread_id, run_id, operations, event_id, sequence)
+    },
+    send_ag_ui_activity = function(event, thread_id = "default", run_id,
+                                    event_id = NULL, sequence = NULL) {
+      active_match <- identical(
+        get0(thread_id, envir = active_run_ids, inherits = FALSE), run_id
+      )
+      a2ui_transport$send_activity(
+        thread_id, run_id, event, event_id, sequence,
+        allow_new_surfaces = active_match
+      )
+    },
+    a2ui_checkpoint = function(thread_id = "default") {
+      a2ui_transport$checkpoint(thread_id)
+    },
+    a2ui_capabilities = function() config$a2ui %||% NULL,
     # 注意：thread_id 默认 "default"。若用户已新建/切换线程（id 为随机生成值），
     # 必须显式传入当前 thread_id，否则消息路由到不存在的 "default" 线程被静默丢弃。
     send_tool_call = function(tool_call_id, tool_name, args = list(), thread_id = "default") {
@@ -1923,3 +2490,57 @@ assistantUIServer <- function(id, handler,
 # extractable into a standalone package (see .claude/plans/02-runtime-extraction.md),
 # so the widget layer keeps its own copy to stay self-sufficient post-split.
 `%||%` <- function(x, y) if (is.null(x)) y else x
+
+# OPT-018 (Plan 186): dark mode is temporarily disabled. Every accepted
+# `dark_mode` value resolves to light; asking for dark warns once per R session.
+.aui_dark_mode_state <- new.env(parent = emptyenv())
+.aui_dark_mode_state$warned <- FALSE
+
+.aui_resolve_dark_mode <- function(dark_mode) {
+  if (!identical(dark_mode, FALSE) && !isTRUE(.aui_dark_mode_state$warned)) {
+    .aui_dark_mode_state$warned <- TRUE
+    warning(
+      "`dark_mode` is temporarily disabled; the widget renders the light theme ",
+      "(the dark palette left the composer and tool results unreadable).",
+      call. = FALSE
+    )
+  }
+  FALSE
+}
+
+# `<id>:task` payload. Plan 191 adds the task tree (`parentTaskId`,
+# `ownedBySubagent`, `taskType`, `subagentType`) and `tasks` for kind
+# "snapshot" (the CLI's list of everything running in the background).
+.task_message_payload <- function(task_id, kind, description = NULL, status = NULL,
+                                  tool_name = NULL, summary = NULL, thread_id = NULL,
+                                  run_id = NULL, task_type = NULL, parent_task_id = NULL,
+                                  owned_by_subagent = NULL, subagent_type = NULL,
+                                  tasks = NULL, tool_use_id = NULL, text = NULL, ...) {
+  payload <- list(taskId = task_id, kind = kind, description = description,
+                  status = status, toolName = tool_name, summary = summary,
+                  threadId = thread_id, runId = run_id)
+  if (!is.null(task_type)) payload$taskType <- task_type
+  if (!is.null(parent_task_id)) payload$parentTaskId <- parent_task_id
+  if (isTRUE(owned_by_subagent)) payload$ownedBySubagent <- TRUE
+  if (!is.null(subagent_type)) payload$subagentType <- subagent_type
+  if (!is.null(tool_use_id)) payload$toolUseId <- tool_use_id
+  if (identical(kind, "output") && is.character(text) && length(text) == 1L) payload$text <- text
+  if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
+  payload
+}
+
+# Plan 203: while a reply is still running in the background, its history does
+# not "stop" at a tool call: mark the last message so the browser shows no
+# interrupted-turn notice (and drop the stop time).
+.mark_last_still_running <- function(messages) {
+  if (!is.list(messages) || !length(messages)) return(messages)
+  last <- messages[[length(messages)]]
+  if (!is.list(last)) return(messages)
+  custom <- if (is.list(last$metadata) && is.list(last$metadata$custom)) last$metadata$custom else list()
+  custom$endedAt <- NULL
+  custom$stillRunning <- TRUE
+  if (!is.list(last$metadata)) last$metadata <- list()
+  last$metadata$custom <- custom
+  messages[[length(messages)]] <- last
+  messages
+}

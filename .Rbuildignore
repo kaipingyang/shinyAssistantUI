@@ -16,6 +16,7 @@
 ^assistant-ui-src$
 .*\.(png|jpe?g)$
 ^\.ellmer_sessions$
+^diagnose($|/)
 ^\.claude$
 ^\.codegraph($|/)
 ^\.kiro$
@@ -28,3 +29,12 @@
 ^CLAUDE\.md$
 ^AGENTS\.md$
 ^CODE_REVIEW_dev_617934e\.md$
+^_pkgdown\.yml$
+^docs$
+^documents$
+
+^src/.*\.(o|so)$
+^\.codegraph$
+^\.codegraph/
+^release-notes$
+^cran-comments\.md$

@@ -10,6 +10,7 @@ script_path <- if (length(file_arg)) {
   normalizePath("tests/verify/verify_addin_runtime_refresh.R")
 }
 PROJ <- normalizePath(file.path(dirname(script_path), "../.."))
+source(file.path(PROJ, "tests/verify/owned_process_cleanup.R"), local = TRUE)
 PORT <- httpuv::randomPort()
 LOG_OUT <- tempfile(paste0("addin-runtime-refresh-", Sys.getpid(), "-"), fileext = ".out")
 LOG_ERR <- tempfile(paste0("addin-runtime-refresh-", Sys.getpid(), "-"), fileext = ".err")
@@ -38,6 +39,12 @@ chromote::set_chrome_args(c(
   "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"
 ))
 b <- chromote::ChromoteSession$new()
+cleanup <- make_verification_cleanup(
+  browser_session = function() b,
+  app_process = function() proc,
+  paths = c(LOG_OUT, LOG_ERR)
+)
+on.exit(cleanup(), add = TRUE)
 on.exit(try(b$close(), silent = TRUE), add = TRUE)
 errors <- character()
 b$Runtime$enable()
@@ -117,7 +124,8 @@ click_thread <- function(title) {
   ), js_title)))
 }
 
-check("two widgets mounted", ev("document.querySelectorAll('.aui-root').length") >= 2)
+# Mount time varies with machine load; wait instead of one read after a fixed 3 s.
+check("two widgets mounted", wait_until("document.querySelectorAll('.aui-root').length >= 2", 30))
 check("service reaches bounded failed state", wait_until(
   "!!document.querySelector('#chat [data-slot=aui_service_status][data-status=failed]')", 8
 ))
@@ -161,7 +169,7 @@ layout_detail <- ev(paste0(
   "u=document.querySelector('#chat [data-slot=aui_usage_footer]'),",
   "r=document.querySelector('#chat [data-slot=aui_composer_meta_footer][data-layout=inline]');",
   "var sr=s&&s.getBoundingClientRect(),ur=u&&u.getBoundingClientRect();return JSON.stringify({",
-  "service:!!s,usage:!!u,row:!!r,same:!!s&&!!u&&!!r&&s.parentElement===r&&u.parentElement===r,",
+  "service:!!s,usage:!!u,row:!!r,same:!!s&&!!u&&!!r&&r.contains(s)&&r.contains(u),",
   "serviceTop:sr&&sr.top,usageTop:ur&&ur.top,rowHeight:r&&r.offsetHeight,text:r&&r.innerText})})()"
 ))
 check("ready and usage share one compact row", isTRUE(ev(paste0(
@@ -169,7 +177,7 @@ check("ready and usage share one compact row", isTRUE(ev(paste0(
   "u=document.querySelector('#chat [data-slot=aui_usage_footer]'),",
   "r=document.querySelector('#chat [data-slot=aui_composer_meta_footer][data-layout=inline]');",
   "if(!s||!u||!r)return false;",
-  "return s.parentElement===r&&u.parentElement===r&&r.offsetHeight<=28})()"
+  "return r.contains(s)&&r.contains(u)&&r.offsetHeight<=28})()"
 ))), layout_detail)
 # Authoritative server command snapshots: old -> [] -> new.
 ev("document.getElementById('commands_old').click()")
@@ -185,7 +193,7 @@ clear_editor()
 check("history item exists", wait_until("Array.from(document.querySelectorAll('#chat [data-slot=aui_thread-list-item]')).some(e=>e.innerText.includes('Checklist history'))"))
 ev("(function(){var e=Array.from(document.querySelectorAll('#chat [data-slot=aui_thread-list-item]')).find(e=>e.innerText.includes('Checklist history'));if(e)e.querySelector('[data-slot=aui_thread-list-item-trigger]').click();return !!e})()")
 check("historical checklist restored", wait_until("document.querySelectorAll('#chat [data-slot=aui_claude_checklist] li').length===2"))
-check("completed checklist offers close", isTRUE(ev("!!document.querySelector('#chat [aria-label=\"Dismiss completed checklist\"]')")))
+check("completed checklist offers close", wait_until("!!document.querySelector('#chat [aria-label=\"Close checklist\"]')"))
 check("late history tail absent from first snapshot", !grepl("process_sdtm_data.R", ev("document.querySelector('#chat').innerText"), fixed = TRUE))
 # The fixture appends task-notification -> Read -> thinking-only after the first
 # load. Switching away and back must issue a fresh cursor=NULL traversal.
@@ -194,7 +202,7 @@ check("switches away from growing history", wait_until("!document.querySelector(
 ev("(function(){var e=Array.from(document.querySelectorAll('#chat [data-slot=aui_thread-list-item]')).find(e=>e.innerText.includes('Checklist history'));if(e)e.querySelector('[data-slot=aui_thread-list-item-trigger]').click();return !!e})()")
 check("reopened history includes appended Read", wait_until("document.querySelector('#chat')?.innerText.includes('process_sdtm_data.R')"))
 check("historical checklist remains after refresh", isTRUE(ev("document.querySelectorAll('#chat [data-slot=aui_claude_checklist] li').length===2")))
-ev("document.querySelector('#chat [aria-label=\"Dismiss completed checklist\"]')?.click();true")
+ev("document.querySelector('#chat [aria-label=\"Close checklist\"]')?.click();true")
 check("user can close completed checklist", wait_until("!document.querySelector('#chat [data-slot=aui_claude_checklist]')"))
 
 before_new_task <- length(handler_messages())
@@ -211,7 +219,10 @@ check(
 )
 ev("clearInterval(window.__warmTurnTimer);true")
 warm_turn_statuses <- jsonlite::fromJSON(ev("JSON.stringify(window.__warmTurnStatuses||[])"))
-check("warm same-thread turn shows request sending", any(grepl("Sending request", warm_turn_statuses, fixed = TRUE)))
+# The request step has two labels now (submitting = "Preparing request…", sending =
+# "Sending request…"); a warm turn can pass the second between two samples.
+check("warm same-thread turn shows request sending", any(grepl("Sending request|Preparing request", warm_turn_statuses)),
+      paste(utils::head(unique(warm_turn_statuses), 5), collapse = " | "))
 check("warm same-thread turn does not claim CLI startup", !any(grepl("Starting Claude Code", warm_turn_statuses, fixed = TRUE)))
 check("immediate warm turn does not claim a run-slot wait", !any(grepl("Waiting for an available run slot", warm_turn_statuses, fixed = TRUE)))
 check(
@@ -219,7 +230,7 @@ check(
   wait_until("!!document.querySelector('#chat [data-slot=aui_claude_checklist][data-all-completed=false]')"),
   ev("JSON.stringify({messages:[...document.querySelectorAll('#chat [data-role]')].map(e=>e.innerText),checklists:[...document.querySelectorAll('#chat [data-slot=aui_claude_checklist]')].map(e=>({revision:e.dataset.checklistRevision,completed:e.dataset.allCompleted,text:e.innerText}))})")
 )
-check("active checklist has no close action", !isTRUE(ev("!!document.querySelector('#chat [aria-label=\"Dismiss completed checklist\"]')")))
+check("active checklist offers close", isTRUE(ev("!!document.querySelector('#chat [aria-label=\"Close checklist\"]')")))
 send_text("many checklist tasks")
 check("large current checklist shows an actionable +6 more", wait_until(
   "!!document.querySelector('#chat [data-slot=aui_checklist_overflow][aria-label=\"Show 6 more checklist items\"]')"
@@ -263,7 +274,9 @@ check("next non-task turn auto-hides completed checklist", wait_until("!document
 
 # Enhanced current-session SDK task card and duplicate-stop guard.
 ev("document.getElementById('task_start').click()")
-check("task monitor card rendered", wait_until("!!document.querySelector('#chat [data-task-id=browser-task]')"))
+check("task monitor card rendered", wait_until("(()=>{const b=document.querySelector('#chat [data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return !!document.querySelector('#chat [data-task-id=browser-task]')})()"))  # Plan 191: opens the activity panel
+ev("(()=>{const b=document.querySelector('#chat [data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return true})()")  # Plan 191
+Sys.sleep(0.3)
 ev("document.querySelector('#chat [data-stop-task=browser-task]').click()")
 Sys.sleep(0.3)
 check("task stop enters stopping state", identical(ev("document.querySelector('#chat [data-stop-task=browser-task]').innerText"), "Stopping…"))
@@ -300,7 +313,4 @@ check("zero browser console/runtime errors", length(errors) == 0L,
       if (length(errors)) paste(unique(errors), collapse = " | ") else "")
 
 cat("ADDIN_RUNTIME_REFRESH_VERIFY_DONE\n")
-try(b$close(), silent = TRUE)
-try(proc$kill(), silent = TRUE)
-try(chromote::default_chromote_object()$get_browser()$get_process()$kill(), silent = TRUE)
-unlink(c(LOG_OUT, LOG_ERR))
+cleanup()

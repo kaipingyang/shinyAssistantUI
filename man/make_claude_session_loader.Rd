@@ -12,9 +12,11 @@ passed to \code{\link[=make_claude_handler]{make_claude_handler()}}).}
 }
 \value{
 A function with signature
-\verb{function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L, project = NULL)}.
+\verb{function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L, project = NULL, on_status = NULL)}.
 \code{project} is the owning Workspace directory; when omitted, the legacy global
-Claude session lookup remains in effect.
+Claude session lookup remains in effect. \code{on_status(status, text)} optionally
+reports a background index build of a large transcript ("history-indexing"; the page
+follows when the build finishes, or "history-index-timeout" after the maximum wait).
 }
 \description{
 Returns a function suitable for the \code{on_session_load} argument of

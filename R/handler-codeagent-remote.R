@@ -1,8 +1,8 @@
-#' Use codeagent as an OUT-OF-PROCESS backend engine (ERP-safe isolation)
+#' Use codeagent as an out-of-process backend engine
 #'
 #' Like [make_codeagent_handler()], but runs the `codeagent` agent in a separate
-#' R **worker process** pinned to a library with a compatible (new) `curl`
-#' (e.g. `Rlibs/codeagent/R-4.4`). The MAIN Shiny process **never loads
+#' R **worker process** pinned to an isolated library with compatible
+#' `codeagent`, `ellmer`, and `curl` versions. The MAIN Shiny process **never loads
 #' codeagent / ellmer / curl** — so it is safe inside a session whose default
 #' library has an old, incompatible `curl` (the R "one namespace version per
 #' session" trap). Streaming, tool display, and permission approval are marshaled
@@ -10,7 +10,7 @@
 #' unchanged, just across the process boundary.
 #'
 #' Use this when the host session cannot load the new `curl`/`ellmer` in-process
-#' (e.g. Posit Workbench / ERP with a legacy system stack). On a machine whose
+#' (for example, a long-lived host session with a legacy system stack). On a machine whose
 #' whole environment already has a new `curl`, the lighter in-process
 #' [make_codeagent_handler()] works too.
 #'
@@ -27,8 +27,9 @@
 #'   the worker: `base_url`, `model`, `api_key`, `cwd`. Missing values fall back
 #'   to `OPENAI_BASE_URL` / `OPENAI_MODEL` / `OPENAI_API_KEY` (read from
 #'   `renviron`). A live `Chat` object cannot be passed (not serializable).
-#' @param libpath Library path the worker prepends to `.libPaths()` — the
-#'   isolated codeagent lib (new curl), e.g. the shared `Rlibs/codeagent/R-4.4`.
+#' @param libpath Isolated R library root the worker prepends to `.libPaths()`.
+#'   It must contain compatible `codeagent`, `ellmer`, and `curl` versions;
+#'   provisioning and location are deployment-specific.
 #' @param renviron Optional path to a `.Renviron` the worker reads for
 #'   credentials (a fresh R process does not auto-read a project `.Renviron`).
 #' @param permission_mode Gate mode installed in the worker (default `"default"`
@@ -54,7 +55,8 @@ make_codeagent_remote_handler <- function(config          = list(),
   workers <- list()  # thread_id -> worker handle
   get_worker <- function(thread_id) {
     ex <- workers[[thread_id]]
-    if (!is.null(ex) && isTRUE(tryCatch(ex$proc$is_alive(), error = function(e) FALSE))) return(ex)
+    if (!is.null(ex) && !isTRUE(ex$closed) &&
+        isTRUE(tryCatch(ex$proc$is_alive(), error = function(e) FALSE))) return(ex)
     h <- .ca_worker_start(libpath = libpath, renviron = renviron, config = cfg)
     workers[[thread_id]] <<- h
     h
@@ -66,6 +68,9 @@ make_codeagent_remote_handler <- function(config          = list(),
                        on_image, on_artifact,
                        is_cancelled, wait_for_approval, register_cancel) {
     h <- get_worker(thread_id)
+    active <- TRUE
+    failed <- FALSE
+    on.exit(active <- FALSE, add = TRUE)
     if (is.function(register_cancel)) register_cancel(function() .ca_worker_cancel(h))
 
     atts <- attachments %||% list()
@@ -95,16 +100,20 @@ make_codeagent_remote_handler <- function(config          = list(),
           on_tool_call(tool_call_id = tuid, tool_name = ev$name %||% "",
                        args = ev$args %||% list(), annotations = list(requiresApproval = TRUE))
         if (is.function(wait_for_approval)) {
-          promises::then(
+          return(promises::then(
             wait_for_approval(tuid),
-            function(d) .ca_worker_send(h, list(cmd = "approve", id = tuid,
-                          ok = isTRUE(if (is.list(d)) d$approved else d)))
-          )
+            function(d) {
+              if (!active) return(invisible(NULL))
+              .ca_worker_send(h, list(cmd = "approve", id = tuid,
+                             ok = isTRUE(if (is.list(d)) d$approved else d)))
+            }
+          ))
         } else {
           .ca_worker_send(h, list(cmd = "approve", id = tuid, ok = FALSE))
         }
       } else if (identical(typ, "error")) {
-        if (is.function(on_error)) on_error(ev$m %||% "error")
+        failed <<- TRUE
+        if (!isTRUE(is_cancelled()) && is.function(on_error)) on_error(ev$m %||% "error")
       }
       invisible()
     }
@@ -112,11 +121,12 @@ make_codeagent_remote_handler <- function(config          = list(),
     tryCatch(
       coro::await(.ca_worker_run(h, full_message, on_event)),
       error = function(e) {
+        failed <<- TRUE
         if (!isTRUE(tryCatch(is_cancelled(), error = function(e2) FALSE)) && is.function(on_error))
           on_error(conditionMessage(e))
       }
     )
-    if (is.function(on_done)) on_done()
+    if (!failed && !isTRUE(is_cancelled()) && is.function(on_done)) on_done()
     invisible(NULL)
   })
 

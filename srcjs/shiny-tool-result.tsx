@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { safeUrl } from "./helpers";
+import { NEAR_VIEWPORT_MARGIN, threadScrollRoot } from "./viewport-roots";
 import {
   JsonHighlighter,
   SyntaxHighlighter,
@@ -20,7 +21,7 @@ function parseInline(text: string): ReactNode[] {
       const href = safeUrl(m[6]);
       nodes.push(href === null
         ? <span key={key++}>{m[5]}</span>
-        : <a key={key++} href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline">{m[5]}</a>);
+        : <a key={key++} href={href} target="_blank" rel="noopener noreferrer" className="aui-web-link">{m[5]}</a>);
     }
     lastIndex = pattern.lastIndex;
   }
@@ -111,6 +112,46 @@ function JsonResult({ code }: { code: string }) {
   );
 }
 
+// Plan 180 (OPT-006): a sandboxed HTML result mounts its iframe only while the slot
+// is within 600px of the viewport; off-screen it keeps an equal-height placeholder,
+// so the virtualized list and inner scroll regions never jump. The sandbox forbids
+// scripts and srcDoc is static, so remounting shows identical content.
+function SandboxedHtmlFrame({ html, height }: { html: string; height: string }) {
+  const slotRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const slot = slotRef.current;
+    if (!slot || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) setNear(entry.isIntersecting);
+    }, { root: threadScrollRoot(slot), rootMargin: NEAR_VIEWPORT_MARGIN });
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={slotRef}
+      data-html-frame-slot="true"
+      data-html-frame-mounted={near ? "true" : "false"}
+      className="w-full"
+      style={{ height }}
+    >
+      {near && (
+        <iframe
+          className="aui-html-sandbox w-full rounded-md border bg-white"
+          data-sandboxed="true"
+          sandbox=""
+          loading="lazy"
+          srcDoc={html}
+          title="tool result"
+          style={{ height }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ShinyToolResult({
   result, resultType, resultLang, isError, annotations,
 }: {
@@ -148,7 +189,7 @@ export function ShinyToolResult({
       const sandboxed = annotations?.htmlSandbox !== false;
       const hRaw = annotations?.resultHeight as string | number | undefined;
       const height = hRaw == null ? "240px" : typeof hRaw === "number" ? `${hRaw}px` : hRaw;
-      if (sandboxed) return <iframe className="aui-html-sandbox w-full rounded-md border bg-white" data-sandboxed="true" sandbox="" srcDoc={display} title="tool result" style={{ height }} />;
+      if (sandboxed) return <SandboxedHtmlFrame html={display} height={height} />;
       return <div className="aui-html-trusted text-sm" dangerouslySetInnerHTML={{ __html: display }} />;
     }
     default: return <pre data-result-view="console" className="bg-muted/50 rounded-md p-2 font-mono text-xs whitespace-pre-wrap">{display}</pre>;

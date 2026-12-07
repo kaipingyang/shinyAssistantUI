@@ -1,9 +1,25 @@
+import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
+import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
+import type { KiroCliView } from "./kiro-cli-addon";
+import type { RunRReviewBridge } from "./run-r-review-addon";
+import type { McpApi } from "./mcp-status";
+import type { ContextViewApi } from "./context-view";
+import type {
+  MemoryGuardState,
+  MemoryMonitorFrame,
+  MemoryMonitorSample,
+} from "./memory-monitor-addon";
+import type { DiagnosticsSettingsCategory } from "./diagnostics-settings-addon";
+import type { PerformanceOrbController } from "./performance-orb";
 import type { ChecklistSnapshot } from "./checklist-reducer";
-import type { MonitoredTask } from "./task-monitor";
+import type { BackgroundActivity, MonitoredTask } from "./task-monitor";
+import type { InterruptedTurn } from "./interrupted-turn";
 import type { LazyToolResultClient } from "./lazy-tool-result";
+import type { LazyFullTextClient } from "./lazy-full-text";
+import type { FileReferenceView } from "./file-reference";
 
 export interface ShinyCommand { name: string; description?: string; prompt: string; category?: string; source?: string; kind?: string; argumentHint?: string; }
 export interface ShinyToolItem { name: string; description?: string; }
@@ -54,6 +70,10 @@ export interface WorkspaceMentionState {
 }
 
 export interface ShinyConfigCtx {
+  /** OPT-019 (Plan 186): backend agent name for user-facing text ("Claude", "Kiro"). */
+  agentLabel?: string;
+  /** LOCAL-011: which shinyAssistantUI the addin runs (addon addinVersion). */
+  addinVersion?: AddinVersionInfo;
   tools: ShinyToolItem[];
   commands: ShinyCommand[];
   actionItems: ShinyActionItem[];
@@ -67,7 +87,12 @@ export interface ShinyConfigCtx {
   onEnqueue: (text: string) => void;
   onRename: (threadId: string, title: string) => void;
   onInvokeAction: (item: ShinyActionItem) => void;
-  onOpenFile?: (path: string, line?: number) => void;
+  onOpenFile?: (path: string, line?: number) => void | Promise<boolean>;
+  fileReferences?: FileReferenceView;
+  /** Current ExternalStore thread owner for thread-scoped UI registries. */
+  currentThreadId?: string;
+  /** Dispatch a validated A2UI action bound to its owning thread and marker. */
+  dispatchA2uiAction?: (threadId: string, part: unknown, action: unknown) => boolean;
   /** Increments whenever runtime accepts a new ordinary user submission. */
   submissionRevision?: number;
   onRunInConsole?: (code: string) => void;
@@ -80,6 +105,12 @@ export interface ShinyConfigCtx {
   permissionMode?: PermissionModeState;
   thinking?: ThinkingState;
   model?: ModelState;
+  /** Plan 197: MCP server status (Claude backend). */
+  mcp?: McpApi;
+  /** Plan 199: structured context usage (Claude backend). */
+  contextView?: ContextViewApi;
+  /** Plan 200: artifacts in the current thread (status-line entry). */
+  artifactCount?: number;
   ideContext?: IdeContextMeta;
   selectionVisible: boolean;
   setSelectionVisible: (visible: boolean) => void;
@@ -87,6 +118,11 @@ export interface ShinyConfigCtx {
   workspaceMentions: WorkspaceMentionState;
   searchWorkspace: (query: string) => void;
   readingHistory?: boolean;
+  /** OPT-012: the pending history request waits for a large index build. */
+  historyIndexing?: boolean;
+  /** Plan 193: the initial history request outlived its wait; offer Retry. */
+  historyStalled?: boolean;
+  retryHistory?: () => void;
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
@@ -107,6 +143,39 @@ export interface ShinyConfigCtx {
   rateLimit?: { status?: string; resetsAt?: string; utilization?: number; type?: string } | null;
   statusText?: string | null;
   serviceState?: CopilotServiceState;
+  /** Addin only: claude-kiro launcher update notice. */
+  claudeKiro?: {
+    state?: ClaudeKiroState;
+    act: (action: ClaudeKiroAction, extra?: Record<string, unknown>) => void;
+  };
+  /** OPT-022, Kiro addin only: kiro-cli v3 requirement / update offer. */
+  kiroCli?: KiroCliView;
+  /** Plan 163: pending R output reviews (addin only). */
+  runROutputReview?: RunRReviewBridge;
+  memoryMonitor?: {
+    state: MemoryGuardState | "waiting";
+    sample: MemoryMonitorSample | null;
+    frame: MemoryMonitorFrame | null;
+    receivedAt?: number | null;
+    refreshing?: boolean;
+    setVisible: (visible: boolean) => void;
+    refresh?: () => void;
+  };
+  diagnosticsLogging?: {
+    desired: boolean;
+    launchEnabled: boolean;
+    environmentOverride: "none" | "on" | "off";
+    launchKind: "job" | "foreground";
+    writerStartup: "pending" | "started" | "off" | "failed";
+    saving: boolean;
+    saveFailed: boolean;
+    category?: DiagnosticsSettingsCategory;
+    setEnabled: (value: boolean) => void;
+  };
+  showPerformanceOrb?: boolean;
+  setShowPerformanceOrb?: (value: boolean) => void;
+  performanceOrbController?: PerformanceOrbController;
+  recordOwnedMarkdownPreprocess?: (durationUs: number) => void;
   pendingServiceSubmissions?: number;
   retryService?: () => void;
   cancelPendingServiceSubmissions?: () => void;
@@ -121,11 +190,19 @@ export interface ShinyConfigCtx {
   /** Empty-state welcome greeting (default "How can I help you today?"). */
   welcomeMessage?: string;
   stopTask?: (taskId: string) => void;
+  /** Plan 191: background agents/shells for the activity bar (tree + recent). */
+  backgroundActivity?: (now: number) => BackgroundActivity;
+  /** Plan 191: restored history stopped mid-turn; resumed only after the user agrees. */
+  interruptedTurn?: InterruptedTurn | null;
+  resumeInterruptedTurn?: () => void;
+  dismissInterruptedTurn?: () => void;
   forkThread?: () => void;
   /** 侧栏折叠且展开按钮浮在主面板左上角时为真 → 顶部"当前提问"框需左侧留白避让按钮 */
   sidebarCollapsed?: boolean;
   // ── 工作目录选择器（addin）──
   workingDir?: string;
+  /** Plan 192: absolute path of the current thread project, shown under the composer. */
+  currentProject?: string;
   /** Current project's Git branch; absent for non-Git directories. */
   gitBranch?: string;
   recentDirs?: string[];
@@ -161,6 +238,8 @@ export interface ShinyConfigCtx {
   setAutoStartCopilotApi?: (value: boolean) => void;
   /** Session-scoped progressive loader for metadata-only large tool results. */
   lazyToolResults?: LazyToolResultClient;
+  /** Plan 179: whole-text loader for lazy tool arguments and html/table/image results. */
+  lazyFullText?: LazyFullTextClient;
   /** CSS length capping chat content width; undefined = full width (default). */
   threadMaxWidth?: string;
 }
@@ -179,9 +258,12 @@ export const ShinyConfigContext = createContext<ShinyConfigCtx>({
   workspaceMentions: { enabled: false, query: "", items: [], loading: false },
   searchWorkspace: () => {},
   readingHistory: false,
+  historyIndexing: false,
   historyHasMore: false,
   loadingOlder: false,
   loadOlderHistory: () => {},
 });
 
 export const useShinyConfig = () => useContext(ShinyConfigContext);
+/** OPT-019: the agent name to show; widgets without a backend label keep "Claude". */
+export const useAgentLabel = () => useContext(ShinyConfigContext).agentLabel || "Claude";

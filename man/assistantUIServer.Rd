@@ -16,6 +16,8 @@ assistantUIServer(
   ide_context_provider = NULL,
   workspace_search_provider = NULL,
   on_action = NULL,
+  a2ui_action_handler = NULL,
+  a2ui_error_handler = NULL,
   on_session_load = NULL,
   on_feedback = NULL,
   on_rename = NULL,
@@ -66,7 +68,10 @@ assistantUIServer(
   modal = FALSE,
   prewarm = FALSE,
   allow_warmup = TRUE,
-  max_concurrent_runs = 1L
+  max_concurrent_runs = 1L,
+  diagnostics = NULL,
+  file_reference_resolver = NULL,
+  keep_runs_on_disconnect = FALSE
 )
 }
 \arguments{
@@ -206,6 +211,14 @@ advertises the workspace mention capability.}
 trigger server-side logic (e.g. toggle a setting, open a URL, call
 \code{clear()}). \code{NULL} (default) means no handler is registered.}
 
+\item{a2ui_action_handler}{Optional function called with a validated A2UI
+user action (a button or form in an A2UI surface rendered in the chat).
+\code{NULL} (the default) ignores A2UI actions.}
+
+\item{a2ui_error_handler}{Optional function called when the browser reports
+that an A2UI surface failed to render. \code{NULL} (the default) ignores these
+reports.}
+
 \item{on_session_load}{Optional \verb{function(session_id, thread_id, send_thread)}
 called when the frontend requests messages for a historical session thread.}
 
@@ -218,10 +231,13 @@ renames a thread in the sidebar. The new title is already persisted
 client-side (localStorage); use this to sync server-side session stores.}
 
 \item{on_open_file}{Optional \verb{function(path, line = NULL)} called when the
-user clicks a file reference in a tool card, or after the assistant edits a
+user clicks a file reference in a tool card or confirmed inline code, or after the assistant edits a
 file (the most recent successful edit of a run is revealed). The Claude
 addin wires this to \code{rstudioapi::navigateToFile()}; leave \code{NULL} (default)
-in browser contexts where no editor is available.}
+in browser contexts where no editor is available.
+An optional \code{focus} argument is \code{TRUE} for an explicit click and \code{FALSE}
+for automatic edit reveal. Return \code{FALSE} (or a promise resolving to it)
+to report failure; other completed return values preserve legacy success.}
 
 \item{on_run_in_console}{Optional \verb{function(code)} called when the user clicks
 "Run in Console" on an R code block. The Claude addin wires this to
@@ -382,9 +398,13 @@ converted to assistant-ui's HSL-component format. Applied as scoped CSS
 variables on this widget only (multiple widgets can have different themes).
 Example: \code{theme = assistant_theme(primary = "#2563eb")}.}
 
-\item{dark_mode}{Dark color scheme control: \code{FALSE} (light, default), \code{TRUE}
-(dark), or \code{"auto"} (follow the OS/browser \code{prefers-color-scheme}). A custom
-\code{theme} overrides individual tokens in either mode.}
+\item{dark_mode}{Dark color scheme control: \code{FALSE} (light, default), \code{TRUE},
+or \code{"auto"}. \strong{Dark mode is temporarily disabled}: the built-in dark palette
+left the composer and tool results unreadable, so \code{TRUE} and \code{"auto"} currently
+render the light theme (with a one-time warning per R session) and the widget
+stays light even when the OS/browser or a host bslib page is dark. The argument
+is kept so apps need no change when a complete dark theme returns. A custom
+\code{theme} still overrides individual tokens.}
 
 \item{show_timestamps}{Logical. If \code{TRUE}, each user/assistant message shows
 its send time (HH:MM), derived from the message id. Defaults to \code{FALSE}.
@@ -430,6 +450,22 @@ when \code{handler} explicitly declares
 \code{attr(handler, "supports_concurrent_threads") <- TRUE}; all other handlers
 remain globally serial for backward compatibility. Invocations within one
 thread are always strict FIFO and never overlap.}
+
+\item{diagnostics}{Optional diagnostics configuration. \code{NULL} (the default)
+disables telemetry for generic widgets; \code{TRUE} or a validated named list
+enables bounded privacy-filtered diagnostics.}
+
+\item{file_reference_resolver}{Optional \verb{function(path, thread_id = NULL, project = NULL)} returning an existing openable path or \code{NULL}. Used for
+cooperatively scheduled confirmation batches before inline file references become clickable.
+Defaults to checking explicit paths or paths relative to \code{working_dir} when
+\code{on_open_file} is supplied. The Claude addin also uses its warm workspace index.
+It must not read file contents or build a recursive index.}
+
+\item{keep_runs_on_disconnect}{Logical (default \code{FALSE}). When \code{TRUE} and the
+handler supports it, a reply that is running when the page goes away (the
+page is reloaded or the Viewer is cleared) keeps running; a page opened
+later shows it. Only Stop or ending the app cancels it. Handlers that do not
+support it keep the previous behaviour (the reply is cancelled).}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

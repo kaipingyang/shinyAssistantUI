@@ -1,6 +1,9 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
-import { useShinyConfig } from "@/shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
+import { ClaudeKiroNotice, openClaudeKiroInstaller } from "./claude-kiro-notice";
+import { ShinyKiroCliNotice } from "./kiro-cli-notice";
+import type { CopilotServiceState } from "@/copilot-service-addon";
 import { formatMessageTime } from "@/helpers";
 
 import {
@@ -19,9 +22,20 @@ import {
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
+import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
+import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
+import { toolRunKeys } from "@/tool-ui/tool-header";
+import { ToolRun, ToolRunHeader } from "./tool-run";
+import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/tool-runs";
 import { renderDataPart } from "@/generative/data-ui";
+import { A2uiRuntimeView } from "@/a2ui/render";
+import { useFooterHeightVar } from "@/footer-height-var";
+import {
+  classifyCanonicalPart,
+  normalizeCanonicalA2uiPart,
+} from "@/a2ui/protocol";
 import { shinyAllowlist, GenerativeUiFallback } from "@/generative/allowlist";
 import { PermissionModeControl, ModelPickerDialog } from "@/components/assistant-ui/settings-controls";
 import { ShinyContextDisplay } from "@/components/assistant-ui/context-display";
@@ -33,7 +47,20 @@ import {
 } from "@/components/assistant-ui/tool-group";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
+import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-panel";
 import { cn } from "@/lib/utils";
+import { ShinyBackgroundActivity } from "./background-activity";
+import { ShinyMcpStatus } from "./mcp-status";
+import { ShinyContextStatus } from "./context-view";
+import { ArtifactsStatusEntry } from "./artifacts-tab";
+import { useInspector } from "../../inspector";
+import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
+import {
+  followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
+  STREAMING_BOTTOM_TOLERANCE,
+} from "@/viewport-bottom";
+
+export { isAwayFromNativeBottom };
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -61,6 +88,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
+  FolderIcon,
   GitBranchIcon,
   MicIcon,
   ClockIcon,
@@ -68,6 +96,8 @@ import {
   PencilIcon,
   RefreshCwIcon,
   SquareIcon,
+  ThumbsDownIcon,
+  ThumbsUpIcon,
 } from "lucide-react";
 import {
   createContext,
@@ -81,6 +111,7 @@ import {
   type ComponentType,
   type FC,
   type PropsWithChildren,
+  type ReactNode,
 } from "react";
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
@@ -120,7 +151,6 @@ type FollowMessage = {
   role: string;
 };
 
-const STREAMING_BOTTOM_TOLERANCE = 8;
 
 export function resolveStreamingFollow(
   previous: StreamingViewportMetrics,
@@ -128,9 +158,9 @@ export function resolveStreamingFollow(
   wasFollowing: boolean,
   explicitUpwardIntent = false,
 ): boolean {
-  const bottomDistance = current.scrollHeight - current.clientHeight - current.scrollTop;
-  if (bottomDistance <= STREAMING_BOTTOM_TOLERANCE) return true;
+  const bottomDistance = nativeBottomDistance(current);
   if (explicitUpwardIntent) return false;
+  if (bottomDistance <= STREAMING_BOTTOM_TOLERANCE) return true;
   const stableHeight = Math.abs(current.scrollHeight - previous.scrollHeight) <= 1;
   const movedUp = current.scrollTop < previous.scrollTop - 1;
   if (stableHeight && movedUp) return false;
@@ -162,11 +192,23 @@ const readViewportMetrics = (viewport: HTMLDivElement): StreamingViewportMetrics
   clientHeight: viewport.clientHeight,
 });
 
+/**
+ * scroll-spy 的选择逻辑:给定每条用户提问是否已越过顶部阈值线,选出"当前这一轮"。
+ *
+ * 与原实现语义一致 —— 原实现在 forEach 里不断覆盖 idx,取的是最后一个越线的。
+ * 抽成纯函数是为了让 IntersectionObserver 版本能只依赖最终状态,
+ * 不依赖回调到达顺序(观察者回调可能乱序/批量到达)。
+ */
+export const selectActiveQuestionIndex = (
+  crossed: readonly boolean[],
+): number => {
+  let index = -1;
+  for (let i = 0; i < crossed.length; i++) if (crossed[i]) index = i;
+  return index;
+};
+
 const scrollViewportToBottomInstant = (viewport: HTMLDivElement): void => {
-  const previousBehavior = viewport.style.scrollBehavior;
-  viewport.style.scrollBehavior = "auto";
-  viewport.scrollTop = viewport.scrollHeight;
-  viewport.style.scrollBehavior = previousBehavior;
+  scrollViewportInstant(viewport, viewport.scrollHeight);
 };
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
@@ -190,6 +232,7 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS }) => {
 };
 
 const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
+  const aui = useAui();
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
   const {
     historyHasMore,
@@ -200,10 +243,9 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     composerDensity,
   } = useShinyConfig();
   const viewportRef = useRef<HTMLDivElement>(null);
+  useFooterHeightVar(viewportRef);
   const contentRef = useRef<HTMLDivElement>(null);
-  const olderAnchorRef = useRef<{ height: number; top: number } | null>(null);
-  const previousLoadingOlderRef = useRef(Boolean(loadingOlder));
-  const followMessages = useAuiState((state) => state.thread.messages);
+  const activeThreadId = useAuiState((state) => state.threads.mainThreadId);
   const followMessageRevision = useAuiState((state) => {
     const messages = state.thread.messages;
     const userCount = messages.reduce(
@@ -219,14 +261,16 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   });
   const followRunning = useAuiState((state) => state.thread.isRunning);
   const followingRef = useRef(true);
+  const previousThreadIdRef = useRef(activeThreadId);
   const previousMetricsRef = useRef<StreamingViewportMetrics | null>(null);
-  const previousTailIdRef = useRef<string | null>(null);
-  const previousUserIdsRef = useRef<Set<string>>(new Set());
-  const previousUserCountRef = useRef(0);
-  const previousRunningRef = useRef(followRunning);
   const previousSubmissionRevisionRef = useRef(submissionRevision);
   const pointerActiveRef = useRef(false);
   const upwardWheelRef = useRef(false);
+  // Plan 190: tool cards read the follow intent (approval reveal).
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    return viewport ? registerViewportFollowing(viewport, followingRef) : undefined;
+  }, []);
   // 内容溢出（需翻页）时才显示顶部"当前提问"小框，短对话不占布局。
   const [overflowing, setOverflowing] = useState(false);
 
@@ -237,16 +281,22 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     [questionsJoined],
   );
   const [activeIdx, setActiveIdx] = useState(-1);
-  const computeActiveQuestion = useCallback(() => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const threshold = vp.getBoundingClientRect().top + 40; // 避让 sticky 条高度
-    const users = vp.querySelectorAll('[data-role="user"]');
-    let idx = -1;
-    users.forEach((el, i) => {
-      if (el.getBoundingClientRect().top <= threshold) idx = i;
-    });
-    setActiveIdx(idx);
+  const updateActiveQuestion = useCallback((visibleIndex: number) => {
+    const messages = aui.thread().getState().messages;
+    setActiveIdx(
+      selectActiveQuestionIndex(
+        messages.flatMap((message, index) =>
+          message.role === "user" ? [index <= visibleIndex] : []),
+      ),
+    );
+  }, [aui]);
+
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const updateCorrectedMetrics = useCallback(() => {
+    if (viewportRef.current) {
+      previousMetricsRef.current = readViewportMetrics(viewportRef.current);
+      setAwayFromBottom(isAwayFromNativeBottom(previousMetricsRef.current));
+    }
   }, []);
 
   useEffect(() => {
@@ -254,43 +304,22 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     if (!viewport || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       setOverflowing(viewport.scrollHeight > viewport.clientHeight + 24);
-      computeActiveQuestion();
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
     if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [computeActiveQuestion]);
-
-  // 消息数/溢出态变化(新提问、翻页加载、流式)时重算当前轮。
-  useEffect(() => {
-    computeActiveQuestion();
-  }, [questionsJoined, overflowing, computeActiveQuestion]);
-
-  // 原生 scroll 监听:任何滚动(用户滚轮/拖动、程序化 scrollTop、内容 settle)都重算当前轮
-  // —— 比 React onScroll 更可靠(程序化滚动也触发)。
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    viewport.addEventListener("scroll", computeActiveQuestion, { passive: true });
-    return () => viewport.removeEventListener("scroll", computeActiveQuestion);
-  }, [computeActiveQuestion]);
+  }, []);
 
   const activeQuestion =
     activeIdx >= 0 && activeIdx < questions.length
       ? questions[activeIdx]
-      : (questions[questions.length - 1] ?? "");
+      : (questions[0] ?? "");
 
   const requestOlder = () => {
     if (!historyHasMore || loadingOlder || !loadOlderHistory) return;
-    const viewport = viewportRef.current;
-    if (viewport) {
-      olderAnchorRef.current = {
-        height: viewport.scrollHeight,
-        top: viewport.scrollTop,
-      };
-    }
+    followingRef.current = false;
     loadOlderHistory();
   };
 
@@ -314,46 +343,20 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     followSubmittedTurn();
   }, [submissionRevision, followSubmittedTurn]);
 
+  // Content growth follows only while the current user intent remains pinned.
+  // Message IDs and run state are transport facts, not proof of a new manual turn:
+  // authoritative history replacement and automatic continuation must preserve reading.
   useLayoutEffect(() => {
-    const wasLoading = previousLoadingOlderRef.current;
-    previousLoadingOlderRef.current = Boolean(loadingOlder);
-    if (!wasLoading || loadingOlder || !olderAnchorRef.current) return;
-    const viewport = viewportRef.current;
-    if (viewport) {
-      const anchor = olderAnchorRef.current;
-      viewport.scrollTop = anchor.top + (viewport.scrollHeight - anchor.height);
+    const switchedThread = activeThreadId !== previousThreadIdRef.current;
+    if (switchedThread) {
+      previousThreadIdRef.current = activeThreadId;
+      followingRef.current = true;
+      previousMetricsRef.current = null;
+      pointerActiveRef.current = false;
+      upwardWheelRef.current = false;
     }
-    olderAnchorRef.current = null;
-  }, [loadingOlder]);
-
-  useLayoutEffect(() => {
-    const currentTailId = followMessages[followMessages.length - 1]?.id ?? null;
-    const submitted = hasAppendedUserMessage(
-      previousTailIdRef.current,
-      followMessages,
-    );
-    const newUserMessage = hasNewUserMessage(
-      previousUserIdsRef.current,
-      followMessages,
-    );
-    const currentUserIds = new Set(
-      followMessages
-        .filter((message) => message.role === "user")
-        .map((message) => message.id),
-    );
-    const currentUserCount = followMessages.filter(
-      (message) => message.role === "user",
-    ).length;
-    const userCountIncreased = currentUserCount > previousUserCountRef.current;
-    const runStarted = followRunning && !previousRunningRef.current;
-    previousTailIdRef.current = currentTailId;
-    previousUserIdsRef.current = currentUserIds;
-    previousUserCountRef.current = currentUserCount;
-    previousRunningRef.current = followRunning;
-    const explicitNewTurn = !loadingOlder && (newUserMessage || userCountIncreased);
-    const forceLatest = submitted || explicitNewTurn || runStarted;
-    if (forceLatest) followingRef.current = true;
-    if (loadingOlder && !submitted && !runStarted) return undefined;
+    const followMessages = aui.thread().getState().messages;
+    if (loadingOlder && !switchedThread) return undefined;
     if (!followingRef.current || (followMessages.length === 0 && !followRunning)) {
       return undefined;
     }
@@ -364,13 +367,13 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     }
     const frame = window.requestAnimationFrame(() => {
       const current = viewportRef.current;
-      if (!current || (!followingRef.current && !forceLatest)) return;
-      scrollViewportToBottomInstant(current);
-      if (forceLatest) followingRef.current = true;
+      if (!current || !followingRef.current) return;
+      // Plan 190: the bottom, unless that would hide a pending approval.
+      scrollViewportInstant(current, followTargetScrollTop(current));
       previousMetricsRef.current = readViewportMetrics(current);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [followMessageRevision, followMessages, followRunning, loadingOlder]);
+  }, [aui, activeThreadId, followMessageRevision, followRunning, loadingOlder]);
 
   return (
     <ThreadPrimitive.Root
@@ -388,9 +391,26 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     >
       <ThreadPrimitive.Viewport
         ref={viewportRef}
+        autoScroll={false}
+        scrollToBottomOnInitialize={false}
+        scrollToBottomOnRunStart={false}
+        scrollToBottomOnThreadSwitch={false}
+        style={{ overflowAnchor: "none" }}
         data-slot="aui_thread-viewport"
         onWheelCapture={(event) => {
-          if (event.deltaY < 0) upwardWheelRef.current = true;
+          if (event.deltaY < 0) {
+            upwardWheelRef.current = true;
+            followingRef.current = false;
+          }
+        }}
+        onKeyDownCapture={(event) => {
+          const editing = event.target instanceof HTMLElement &&
+            Boolean(event.target.closest("input,textarea,[contenteditable=true]"));
+          if (event.key === "PageUp" || event.key === "Home" ||
+              (event.key === "ArrowUp" && !editing)) {
+            upwardWheelRef.current = true;
+            followingRef.current = false;
+          }
         }}
         onPointerDownCapture={() => {
           pointerActiveRef.current = true;
@@ -414,11 +434,18 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
           );
           upwardWheelRef.current = false;
           previousMetricsRef.current = current;
+          setAwayFromBottom(isAwayFromNativeBottom(current));
           if (current.scrollTop <= 120) requestOlder();
         }}
-        className="relative flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-scroll scroll-smooth"
       >
-        <ShinyCurrentQuestion visible={overflowing} question={activeQuestion} />
+        {/* OPT-021: a persistent box-less slot. Inserting/removing an element directly in
+            the viewport (before the message content) made Chromium restyle the whole
+            message subtree (host Bootstrap's `legend + *` sibling rule), ~1.6 s for a
+            heavy page; inside this wrapper the toggle only touches the wrapper. */}
+        <div data-slot="aui_current_question_slot" style={{ display: "contents" }}>
+          <ShinyCurrentQuestion visible={overflowing} question={activeQuestion} />
+        </div>
         <div
           ref={contentRef}
           className={cn(
@@ -435,9 +462,15 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             className="mb-14 flex flex-col gap-y-6 empty:hidden"
           >
             <ShinyHistoryControls onLoadOlder={requestOlder} />
-            <ThreadPrimitive.Messages>
-              {() => <ThreadMessage />}
-            </ThreadPrimitive.Messages>
+            <VirtualizedMessages
+              viewportRef={viewportRef}
+              followingRef={followingRef}
+              onScrollCorrection={updateCorrectedMetrics}
+              onVisibleMessageChange={updateActiveQuestion}
+              spacing={composerDensity === "compact" ? COMPACT_MESSAGE_SPACING : COMFORTABLE_MESSAGE_SPACING}
+            >
+              {ThreadMessage}
+            </VirtualizedMessages>
             <ShinyWarmingIndicator />
           </div>
 
@@ -449,14 +482,19 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
                 "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
             )}
           >
-            <ThreadScrollToBottom />
+            <ThreadScrollToBottom visible={awayFromBottom} onClick={followSubmittedTurn} />
             <ShinyStatusPanels />
+            <ShinyInterruptedTurnNotice />
             <ShinyServiceStatus />
+            <ShinyClaudeKiroNotice />
+            <ShinyKiroCliNotice />
             <ShinyChecklistPanel />
+            <RunROutputReviewPanel />
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}
             <ThreadFollowupSuggestions />
-            <div data-slot="aui_composer-stack" className="flex flex-col gap-1">
+            <div data-slot="aui_composer-stack" className="relative flex flex-col gap-1">
               <Composer />
+              <ShinyBackgroundActivity />
               <ShinyComposerMetaFooter />
             </div>
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
@@ -473,7 +511,44 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 };
 
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
-  const { readingHistory, historyHasMore, loadingOlder } = useShinyConfig();
+  const { readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory } = useShinyConfig();
+  if (historyStalled && !readingHistory) {
+    // Plan 193: R did not answer within the normal wait (busy with a large
+    // transcript or another reply). The late history is still shown when it
+    // arrives; Retry asks again.
+    return (
+      <div
+        data-slot="aui_history_stalled"
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
+      >
+        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <span>History is taking longer than expected…</span>
+        {retryHistory && (
+          <button type="button" data-slot="aui_history_retry" onClick={retryHistory}
+            className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (readingHistory && historyIndexing) {
+    // OPT-012: a large first index build is progress, not an error; the
+    // history arrives automatically when the server finishes.
+    return (
+      <div
+        data-slot="aui_history_indexing"
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex items-center justify-center gap-2 py-3 text-sm"
+      >
+        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <span>Indexing large conversation history…</span>
+      </div>
+    );
+  }
   if (readingHistory) {
     return (
       <div
@@ -512,17 +587,19 @@ const ThreadMessage: FC = () => {
   return <AssistantMessageComponent />;
 };
 
-const ThreadScrollToBottom: FC = () => {
+// App-owned: visibility follows this thread's native-bottom rule and the click
+// resumes the same follow state the streaming logic uses (one scroll owner).
+const ThreadScrollToBottom: FC<{ visible: boolean; onClick: () => void }> = ({ visible, onClick }) => {
   return (
-    <ThreadPrimitive.ScrollToBottom asChild>
-      <TooltipIconButton
-        tooltip="Scroll to bottom"
-        variant="outline"
-        className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
-      >
-        <ArrowDownIcon />
-      </TooltipIconButton>
-    </ThreadPrimitive.ScrollToBottom>
+    <TooltipIconButton
+      tooltip="Scroll to bottom"
+      variant="outline"
+      disabled={!visible}
+      onClick={onClick}
+      className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
+    >
+      <ArrowDownIcon />
+    </TooltipIconButton>
   );
 };
 
@@ -590,6 +667,7 @@ const ThreadSuggestionItem: FC = () => {
 
 const IdeContextIndicator: FC = () => {
   const { ideContext, selectionVisible, setSelectionVisible } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   if (!ideContext?.relativePath && !ideContext?.activeFile) return null;
   const file = ideContext.relativePath ?? ideContext.activeFile;
   const hasLines = ideContext.hasSelection && ideContext.startLine != null;
@@ -611,8 +689,8 @@ const IdeContextIndicator: FC = () => {
       <button
         type="button"
         data-slot="aui_selection_visibility"
-        aria-label={selectionVisible ? "Hide this file from Claude" : "Send this file to Claude"}
-        title={selectionVisible ? "Hide this file from Claude" : "Send this file to Claude"}
+        aria-label={selectionVisible ? `Hide this file from ${agentLabel}` : `Send this file to ${agentLabel}`}
+        title={selectionVisible ? `Hide this file from ${agentLabel}` : `Send this file to ${agentLabel}`}
         onClick={() => setSelectionVisible(!selectionVisible)}
         className="hover:bg-accent ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5"
       >
@@ -649,6 +727,7 @@ const Composer: FC = () => {
 // Per-thread connection / scheduler indicator.
 const ShinyWarmingIndicator: FC = () => {
   const { warming, warmingResuming, warmingLabel, runPhase, runStage, runQueuePosition, cancelRun } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const waiting = runPhase === "queued";
   const active = waiting || runPhase === "connecting" || (runPhase === "running" && Boolean(runStage));
   if (!warming && !active) return null;
@@ -660,10 +739,10 @@ const ShinyWarmingIndicator: FC = () => {
   const stageLabels: Record<string, string> = {
     submitting: "Preparing request…",
     "model-switch": "Applying model…",
-    "cold-connect": warmingResuming ? "Resuming session…" : "Starting Claude…",
+    "cold-connect": warmingResuming ? "Resuming session…" : `Starting ${agentLabel}…`,
     "consumer-acquire": "Waiting for conversation stream…",
     sending: "Sending request…",
-    "awaiting-model": "Waiting for Claude…",
+    "awaiting-model": `Waiting for ${agentLabel}…`,
     streaming: "Generating…",
     finalizing: "Finalizing…",
   };
@@ -700,19 +779,31 @@ const ShinyWarmingIndicator: FC = () => {
   );
 };
 
-const ShinyServiceStatus: FC = () => {
+const ShinyClaudeKiroNotice: FC = () => {
+  const { claudeKiro } = useShinyConfig();
+  if (!claudeKiro) return null;
+  return <ClaudeKiroNotice state={claudeKiro.state} act={claudeKiro.act} />;
+};
+
+export function serviceStatusLabel(state: CopilotServiceState): string {
+  const name = state.label ?? "copilot-api";
+  const labels = {
+    disabled: `${name} auto-start is disabled`,
+    checking: `Checking ${name}…`,
+    starting: `Starting ${name}…`,
+    ready: `${name} is ready`,
+    failed: `${name} is not ready`,
+  } as const;
+  return labels[state.status];
+}
+
+export const ShinyServiceStatus: FC = () => {
   const {
     serviceState, pendingServiceSubmissions, retryService,
-    cancelPendingServiceSubmissions,
+    cancelPendingServiceSubmissions, claudeKiro,
   } = useShinyConfig();
   if (!serviceState || serviceState.status === "ready") return null;
-  const labels = {
-    disabled: "copilot-api auto-start is disabled",
-    checking: "Checking copilot-api…",
-    starting: "Starting copilot-api…",
-    ready: "copilot-api is ready",
-    failed: "copilot-api is not ready",
-  } as const;
+  const title = serviceStatusLabel(serviceState);
   const busy = serviceState.status === "checking" || serviceState.status === "starting";
   return (
     <div
@@ -720,16 +811,16 @@ const ShinyServiceStatus: FC = () => {
       data-status={serviceState.status}
       role="status"
       aria-live="polite"
-      className="aui-service-status flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
+      className="aui-service-status flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
     >
       {busy ? (
         <span className="inline-block size-3 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
       ) : (
         <span aria-hidden="true">{serviceState.status === "failed" ? "⚠" : "○"}</span>
       )}
-      <span className="min-w-0 flex-1">
-        <span className="font-medium">{labels[serviceState.status]}</span>
-        {serviceState.message && serviceState.message !== labels[serviceState.status] ? (
+      <span className="aui-notice-text">
+        <span className="font-medium">{title}</span>
+        {serviceState.message && serviceState.message !== title ? (
           <span className="text-muted-foreground ms-2">{serviceState.message}</span>
         ) : null}
         {(pendingServiceSubmissions ?? 0) > 0 ? (
@@ -738,6 +829,16 @@ const ShinyServiceStatus: FC = () => {
           </span>
         ) : null}
       </span>
+      {serviceState.status === "failed" && serviceState.label === "Kiro proxy" && claudeKiro ? (
+        <button
+          type="button"
+          data-slot="aui_service_open_setup"
+          onClick={() => openClaudeKiroInstaller(claudeKiro.act)}
+          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
+        >
+          Open setup
+        </button>
+      ) : null}
       {serviceState.status === "failed" && retryService ? (
         <button
           type="button"
@@ -775,7 +876,7 @@ const ShinyServiceReadyLine: FC = () => {
       className="aui-service-ready flex shrink-0 items-center gap-1.5 whitespace-nowrap py-0.5 text-[11px] text-green-700 dark:text-green-400"
     >
       <span data-slot="aui_service_ready_icon" className="shrink-0 font-bold text-green-600 dark:text-green-400" aria-hidden="true">✓</span>
-      <span className="font-medium">copilot-api is ready</span>
+      <span className="font-medium">{serviceStatusLabel(serviceState)}</span>
       {(pendingServiceSubmissions ?? 0) > 0 ? (
         <span data-slot="aui_service_pending" className="text-muted-foreground">
           · {pendingServiceSubmissions} submission{pendingServiceSubmissions === 1 ? "" : "s"} waiting
@@ -796,6 +897,7 @@ const ShinyServiceReadyLine: FC = () => {
 
 const ShinyChecklistPanel: FC = () => {
   const { checklist, dismissChecklist } = useShinyConfig();
+  const agentLabel = useAgentLabel();
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const allItems = checklist?.items ?? checklist?.visibleItems ?? [];
@@ -830,7 +932,7 @@ const ShinyChecklistPanel: FC = () => {
           <span aria-hidden="true" className="text-muted-foreground w-3">
             {collapsed ? "\u25B8" : "\u25BE"}
           </span>
-          <span>Claude checklist</span>
+          <span>{agentLabel} checklist</span>
           <span className="text-muted-foreground font-normal">({allItems.length})</span>
         </button>
         {dismissChecklist ? (
@@ -888,18 +990,9 @@ const ShinyChecklistPanel: FC = () => {
 };
 
 export const ShinyStatusPanels: FC = () => {
-  const { rateLimit, tasks, recentTasks, statusText, stopTask } = useShinyConfig();
-  const activeTasks = tasks ?? [];
-  const hasActiveTasks = activeTasks.length > 0;
-  const [taskNow, setTaskNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!hasActiveTasks) return undefined;
-    setTaskNow(Date.now());
-    const interval = window.setInterval(() => setTaskNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, [hasActiveTasks]);
-  const latestActivity = recentTasks?.[0];
-  const hasAny = rateLimit || activeTasks.length > 0 || latestActivity || statusText;
+  // Plan 191: background tasks moved to the activity bar under the composer.
+  const { rateLimit, statusText } = useShinyConfig();
+  const hasAny = rateLimit || statusText;
   if (!hasAny) return null;
   return (
     <div className="aui-sdk-panels flex flex-col gap-2">
@@ -911,47 +1004,6 @@ export const ShinyStatusPanels: FC = () => {
           <span>⚠️ Rate limited{rateLimit.type ? ` (${rateLimit.type})` : ""}</span>
           {typeof rateLimit.utilization === "number" && <span>· {Math.round(rateLimit.utilization)}% used</span>}
           {rateLimit.resetsAt && <span>· resets {rateLimit.resetsAt}</span>}
-        </div>
-      )}
-      {activeTasks.map((task) => (
-        <div
-          key={task.taskId}
-          data-slot="aui_task_card"
-          data-task-id={task.taskId}
-          data-task-active="true"
-          className="aui-task-card flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
-        >
-          <span className="animate-pulse">⚙️</span>
-          <span className="flex-1 truncate">
-            {task.description || task.summary || `Subagent ${task.taskId.slice(0, 6)}`}
-            {task.toolName ? <span className="text-muted-foreground"> · {task.toolName}</span> : null}
-            {task.status ? <span className="text-muted-foreground"> · {task.stopping ? "stopping" : task.status}</span> : null}
-            <span className="text-muted-foreground"> · {Math.max(0, Math.floor((taskNow - task.startedAt) / 1000))}s</span>
-          </span>
-          {stopTask && (
-            <button
-              type="button"
-              data-slot="aui_task_stop"
-              data-stop-task={task.taskId}
-              disabled={task.stopping}
-              onClick={() => stopTask(task.taskId)}
-              className="rounded px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 disabled:cursor-wait disabled:opacity-60"
-            >
-              {task.stopping ? "Stopping…" : "Stop"}
-            </button>
-          )}
-        </div>
-      ))}
-      {latestActivity && (
-        <div data-slot="aui_task_recent" className="flex px-1 text-[11px] text-muted-foreground">
-          <span
-            key={latestActivity.taskId}
-            data-task-id={latestActivity.taskId}
-            data-task-status={latestActivity.status}
-            className="min-w-0 truncate rounded border px-1.5 py-0.5"
-          >
-            {latestActivity.description || latestActivity.summary || latestActivity.taskId.slice(0, 6)} · {latestActivity.status}
-          </span>
         </div>
       )}
       {statusText && (
@@ -991,7 +1043,7 @@ const ShinyGitBranchFooter: FC = () => {
   if (!gitBranch) return null;
   return (
     <div
-      className="aui-git-branch flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      className="aui-git-branch flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
       data-slot="aui_git_branch"
       title={`Git branch: ${gitBranch}`}
     >
@@ -1001,20 +1053,85 @@ const ShinyGitBranchFooter: FC = () => {
   );
 };
 
+// Plan 192: the absolute project path, so the user always knows where the
+// agent works. The folder name stays visible; the parent path is truncated.
+// Hover shows the full path, click copies it.
+export const ProjectPathFooter: FC<{ path?: string }> = ({ path }) => {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  if (!path) return null;
+  const trimmed = path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const parent = cut >= 0 ? trimmed.slice(0, cut + 1) : "";
+  const name = cut >= 0 ? trimmed.slice(cut + 1) : trimmed;
+  return (
+    <button
+      type="button"
+      className="aui-project-path flex min-w-0 items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
+      data-slot="aui_project_path"
+      data-path={trimmed}
+      title={`${trimmed}\nClick to copy`}
+      aria-label={`Project folder ${trimmed}. Click to copy the path.`}
+      onClick={() => {
+        const done = () => setCopied(true);
+        try {
+          void navigator.clipboard?.writeText(trimmed).then(done, done);
+        } catch {
+          done();
+        }
+      }}
+    >
+      <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
+      {copied ? (
+        <span data-slot="aui_project_path_copied">Copied</span>
+      ) : (
+        <span className="flex min-w-0">
+          <span className="truncate" dir="ltr">{parent}</span>
+          <span className="shrink-0">{name}</span>
+        </span>
+      )}
+    </button>
+  );
+};
+
+const ShinyProjectPathFooter: FC = () => {
+  const { currentProject } = useShinyConfig();
+  return <ProjectPathFooter path={currentProject} />;
+};
+
+const ShinyArtifactsStatus: FC = () => {
+  const { artifactCount } = useShinyConfig();
+  const inspector = useInspector();
+  if (!inspector || !artifactCount) return null;
+  return <ArtifactsStatusEntry count={artifactCount} onOpen={() => inspector.openTab("artifacts")} />;
+};
+
 const ShinyComposerMetaFooter: FC = () => {
-  const { serviceState, usage, gitBranch } = useShinyConfig();
+  const { serviceState, usage, gitBranch, currentProject, mcp, artifactCount } = useShinyConfig();
   const showsReady = serviceState?.status === "ready";
   const showsUsage = Boolean(usage && (usage.costUsd != null || usage.tokens != null));
-  if (!showsReady && !showsUsage && !gitBranch) return null;
+  if (!showsReady && !showsUsage && !gitBranch && !currentProject && !mcp && !artifactCount) return null;
   return (
     <div
       data-slot="aui_composer_meta_footer"
       data-layout="inline"
       className="flex min-h-5 items-center justify-between gap-3 px-1"
     >
-      <ShinyGitBranchFooter />
+      <div className="flex min-w-0 items-center gap-3" data-slot="aui_composer_meta_location">
+        <ShinyProjectPathFooter />
+        <ShinyGitBranchFooter />
+      </div>
       <ShinyServiceReadyLine />
-      <ShinyUsageFooter />
+      <div className="ms-auto flex shrink-0 items-center gap-2" data-slot="aui_composer_meta_status">
+        <ShinyArtifactsStatus />
+        <ShinyMcpStatus />
+        <ShinyContextStatus />
+        <ShinyUsageFooter />
+      </div>
     </div>
   );
 };
@@ -1148,14 +1265,20 @@ const ComposerSendGroup: FC = () => {
 
 const ComposerAction: FC = () => {
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      <div className="flex min-w-0 items-center gap-1.5">
+    // OPT-020 (Plan 186): at narrow widths (RStudio Viewer ~420 px with the sidebar open)
+    // the controls wrap instead of overlapping. The control group is `display: contents`
+    // so every control wraps individually and the send group (ml-auto) stays right-aligned
+    // at the end of the last row. Nothing wraps at normal widths, so spacing is unchanged.
+    <div className="aui-composer-action-wrapper relative flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <div className="aui-composer-action-controls contents">
         <ComposerAddAttachment />
         <PermissionModeControl compact />
         <ModelPickerDialog />
         <ShinyContextDisplay />
       </div>
-      <ComposerSendGroup />
+      <div className="aui-composer-action-send ml-auto shrink-0">
+        <ComposerSendGroup />
+      </div>
     </div>
   );
 };
@@ -1170,18 +1293,62 @@ const MessageError: FC = () => {
   );
 };
 
+const BASE_GROUP_BY = groupPartByType({
+  reasoning: ["group-chainOfThought", "group-reasoning"],
+  "tool-call:present": [],
+  "tool-call": ["group-chainOfThought", "group-tool"],
+  "standalone-tool-call": [],
+});
+
+/**
+ * Plan 205: inside a tool group, consecutive calls of the same tool (same parent)
+ * form a `group-run:<tool>::<parent>` group, rendered by ToolRun as one row.
+ */
+function useToolRunGroupBy() {
+  const parts = useAuiState((s) => s.message.parts);
+  return useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const keys = toolRunKeys(parts as any);
+    const byPart = new Map<unknown, string>();
+    parts.forEach((p, i) => { const k = keys[i]; if (k) byPart.set(p, k); });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const fn = ((part: any, context: any) => {
+      const path = BASE_GROUP_BY(part, context) ?? [];
+      const key = byPart.get(part);
+      return key && path.length === 2 && path[1] === "group-tool" ? [...path, key] : path;
+    }) as typeof BASE_GROUP_BY;
+    return fn;
+  }, [parts]);
+}
+
 const AssistantMessage: FC = () => {
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
     ToolGroup,
     ReasoningGroup,
   } = useContext(ThreadComponentsContext);
-  const { assistantTextSize = "medium" } = useShinyConfig();
+  const toolRunGroupBy = useToolRunGroupBy();
+  // Plan 205: runs of the same tool across single-tool messages.
+  const runKey = useAuiState((s) => messageRunKey(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    s.thread.messages as any, s.message.id,
+  ));
+  const runInfo = useMemo(() => (runKey ? JSON.parse(runKey) as RunInfo : null), [runKey]);
+  const runOpen = useRunOpen(runInfo?.run);
+  const {
+    assistantTextSize = "medium",
+    currentThreadId,
+    dispatchA2uiAction,
+  } = useShinyConfig();
   const hasActionableText = useAuiState((s) =>
     s.message.content.some(
       (part) => part.type === "text" && part.text.trim().length > 0,
     ),
   );
+  // Plan 172: inside the message list only a turn's last row owns the footer, open on the
+  // last turn and on hover/focus of an earlier turn. Outside the list keep the text-only footer.
+  const footerState = useMessageFooterState();
+  const showFooter = footerState === null ? hasActionableText : footerState === "open";
 
   // reserves space for action bar and compensates with `-mb` for consistent msg spacing
   // keeps hovered action bar from shifting layout (autohide doesn't support absolute positioning well)
@@ -1190,13 +1357,47 @@ const AssistantMessage: FC = () => {
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
   const ACTION_BAR_HEIGHT = `min-h-7.5 ${ACTION_BAR_PT}`;
 
+  const renderCanonicalA2ui = (candidate: unknown): ReactNode | undefined => {
+    const classification = classifyCanonicalPart(candidate);
+    if (classification === "legacy") return undefined;
+    const canonical = normalizeCanonicalA2uiPart(candidate);
+    if (classification !== "valid" || !canonical) {
+      return (
+        <span data-slot="aui_a2ui_invalid" role="alert" className="text-destructive text-sm">
+          Invalid A2UI surface
+        </span>
+      );
+    }
+    const marker = canonical.a2ui;
+    return (
+      <div
+        data-slot="aui_a2ui_surface"
+        data-surface-id={marker.surfaceId}
+        data-surface-epoch={marker.epoch}
+        data-surface-revision={marker.revision}
+      >
+        <A2uiRuntimeView
+          spec={canonical.spec}
+          surfaceId={marker.surfaceId}
+          operations={marker.snapshot}
+          dispatch={dispatchA2uiAction && currentThreadId
+            ? (action) => dispatchA2uiAction(currentThreadId, canonical, action)
+            : undefined}
+        />
+      </div>
+    );
+  };
+
   return (
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
       data-role="assistant"
+      data-tool-run={runInfo?.run}
+      data-tool-run-role={runInfo?.role}
+      data-tool-run-open={runInfo ? (runOpen ? "true" : "false") : undefined}
       className={cn(
         "fade-in slide-in-from-bottom-1 animate-in relative duration-150",
-        hasActionableText && "-mb-7.5 pb-7.5",
+        showFooter && "-mb-7.5 pb-7.5",
       )}
     >
       <div
@@ -1204,14 +1405,25 @@ const AssistantMessage: FC = () => {
         data-assistant-text-size={assistantTextSize}
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
-        <MessagePrimitive.GroupedParts
-          groupBy={groupPartByType({
-            reasoning: ["group-chainOfThought", "group-reasoning"],
-            "tool-call": ["group-chainOfThought", "group-tool"],
-            "standalone-tool-call": [],
-          })}
-        >
+        {runInfo?.role === "head" && (
+          <ToolRunHeader
+            name={runInfo.name}
+            count={runInfo.count}
+            running={runInfo.running}
+            failed={runInfo.failed}
+            results={runInfo.results}
+            duration={runInfo.duration}
+            open={runOpen}
+            onToggle={() => setRunOpen(runInfo.run, !runOpen)}
+            runId={runInfo.run}
+            depth={runInfo.depth}
+          />
+        )}
+        <MessagePrimitive.GroupedParts groupBy={toolRunGroupBy}>
           {({ part, children }) => {
+            if (typeof part.type === "string" && part.type.startsWith("group-run:")) {
+              return <ToolRun group={part as unknown as { indices: readonly number[] }}>{children}</ToolRun>;
+            }
             switch (part.type) {
               case "group-chainOfThought":
                 return <div data-slot="aui_chain-of-thought">{children}</div>;
@@ -1256,21 +1468,25 @@ const AssistantMessage: FC = () => {
                 );
               case "reasoning":
                 return <Reasoning {...part} />;
-              case "tool-call":
-                return part.toolUI ?? renderToolPart(part, ToolFallbackComponent);
+              case "tool-call": {
+                const a2ui = renderCanonicalA2ui(part);
+                return a2ui ?? part.toolUI ?? renderToolPart(part, ToolFallbackComponent);
+              }
               case "data":
                 // Plan 47 A0 — R-driven Data UI: look up our own component table by
                 // the data-event name (NOT part.dataRendererUI, which needs an unwired scope).
                 return renderDataPart(part as unknown as { name?: string; data?: unknown });
-              case "generative-ui":
-                // Plan 47 A1 — model/R-composed layout from a JSON spec + our allowlist
-                // (allowlist is the security boundary; unknown names → GenerativeUiFallback).
+              case "generative-ui": {
+                const a2ui = renderCanonicalA2ui(part);
+                if (a2ui) return a2ui;
+                // Legacy one-shot Generative UI keeps its original allowlist.
                 return (
                   <MessagePrimitive.GenerativeUI
                     components={shinyAllowlist as never}
                     Fallback={GenerativeUiFallback}
                   />
                 );
+              }
               case "indicator":
                 return (
                   <span
@@ -1303,28 +1519,35 @@ const AssistantMessage: FC = () => {
         <MessageError />
       </div>
 
-      {hasActionableText && (
+      {showFooter && (
         <div
           data-slot="aui_assistant-message-footer"
           className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
         >
           <BranchPicker />
-          <AssistantActionBar />
-          <ShinyTimestamp />
+          <AssistantActionBar
+            copy={hasActionableText}
+            autohide={footerState === null ? "not-last" : "never"}
+          />
+          {hasActionableText && <ShinyTimestamp />}
         </div>
       )}
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC = () => {
+const AssistantActionBar: FC<{
+  /** A tool-only turn end has nothing to copy or export (Plan 172). */
+  copy?: boolean;
+  autohide?: "not-last" | "never";
+}> = ({ copy = true, autohide = "not-last" }) => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      autohide={autohide}
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 duration-200"
     >
-      <ActionBarPrimitive.Copy asChild>
+      {copy && <ActionBarPrimitive.Copy asChild>
         <TooltipIconButton tooltip="Copy">
           <AuiIf condition={(s) => s.message.isCopied}>
             <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
@@ -1333,13 +1556,33 @@ const AssistantActionBar: FC = () => {
             <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
           </AuiIf>
         </TooltipIconButton>
-      </ActionBarPrimitive.Copy>
+      </ActionBarPrimitive.Copy>}
       <ActionBarPrimitive.Reload asChild>
         <TooltipIconButton tooltip="Refresh">
           <RefreshCwIcon />
         </TooltipIconButton>
       </ActionBarPrimitive.Reload>
-      <ActionBarMorePrimitive.Root>
+      <AuiIf condition={(s) => s.thread.capabilities.feedback}>
+        <ActionBarPrimitive.FeedbackPositive asChild>
+          <TooltipIconButton
+            tooltip="Good response"
+            className="aui-feedback-positive data-[submitted]:text-green-600"
+          >
+            <ThumbsUpIcon />
+          </TooltipIconButton>
+        </ActionBarPrimitive.FeedbackPositive>
+      </AuiIf>
+      <AuiIf condition={(s) => s.thread.capabilities.feedback}>
+        <ActionBarPrimitive.FeedbackNegative asChild>
+          <TooltipIconButton
+            tooltip="Bad response"
+            className="aui-feedback-negative data-[submitted]:text-red-600"
+          >
+            <ThumbsDownIcon />
+          </TooltipIconButton>
+        </ActionBarPrimitive.FeedbackNegative>
+      </AuiIf>
+      {copy && <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton
             tooltip="More"
@@ -1361,7 +1604,7 @@ const AssistantActionBar: FC = () => {
             </ActionBarMorePrimitive.Item>
           </ActionBarPrimitive.ExportMarkdown>
         </ActionBarMorePrimitive.Content>
-      </ActionBarMorePrimitive.Root>
+      </ActionBarMorePrimitive.Root>}
     </ActionBarPrimitive.Root>
   );
 };
@@ -1370,7 +1613,7 @@ const UserMessage: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
-      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [&:where(>*)]:col-start-2"
+      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [&>*]:col-start-2"
       data-role="user"
     >
       <UserMessageAttachments />
