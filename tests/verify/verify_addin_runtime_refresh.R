@@ -124,7 +124,8 @@ click_thread <- function(title) {
   ), js_title)))
 }
 
-check("two widgets mounted", ev("document.querySelectorAll('.aui-root').length") >= 2)
+# Mount time varies with machine load; wait instead of one read after a fixed 3 s.
+check("two widgets mounted", wait_until("document.querySelectorAll('.aui-root').length >= 2", 30))
 check("service reaches bounded failed state", wait_until(
   "!!document.querySelector('#chat [data-slot=aui_service_status][data-status=failed]')", 8
 ))
@@ -218,7 +219,9 @@ check(
 )
 ev("clearInterval(window.__warmTurnTimer);true")
 warm_turn_statuses <- jsonlite::fromJSON(ev("JSON.stringify(window.__warmTurnStatuses||[])"))
-check("warm same-thread turn shows request sending", any(grepl("Sending request", warm_turn_statuses, fixed = TRUE)),
+# The request step has two labels now (submitting = "Preparing request…", sending =
+# "Sending request…"); a warm turn can pass the second between two samples.
+check("warm same-thread turn shows request sending", any(grepl("Sending request|Preparing request", warm_turn_statuses)),
       paste(utils::head(unique(warm_turn_statuses), 5), collapse = " | "))
 check("warm same-thread turn does not claim CLI startup", !any(grepl("Starting Claude Code", warm_turn_statuses, fixed = TRUE)))
 check("immediate warm turn does not claim a run-slot wait", !any(grepl("Waiting for an available run slot", warm_turn_statuses, fixed = TRUE)))

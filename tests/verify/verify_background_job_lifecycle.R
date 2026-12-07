@@ -171,7 +171,9 @@ inspect_app <- function(record, expected_mode) {
     shiny_errors = value("document.querySelectorAll('.shiny-output-error').length"),
     recalculating = value("document.querySelectorAll('.shiny-bound-output.recalculating').length"),
     socket = value("window.Shiny?.shinyapp?.$socket?.readyState ?? -1"),
-    restart_button = value("/Restart Workspace|Restart Chat|lifecycle/i.test(document.body?.innerText||'')"),
+    # Look at controls only: the status row now shows the project path, and this
+    # gate's own temp directory is named bg-lifecycle-verify-*, so match only a Restart control.
+    restart_button = value("[...document.querySelectorAll('button,[role=button]')].some(b=>/Restart (Workspace|Chat)/i.test((b.innerText||'')+' '+(b.getAttribute('aria-label')||'')))"),
     console = length(console_errors), runtime = length(runtime_errors),
     network = length(network_errors), frame = length(frame_errors)
   )

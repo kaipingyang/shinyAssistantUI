@@ -49,6 +49,9 @@ start_app <- function(mode, home, port,
                 fixture = fixture),
     env = c(
       HOME = home,
+      # A runner may export its own SHINYASSISTANTUI_HOME; the fixture checks the
+      # storage under this HOME.
+      SHINYASSISTANTUI_HOME = file.path(home, ".shinyassistantui"),
       R_LIBS_USER = home_library,
       SAU_DIAGNOSTICS_MODE = mode,
       SAU_DIAGNOSTICS_ROOT = root,

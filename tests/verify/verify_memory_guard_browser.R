@@ -170,13 +170,15 @@ app <- callr::r_bg(
   stdout = stdout_path,
   stderr = stderr_path,
   supervise = TRUE,
-  env = c(R_LIBS_USER = home_lib, HOME = app_project)
+  # Pin storage under this HOME even when the runner exports SHINYASSISTANTUI_HOME.
+  env = c(R_LIBS_USER = home_lib, HOME = app_project,
+          SHINYASSISTANTUI_HOME = file.path(app_project, ".shinyassistantui"))
 )
 
 listening <- wait_until(function() {
   if (!app$is_alive()) return(FALSE)
   any(grepl("Listening on", read_log(stderr_path), fixed = TRUE))
-}, timeout = 20)
+}, timeout = 60)  # boot is slower under load (9056)
 if (!listening) {
   cat("APP_STDOUT_TAIL_BEGIN\n", paste(tail(read_log(stdout_path), 40), collapse = "\n"),
       "\nAPP_STDOUT_TAIL_END\n", sep = "")
