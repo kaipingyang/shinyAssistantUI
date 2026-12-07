@@ -141,6 +141,8 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   option `shinyAssistantUI.library_labels` / 环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（仓库里不写路径）。快速弹出框统一用 `PopoverHeader`
   （`aui_popover_header` / `aui_popover_body`，胶囊 `.aui-open-panel-chip`）。Edit/Write 方块靛蓝，Agent 墨色 `#8E35C9`。门禁 `verify_boot_and_version.R`。
 
+> **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
+
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
 > 本文档后半是**逐批次 changelog**（保留作历史）。若与本节冲突，**以本节 + `package.json` + `tests/` 为准**。

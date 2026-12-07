@@ -65,6 +65,8 @@
 .viewer_restore_seen <- new.env(parent = emptyenv())
 .viewer_restore_seen$foreign_at <- -Inf
 .viewer_restore_seen$own <- 0L
+# When the addin last showed its own page (set by .viewer_restore_own()).
+.viewer_restore_seen$own_at <- -Inf
 
 .viewer_restore_note <- function(own = .viewer_restore_seen$own > 0L, at = as.numeric(Sys.time())) {
   if (!isTRUE(own)) .viewer_restore_seen$foreign_at <- at
@@ -108,7 +110,8 @@
   invisible(TRUE)
 }
 
-.viewer_restore_own <- function(fn) {
+.viewer_restore_own <- function(fn, at = as.numeric(Sys.time())) {
+  .viewer_restore_seen$own_at <- at
   .viewer_restore_seen$own <- .viewer_restore_seen$own + 1L
   on.exit(.viewer_restore_seen$own <- max(0L, .viewer_restore_seen$own - 1L), add = TRUE)
   fn()
@@ -161,8 +164,10 @@
     if (file.exists(request_path)) {
       left_at <- .viewer_restore_request_left_at(request_path)
       unlink(request_path, force = TRUE)
-      # The Viewer went to something else after the page left: leave it there.
-      if (!(.viewer_restore_seen$foreign_at >= left_at))
+      # The Viewer went to something else after the page left, or since the addin
+      # last showed it (a widget or app that pushed the page out): leave it there.
+      seen <- .viewer_restore_seen
+      if (!(seen$foreign_at >= left_at || seen$foreign_at > seen$own_at))
         tryCatch(.viewer_restore_own(function() state$show(state$url)), error = function(e) NULL)
     }
     if (state$tick %% alive_every == 0L) {
