@@ -465,6 +465,7 @@ test_that("archiving settles an approval registered after foreground completion"
   skip_if_not_installed("later")
 
   decision <- NULL
+  registered <- FALSE
   handler <- function(on_done, on_tool_call, wait_for_approval, ...) {
     on_done()
     later::later(function() {
@@ -476,6 +477,7 @@ test_that("archiving settles an approval registered after foreground completion"
         wait_for_approval("approval-after-done"),
         function(value) decision <<- value
       )
+      registered <<- TRUE
     }, delay = 0.02)
     invisible(NULL)
   }
@@ -487,7 +489,9 @@ test_that("archiving settles an approval registered after foreground completion"
     )
   }, {
     submit_plan67(session, "A", "start", "run-A-late-approval")
-    drain_plan67_loop()
+    # The run may start late under load; archive only once the approval waits.
+    drain_until(function() registered, timeout = 5)
+    expect_true(registered)
     expect_null(decision)
 
     session$setInputs(chat_input_archive_session = list(
@@ -507,6 +511,7 @@ test_that("session end settles an approval registered after foreground completio
   skip_if_not_installed("later")
 
   decision <- NULL
+  registered <- FALSE
   handler <- function(on_done, wait_for_approval, ...) {
     on_done()
     later::later(function() {
@@ -514,6 +519,7 @@ test_that("session end settles an approval registered after foreground completio
         wait_for_approval("approval-after-session"),
         function(value) decision <<- value
       )
+      registered <<- TRUE
     }, delay = 0.02)
     invisible(NULL)
   }
@@ -522,7 +528,8 @@ test_that("session end settles an approval registered after foreground completio
     assistantUIServer("chat", handler = handler)
   }, {
     submit_plan67(session, "A", "start", "run-A-session-approval")
-    drain_plan67_loop()
+    drain_until(function() registered, timeout = 5)
+    expect_true(registered)
     expect_null(decision)
 
     session$close()
@@ -530,5 +537,153 @@ test_that("session end settles an approval registered after foreground completio
 
     expect_false(isTRUE(decision$approved))
     expect_identical(decision$toolCallId, "approval-after-session")
+  })
+})
+
+
+# Plan 212 (9056): an approval that only registers after the thread was archived,
+# or after the page session ended, used to wait forever. Under load the two tests
+# above hit this window (the 20 ms timer fired after the archive / session end).
+# These pin the window open: registration is 0.5 s after the archive / close.
+late_approval_handler <- function(tool_call_id, delay, decision_env) {
+  function(on_done, wait_for_approval, ...) {
+    on_done()
+    later::later(function() {
+      decision_env$registered <- TRUE
+      promises::then(
+        wait_for_approval(tool_call_id),
+        function(value) decision_env$value <- value
+      )
+    }, delay = delay)
+    invisible(NULL)
+  }
+}
+
+drain_until_registered <- function(decision_env, seconds = 3) {
+  deadline <- Sys.time() + seconds
+  while (!isTRUE(decision_env$registered) && Sys.time() < deadline) drain_plan67_loop(0.05)
+  drain_plan67_loop(0.1)
+}
+
+test_that("an approval registered after its thread was archived is refused at once", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  decision <- new.env()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = late_approval_handler("late-archive", 0.5, decision),
+                      on_archive_session = function(...) invisible(NULL))
+  }, {
+    submit_plan67(session, "A", "start", "run-A-late-archive")
+    session$setInputs(chat_input_archive_session = list(sessionId = "A", archived = TRUE, ts = 1))
+    session$flushReact()
+    expect_null(decision$registered)
+    drain_until_registered(decision)
+    expect_true(isTRUE(decision$registered))
+    expect_false(isTRUE(decision$value$approved))
+    expect_identical(decision$value$toolCallId, "late-archive")
+  })
+})
+
+test_that("unarchiving a thread lets later approvals wait for the user again", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  decision <- new.env()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = late_approval_handler("late-unarchive", 0.5, decision),
+                      on_archive_session = function(...) invisible(NULL))
+  }, {
+    submit_plan67(session, "A", "start", "run-A-late-unarchive")
+    session$setInputs(chat_input_archive_session = list(sessionId = "A", archived = TRUE, ts = 1))
+    session$flushReact()
+    session$setInputs(chat_input_archive_session = list(sessionId = "A", archived = FALSE, ts = 2))
+    session$flushReact()
+    drain_until_registered(decision)
+    expect_true(isTRUE(decision$registered))
+    expect_null(decision$value)
+  })
+})
+
+test_that("an approval registered after the page session ended is refused at once", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  decision <- new.env()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = late_approval_handler("late-session", 0.5, decision))
+  }, {
+    submit_plan67(session, "A", "start", "run-A-late-session")
+    session$close()
+    drain_until_registered(decision)
+    expect_true(isTRUE(decision$registered))
+    expect_false(isTRUE(decision$value$approved))
+    expect_identical(decision$value$toolCallId, "late-session")
+  })
+})
+
+test_that("with kept replies, a late approval after the page ended goes to the next page", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  decision <- new.env()
+  adopted <- character()
+  handler <- late_approval_handler("late-kept", 0.5, decision)
+  attr(handler, "keep_runs_on_disconnect") <- TRUE
+  attr(handler, "detach_ui_owner") <- function(ui_owner, keep_active = FALSE) invisible(NULL)
+  attr(handler, "adopt_pending_approval") <- function(thread_id, tool_call_id, resolve) {
+    adopted <<- c(adopted, tool_call_id)
+    TRUE
+  }
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = handler, keep_runs_on_disconnect = TRUE)
+  }, {
+    submit_plan67(session, "A", "start", "run-A-late-kept")
+    session$close()
+    drain_until_registered(decision)
+    expect_true(isTRUE(decision$registered))
+    expect_identical(adopted, "late-kept")
+    expect_null(decision$value)
+  })
+})
+
+# Plan 212 (9056): root cause of the flaky "registered after foreground completion"
+# tests. When the run's promise settled after a background approval had registered,
+# release_run_ownership() removed that resolver without settling it: the approval
+# promise hung forever and a click on the card found nothing. Pinned here by
+# registering before the run settles.
+approval_outlives_run_handler <- function(decision_env) {
+  function(on_done, wait_for_approval, ...) {
+    promises::then(wait_for_approval("bg-approval"),
+                   function(value) decision_env$value <- value)
+    on_done()
+    promises::promise_resolve(NULL)
+  }
+}
+
+test_that("an approval still waiting when its run ends can be answered later", {
+  skip_if_not_installed("promises")
+  decision <- new.env()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = approval_outlives_run_handler(decision))
+  }, {
+    submit_plan67(session, "A", "start", "run-A-outlives")
+    drain_plan67_loop()
+    expect_null(decision$value)
+    session$setInputs(chat_input_tool_approval = list(toolCallId = "bg-approval", approved = TRUE, ts = 1))
+    session$flushReact(); drain_plan67_loop()
+    expect_true(isTRUE(decision$value$approved))
+  })
+})
+
+test_that("archiving settles an approval that outlived its run", {
+  skip_if_not_installed("promises")
+  decision <- new.env()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = approval_outlives_run_handler(decision),
+                      on_archive_session = function(...) invisible(NULL))
+  }, {
+    submit_plan67(session, "A", "start", "run-A-outlives-archive")
+    drain_plan67_loop()
+    session$setInputs(chat_input_archive_session = list(sessionId = "A", archived = TRUE, ts = 1))
+    session$flushReact(); drain_plan67_loop()
+    expect_false(isTRUE(decision$value$approved))
+    expect_identical(decision$value$toolCallId, "bg-approval")
   })
 })

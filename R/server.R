@@ -1395,6 +1395,10 @@ assistantUIServer <- function(id, handler,
   # 直接从 observeEvent 里启动 handler 则不会触发 reactive flush，导致审批 observer 死锁。
   # 每个 resolver 记录所属 thread_id，使 cancel 只否决本线程的挂起审批（多线程隔离）。
   approval_resolvers <- new.env(parent = emptyenv())
+  # Plan 212 (9056): threads archived or deleted on this page. An approval that
+  # only registers after that (a background task of the thread asking late) is
+  # refused at once instead of waiting for a card nobody will see.
+  closed_threads <- new.env(parent = emptyenv())
 
   shiny::observeEvent(session$input[[paste0(input_id, "_tool_approval")]], {
     msg <- session$input[[paste0(input_id, "_tool_approval")]]
@@ -1414,13 +1418,31 @@ assistantUIServer <- function(id, handler,
     function(tool_call_id) {
       entry <- NULL
       pending <- promises::promise(function(resolve, reject) {
+        refuse <- function() resolve(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
+        if (isTRUE(session_finalized)) {
+          # Plan 212: the page is gone. Kept replies hand it to the next page;
+          # otherwise nobody can answer it.
+          adopted <- keep_runs_on_disconnect && is.function(handler_adopt_pending_approval) &&
+            isTRUE(tryCatch(handler_adopt_pending_approval(thread_id, tool_call_id, resolve),
+                            error = function(e) FALSE))
+          if (!adopted) refuse()
+          return(invisible(NULL))
+        }
+        if (!is.null(thread_id) && exists(thread_id, envir = closed_threads, inherits = FALSE)) {
+          refuse()
+          return(invisible(NULL))
+        }
         previous <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
         if (!is.null(previous)) previous$fn(list(approved = FALSE, expired = TRUE))
         entry <<- list(fn = resolve, thread = thread_id, run = run_id)
         assign(tool_call_id, entry, envir = approval_resolvers)
       })
       attr(pending, "cancel") <- function() {
-        if (!identical(get0(tool_call_id, approval_resolvers, inherits = FALSE), entry)) {
+        if (is.null(entry)) return(invisible(FALSE))  # refused or adopted at once (Plan 212)
+        # Compare the resolver, not the entry: a finished run detaches the entry
+        # (run = NULL, Plan 212) but it is still this promise's.
+        current <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
+        if (is.null(current) || !identical(current$fn, entry$fn)) {
           return(invisible(FALSE))
         }
         rm(list = tool_call_id, envir = approval_resolvers)
@@ -1642,6 +1664,9 @@ assistantUIServer <- function(id, handler,
       if (isTRUE(ev$archived)) {
         cancel_warmup(ev$sessionId)
         cancel_thread_work(ev$sessionId)
+        assign(ev$sessionId, TRUE, envir = closed_threads)
+      } else if (exists(ev$sessionId, envir = closed_threads, inherits = FALSE)) {
+        rm(list = ev$sessionId, envir = closed_threads)
       }
       tryCatch(.call_compatible_callback(on_archive_session, list(
         session_id = ev$sessionId,
@@ -1659,6 +1684,7 @@ assistantUIServer <- function(id, handler,
       cancel_warmup(ev$sessionId)
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
+      assign(ev$sessionId, TRUE, envir = closed_threads)
       tryCatch(.call_compatible_callback(on_delete_session, list(
         session_id = ev$sessionId,
         project = ev$project
@@ -1694,6 +1720,8 @@ assistantUIServer <- function(id, handler,
     }
     # This invocation owns the thread-level cancellation resources until its
     # returned promise settles. Queued/stale run IDs must not touch that owner.
+    # Plan 212: a new run on an archived thread reopens it for approvals.
+    if (exists(thread_id, envir = closed_threads, inherits = FALSE)) rm(list = thread_id, envir = closed_threads)
     assign(thread_id, run_id, envir = active_run_ids)
     assign(thread_id, FALSE, envir = cancel_flags)
     if (exists(thread_id, envir = cancel_fns, inherits = FALSE)) {
@@ -1790,10 +1818,15 @@ assistantUIServer <- function(id, handler,
           rm(list = thread_id, envir = cancel_fns)
         }
       }
+      # Plan 212 (9056): an approval still waiting when the run ends belongs to
+      # work that outlives it (a background task). Keep it answerable and let
+      # Stop of a later run leave it alone: detach it from this run instead of
+      # dropping the resolver (which left the approval waiting forever).
       for (key in ls(approval_resolvers)) {
         entry <- get0(key, envir = approval_resolvers)
         if (!is.null(entry) && identical(entry$run, run_id)) {
-          rm(list = key, envir = approval_resolvers)
+          entry$run <- NULL
+          assign(key, entry, envir = approval_resolvers)
         }
       }
       value
