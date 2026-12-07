@@ -46,7 +46,7 @@ case "${1:-check}" in
     tmp=$(mktemp -d "$dest_root.tmp.XXXXXX")
     cp -a "$source_dir" "$tmp/setup-claude-kiro"
     (cd "$tmp/setup-claude-kiro" && find . -type f -printf '%P\n' | grep -E "$excluded" | while read -r f; do rm -f -- "$f"; done)
-    python3 - "$tmp/setup-claude-kiro" "$source_dir" "$commit" "$dirty" "$history" > "$tmp/SOURCE.json" <<'PY'
+    python3 - "$tmp/setup-claude-kiro" "$(basename "$git_root")/${source_dir#"$git_root"/}" "$commit" "$dirty" "$history" > "$tmp/SOURCE.json" <<'PY'
 import hashlib, json, os, sys
 root, source, commit, dirty, history = sys.argv[1:6]
 files = {}

@@ -36,6 +36,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   曾在用户粘贴 key 时关掉安装器）；安装器打开期间 launcher 变 current 或 `~/.bashrc`/`~/.Renviron` 变化时重试 Kiro 代理。
   入口：Settings “claude-kiro setup”（Kiro 后端常驻）、代理失败时 “Open setup”，共用 `openClaudeKiroInstaller()`。
   `inst/claude-kiro/` 必须与 Z 盘团队仓库 `zzz_tools/Rspace/setup-claude-kiro` 逐字节一致（`test-claude-kiro-copy.R`）：
+  `SOURCE.json` 只记仓库内相对路径（`Rspace/setup-claude-kiro`），副本里不得出现绝对路径（9057 前删掉了原版末尾写死的团队目录兜底）；
   **先改团队原版并提交，再 `bash tools/sync-claude-kiro.sh sync`**，不要只改包内副本。真实门禁 `verify_claude_kiro_new_user.R`
   （临时 HOME，key 只在进程内读取、从不打印）。
 - **Kiro key 兜底（9027，`R/kiro-api-key.R`）**：Workbench 会话只在启动时继承 `~/.bashrc` 环境；R 环境没有 `KIRO_API_KEY` 时，

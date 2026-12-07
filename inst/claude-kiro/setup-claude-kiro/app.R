@@ -55,7 +55,6 @@ ico <- function(sym, class = NULL, style = NULL) {
                                  "~/*/*/setup-claude-kiro", "~/*/*/*/setup-claude-kiro")))
   if (length(home))
     candidates <- c(candidates, home[order(file.mtime(home), decreasing = TRUE)])
-  candidates <- c(candidates, "/mnt/usrfiles/bgcrh/build/zzz_tools/Rspace/setup-claude-kiro")
   for (c in unique(candidates)) {
     if (file.exists(file.path(c, "lib", "steps.sh")) &&
         file.exists(file.path(c, "bin", "claude-kiro")))
