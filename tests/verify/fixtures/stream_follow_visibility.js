@@ -85,7 +85,14 @@
     let node;
     while ((node = walker.nextNode())) {
       const text = node.data;
-      for (const match of text.matchAll(tailPattern)) {
+      // A reasoning disclosure that has closed (it collapses when the reply text starts)
+      // is hidden on purpose: since 9050 its height animates to 0, so its last marker is
+      // still in the DOM but clipped for ~200 ms. It is not the newest content the reader
+      // should see; the reply text below it is.
+      const reasoning = node.parentElement?.closest('[data-slot="reasoning-root"]');
+      const closedReasoning = !!reasoning && reasoning.hasAttribute("data-closed") &&
+        !reasoning.hasAttribute("data-open");
+      for (const match of closedReasoning ? [] : text.matchAll(tailPattern)) {
         const sequence = Number(match[1]);
         if (latest && sequence < latest.sequence) continue;
         const geometry = rectData(node, match.index, match.index + match[0].length, root);
