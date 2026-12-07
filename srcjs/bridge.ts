@@ -2,6 +2,8 @@
 // 封装 Shiny.setInputValue 和 addCustomMessageHandler
 
 import type { LazyToolResultChunk, LazyToolResultRequest } from "./lazy-tool-result";
+import type { DiagnosticsBatch } from "./diagnostics";
+import type { FileReferenceRequest } from "./file-reference";
 
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
@@ -92,6 +94,10 @@ export type SessionItem = {
   archived?: boolean; // server-authoritative soft-hide (方案B)
   project?: string;
   projectLabel?: string;
+  /** Plan 208: local thread ids (`t_…`) that map to this session. */
+  aliases?: string[];
+  /** Set when the entry was adopted under a local thread id (the session id). */
+  sessionId?: string;
 };
 
 export type RunCallbacks = {
@@ -132,6 +138,42 @@ export type HistoryLoadPayload = {
   cursor?: string | number | null;
   hasMore?: boolean;
   prepend?: boolean;
+  a2uiCheckpoint?: unknown;
+};
+
+export type A2uiActionPayload = {
+  transportVersion: 1;
+  actionId: string;
+  threadId: string;
+  surfaceId: string;
+  sourceComponentId: string;
+  name: string;
+  epoch: number;
+  revision: number;
+  input?: unknown;
+  context?: unknown;
+};
+export type A2uiRecoveryRequest = {
+  transportVersion: 1;
+  threadId: string;
+  expectedSequence: number;
+  receivedSequence: number;
+  eventId: string;
+};
+export type A2uiRecoveryFailure = { threadId: string; reason: string };
+export type A2uiActionResult = {
+  actionId?: string; threadId?: string; status: "ok" | "error"; message?: string;
+};
+export type A2uiValidationFeedback = {
+  transportVersion: 1;
+  threadId: string;
+  version: "v0.9.1";
+  error: {
+    code: "VALIDATION_FAILED";
+    surfaceId: string;
+    path: string;
+    message: "A2UI envelope failed renderer validation.";
+  };
 };
 
 export type SessionsPayload = {
@@ -145,19 +187,27 @@ export type ProactiveMessagesPayload = {
   threadId: string;
   revision: number;
   messages: unknown[];
-  afterRunId?: string;
+  afterRunId?: string | null;
+  // OPT-012: present when the server published a bounded tail of a huge
+  // transcript; same cursor semantics as `load_session_page`.
+  cursor?: string | number | null;
+  hasMore?: boolean;
 };
 
 export interface ShinyBridge {
   sendUserMessage: (text: string, threadId: string, attachments?: AttachmentData[], ideContext?: IdeContextPolicy, quote?: QuoteInfo, runId?: string, submissionId?: string, project?: string, continuationKind?: AutoContinueKind) => void;
+  markResumeInterrupted: (threadId: string) => void;
   reserveIdeContext: (submissionId: string, threadId: string, selectionVisible: boolean, project?: string) => void;
   cancelReservedSubmissions: (submissionIds: string[]) => void;
-  sendReload: (text: string, threadId: string, runId?: string, project?: string) => void;
+  sendReload: (text: string, threadId: string, runId?: string, project?: string, attachments?: AttachmentData[], quote?: QuoteInfo) => void;
   sendCancel: (threadId: string, runId?: string) => void;
   sendToolApproval: (toolCallId: string, approved: boolean, opts?: { suggestionIdx?: number; suggestionIdxs?: number[]; customMessage?: string; answers?: Record<string, string | string[]>; updatedInput?: Record<string, unknown> }) => void;
   sendAction: (actionId: string, threadId: string, options?: ActionRequestOptions, project?: string) => void;
   sendRename: (threadId: string, title: string, project?: string) => void;
-  sendOpenFile: (path: string, line?: number, threadId?: string, project?: string) => void;
+  sendOpenFile: (path: string, line?: number, threadId?: string, project?: string, requestId?: string) => void;
+  onFileOpenResult: (handler: (data: unknown) => void) => void;
+  resolveFiles: (request: FileReferenceRequest) => void;
+  onFileReferences: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
   sendDeleteSession: (sessionId: string, project?: string) => void;
@@ -176,6 +226,15 @@ export interface ShinyBridge {
   sendLoadSession: (sessionId: string, threadId: string, requestId?: string, project?: string) => void;
   sendLoadSessionPage: (sessionId: string, threadId: string, cursor: string | number, limit?: number, requestId?: string, project?: string) => void;
   sendFeedback: (messageId: string, type: "positive" | "negative") => void;
+  sendDiagnostics: (batch: DiagnosticsBatch) => void;
+  sendA2uiAction: (payload: A2uiActionPayload) => void;
+  sendA2uiRecovery: (payload: A2uiRecoveryRequest) => void;
+  sendA2uiError: (payload: A2uiValidationFeedback) => void;
+  sendA2uiRestore: (threadId: string, checkpoint: unknown, surfaces: readonly unknown[]) => void;
+  onA2ui: (handler: (envelope: unknown) => void) => void;
+  onA2uiRecovery: (handler: (response: unknown) => void) => void;
+  onA2uiRecoveryFailed: (handler: (failure: A2uiRecoveryFailure) => void) => void;
+  onA2uiActionResult: (handler: (result: A2uiActionResult) => void) => void;
   sendReady: () => void;
   sendWarmup: (threadId: string, project?: string) => void;
   requestIdeContext: (requestId: string, threadId: string, project?: string) => void;
@@ -183,6 +242,8 @@ export interface ShinyBridge {
   requestToolResultChunk: (request: LazyToolResultRequest) => void;
   onToolResultChunk: (handler: (chunk: LazyToolResultChunk) => void) => void;
   setRunCallbacks: (threadId: string, callbacks: RunCallbacks | null) => void;
+  setBackgroundToolCallbacks: (factory: ((threadId: string) =>
+    Pick<RunCallbacks, "onToolCall" | "onToolResult"> | undefined) | null) => void;
   /** Retain only tool approval callbacks after a foreground run settles. */
   retireRunCallbacks: (threadId: string) => void;
   onClear: (handler: () => void) => void;
@@ -196,11 +257,13 @@ export interface ShinyBridge {
   onLoadThread: (handler: (data: HistoryLoadPayload) => void) => void;
   onUsage: (handler: (data: { threadId?: string; costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number }) => void) => void;
   onStateSnapshot: (handler: (data: { threadId?: string; state?: unknown }) => void) => void;
-  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string }) => void) => void;
+  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; toolUseId?: string; text?: string; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
   onRateLimit: (handler: (data: { threadId?: string; status?: string; resetsAt?: string; utilization?: number; type?: string }) => void) => void;
   onStatus: (handler: (data: { threadId?: string; status: string; text?: string }) => void) => void;
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
   onRunState: (handler: (data: RunStatePayload) => void) => void;
+  /** Plan 207: a reply kept running in the background for this thread (its page left). */
+  onBackgroundRun: (handler: (data: { threadId?: string; running?: boolean }) => void) => void;
   onServerCommands: (handler: (data: { threadId?: string; commands?: unknown[]; outputStyles?: unknown[] }) => void) => void;
   onSuggestions: (handler: (data: { threadId?: string; suggestions?: unknown[] }) => void) => void;
   onCommands: (handler: (data: { commands?: unknown[] }) => void) => void;
@@ -211,11 +274,15 @@ export interface ShinyBridge {
 export function createShinyBridge(inputId: string): ShinyBridge {
   // 按 threadId 存储 callbacks，支持多 thread 并发（切 thread 不丢失旧 handler 回调）
   const callbacksMap = new Map<string, RunCallbacks>();
+  let backgroundToolCallbacks: ((threadId: string) =>
+    Pick<RunCallbacks, "onToolCall" | "onToolResult"> | undefined) | null = null;
   let sessionsHandler: ((data: SessionsPayload) => void) | null = null;
   let proactiveMessagesHandler: ((data: ProactiveMessagesPayload) => void) | null = null;
   const bufferedProactiveMessages: ProactiveMessagesPayload[] = [];
   let loadThreadHandler: ((data: HistoryLoadPayload) => void) | null = null;
   let toolResultChunkHandler: ((data: LazyToolResultChunk) => void) | null = null;
+  let fileReferencesHandler: ((data: unknown) => void) | null = null;
+  let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
   // 缓冲最后一条，onSessions() 注册时立即回放
   let bufferedSessions: SessionsPayload | null = null;
@@ -229,6 +296,10 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   type ConsoleResultData = { code: string; ok: boolean; output: string; error: string; threadId?: string; project?: string };
   let consoleResultHandler: ((data: ConsoleResultData) => void) | null = null;
   let bufferedConsoleResult: ConsoleResultData | null = null;
+  let a2uiHandler: ((envelope: unknown) => void) | null = null;
+  let a2uiRecoveryHandler: ((response: unknown) => void) | null = null;
+  let a2uiRecoveryFailedHandler: ((failure: A2uiRecoveryFailure) => void) | null = null;
+  let a2uiActionResultHandler: ((result: A2uiActionResult) => void) | null = null;
 
   // 按 threadId 取回调。缺 threadId 时：单线程场景回退到唯一回调；多线程则告警 + 放弃
   // （静默路由到"第一个"会在并发时投递到错误线程）。R 端所有消息都应带 threadId。
@@ -240,8 +311,18 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     }
     return undefined;
   };
+  const routeToolCallback = (data: { threadId?: string; runId?: string | null }) => {
+    const existing = routeCallback(data.threadId);
+    if (existing) return existing;
+    if (typeof data.threadId === "string" && data.threadId.length > 0 && data.runId == null) {
+      return backgroundToolCallbacks?.(data.threadId);
+    }
+    return undefined;
+  };
 
   // 注册一次，内部路由到对应 threadId 的回调
+  Shiny.addCustomMessageHandler(`${inputId}:file-references`, (data) => fileReferencesHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:file-open-result`, (data) => fileOpenResultHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
     routeCallback(d.threadId)?.onChunk(d.text);
@@ -290,14 +371,30 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     routeCallback(d.threadId)?.onGenerativeUi?.({ spec: d.spec });
   });
 
+  Shiny.addCustomMessageHandler(`${inputId}:a2ui`, (data) => a2uiHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:a2ui-recovery`, (data) => a2uiRecoveryHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:a2ui-recovery-failed`, (data) => {
+    const failure = data as Partial<A2uiRecoveryFailure>;
+    if (typeof failure.threadId === "string" && typeof failure.reason === "string") {
+      a2uiRecoveryFailedHandler?.(failure as A2uiRecoveryFailure);
+    }
+  });
+
+  Shiny.addCustomMessageHandler(`${inputId}:a2ui-action-result`, (data) => {
+    const result = data as Partial<A2uiActionResult>;
+    if ((result.status === "ok" || result.status === "error")) {
+      a2uiActionResultHandler?.(result as A2uiActionResult);
+    }
+  });
+
   Shiny.addCustomMessageHandler(`${inputId}:artifact`, (data) => {
     const d = data as { id: string; title: string; type: string; content: string; lang?: string; threadId?: string };
     routeCallback(d.threadId)?.onArtifact?.({ id: d.id, title: d.title, type: d.type, content: d.content, lang: d.lang });
   });
 
   Shiny.addCustomMessageHandler(`${inputId}:tool-call`, (data) => {
-    const d = data as ToolCallPayload & { threadId?: string };
-    routeCallback(d.threadId)?.onToolCall(d);
+    const d = data as ToolCallPayload & { threadId?: string; runId?: string };
+    routeToolCallback(d)?.onToolCall(d);
   });
 
   Shiny.addCustomMessageHandler(`${inputId}:tool-call-start`, (data) => {
@@ -311,8 +408,8 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   });
 
   Shiny.addCustomMessageHandler(`${inputId}:tool-result`, (data) => {
-    const d = data as { toolCallId: string; result: unknown; isError?: boolean; threadId?: string };
-    routeCallback(d.threadId)?.onToolResult(d.toolCallId, d.result, d.isError ?? false);
+    const d = data as { toolCallId: string; result: unknown; isError?: boolean; threadId?: string; runId?: string };
+    routeToolCallback(d)?.onToolResult(d.toolCallId, d.result, d.isError ?? false);
   });
 
   Shiny.addCustomMessageHandler(`${inputId}:tool-result-chunk`, (data) => {
@@ -360,11 +457,18 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     if (consoleResultHandler) consoleResultHandler(d);
     else bufferedConsoleResult = d;
   });
+  // Plan 191: the user agreed to continue an interrupted turn; the next message
+  // sent on that thread carries resumeInterrupted (one shot).
+  const resumeInterruptedThreads = new Set<string>();
   return {
+    markResumeInterrupted(threadId) {
+      if (threadId) resumeInterruptedThreads.add(threadId);
+    },
     sendUserMessage(text, threadId, attachments, ideContext, quote, runId, submissionId, project, continuationKind) {
+      const resumeInterrupted = resumeInterruptedThreads.delete(threadId);
       Shiny.setInputValue(
         inputId,
-        { text, threadId, attachments: attachments ?? [], ...(ideContext && { ideContext }), ...(quote && { quote }), ...(runId && { runId }), ...(submissionId && { submissionId }), ...(project && { project }), ...(continuationKind && { continuationKind }), ts: Date.now() },
+        { text, threadId, attachments: attachments ?? [], ...(ideContext && { ideContext }), ...(quote && { quote }), ...(runId && { runId }), ...(submissionId && { submissionId }), ...(project && { project }), ...(continuationKind && { continuationKind }), ...(resumeInterrupted && { resumeInterrupted: true }), ts: Date.now() },
         { priority: "event" }
       );
     },
@@ -386,10 +490,17 @@ export function createShinyBridge(inputId: string): ShinyBridge {
       );
     },
 
-    sendReload(text, threadId, runId, project) {
+    sendReload(text, threadId, runId, project, attachments, quote) {
       Shiny.setInputValue(
         inputId,
-        { type: "reload", text, threadId, ...(runId && { runId }), ...(project && { project }), ts: Date.now() },
+        {
+          type: "reload", text, threadId,
+          ...(attachments && attachments.length > 0 && { attachments }),
+          ...(quote && { quote }),
+          ...(runId && { runId }),
+          ...(project && { project }),
+          ts: Date.now(),
+        },
         { priority: "event" }
       );
     },
@@ -433,12 +544,22 @@ export function createShinyBridge(inputId: string): ShinyBridge {
       );
     },
 
-    sendOpenFile(path, line, threadId, project) {
+    sendOpenFile(path, line, threadId, project, requestId) {
       Shiny.setInputValue(
         `${inputId}_open_file`,
-        { path, line: line ?? null, ...(threadId && { threadId }), ...(project && { project }), ts: Date.now() },
+        { path, line: line ?? null, ...(threadId && { threadId }), ...(project && { project }),
+          ...(requestId && { version: 1, requestId }), ts: Date.now() },
         { priority: "event" }
       );
+    },
+    onFileOpenResult(handler) {
+      fileOpenResultHandler = handler;
+    },
+    resolveFiles(request) {
+      Shiny.setInputValue(`${inputId}_resolve_files`, request, { priority: "event" });
+    },
+    onFileReferences(handler) {
+      fileReferencesHandler = handler;
     },
 
     sendRunInConsole(code, threadId, project) {
@@ -488,6 +609,35 @@ export function createShinyBridge(inputId: string): ShinyBridge {
         { priority: "event" }
       );
     },
+
+    sendDiagnostics(batch) {
+      Shiny.setInputValue(
+        `${inputId}_telemetry`,
+        batch,
+        { priority: "event" },
+      );
+    },
+
+    sendA2uiAction(payload) {
+      Shiny.setInputValue(`${inputId}_a2ui_action`, { ...payload, ts: Date.now() }, { priority: "event" });
+    },
+    sendA2uiError(payload) {
+      Shiny.setInputValue(`${inputId}_a2ui_error`, payload, { priority: "event" });
+    },
+    sendA2uiRecovery(payload) {
+      Shiny.setInputValue(`${inputId}_a2ui_recovery`, { ...payload, ts: Date.now() }, { priority: "event" });
+    },
+    sendA2uiRestore(threadId, checkpoint, surfaces) {
+      Shiny.setInputValue(
+        `${inputId}_a2ui_restore`,
+        { transportVersion: 1, threadId, checkpoint, surfaces, ts: Date.now() },
+        { priority: "event" },
+      );
+    },
+    onA2ui(handler) { a2uiHandler = handler; },
+    onA2uiRecovery(handler) { a2uiRecoveryHandler = handler; },
+    onA2uiRecoveryFailed(handler) { a2uiRecoveryFailedHandler = handler; },
+    onA2uiActionResult(handler) { a2uiActionResultHandler = handler; },
 
     sendReady() {
       Shiny.setInputValue(
@@ -539,6 +689,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
         callbacksMap.set(threadId, callbacks);
       }
     },
+    setBackgroundToolCallbacks(factory) {
+      backgroundToolCallbacks = factory;
+    },
 
     retireRunCallbacks(threadId) {
       const callbacks = callbacksMap.get(threadId);
@@ -574,6 +727,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onTask(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:task`, (data) => handler(data as never));
+    },
+    onBackgroundRun(handler) {
+      Shiny.addCustomMessageHandler(`${inputId}:background-run`, (data) => handler(data as never));
     },
     onRateLimit(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:rate-limit`, (data) => handler(data as never));

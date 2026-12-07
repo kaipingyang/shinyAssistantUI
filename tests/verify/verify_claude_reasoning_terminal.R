@@ -10,7 +10,7 @@ script_path <- if (length(file_arg)) {
   normalizePath("tests/verify/verify_claude_reasoning_terminal.R")
 }
 PROJ <- normalizePath(file.path(dirname(script_path), "../.."))
-HOME_LIBRARY <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 EXPECTED_VERSION <- unname(read.dcf(file.path(PROJ, "DESCRIPTION"), fields = "Version")[[1L]])
 PORT <- httpuv::randomPort()
 LOG_OUT <- tempfile(paste0("claude-reasoning-terminal-", Sys.getpid(), "-"), fileext = ".out")

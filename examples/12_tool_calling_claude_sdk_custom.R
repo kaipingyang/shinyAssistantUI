@@ -3,10 +3,9 @@ library(ClaudeAgentSDK)
 devtools::load_all(here::here())
 
 # ── 自定义 Claude Code 路径（Z盘独立安装）────────────────────────────────────
-# Z盘路径示例：C:\opt\claude_code\bin\claude
-# Linux 映射：/opt/claude_code/bin/claude
-CUSTOM_CLAUDE_PATH   <- "/opt/claude_code/bin/claude"
-CUSTOM_CLAUDE_CONFIG <- "/opt/claude_code/.claude"
+# 共享盘上独立安装的 Claude Code：用环境变量指定路径
+CUSTOM_CLAUDE_PATH   <- Sys.getenv("CUSTOM_CLAUDE_PATH", "/opt/claude_code/bin/claude")
+CUSTOM_CLAUDE_CONFIG <- Sys.getenv("CUSTOM_CLAUDE_CONFIG", "/opt/claude_code/.claude")
 
 # ── settings.json 内容（对应 ~/.claude/settings.json 的 R list）─────────────
 # 所有参数显式列出，对应 settings.json 的完整结构

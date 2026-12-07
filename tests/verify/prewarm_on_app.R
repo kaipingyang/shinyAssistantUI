@@ -2,7 +2,7 @@ library(shiny)
 
 verify_lib <- Sys.getenv(
   "SHINYASSISTANT_VERIFY_LIB",
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 )
 library(shinyAssistantUI, lib.loc = verify_lib)
 library(ClaudeAgentSDK, lib.loc = verify_lib)

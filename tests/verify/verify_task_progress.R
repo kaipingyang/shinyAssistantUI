@@ -16,6 +16,8 @@ chk <- function(n, c, d = "") cat(sprintf("[%s] %-30s %s\n", if (isTRUE(c)) "PAS
 # 装 20ms 记录器:捕获 task 卡是否出现过 + 出现时是否含 Stop 按钮 + 记录一个 taskId
 ev("(function(){window.__sawCard=false;window.__sawStop=false;window.__taskId='';
   window.__rec=setInterval(function(){
+    var bar=document.querySelector('[data-slot=aui_background_activity]');
+    if(bar&&bar.getAttribute('aria-expanded')==='false')bar.click();  // Plan 191: tasks live in the activity panel
     var c=document.querySelector('[data-slot=aui_task_card]');
     if(c){window.__sawCard=true;
       var s=c.querySelector('[data-stop-task]');

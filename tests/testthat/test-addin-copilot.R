@@ -36,6 +36,8 @@ test_that("copilot service health-checks before launching", {
   events <- list()
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() TRUE,
@@ -56,6 +58,8 @@ test_that("copilot service launches directly then polls until ready", {
   checks <- 0L
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() {
@@ -89,6 +93,8 @@ test_that("parent-owned deadline fails with manual recovery guidance", {
   clock <- 100
   checks <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() { checks <<- checks + 1L; FALSE },
     launch = function() invisible(0L),
@@ -152,6 +158,8 @@ test_that("retry supersedes stale polls and can recover", {
   ready <- FALSE
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() ready,
     launch = function() launches <<- launches + 1L,
@@ -176,6 +184,8 @@ test_that("disabled and disposed services never leave active polling", {
   scheduler <- new_fake_scheduler()
   launches <- 0L
   service <- .new_copilot_service(
+    script = "/fake/copilot-api", script_exists = function(path) TRUE,
+    script_executable = function(path) TRUE,
     auto_start = FALSE,
     publish = function(value) events[[length(events) + 1L]] <<- value,
     health = function() FALSE,
@@ -286,8 +296,16 @@ test_that("direct launcher returns promptly and leaves no fixture process or loc
   expect_true(file.exists(pid_file))
 
   pid <- suppressWarnings(as.integer(readLines(pid_file, warn = FALSE)[[1L]]))
-  Sys.sleep(0.1)
-  expect_false(file.exists(file.path("/proc", as.character(pid))))
+  proc_state <- function(pid) {
+    status <- file.path("/proc", as.character(pid), "status")
+    if (!file.exists(status)) return(NULL)
+    state <- grep("^State:", readLines(status, warn = FALSE), value = TRUE)
+    if (length(state)) sub("^State:\\s*([A-Z]).*$", "\\1", state[[1L]]) else NULL
+  }
+  exit_deadline <- .copilot_monotonic_now() + 3
+  while (!is.null(proc_state(pid)) && !identical(proc_state(pid), "Z") &&
+         .copilot_monotonic_now() < exit_deadline) Sys.sleep(0.02)
+  expect_true(is.null(proc_state(pid)) || identical(proc_state(pid), "Z"))
   expect_identical(
     suppressWarnings(system2(Sys.which("flock"), c("-n", lock_file, "-c", "true"))),
     0L
@@ -363,5 +381,35 @@ test_that("copilot addin plugin starts only after its frontend channel is ready"
 
     session$close()
     expect_identical(calls$dispose, 1L)
+  })
+})
+
+
+test_that("copilot addin plugin defers service side effect until persistence confirms", {
+  confirmed <- NULL
+  auto_calls <- logical()
+  plugin <- .new_copilot_addin_plugin(
+    auto_start = TRUE,
+    persist_auto_start = function(value, on_confirmed) {
+      confirmed <<- function() on_confirmed(value)
+      TRUE
+    },
+    service_factory = function(auto_start, publish) list(
+      start = function() NULL,
+      retry = function() NULL,
+      set_auto_start = function(value) auto_calls <<- c(auto_calls, isTRUE(value)),
+      dispose = function() NULL
+    )
+  )
+  shiny::testServer(function(input, output, session) {
+    plugin$bind(session, "chat_input")
+  }, {
+    session$flushReact()
+    session$setInputs(chat_input_copilot_auto_start = list(value = FALSE, ts = 1))
+    session$flushReact()
+    expect_length(auto_calls, 0L)
+    expect_true(is.function(confirmed))
+    confirmed()
+    expect_identical(auto_calls, FALSE)
   })
 })

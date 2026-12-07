@@ -4,6 +4,7 @@ import type { SessionItem } from "./bridge";
 export type WorkspaceThreadCustom = {
   project?: string;
   projectLabel?: string;
+  preview?: string;
   runPhase?: string;
   activeTaskCount?: number;
 };
@@ -40,26 +41,80 @@ export function projectForThread(
   return nonEmptyString(custom?.project) ? custom.project : fallback;
 }
 
+/**
+ * Plan 208: a thread created in this page keeps its local id (`t_…`) while the
+ * catalog lists the same conversation by its session id. Each catalog entry
+ * carries the local ids that map to it; an entry whose alias is a live local
+ * thread is listed under that local id, so the sidebar shows one row and the
+ * running thread keeps its identity.
+ */
+export function adoptLocalAliases(
+  sessions: SessionItem[],
+  isLocal: (id: string) => boolean,
+): { sessions: SessionItem[]; adopted: string[] } {
+  const adopted: string[] = [];
+  const used = new Set<string>();
+  const out = sessions.map((session) => {
+    const aliases = Array.isArray(session.aliases) ? session.aliases : [];
+    const local = aliases.find((alias) =>
+      typeof alias === "string" && alias.length > 0 && alias !== session.id &&
+      !used.has(alias) && isLocal(alias));
+    if (!local) return session;
+    used.add(local);
+    adopted.push(local);
+    return { ...session, id: local, sessionId: session.id };
+  });
+  return { sessions: adopted.length ? out : sessions, adopted };
+}
+
 export function sessionsToWorkspaceThreads<T extends ThreadStatus>(
   sessions: SessionItem[],
   status: T,
 ): ExternalStoreThreadData<T>[] {
   return sessions.map((session) => {
-    const custom = nonEmptyString(session.project)
-      ? {
+    const custom = {
+      ...(nonEmptyString(session.project) ? {
           project: session.project,
           projectLabel: nonEmptyString(session.projectLabel)
             ? session.projectLabel
             : projectLabel(session.project),
-        }
-      : undefined;
+        } : {}),
+      ...(nonEmptyString(session.preview) ? { preview: session.preview } : {}),
+    };
     return {
       id: session.id,
       status,
       title: session.title || session.id,
-      ...(custom ? { custom } : {}),
-    } as ExternalStoreThreadData<T>;
+      ...(Object.keys(custom).length ? { custom } : {}),
+    };
   });
+}
+
+const sameCustom = (
+  previous: Record<string, unknown> | undefined,
+  next: Record<string, unknown> | undefined,
+): boolean => previous === next || (
+  previous !== undefined && next !== undefined &&
+  Object.keys(previous).length === Object.keys(next).length &&
+  Object.entries(next).every(([key, value]) =>
+    Object.prototype.hasOwnProperty.call(previous, key) && Object.is(previous[key], value))
+);
+
+export function reuseThreadMetadata<T extends ThreadStatus>(
+  previous: ExternalStoreThreadData<T>[],
+  incoming: ExternalStoreThreadData<T>[],
+): ExternalStoreThreadData<T>[] {
+  const byId = new Map(previous.map((item) => [item.id, item]));
+  const next = incoming.map((item) => {
+    const old = byId.get(item.id);
+    if (!old || Object.keys(old).length !== Object.keys(item).length) return item;
+    const equal = Object.entries(item).every(([key, value]) => key === "custom"
+      ? sameCustom(old.custom, item.custom)
+      : Object.prototype.hasOwnProperty.call(old, key) && Object.is(Reflect.get(old, key), value));
+    return equal ? old : item;
+  });
+  return previous.length === next.length && next.every((item, index) => item === previous[index])
+    ? previous : next;
 }
 
 export function groupWorkspaceThreads(

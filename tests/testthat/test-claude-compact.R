@@ -123,7 +123,7 @@ test_that("compact action never creates a second consumer for an active turn", {
     .claude_drain_timeout_seconds = function() 0
   )
 
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
   )
@@ -192,7 +192,7 @@ test_that("a second compact action is rejected without disturbing the first", {
     .claude_compact_timeout_seconds = function() 10
   )
 
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(permission_mode = "default", include_partial_messages = TRUE),
     session_map_path = tempfile(fileext = ".rds")
   )

@@ -1,0 +1,1255 @@
+# Changelog
+
+## shinyAssistantUI 0.5.7.9016
+
+  - **实验 A2UI over Shiny**：在现有 Shiny WebSocket 与 `ExternalStoreRuntime`
+    上接入经过审查的 A2UI v0.9/v0.9.1 子集，支持 surface
+    create/update/delete、数据绑定、动作、严格双端校验、逐线程 sequence/event
+    ledger、gap recovery、checkpoint 与 installed-package Chromium
+    门禁；不引入或宣称完整 AG-UI runtime、HTTP/SSE、A2UI v1.0、远程
+    catalog 或动态组件代码。
+  - **标准 present history**：新写入使用 assistant-ui synthetic `present` tool
+    part 与 `artifact.a2ui`，项目 marker 保存在 `artifact.shinyA2ui`；旧
+    `generative-ui + a2ui` 历史永久双读。恢复以 snapshot/checkpoint 为
+    authority，不信任派生 args；delete-all tombstone、older-page、超过 240
+    消息的 surface pin、client/server/none persistence 均有回归覆盖，synthetic
+    present 不作为真实 backend tool 回传。
+  - **AG-UI A2UI activity adapter**：handler 新增
+    `on_ag_ui_activity()`，server controller 新增
+    `send_ag_ui_activity()`，接受标准 `ACTIVITY_SNAPSHOT` /
+    `activityType="a2ui-surface"` / `content.a2ui_operations`。按 message
+    bucket 实现 replace、`replace=false`、last-bucket-wins 与 repeated-create
+    reset，并原子复用现有 A2UI authority、eventId/recovery/action 安全边界；这只是
+    activity event 入口，不是通用 AG-UI client/server/runtime。
+  - **A2UI 安全收口**：真实 Image renderer 强制
+    `referrerPolicy="no-referrer"`；canonical marker 精确字段校验；本地
+    `openUrl` 仅允许无凭据 HTTP(S) 并使用 `noopener,noreferrer`。后台只能原子替换或删除已有
+    surface；任何完整 activity projection 若会新建 surface，仍要求 matching active
+    run，不能借 stale bucket 绕过。
+
+## shinyAssistantUI 0.5.7.9005
+
+  - **AskUserQuestion
+    提交后可靠收起**：提交或跳过答案时，先保存工具卡的收起状态，再分发审批更新；消息更新导致卡片重新挂载时也不再遗失收起动作，之后仍可手动展开查看答案。普通工具的展开策略不变，审批决策仍不代表工具执行完成。
+
+## shinyAssistantUI 0.5.7.9004
+
+  - **顶部 Question
+    与历史阅读位置一致**：滚到第一条消息上方的留白时，当前问题条显示首个问题，不再回退到最后一轮；重新打开历史也采用同一规则。保留虚拟化和缓存高度定位，不增加逐消息
+    DOM 扫描或输入时重算。
+
+## shinyAssistantUI 0.5.7.9003
+
+  - **历史会话冷连接不再阻塞其它会话**：前台连接改为等待 SDK 的单个异步初始化结果；另一个历史会话首次启动 CLI
+    时，已有会话仍可持续更新和处理 Shiny 事件。保留每线程 FIFO、全局并发上限、单
+    reader、审批和原性能边界。连接中 Stop
+    会取消自己的初始化，不发送用户消息，也不因取消而回退到全新会话；正常恢复失败的兼容回退及严格恢复限制不变。需要
+    ClaudeAgentSDK `>= 0.2.5.9001`，更新后须重启已有 Job。
+
+## shinyAssistantUI 0.5.7.9002
+
+  - **冷历史与后来到达的审批**：只读历史绑定也建立当前浏览器的审批等待通道。全新浏览器尚未发起前台请求时，可接收已知线程的无 runId
+    后台工具事件；不创建伪前台 run，不猜测缺失 threadId，不接收旧浏览器的 run-scoped 帧。历史 owner
+    交接清除旧浏览器的 run 标记并失效旧同步作业，但保留已确认的后台任务来源。用户测试快照 `0.5.7.9001`
+    保持不变。
+
+## shinyAssistantUI 0.5.7.9001
+
+  - **长任务不再被后台总时长误杀**：健康 CLI 的静默、长工具和审批没有两分钟硬截止；等待阈值只提示状态。子 Agent 的
+    parented 消息不会占住一个不存在的顶层 Result。审批期间由同一 owner 低频接收控制回包和 Task
+    状态，聊天/工具帧暂存，不新增竞争 stdout reader。
+  - **取消和失败后的安全交接**：中断先消费旧 Result 再放行下一轮；有界 drain、进程退出或 compact
+    截止仍无终态时退役旧连接，不自动重放工具。关闭/删除会结算等待者和过期审批；配置重连则等待仍在运行的后台
+    Task。已确认终态后的回调失败不再触发第二次中断。
+  - **错误回复与迟写历史恢复**：匹配轮次的权威历史在 error 后仍能恢复，错误提示保留；本地
+    Stop、旧轮次、新输入和删除保护不放宽。终态同步先释放短窗口等待，再最多追补
+    30 秒，覆盖先落盘用户消息、后落盘回复；通知后释放完成回调，不长期留住整个 turn。发送失败不会把旧历史标成未发送问题的回复。
+  - **Task Stop 真实反馈**：控制拒绝或未收到终态时允许重试，ACK
+    只表示请求已确认；迟到回执不能覆盖新请求或真实终态。断连明确显示状态不可继续追踪，不伪造工具已停止。后台审批归属仅从结构化调用和活跃
+    Task 继承，完成后撤销。
+  - **后台审批跨线程恢复**：历史刷新和主动快照保留仍待用户决策的审批卡，按准确 tool-call ID
+    合并而不重复工具；同一浏览器重新读取历史不再误使审批失效。真实 UI
+    owner 更换仍会取消旧审批并进入安全 drain。后台 UserMessage
+    的真实工具结果现在也能回传；前端记录“用户已提交决策”，不把它冒充执行完成。
+  - **配套 SDK**：需要 ClaudeAgentSDK `>= 0.2.5.9000` 的存活查询、EOF 尾帧和异步 Stop
+    支持。更新两包后须重启已有 addin Background Job；本开发版本不代表共享通道已发布。保留单完成
+    promise、单 timer、正常前台 32 条/8ms 批次、JIT、深栈与权限保护。
+
+## shinyAssistantUI 0.5.7.9000
+
+  - **codeagent 首块延迟与后端清理**：本地适配器把同步状态和回调移出大协程，与上游 codeagent
+    的共享小流式驱动配合降低每轮编译开销；不关闭 JIT、深栈、Shield
+    或引用保护。ellmer/codeagent 在 stream 创建或终态回调抛错时也会释放本轮引用，并等待
+    iterator 异步关闭后才完成。Shiny session 关闭仅取消自己的注册请求，不清空其他会话复用的 ellmer
+    历史。remote 增加有界批次、完整 UTF-8/JSONL 分帧、审批 promise
+    和定时器清理；连接/回调错误明确结算，不再失败后又报告正常完成。worker
+    仅空闲时 sleep，不再逐回调固定等待。remote 的独立 `libpath` 仍由调用方选择，上游 codeagent
+    也需更新才能获得对应优化。高频流仍受 ellmer 内部逐片段协程成本影响，并非所有吞吐门禁都已通过。
+
+  - **Claude 慢流与长等待内存**：前台改为每轮只 await 一个完成 promise，保留单 consumer 与 32
+    条/8ms 批次，用单个 `later` timer
+    调度空队列等待及批次让出；审批时暂停，结束时释放引用，迟到回调不再继续调度。保留
+    Shiny promise domain、默认深栈、JIT 与原审批/取消/历史协议。延迟的 context usage
+    发布器只保留已求值的用量快照，不再额外留住已结束的整个 turn。公共 timer 取消助手改为调用
+    `later` 返回的取消函数，真正移除 guard、usage deadline
+    等待执行回调，不再吞掉错误的内部取消调用。新增慢流、长静默及迟到/不回复
+    usage 的真实 SDK/Chromium 门禁。
+
+  - **Claude SDK handler 内存与延迟**：保留统一 handler 和既有功能，将同步消息处理移出大型 `coro`
+    状态机，降低 Shiny 默认异步深栈捕获导致的分配与驻留高水位；不关闭深栈调试或 JIT。前台按最多 32 条/8ms
+    消费并让出事件循环，移除逐消息固定 10ms 等待，审批和 Result
+    边界立即暂停，继续逐条检查取消。普通完整文本快照不再重复构造流式过滤器，可能含协议标记或代码围栏的内容仍走原守卫。真实
+    SDK 的历史工具恢复、审批、停止、并发线程及内存/延迟门禁覆盖这条生产路径；安装后须重启已有 addin Background Job
+    才能加载新实现。
+
+  - **Performance 快照与诊断修复**：修复 full GC settle
+    后周期采样停止的问题，忙碌、恢复和暂时无法采样的路径也会继续观测。面板分别显示
+    Refresh 回应时间、进程实际采样时间及年龄，并标注树/session 缓存的原采样时间；点击 Refresh
+    不会伪造新采样时间，也不会额外触发 GC。修复默认 R 16 KiB 事件上限被前端旧 8
+    KiB 校验拒绝，恢复真实前端日志；长任务由单一采集器共享给日志和浮球，未采集/不支持不再冒充零。帧统计限定最近 600
+    帧，全局内存日志仅按实际接收端去重。快速开关、重复刷新和发送失败重试保持同一未确认请求，失败后按钮仍可重试。时间字段使用内存
+    addon v3，新版客户端/服务端仍兼容 v2 无时间快照。
+
+  - **长历史消息虚拟化**：超过 60 条消息时只挂载视口附近、最新尾部及正在编辑/聚焦的消息，减少打字时被唤醒的消息组件；已测高度与消息
+    ID 锚点共同保持翻页、变高和缩放时的阅读位置。输入不再订阅整份消息数组，顶部 Question 仍按完整消息顺序定位。修复 JS
+    挂载覆盖 `assistantUIOutput(height=...)` 导致视口被长历史撑高的问题。历史保留上限与
+    R↔︎JS 协议不变；浏览器 Ctrl+F 和跨消息拖选仅覆盖当前已挂载的内容。
+
+  - **长历史输入状态隔离**：移除已过期的 tap 全局开发模式补丁，并在构建时定点稳定 store
+    的事件上下文，避免每次输入重算全部历史消息资源；消息自身更新与事件分发保持实时。兼容补丁对上游模块形状做严格校验，依赖升级后不匹配时显式中止构建。
+
+  - **默认本地诊断与 Performance Orb**：Claude addin
+    默认显示可关闭的性能浮球，并默认将严格隐私白名单内的内存
+    guard、运行阶段和前端摘要写入 `~/.claude_addin/diagnostics`；日志全局限制为 50 MiB/7
+    天，支持安全导出，Settings 可关闭且重启 Background Job 后生效。普通
+    `assistantUIServer()` 继续默认不启用 diagnostics。
+
+  - **Background Job 内存与生命周期保护**：复用同一次现有 sampler observation 显示 process
+    PSS/RSS、session cgroup 和阈值；折叠时不向浏览器持续推样本。Background Job
+    从项目外中立目录启动，固定主 session 的 package/library
+    identity，并增加 owner-scoped cleanup、bounded history 与大 tool result
+    按需加载。
+
+  - **AskUserQuestion 与窄面板兼容**：支持 Claude Code 新增的 option `preview`
+    字段，以有界纯文本预览安全呈现；其他未知字段仍严格拒绝。Thread viewport 不再产生 RStudio
+    Viewer 底部全局横向滚动条，代码块和表格仍保留各自局部横向滚动。
+
+  - **内存留存诊断更可定位**：不增加 sampler、timer 或 GC，复用现有 `smaps_rollup`/cgroup
+    sample 和 hard-guard full GC，记录 private dirty、anonymous、cgroup
+    pressure events、post-GC R heap 以及 SDK client/queue/消息与 payload bytes
+    聚合计数；不记录聊天内容、路径或 ID。Streaming text 与 tool JSON delta 改为分块累积，避免每个
+    delta 重复制完整前缀造成 O(n²) 内存分配；transcript reconciler 不再长期保留完整历史 snapshot
+    和 raw serialization，只保存 64 字符 SHA-256；idle coordinator 也不再阻止 hard
+    episode 的既有 GC。Orb 增加用户可操作的 session headroom 和按需 **Refresh**
+    按钮；每次点击只请求一个最新 backend sample，内部计数仅写入本地 diagnostics。
+
+  - **Memory guard 不再在 cgroup 充足时锁死聊天**：process PSS/RSS 超过 soft/hard
+    阈值仍会触发 GC、Orb 警告并暂停 warmup/proactive/auto-continue；显式
+    foreground、compact、resume、reload 仅在 session cgroup 达到 90% 或剩余不超过 1
+    GiB（cgroup 不可用时保持保守）才拒绝。`hard_idle` 会继续采样并可按 hysteresis 自动恢复。
+
+  - **Orb 新增 addin 进程树内存**：此前 `PSS · RSS` 只统计 Background Job R 进程自身，SDK
+    拉起的 Claude Code CLI 子进程不计入，用户只能在“几百 MB 的 RSS”和“几 GiB 的 session
+    cgroup”之间猜测差额归属。现新增 `Process tree`（R 进程 + 其递归子进程的 RSS 之和及进程数），与
+    cgroup 同频节流采样并复用同一次 observation，不新增 sampler、timer 或轮询；任一 `/proc`
+    读取失败即回落为 `Unavailable`，绝不阻塞聊天。进程间共享页按进程各计一次，因此该值是上界。**guard
+    阈值仍只评估单进程**，守卫行为不变。
+
+  - **修复 usage probe 永久挂起导致 full GC 从不执行**：callback 模式下 probe 以
+    `timeout_ms = Inf` 发出，若 SDK 两个回调都不触发（CLI
+    子进程无响应、传输中断、消息丢失），`in_flight`
+    会永久为 `TRUE`。现场诊断日志中该标志在 addin **完全空闲**（`activeTurnCount
+    = 0`）时仍连续挂起 26 分钟，使 `busy_snapshot()` 恒为忙，`begin_settle()`
+    每次直接返回——1295 次采样中 full GC **一次都没执行**，guard 永久停在 `hard`。现在
+    `probe_loop` 上挂独立兜底定时器（默认 30 秒），逾期强制结算；交给 SDK 的 `timeout_ms` 保持
+    `Inf` 不变，慢而仍活的 probe 依旧能完成并发布。`settle()` 原有的 `sequence`
+    守卫使迟到的真回调无害，正常结算时定时器被取消。
+
+  - **pending usage probe 不再有资格阻断 GC**：`busy` 此前一个标志同时决定采样节奏和能否 GC。usage
+    probe 是等待 CLI 回应的 IPC 往返而非 R 计算，现仅影响采样节奏；真正的 R 工作（active
+    turn、compact、model switch、coordinator）照旧推迟 full GC。未携带新字段的旧
+    snapshot 保持原语义，向后兼容。
+
+  - **assistant-ui 核心依赖对齐**：`@assistant-ui/react` 升至
+    0.15.17，Lexical/Markdown 适配包分别升至 0.2.11/0.14.13，Lexical 核心统一为
+    0.49.0；React 仍保持 19.2.7。 A2UI/AG-UI 可选包未引入，后续按独立 PoC 评估。
+
+  - **RStudio Claude edits 可配置**：Settings 新增默认开启的 **Show Claude edits in
+    RStudio**。 关闭后不再向 RStudio `sourceMarkers()` 发布新的 “Claude
+    edits”，也不再自动打开编辑后的 文件；聊天 diff、`diffStartLine`
+    metadata、历史恢复与已有 markers 均不受影响。
+
+  - **用量圆环保持稳定**：Claude 尚未回报真实 context usage 时显示不猜测数值的 `—` 占位环， 收到
+    `contextTokens/contextWindow` 后原位更新，避免首次回执前或 widget 恢复期间整块消失。
+
+  - **消息分支操作不再丢数据**：Refresh 会重用当前 runtime 中该用户轮次已有的 quote
+    与可重放附件；若历史二进制内容已被剥离则明确拒绝重跑，不伪造缺失数据。Edit
+    会在最新线程快照上原子校验原消息与 parent，清除旧 queue，且不会覆盖其他线程同时到达的 chunk。
+
+  - **Feedback 按后端能力显示**：仅当 `on_feedback` 是可调用回调时暴露正/负反馈按钮并转发选择；未配置回调的
+    widget 不再显示无效操作。
+
+  - **LaTeX 与金额可同时安全渲染**：启用 LaTeX 时使用 assistant-ui 官方 `preprocess` 契约归一化
+    `\\(...\\)`、`\\[...\\]` 和自定义 math delimiters，并保护 `$5`/`$10` 等货币文本及
+    inline code。
+
+  - **`/context` 保持异步且诊断准确**：按已加载 namespace（而非磁盘上可能已更新的副本）判断
+    ClaudeAgentSDK；不兼容时要求 `>= 0.2.5` 与重启 R。完整 library path
+    仅写服务器日志，不回显到浏览器。
+
+  - **Model 切换超时恢复**：SDK 精确报告 `Control request timeout: set_model` 时，在同一
+    client 和 pending request 仍有效的前提下透明幂等重试一次；普通拒绝、stale acknowledgement
+    与 client replacement 仍保持失败语义和旧 model。
+
+  - **Workbench 返回不再被 session 扫描阻塞**：Claude Chat/Workspace 等 React
+    组件完成挂载并 发出 `sessions_ready` 后才首次扫描历史
+    session，避免共享存储或多项目枚举卡住 Shiny 首个 reactive
+    flush。历史仍按 50 条分页，折叠的大 tool result 继续只在展开时加载。
+
+## shinyAssistantUI 0.5.6
+
+  - **Tool result 内存边界与历史按需加载**：折叠的历史 tool result 只保留轻量元数据，展开时
+    才按关联请求加载完整内容；缓存、压缩、working-directory 控件与
+    AskUserQuestion 恢复路径 均补齐释放和交互守卫。长会话 soak、GC
+    pause、OOM、installed-package Chromium 以及历史 tool UI
+    回归共同覆盖，避免大结果长期驻留浏览器与 R session。
+
+  - **Git branch、历史冷浏览与审批生命周期**：composer footer 显示当前项目 Git branch，并在
+    workspace/run/cancel 边界按原项目快照刷新。浏览历史不再启动 backend，首次继续发送时才 lazy
+    resume 对应 Claude session。前台结束后的关联后台审批保留最小路由，脱离 run 的审批 自动
+    deny/interrupt；archive、delete 与 session end 会回收遗留审批，terminal Result
+    在 关联审批后等待 transcript 真正推进再释放。
+
+  - **可靠的 model acknowledgement**：model 选择按 thread/request 关联，只在 Claude
+    SDK 成功 确认后提交 canonical value；拒绝、过期回执和 client 替换均保留旧 model。健康冷启动回执
+    实测可越过旧 5 秒边界，因此 acknowledgement deadline 调整为 30 秒，并通过真实
+    Chromium `Default → Sonnet → Default`、立即发送和零 console/runtime/network
+    error 验证。
+
+  - **可复现 JavaScript release 基线**：版本化快照记录 Node/npm、直接依赖的
+    declared/resolved 版本与 integrity、lockfile/package 数量，以及 manifest 和完整
+    production web tree 的 SHA-256。release tag、`package-lock.json` 与已提交
+    `inst/www` 共同构成回滚依据；重建必须使用 `npm ci`，避免 `latest` 或 semver range
+    在未来解析到不同版本。
+
+  - **并行 Agent 输出隔离与及时顶层交付**：parented 子 Agent 的 text/thinking 不再混入
+    顶层回复，两个并行 Agent 的卡片、nested tool、完成状态与最终顶层总结保持清晰顺序； 无
+    partial `text_delta` 的完整顶层 `AssistantMessage` 在真实到达时立即过滤、去重并交付，
+    不再额外等待后续 `ResultMessage`。Agent 自身结果仍遵循 SDK 的完成粒度，不伪造逐字流式。
+
+  - **Checklist 与流式自动跟随修复**：任务状态统一归一化，完成项显示 `✓` 与删除线，活动/ 完成 checklist
+    均可用 `×` 精确关闭；新 turn 从旧历史发送时立即跳到最新内容，持续流式增长
+    保持跟随，用户主动上滚后不再被拉回，点击既有唯一向下箭头可恢复跟随。
+
+  - **终态状态与 tool-only 消息收口**：`thinking_tokens`/`requesting` 只在真实 active
+    run 中 显示，done/error/cancel 后的晚到事件不会复活状态行，其他后台 status 保持可用。纯工具
+    assistant message 不再显示无正文可操作的 Copy/Refresh/Export footer，也不保留其大块补偿
+    间距；含正文及 mixed text+tool 消息继续保留完整操作条。
+
+  - **长时间工具与 Agent 活动心跳**：Bash、grep、find 及 Agent 工具在等待结果期间现在持续 显示明确的
+    running/working 文案、spinner/shimmer 和逐秒 elapsed；多个并发工具中较早的 pending
+    卡片也不再因消息位置被误显示为已完成。真实 Task 事件卡即使没有后续 `TaskProgressMessage`
+    也会继续更新 elapsed，完成后立即停止前端时钟。实现仅复用/补充 mounted-running
+    组件的低频视觉心跳，不新增 R timer、后端 polling、网络请求、stdout
+    reader 或伪造进度。
+
+  - **Claude addin 冷启动体验**：Chat 与 Workspace 现在都在界面挂载后默认预热初始 Claude
+    CLI，并持续显示明确的 warming indicator 直到 initialize 完成；首条消息直接 复用已连接
+    client。通用 `assistantUIServer()` 仍保持 `prewarm = FALSE`，且用户可在 addin
+    中显式设为 `FALSE` 以恢复按需连接。同步删除旧 in-process `run_r` MCP 的预热 stall
+    警告；当前 external stdio MCP 无需该限制。
+
+  - **Manual approval 断线恢复**：若 Claude CLI 在等待 Approve/Deny
+    时断开，permission response 不再抛出原始 `Not connected` 或错误持久化为
+    Approved。未执行的工具会收到明确 结果，失效 client 被安全退役，已有 session 映射保留，下一轮以原 SID
+    重新连接。
+
+  - **Claude 请求阶段与取消语义**：新增 submitting、model switch、cold
+    connect、consumer acquire、sending、awaiting model、streaming 和
+    finalizing 等真实阶段及队列位置；queued / connecting 可取消，model
+    pending/rejection 可见，并通过服务端与前端单调守卫、cancel tombstone 和 send 前
+    cancellation gates 保证取消后不再发送。空闲轮询按 100 → 200 → 400 → 500ms
+    退避，已打开的主动回合仍持续快速协调到 Result。
+
+  - **通用 Tool Result Auto Renderer**：result 区直接复用项目自研的 `JsonHighlighter`
+    / `SyntaxHighlighter`。对象、数组和完整 JSON container 字符串使用主题感知的 Prism
+    彩色格式；普通文本、JSON scalar、损坏 JSON、error 及显式 result type
+    保持原语义。 WebSearch 形状结果已通过 installed-package 浏览器验证，未新增专属 UI
+    或伪造 result streaming。
+
+  - **低风险性能基线仪表**：Claude coordinator 提供只读 poll/message 指标，handler
+    提供不发送到浏览器的 performance snapshot；显式授权的测量脚本覆盖 1/5/10/25
+    threads。25-thread 实测保持低 R CPU/RSS 与约 1ms heartbeat，并确认子进程清理；仪表 不新增
+    timer、poll、network、stdout reader 或 client retention。
+
+## shinyAssistantUI 0.5.5
+
+  - **修复工具后 thinking-only 导致续接中断**：工具完成但缺少最终回复时，原有 tool-postlude 续接若仍只产生
+    thinking，现在会再进行一次独立的 generic 续接， 明确要求输出用户可见的最终回复。普通 thinking-only
+    回合最多恢复一次，工具路径 最多按 `tool-postlude → generic` 恢复两次；generic
+    仍无可见文本或恢复回合再次留下 未解决的工具边界时会确定性终止，不会无限重试。两个续接 prompt
+    均作为正常可见 用户消息进入队列。新增 R 状态机、连续前端队列及 Home installed-package
+    Chromium 回归验证，覆盖三回合顺序、可见续接气泡、最终回复与零 console/runtime error。
+
+## shinyAssistantUI 0.5.4
+
+  - **修复 AskUserQuestion 严重回归**：当 Claude 的 `PermissionRequestMessage`
+    只携带空或部分 `tool_input` 时，后端现在会按同一 `tool_use_id` 恢复已经完整
+    流式到达的参数，并让 permission 快照按顶层字段覆盖。问题、选项和自定义回答卡
+    不再退化为 “Unable to display these questions”；提交答案、实时记录和历史恢复保持
+    一致。新增真实事件顺序的协议回归测试，以及 installed-package Chromium 验证，
+    累计监测整个交互过程未出现无效卡并要求零 console/runtime error。
+
+## shinyAssistantUI 0.5.3
+
+  - **Multi-project Claude Workspace (Plans 81–86)**: the new **Claude
+    Workspace** addin keeps project-scoped histories and concurrent runs
+    in one chat surface. Projects are grouped into independent folders
+    with per-project New Chat controls, collapse-all, bounded inner
+    scrolling, activity-based startup order, and natural-sorted
+    Favorites. Workspace registry membership is separate from persistent
+    Favorites, newly selected folders move to the front, zero-history
+    projects remain usable, and history loading/deletion resolves
+    against the session’s owning project.
+
+  - **Assistant and tool text sizing (Plans 87 and 89)**: Settings now
+    offers explicit **Small** (12px), **Medium** (14px), and **Default**
+    (16px) assistant text levels. Tool cards scale with the selected
+    level while user messages, the composer, and surrounding UI remain
+    unchanged. Legacy preferences normalize safely, and the Settings
+    panel stays scrollable with a sticky header in short Viewer panes.
+
+  - **Transparent continuation and stable tool cards (Plan 88)**: when
+    Claude successfully finishes tools but omits a final user-visible
+    response, the runtime performs one bounded, visible continuation
+    instead of leaving the turn stranded. Expanded tool cards and their
+    Markdown, table, diff, and result scroll positions now survive
+    streaming remounts.
+
+  - **Stable Edit diff line numbers (Plan 90)**: Edit cards retain their
+    real source line through live Manual, Auto-edit, Bypass, and YOLO
+    flows and through restored history. Auto-executed edits recover from
+    Claude’s authoritative pre-edit `originalFile` snapshot, while
+    history uses a minimal metadata sidecar. Unknown or ambiguous
+    locations no longer display a misleading line 1 gutter; CRLF,
+    duplicate blocks, `replaceAll`, errors, and parallel tool results
+    are handled conservatively.
+
+## shinyAssistantUI 0.5.2
+
+  - **Project-prefixed file links (Plan 62)**: when the add-in is
+    already rooted at a project such as `ERP`, clicking a Claude prose
+    link like `ERP/report.md` now safely resolves to the project-root
+    file instead of silently trying `ERP/ERP/report.md`. A real nested
+    `ERP/ERP/report.md` still wins when it exists, and fallback
+    candidates cannot escape the current working directory.
+
+  - **Write Markdown table layout (Plan 61)**: Markdown tables shown in
+    expanded `Write` tool arguments now keep each source row intact
+    instead of placing every pipe and cell on its own line. Prism token
+    spans are locally isolated from same-named Tailwind layout utilities
+    (notably `.table`), preserving syntax highlighting in both live and
+    restored tool cards.
+
+  - **AskUserQuestion custom answers + readable card (Plan 60)**:
+    selecting a preset and then typing an **Other** answer now correctly
+    submits the custom text instead of the stale preset. Other is an
+    explicit radio/checkbox: single-choice answers are mutually
+    exclusive, while multi-choice answers may combine presets with
+    custom text. The tool’s expanded arguments now show readable
+    questions, Single/Multiple choice badges, and option descriptions
+    instead of raw `questions` JSON; malformed payloads still fall back
+    to JSON for debugging.
+
+## shinyAssistantUI 0.5.1
+
+  - **文件引用点击打开 / file-reference opening (Plan 58)**: bare filenames in
+    assistant prose such as `dm.R` now resolve to the most recent
+    matching `file_path`/`path` from the current thread’s tool calls, so
+    a file under `<cwd>/subfolder/` opens without a filesystem scan. A
+    read-only fallback may reuse an already-hot `@mention` workspace
+    index, but clicking never builds a cold index; cold, missing,
+    ambiguous, or stale matches stay silent. Per-click RStudio API calls
+    drop from three to two by reusing the addin’s startup availability
+    check, while the current-editor guard remains. Markdown chips and
+    tool-card links immediately show English **Opening…** feedback
+    during IDE/network latency.
+
+  - **修复:切换工作目录卡顿 (Plan 57)**: switching the working directory (or model
+    / permission mode / thinking / autorun / run\_r) no longer freezes
+    the addin for \~10s. The old CLI clients’ teardown (each
+    `interrupt`+`wait`+`kill`+`wait`, up to \~5s per subprocess) ran
+    synchronously on the R event loop; it’s now deferred to `later` —
+    the client registry is cleared synchronously (so the new directory
+    reconnects cleanly) while the old subprocesses are disconnected in
+    the background. Click → refresh is now immediate. Session-end
+    teardown stays synchronous.
+
+  - **上传 PDF 与 Excel / PDF & Excel upload (Plan 56)**: attach or
+    drag-drop a **PDF** — it’s sent to Claude as a native **document
+    block**, so Claude reads its text *and* visuals (no server-side
+    parsing, no poppler) — or an **Excel** `.xlsx/.xls`, parsed
+    server-side with `readxl` into a markdown table (per sheet,
+    row/col-capped; backend-agnostic). Text files
+    (`.md/.csv/.txt/.json/…`) already worked. New
+    `FileAttachmentAdapter` base64-encodes files with **no client-side
+    parsing** (bundle unchanged); `readxl`/`writexl` added to Suggests.
+    Word/PPT are intentionally deferred (poor ROI — see Plan 56).
+
+  - **动态 follow-up 建议 / dynamic suggestions (Plan 48B)**: handlers can
+    push “next step” chips at any time via the new
+    `on_suggestions(list(...))` callback (strings or `list(prompt=,
+    text=)`); they render as clickable chips **below the latest reply**
+    (not just the welcome screen) once the turn finishes, and clicking
+    one sends it immediately. Cleared automatically at the next user
+    turn. New `:suggestions` channel + `ThreadFollowupSuggestions`
+    (reads `thread.suggestions`).
+
+  - **划词引用 / Quote (Plan 48A)**: select text in an assistant reply and a
+    floating **Quote** toolbar appears; clicking it quotes that text
+    into the composer (shown as a preview). Your follow-up is sent in
+    the **same conversation** with the quoted text prepended as a
+    markdown blockquote, so the model has focused context — no manual
+    copy-paste, no new session. Built on `@assistant-ui/react`
+    primitives (`SelectionToolbar` / `ComposerQuotePreview` /
+    `QuoteBlock`); the quote rides at `message.metadata.custom.quote`
+    and is injected backend-agnostically (Claude / ellmer / codeagent)
+    via a blockquote prefix.
+
+## shinyAssistantUI 0.5.0
+
+### codeagent backend
+
+  - **Out-of-process backend (Plan 52 A/B)**:
+    `make_codeagent_remote_handler()` runs codeagent in a separate R
+    worker process pinned to a new-curl library, so the MAIN Shiny
+    process never loads codeagent/ellmer/curl (safe inside sessions with
+    a legacy `curl`, e.g. ERP). Streaming + tool display + the
+    permission approval card are marshaled over a socket; approve/deny
+    works across the process boundary and the worker is torn down on
+    session end. `callr` added to Suggests.
+  - **Permission bridge (Plan 51 Phase B)**:
+    `make_codeagent_handler(permission_mode=)` now bridges codeagent’s
+    central permission gate to the in-app approval card — sensitive
+    tools (write/execute) prompt for Approve/Deny while reads
+    auto-allow. Approve/deny only (the gate cannot rewrite tool input).
+    `examples/27` switched from `bypass` to `default`.
+
+### Composer
+
+  - **Slash-command argument hints**: the slash menu shows argument
+    hints (e.g. `/skill [arg]`), and after selecting a command an inline
+    ghost hint appears in the composer (rendered via a safe CSS
+    `::after`, so nothing is injected into the editable value).
+  - **Trailing space after slash-command completion**: completing a
+    skill/command inserts a trailing space so you can type the argument
+    immediately and Enter sends. Deterministic actions (`/clear`,
+    `/compact`, …) are not affected.
+
+### Attachments / images
+
+  - **Paste & drag-drop images** into the composer as attachments
+    (Ctrl/Cmd+V or drop).
+  - **Image attachments are downscaled** (max \~1280px edge, kept well
+    under the CLI’s stdin line limit) so large screenshots no longer
+    hang the `claude` CLI.
+  - **Image-only messages fixed** (message with an image and no text):
+    previously it crashed (`ClaudeSDKClient` has no
+    `send_with_images()`), deadlocked on an empty text content block,
+    showed an empty text bubble, and was silently dropped by the submit
+    guard (no cold-start, no reply). All fixed — image-only sends omit
+    the empty text block and still reach the handler.
+  - Text-file attachments continue to inline their content into the
+    outgoing message.
+
+## shinyAssistantUI 0.4.0
+
+### Generative UI (Plan 47) — all opt-in, no new hard dependencies
+
+  - **R-driven Data UI**: `on_data_ui(name, data)` streams a
+    `data-<name>` message part rendered by a small in-repo component
+    table (`table` / `stat` / `flow`) — analysis results (tables,
+    metrics, flow diagrams) appear inline in the conversation. The
+    previously-orphaned `FlowCanvas` is now a real `flow` component.
+  - **Generative-UI primitive**: `on_generative_ui(spec)` renders a
+    `{root:{component,props,children}}` layout via
+    `MessagePrimitive.GenerativeUI` against a consumer component
+    allowlist (the security boundary). Uses `@assistant-ui/react` core —
+    no extra dependency.
+  - **Interactive parameter form**: a `PromptUser` tool UI
+    (radio/select/slider/text/checkbox) collects input and returns it
+    via a new generic `updated_input` approval-transport path.
+  - **Artifact panel real rendering**: markdown artifacts now render as
+    Markdown (headings/tables/ lists/highlighted code) and code
+    artifacts are syntax-highlighted (honoring `lang`) — previously raw
+    `<pre>`.
+  - **`plot_data_uri(expr, width, height, res)`**: capture a
+    base/ggplot2/lattice plot to a PNG `data:` URI for `on_image()`, so
+    charts show inline via R’s own plotting.
+
+### codeagent backend (Plan 51, phase A)
+
+  - **`make_codeagent_handler(client_factory, ...)`**: drive the chat
+    with a full [codeagent](https://github.com/kaipingyang/codeagent)
+    agent (harness: self-heal, compaction, skills/hooks, tools) instead
+    of a bare ellmer chat. `codeagent` is a **Suggests** (guarded) — it
+    is never loaded unless you opt into this backend, so the Claude
+    addin / bare install stay lean. Phase A = streaming + typed
+    tool-display forwarding + background client pre-warm (no
+    white-screen cold start); permission gating is a follow-up.
+
+### Fixes
+
+  - **Real-time auto-scroll**: the viewport lagged 200–2000px behind
+    during rapid streaming (tool chains / approvals not visible in real
+    time) because `content-visibility:auto` + `contain-intrinsic-size`
+    on message roots corrupted `scrollHeight`, which the built-in
+    autoScroll depends on. Removed that CSS — the viewport now tracks
+    the bottom in real time.
+  - **`assistant_theme()` doc-contract crash**: the roxygen falsely
+    promised HSL-component output + bare-`"217 91% 60%"` passthrough;
+    corrected to match actual behavior, and `.color_to_css()` now errors
+    clearly (pointing at `hsl(...)`) instead of a cryptic `col2rgb`
+    crash.
+  - **Session-load crash** on JSONL lines lacking a `type` field (`NULL
+    == "user"` → length-zero error); now uses `identical()` on both
+    branches.
+
+### Config
+
+  - **`warming_label`** and **`welcome_message`**
+    (`assistantUIServer()`): backend-agnostic English defaults
+    (“Starting…” / “How can I help you today?”), overridable per app.
+
+## shinyAssistantUI 0.3.1
+
+### Bug fixes
+
+  - **Context-usage ring now reflects current context occupancy, not
+    cumulative throughput.** The ring previously summed `input_tokens +
+    cache_read_input_tokens + cache_creation_input_tokens` from each
+    turn’s `ResultMessage`, but cache reads accumulate across a turn’s
+    tool iterations (\~3×) — so the ring could read \~92% while
+    `/context` reported \~31% for the same session. It now reads the
+    same source as `/context` (`ClaudeSDKClient$get_context_usage()`),
+    shows the true current occupancy against the model’s real window
+    (`rawMaxTokens`), and refreshes silently *after* the turn completes
+    (deferred via `later`, so it never delays “done” or blocks typing).
+    When `get_context_usage()` is unavailable, the ring shows nothing
+    rather than a misleading fallback number. The cost/usage footer
+    continues to show cumulative tokens (that metric is intentionally
+    cumulative).
+
+## shinyAssistantUI 0.3.0
+
+A large release consolidating the 0.2.2.900x development line.
+
+### Foundation
+
+  - **Migrated the vendored UI layer from radix-ui to base-ui** and
+    aligned to `@assistant-ui/react` 0.15.1. The source tree is
+    radix-free (radix-ui remains only a transitive dependency of
+    `@assistant-ui/react`’s own primitives).
+  - **Removed the `htmlwidgets` dependency**: the widget now registers
+    as a native Shiny output binding (`assistantUIOutput()` +
+    `renderAssistantUI()` sending `{inputId, config}`). KaTeX is bundled
+    locally (no CDN font reflow).
+
+### Permissions & Settings (addin)
+
+  - **Two-tier permission-mode switching**: de-escalation (to a stricter
+    mode) hot-switches instantly; escalation (to a more permissive mode)
+    and the pseudo modes (Strict/YOLO) reconnect so the mode is applied
+    at connect (runtime escalation is not honored by the CLI).
+  - **Settings panel repurposed** to persistent preferences:
+    new-conversation default mode + risky-mode visibility (hide
+    Bypass/YOLO), instead of duplicating the composer’s live mode
+    switch.
+  - UI preferences now live in a single human-readable
+    `~/.claude_addin/addin_settings.json` (migrated once from the old
+    per-preference `.rds` files).
+
+### Composer & UX
+
+  - **Composer height preset** (Comfortable default / Compact flat
+    single-row inline, \~shinychat).
+  - Official `@assistant-ui` ModelSelector inline in the composer.
+  - Approval cards auto-scroll into view during continuous approvals;
+    large tool cards follow the viewport (0.15.1 message containment).
+  - Switching the working directory reloads that project’s local
+    skills/commands (slash menu hot-update).
+  - `run_r` MCP tool can be toggled off in Settings.
+
+### Fixes
+
+  - Run-in-console now captures `cat()`/`print()` stdout (was “(no
+    visible output)”).
+  - Delete-confirmation dialog dismisses immediately on confirm.
+  - History sessions restore per-tool approval/deny state; deleting a
+    session prunes its decisions.
+  - Devtools excluded from the production bundle (smaller build).
+
+Internal: `R CMD check` clean (0 error/warning/note).
+
+## shinyAssistantUI 0.2.2.9022 (dev branch)
+
+  - Compact composer: input is now first (far-left, flex-1) with
+    controls on the right, so the caret starts at the far left (was
+    pushed to center by the left-side controls).
+
+  - Compact composer keeps all controls (attachment, permission mode,
+    model selector, usage ring) inline on the single flat row (earlier
+    they were dropped/moved).
+
+  - Approval cards now auto-scroll into view when they appear during
+    continuous approvals (the turn is suspended so assistant-ui’s stream
+    auto-scroll did not fire).
+
+  - addin UI preferences (default permission mode, mode visibility,
+    composer height, run\_r toggle) are now stored in a single
+    human-readable \~/.claude\_addin/addin\_settings.json (was 4
+    separate .rds). Old .rds prefs are migrated once on startup and
+    removed (transparent for existing users). Data files (session\_map,
+    archived, tool\_decisions, …) stay RDS.
+
+  - Deleting a history session now also prunes that session’s
+    tool-approval decisions (no orphan entries accumulating in
+    tool\_decisions.rds).
+
+  - Switching working directory now reloads that project’s local
+    skills/commands and hot-updates the slash menu (previously skills
+    were read once at startup, so a switched-to project’s .claude skills
+    were not picked up). New ctrl$send\_commands() + :commands message
+    path.
+
+## shinyAssistantUI 0.2.2.9018 (dev branch)
+
+### Bug fixes & compact flat composer
+
+  - New-conversation default mode now reflected on new chats (composer
+    fell back to the static page-load value; now uses the live default;
+    unswitched threads follow the current default).
+  - Delete-confirmation dialog now dismisses immediately on “Delete
+    permanently” (was staying open until an outside click, because the
+    delete is async).
+  - Auto-scroll during tool calls fixed: backported 0.15.1 message
+    containment (contain-intrinsic-size auto\_24px-\>auto\_200px moved
+    to the message root), so large tool cards/approval boxes below the
+    fold are measured correctly and the viewport follows them.
+  - Compact composer height is now a genuinely flat single-row inline
+    layout (input + send on one row, \~shinychat), \~40%% shorter than
+    Comfortable.
+
+### Settings & permission-mode UX (Plan 45)
+
+  - Permission-mode switching is now two-tier: de-escalation (to a
+    stricter mode) hot-switches instantly; escalation (to a more
+    permissive mode) and the pseudo modes (Strict/YOLO) reconnect so the
+    mode is applied at connect (runtime escalation is not honored by the
+    CLI). Safe by construction.
+  - Settings panel repurposed (no longer duplicates the composer’s live
+    mode switch): new-conversation default mode + risky-mode visibility
+    (hide Bypass/YOLO), both persisted.
+  - Composer height preset (Comfortable default / Compact flat
+    single-line, \~shinychat); auto-grow kept.
+  - run\_r MCP tool can be toggled off in Settings (drops it from the
+    connection on reconnect).
+  - All new prefs persist under \~/.claude\_addin/.
+
+### Bug fix
+
+  - **Switching permission mode to Bypass (or Auto-edit) had no effect
+    on the live session** — it kept prompting for every tool. Cause:
+    real-mode switches used the runtime `set_permission_mode` control
+    request, but Claude Code will not hot-*escalate* to a more
+    permissive mode mid-session (accepted but not applied). Fix:
+    permission-mode changes now `reset_clients()` so the next message
+    reconnects with the mode applied at connect time
+    (`--permission-mode`), which is always honored — same as the
+    askAll/yolo/thinking paths. Verified with a real CLI test
+    (`verify_permission_mode.R`): default prompts for Bash,
+    bypassPermissions does not. Note: switching disconnects the current
+    client, so if you switch while an approval card is pending, resend
+    the message.
+
+## shinyAssistantUI 0.2.2.9015 (dev branch)
+
+### UX
+
+  - Moved the ModelSelector into the composer bottom action row (next to
+    the permission-mode selector), instead of above the composer. /model
+    still opens it (controlled popover).
+
+## shinyAssistantUI 0.2.2.9014 (dev branch)
+
+### Bug fixes (real-machine feedback)
+
+  - **Run-in-console captured no output**: `.addin_run_r_capture` only
+    returned the visible value, so `cat()`/`print()` output (which goes
+    to stdout) was lost — Claude saw “(no visible output)” and retried,
+    appearing one step behind. Now wraps eval in `capture.output()` (via
+    an env box to avoid `<<-` scoping) so stdout, the visible value,
+    messages and warnings are all captured.
+  - **Run-in-console separator too long**: the `── Claude ran in console
+    ──` header used `cli::rule`, which spans the full console width. Now
+    a fixed-width cyan separator.
+  - **History session lost approval/deny state**: tool cards showed “✓
+    Approved / ✕ Denied” live but not after reopening a session.
+    Decisions are now persisted server-side (`tool_decisions.rds`, keyed
+    by the CLI tool\_use id which is stable across reloads), re-emitted
+    by `.claude_msgs_to_thread` as `artifact.approvalResult`, and read
+    back by `useToolCard`. Verified headlessly
+    (`verify_session_decisions.R`).
+
+## shinyAssistantUI 0.2.2.9013 (dev branch)
+
+### Source is now radix-free (matches upstream 0.15.1 ui/ layer)
+
+  - Migrated the last live radix import: thread-list delete-confirmation
+    AlertDialog -\> base-ui Dialog.
+  - Removed 27 unused leftover shadcn scaffold files
+    (accordion/tabs/select/menubar/dropdown-menu/
+    context-menu/hover-card/checkbox/slider/switch/progress/scroll-area/radio-group/toggle/
+    toggle-group/combobox/textarea/input-group/aspect-ratio/breadcrumb/button-group/form/item/
+    navigation-menu/alert-dialog/direction + assistant-ui/badge) that
+    upstream 0.15.1 does not ship and nothing referenced. No srcjs file
+    imports “radix-ui” anymore.
+  - radix-ui stays a dependency because
+    [@assistant-ui](https://github.com/assistant-ui)/react 0.15.1 uses
+    it internally for its own primitives
+    (ActionBarMore/ThreadListItemMore/AssistantModal/Composer) - matches
+    upstream.
+
+### Follow-ups: devtools prod-exclusion, official ModelSelector, upstream-delta review
+
+  - devtools excluded from the prod bundle via `__AUI_DEVTOOLS__` build
+    define (default off; -201KB).
+  - Adopted official `@assistant-ui` ModelSelector (base-ui) in place of
+    the custom ModelPickerDialog (inline combobox trigger, controlled by
+    /model). Needs real-machine UX review.
+  - Reviewed every heavy component’s upstream 0.14.26-\>0.15.1 delta:
+    markdown-text unchanged; fixed context-display to the base-ui
+    tooltip (asChild-\>render + TooltipProvider); thread/thread-list/
+    diff-viewer/syntax-highlighter deltas are minor
+    CSS/perf/optional-feature/alternative-impl and their asChild usages
+    are on assistant-ui npm primitives (still supported) — deferred as
+    low-value.
+
+### radix -\> base-ui foundation migration (Plan 44, dev)
+
+  - Migrated the vendored UI primitives from radix-ui to **base-ui**
+    (-ui/react), tracking assistant-ui 0.15.x: tooltip, collapsible,
+    button, dialog, avatar, badge, separator, label, input, skeleton.
+    Synced the assistant-ui components that depend on them
+    (tooltip-icon-button, tool-group, tool-fallback, reasoning,
+    attachment) to their 0.15.1 templates.
+  - Fixes real drift: the `asChild`-\>`render` prop change (restored
+    data-\*/onClick forwarding, e.g. the Run-in-Console button) and
+    `data-[state=open/closed]`-\>`data-open/closed` (restored
+    collapsible/arrow animations). Trimmed orphan primitives/components
+    (model-selector, mcp-config, flow-expand, sidebar, command, popover,
+    sheet).
+  - Verified: tsc 0 + 242 vitest + 26/26 example gallery +
+    verify\_markdown/token\_usage/tool\_approval/
+    tool\_card\_fixes/askquestion/latex/agent\_state/edit/strict\_mode
+    (0 console errors). thread/
+    thread-list/markdown-text/context-display already correct on base-ui
+    (data-attrs match 0.15.1); full template re-sync of those
+    heavy-custom components deferred (high-risk, low-value).
+
+### Sync-0.15 P2: react-devtools (dev-only, opt-in)
+
+  - Wired official `@assistant-ui/react-devtools@1.2.11` as a dev aid,
+    opt-in via `?aui-devtools=1` URL param (or config.devtools). Off by
+    default. NOTE: adds \~200KB to the IIFE bundle even when off
+    (single-bundle can’t tree-shake it) — exclude via a build define
+    before the 0.3.0 merge.
+
+### Sync-0.15 P2: bump [@assistant-ui](https://github.com/assistant-ui)/react 0.15.0 -\> 0.15.1 (latest)
+
+  - Bumped to `@assistant-ui/react@0.15.1` (GitHub main) — a safe patch:
+    only mermaid/shiki templates + useToolCallElapsed internals changed
+    (none of our used components differ between 0.15.0 and 0.15.1).
+    react-lexical 0.2.7 / react-markdown 0.14.8 dedupe cleanly (no peer
+    conflict). Reference source assistant-ui-src also on 0.15.1. build +
+    tsc 0 + 242 vitest + verify\_markdown/tool\_approval green.
+
+### Sync-0.15 P2 (start): tool-group -\> 0.15.0
+
+  - Synced `tool-group.tsx` to its 0.15.0 template (clean overwrite; no
+    local customization). Fixes drift where our copy used the old
+    `data-[state=open/closed]` Tailwind selectors while 0.15.0
+    primitives emit `data-open`/`data-closed` (collapsible
+    rotate/animate would silently not match). P2 continues per-component
+    (reasoning, tool-fallback, thread-list, thread, …).
+
+### Sync-0.15 P1: trim unused vendored components (dev)
+
+  - Refreshed the reference source `assistant-ui-src` from 0.14.26 to
+    `@assistant-ui/react@0.15.0`.
+  - Deleted 18 unused vendored official components (accordion, tabs,
+    select, image, quote, sources, voice, assistant-modal/sidebar,
+    threadlist-sidebar, directive-text, dot-matrix, flow, heat-graph,
+    mermaid-diagram, message-timing, number-roll,
+    follow-up-suggestions). They were imported by nothing (0 refs) and
+    remain in the official 0.15.0 registry — re-vendor fresh when a
+    feature needs them. (model-selector kept pending a keep-vs-official
+    decision.) tsc 0 errors + 242 vitest + verify\_markdown/askquestion
+    green.
+
+### Cleanup (dev)
+
+  - Deleted `AssistantUI.legacy.tsx` (2311 lines) — the
+    pre-registry-migration UI backup, not imported by the build entry or
+    any test (dead since the “vendored official Thread” migration).
+  - Simplified `applyEdit`/`onEdit`: dropped the vestigial `aborted`
+    path (since applyEdit now always appends on a not-found parentId, it
+    never aborted) — returns the updated array directly.
+
+### Fix: accurate context-usage ring (dev)
+
+  - The composer context-usage ring was wrong: it used a hard-coded 200k
+    window and summed input+output+cache tokens (double-counting). Now:
+      - **Window is per-model**: the CLI reports the model
+        (e.g. `claude-sonnet-4.6[1m]`); a `[1m]` tag → 1,000,000, else
+        200,000. Sent via on\_usage(context\_window=) and used by the
+        ring (falls back to the static config only until the first usage
+        arrives).
+      - **Count = input + cache\_read + cache\_creation** (the disjoint
+        input-side total = current context), **excluding output**. Now
+        matches Claude Code’s `/context` (e.g. 59.2k / 1.0M = 6%).
+  - (Also fixed another coro `x <- if(...)` that had silently broken
+    on\_usage.)
+
+### Fix: Deny now stops the agent (dev)
+
+  - Plain **Deny** on a tool approval now interrupts the agent
+    (`deny_tool(interrupt = TRUE)`), so Claude actually stops instead of
+    continuing / repeatedly re-requesting approval via other tools.
+    **Deny & tell Claude2026** (with a message) keeps `interrupt =
+    FALSE` so Claude adjusts per your guidance (its purpose). Use plain
+    Deny or Stop to halt.
+  - Verified end-to-end (real Claude, forced approvals): plain Deny -\>
+    2717 Denied + no new approval card / no re-ask loop, file not
+    written.
+
+### Fixes (dev)
+
+  - **Edit -\> Update no-op**: `applyEdit` used to silently drop the
+    whole edit when the edited message’s `parentId` was not found in the
+    current message list (can happen in the addin after history load /
+    tool-call turns due to id-scheme differences), so nothing was sent
+    to the backend. It now appends the edited message and resends
+    instead of aborting — edit always triggers a re-run.
+  - **Addin usage ring**: the RStudio addin now enables `show_usage =
+    TRUE`, `context_window = 200000`, `usage_style = "ring"`, so the
+    context-usage ring shows below the composer (fed by
+    make\_claude\_handler’s on\_usage). Verified end-to-end with real
+    Claude.
+
+### Fix: single-suggestion always-allow (dev)
+
+  - When a tool approval offers only ONE “always allow” suggestion, show
+    it as a direct button (`data-approval-always-single`) instead of the
+    dropdown + checkbox + apply flow (which is needless friction for a
+    single option). Multi-suggestion still uses the dropdown.
+
+### Component form: htmlwidget -\> Shiny output binding (P1, dev)
+
+  - Migrated the mount from an htmlwidget to a native Shiny
+    `OutputBinding` + `htmlDependency` (shinychat-style).
+    `assistantUIOutput()` is now a plain `<div class="assistantUI
+    assistantUI-output">` with the bundled JS/CSS attached as a
+    dependency; `renderAssistantUI()` uses `shiny::createRenderFunction`
+    to send `{inputId, config}` to the binding, which mounts React. All
+    streaming/interaction still flows over sendCustomMessage /
+    setInputValue (unchanged).
+  - Dropped the `htmlwidgets` dependency. KaTeX is now a local
+    htmlDependency attached in `assistantUIOutput` (inert when no math
+    renders). Verified: 242 vitest + headless
+    verify\_markdown/token\_usage/latex/agent\_state/askquestion/edit (0
+    console errors each).
+
+### Official per-tool render registry (P2, dev)
+
+  - Introduced an official per-tool UI dispatch: `tool-ui/registry.tsx`
+    maps tool names to `ToolCallMessagePartComponent`s at the message
+    render site (the non-deprecated “inline tool render override”
+    pattern; replaces the deprecated
+    makeAssistantToolUI/useAssistantToolUI).
+  - Extracted a shared `ToolCardFrame` + `useToolCard`
+    (chrome/args/result/approval-gating/depth/ decision) so
+    `ShinyToolFallback` and per-tool UIs compose it instead of one
+    monolith.
+  - Migrated **AskUserQuestion** to its own registry entry
+    (`AskUserQuestionToolUI`) as the first generative-ui pilot;
+    transport unchanged (approve\_tool(updated\_input=answers)).
+    Verified: 240 vitest + headless verify\_askquestion +
+    verify\_tool\_approval (0 console errors).
+
+## shinyAssistantUI 0.2.2
+
+Stable release consolidating the 0.2.1.900x development line: upgrade to
+`@assistant-ui/react` 0.15.0, opt-in token-usage indicator, agent shared
+state (`on_state()`), LaTeX math, and the RStudio addin enabling LaTeX
+by default. Highlights below.
+
+### LaTeX math (Plan 34) — now bundled locally, no flicker
+
+  - New `assistantUIServer(latex = TRUE)` renders `$...$` (inline) and
+    `$$...$$` (display) math via remark-math + rehype-katex. The RStudio
+    Claude Code addin enables it by default (Claude output is often
+    math-heavy).
+  - **KaTeX CSS + woff2 fonts are bundled in the package**
+    (`inst/www/katex/`, attached via a local `htmlDependency` only when
+    `latex = TRUE`) instead of a CDN — works offline and, together with
+    proactive font preloading at mount, fixes the “formula resizes for a
+    few seconds” (font-swap reflow) seen when opening history with many
+    formulas.
+
+### Edit-flow verification
+
+  - Added headless regression tests for edit-a-user-message -\> Update
+    (generic `verify_edit.R` and real-Claude `verify_claude_edit.R`),
+    confirming the edited message re-triggers the backend. Note: in
+    v0.15 the user action bar auto-hides the edit pencil until you hover
+    the bubble.
+
+### Agent shared state (Plan 36)
+
+  - Handlers can push arbitrary per-thread state to the UI via a new
+    `on_state(list(...))` callback (e.g. `on_state(list(progress = i/n,
+    current = file))` while looping over files). Front-end
+    `useShinyAgentState()` subscribes; a built-in `ShinyAgentProgress`
+    bar renders above the composer when `progress` is numeric. State is
+    per-thread and session-scoped (STATE\_SNAPSHOT-style full
+    replacement).
+
+### Fix
+
+  - Restore the `make_claude_handler()` export. An internal helper had
+    been placed between its roxygen block and definition, so a docs
+    regeneration reattached `@export` to the helper and dropped
+    `make_claude_handler` from NAMESPACE. Moved the helper above the
+    block.
+
+### Token usage display (Plan 33)
+
+  - New opt-in token-usage indicator in the composer bar:
+    `assistantUIServer(show_usage = TRUE, context_window = 200000,
+    usage_style = c("ring","bar","text"))`. Renders a colour-coded ring/
+    bar/text (green\<65%, amber 65-85%, red\>85%) with a tooltip
+    breakdown, fed by the live `on_usage` token count vs the model
+    context window. Rewired the previously-orphaned
+    `context-display.tsx` off `-ui/react-ai-sdk` (a no-op under the
+    Shiny runtime) to `useShinyConfig().usage`.
+
+### Cleanup (Plan 37)
+
+  - Removed the orphaned `shiki-highlighter.tsx` (depended on the
+    uninstalled `react-shiki`; incompatible with the IIFE build).
+    Annotated `mcp-config.tsx` as an orphaned future-MCP UI. (The npm
+    dependency cleanup landed with the 0.15.0 upgrade above.)
+
+### Upgrade to [@assistant-ui](https://github.com/assistant-ui)/react 0.15.0
+
+  - Upgraded `@assistant-ui/react` 0.14.27 → **0.15.0** (and
+    `@assistant-ui/react-lexical` → 0.2.7,
+    `@assistant-ui/react-markdown` → 0.14.8, `@lexical/*` → 0.48.0 to
+    match). Migrated the removed/renamed APIs: `useThreadListItem()` →
+    `useAuiState(s => s.threadListItem.*)`; `aui.composer()` →
+    `aui.composer` (property). Dropped the legacy-only deps
+    `@assistant-ui/react-ui` and
+    `@assistant-ui/react-syntax-highlighter`, and promoted native
+    `react-syntax-highlighter` to a direct dependency (it was previously
+    only transitive). Full test suite (240 vitest) + headless
+    composer/approval verifies pass with 0 console errors.
+
+## shinyAssistantUI 0.2.1
+
+RStudio Claude Code addin enhancements (additive; requires
+`ClaudeAgentSDK >= 0.2.2` for the agentic R tool).
+
+### AskUserQuestion — interactive question card
+
+  - Claude Code’s **AskUserQuestion** tool (used e.g. during planning
+    when it needs your input) is now an **interactive card** instead of
+    a silent JSON approval: each question shows its header + options as
+    **radio** (single-select) or **checkboxes** (multi-select) plus a
+    free-text **“Other”** box and a **Skip**. Your answers are sent back
+    to Claude via the permission channel
+    (`approve_tool(updated_input=…)`), with the exact schema
+    reverse-engineered against the CLI: `answers` is a record keyed by
+    each question’s text, value = the chosen option label (string) or,
+    for multi-select, an array of labels.
+
+### History: real tool results (not “Session ended”)
+
+  - When re-opening a past Claude session, tool cards now show the
+    **actual tool result** (matched from the transcript’s `tool_result`
+    blocks by `tool_use_id`) instead of a placeholder `"Session ended"`,
+    and carry the real **error state** — so a **denied** tool shows its
+    red “User denied…” result and a **successful** one shows its output.
+    Tool calls with no recorded result (session truly cut off mid-run)
+    still fall back to `"Session ended"`.
+
+### Permission modes: Strict first + new YOLO
+
+  - **Strict** is now the **first** option in the permission-mode
+    selector.
+  - New **YOLO** mode — truly never prompts. Unlike **Bypass** (which
+    keeps the stdio permission-prompt channel wired for the approval
+    card and so can still ask, e.g. for out-of-working-directory
+    access), YOLO runs with `bypassPermissions` **and drops
+    `--permission-prompt-tool` entirely**, matching the CLI’s
+    `--dangerously-skip-permissions` (no prompt channel → nothing to
+    ask). Switching into/out of YOLO reconnects the session. Use only in
+    fully trusted environments.
+
+### Approval card: multi-select “Always allow”
+
+  - The per-suggestion “Always allow …” buttons are now collected under
+    a single **“Always allow… ▾”** control that opens a checkbox list,
+    so you can **select several rules at once** (e.g. *Always allow this
+    folder* **and** *Always allow edits*) and apply them together with
+    one **“Approve & remember (N)”** click. Previously each suggestion
+    was a separate single-click button, making it impossible to pick
+    more than one. Multiple `PermissionUpdate`s are sent in a single
+    `approve_tool()` call. Plain **Approve** / **Deny** / **Deny & tell
+    Claude…** are unchanged.
+
+### Tool card display
+
+  - **Edit / MultiEdit / Write** tool cards now **expand by default** so
+    the diff / new content is visible without a click.
+  - The clickable **file-path** shown on file tools
+    (`Read`/`Edit`/`Write`/…) is no longer truncated — the **full path**
+    is displayed (wraps if long), so a collapsed card still shows where
+    the change lands.
+
+### “Strict” permission mode — ask before every tool
+
+  - New **Strict** option in the permission-mode selector: prompts for
+    approval on **every** tool call (not just edits/risky commands), so
+    nothing runs without your say-so. Implemented by injecting
+    `{"permissions":{"ask":["*"]}}` into the session settings, which
+    keeps the full approval card (permission suggestions, “Always allow
+    …”, “Deny & tell Claude…”) intact — pair it with “Always allow” to
+    whitelist safe tools as you go. Switching into or out of Strict
+    reconnects the session (like the thinking/model controls).
+
+### Tool card display fixes
+
+  - **Tool title** now shows a meaningful argument (file name for
+    `Edit`/`Write`/`Read`, command for `Bash`, etc.) instead of whatever
+    key happened to be first — fixes titles like `Edit(false)` (a
+    leading boolean `replace_all`) now showing `Edit(app.R)`.
+  - **Edit diff line numbers** now reflect the **real file line
+    numbers** instead of always starting at 1: the server locates
+    `old_string` in the file and passes the start line, so the on-screen
+    diff matches what you see when you open the file. (Single `Edit`;
+    `MultiEdit` keeps 1-based numbering for now.)
+
+### `assistant_tool_view()` — declare a tool’s argument rendering from R
+
+  - New exported helper `assistant_tool_view(kind, field, lang, ...)`
+    builds the `argsView` tool-call annotation, so **R-authored tools**
+    (ellmer tools — forwarded automatically by `make_ellmer_handler()` —
+    and any custom `handler` calling `on_tool_call(annotations = ...)`)
+    can declare how their arguments render (`code` block with a
+    language, or a `diff`) instead of the raw-JSON fallback. Pure
+    metadata (no `ellmer`/`curl` dependency; `ellmer` stays in
+    Suggests). Fixed built-in tools keep their client-side rules; this
+    is the server-side extension point for tools whose semantics only
+    the author knows.
+
+### Tool cards: rich argument rendering
+
+  - Tool-call cards render their **arguments** by tool semantics instead
+    of raw JSON: **Bash** → shell code block, **Write** → code block
+    (language by file extension), **run\_r** (`mcp__r_session__run_r`) →
+    **R code block**, **Edit/MultiEdit** → diff, **TodoWrite** → a
+    status **checklist**, and **Grep / Glob / WebSearch / WebFetch** → a
+    compact **query summary** (labelled fields; URLs as links). Unknown
+    tools keep the JSON fallback (no regression). Text tool **results**
+    (e.g. `run_r` / Bash output) render as a monospace **console**
+    block, not JSON.
+  - Extensible & decoupled: a pure `resolveToolView()` (16 unit tests)
+    maps a tool call to a `ToolView` (`diff` | `code` | `todos` |
+    `query` | `json`); a dumb `ToolArgsView` renders it by reusing
+    existing diff/code/JSON components. Any MCP tool can declare its own
+    view from R via `on_tool_call(annotations = list(argsView =
+    list(kind = "code", field = "code", lang = "r")))` — the server-side
+    extension point.
+
+### Tool approval: “Always allow” + deny-with-feedback
+
+  - The approval card now surfaces Claude Code’s **permission
+    suggestions** as **“Always allow …”** buttons (e.g. *Always allow
+    edits*, *Always allow this folder*, *Always allow Bash(git
+    status:\*)*). Clicking one approves the call **and** adds the
+    suggested permission rule / directory / mode for the session, so
+    matching future calls are not re-prompted. Handler now maps
+    `setMode` suggestions (in addition to the existing `addRules` /
+    `addDirectories`).
+  - New **“Deny & tell Claude…”** action: reveals a text box
+    (placeholder *“Tell Claude what to do differently”*, echoing Claude
+    Code’s own prompt) so a denial can carry a free-text reason back to
+    Claude (via `deny_tool(message=…)`) instead of a bare refusal.
+  - Plain **Allow** / **Deny** remain; when the backend sends no
+    suggestions the card is unchanged.
+
+### Markdown / rendering polish
+
+  - Pinned top **“Question”** bar is now a **scroll-spy**: as you scroll
+    up through the history it shows the user prompt of the turn
+    currently in view (not always the latest), matching the Claude Code
+    CLI; scrolling back to the bottom shows the latest prompt again.
+
+  - Unlabeled / `unknown` fenced code blocks now render (and are
+    labelled) as **markdown** instead of being forced to **R** — no more
+    mislabelling plain text/output as R code.
+    (`ClaudeAgentSDK`-independent.)
+
+  - Inline `` `code` `` is now **blue** (blue text + light-blue
+    background), matching the Claude Code CLI, instead of the muted
+    gray. Applies in the addin / non-Bootstrap hosts; Bootstrap-based
+    embeds still have Bootstrap’s `code` style win (a known bslib
+    scoping conflict — the addin uses `assistantUIPage()` which
+    suppresses Bootstrap).
+
+### New features
+
+  - **Run in Console** — R code blocks show a ▶ button that runs the
+    snippet in your live R session (`.GlobalEnv`), echoing it to the
+    console; the captured output is fed back to Claude automatically.
+  - **Agentic `run_r`** — Claude can write R and run it in your live
+    session via an external stdio MCP server (`inst/mcp/run_r_server.R`,
+    curl-free), routed over nanonext to the main-session env-server.
+    Gated by the approval card; a per-session **“Auto-run R”** toggle
+    can auto-approve.
+  - **Console echo styling** — Claude-run code is shown
+    classic-R-console style: a cyan rule header, blue `>`/\`+
+    `prompts,`prettycode\` syntax highlighting, red errors.
+  - **Full-width chat by default** — the conversation now fills the pane
+    (like the CLI / VS Code) instead of a centered 44rem column; opt
+    back into a fixed column with `assistantUIServer(thread_max_width =
+    "44rem")`.
+
+### Fixes
+
+  - Route `run_r` as an external **stdio** MCP server (not in-process
+    `type="sdk"`), eliminating a \~55s first-message stall the CLI
+    exhibits for in-process servers when the connection idles before the
+    first message.
+  - env-server no longer throws `nanonext::context(): Object closed` on
+    addin restart/reconnect (stale poll loop self-terminates;
+    closed-socket poll is safe).
+
+## shinyAssistantUI 0.2.0
+
+Major release: migrated to the official `@assistant-ui/react` registry
+model and aligned the UI with modern ClaudeAgentSDK capabilities, while
+keeping full v0.1.0 feature parity.
+
+### Stack migration
+
+  - Rebuilt on **`@assistant-ui/react` 0.14.26** + **Tailwind v4**
+    (`@tailwindcss/vite`, oklch `@theme` tokens), vendoring the official
+    registry components (`Thread`, `ToolFallback`, `ThreadList`,
+    composer, etc.) into `srcjs/`.
+  - New root uses the official `<Thread>` driven by a Shiny
+    `ExternalStoreRuntime`; R still communicates via
+    `session$sendCustomMessage()` + `input$*` (unchanged bridge
+    protocol).
+  - Theme layer redone for Tailwind v4 tokens: `assistant_theme()`
+    colors inject scoped `--primary`/etc. CSS variables (any R color
+    format), each widget independently themed.
+
+### New ClaudeAgentSDK-aligned features
+
+  - **RStudio addin (`claude_addin()`)** — an “Claude Code Chat” addin
+    (Addins menu, or call `claude_addin()`) opens the chat in the
+    RStudio Viewer/dialog, rooted at the current project so Claude’s
+    agentic tools (Read/Edit/Bash/Grep) act on your files. The active
+    editor file + selection are injected as context via
+    `SystemPromptPreset(append=)` (appended to Claude Code’s preset, not
+    overriding it), so you can just ask “explain this” / “refactor the
+    selection”. Edits/shell commands are approval-gated
+    (`permission_mode = "default"`). Degrades to the browser when run
+    outside RStudio.
+
+  - **Slash control actions** (client-side, not sent to the AI),
+    dispatched by `make_claude_handler`’s auto-wired `action_handler`:
+    `/model` (set\_model), `/permissions` (set\_permission\_mode),
+    `/context` (get\_context\_usage), `/compact` (streaming
+    `send("/compact")` with progress), `/mcp` (get\_mcp\_status),
+    `/resume`, `/clear`, plus `fork`/`tag`/`stoptask`. Results feed back
+    into the action bubble.
+
+  - **Cost / usage footer** — `total_cost_usd`, tokens, turns, duration
+    from `ResultMessage`.
+
+  - **Subagent / Task progress cards** —
+    `TaskStarted/Progress/Notification/Updated`, with a per-task
+    **Stop** button (`stop_task`).
+
+  - **Rate-limit banner**, **system status line**, and **CLI command
+    auto-discovery** (`get_server_info` populates the slash palette).
+
+  - **Server-tool cards** — parses `server_tool_use` /
+    `advisor_tool_result` (stream path), with a server-tool badge.
+    (Forward-looking; dormant on backends that don’t emit these.)
+
+  - **Approval card** shows `PermissionRequestMessage` `title` /
+    `display_name` / `description`; permission-rule / add-directory
+    suggestions supported.
+
+  - **Per-thread cold-start indicator** — surfaces the `claude` CLI
+    subprocess connect on a thread’s first message; rendered inline,
+    cleared once connected.
+
+  - **`prewarm = FALSE`** (opt-in) — when enabled, pre-connects the
+    initial thread’s client at mount so its first message isn’t slowed
+    by the cold start. Off by default so app startup never blocks on a
+    backend connection (the default lazy connect happens on first
+    message).
+
+  - Tool cards restore the v0.1.0 look on top of the official
+    `ToolFallback`: `toolName(arg-summary)` title, per-tool icon
+    (`annotations.icon`), sub-agent nesting indent — all additive,
+    keeping the official chrome.
+
+### Feature parity carried over from 0.1.0
+
+  - Tool approval (side-channel), rich tool-result types (table / code /
+    markdown / image / file / sandboxed HTML), native source & image
+    message parts, artifacts side panel, message queue, timestamps,
+    thread-list sidebar, modal mode, inline thread rename, slash command
+    palette, and `@mention` tool discovery.
+
+### Bug fixes
+
+  - **React
+    [\#31](https://github.com/kaipingyang/shinyAssistantUI/issues/31)
+    crash on open** when loading history containing `file_path` tools —
+    a session-load `argsText` built with `jsonlite::toJSON()` (a
+    `json`-classed value) was emitted by Shiny as raw JSON (an object),
+    which `ToolFallback.Args` rendered as a React child. Now
+    `as.character()`’d.
+  - **Sidebar “…” menu opened off-screen** under React 18 — the vendored
+    `Button` lacked `forwardRef`, so radix could not measure the popover
+    anchor. Now forwards its ref.
+  - **Duplicate tool cards on approval** — the streaming tool\_use card
+    (keyed by tool\_use\_id) and the permission card (keyed by
+    request\_id) did not merge. The approval path now uses `tool_use_id`
+    for the card and `request_id` only for `approve_tool`/`deny_tool`.
+  - Tool cards render their args again and default to open (web-search
+    etc. now show as proper cards, not a bare “Used tool:” line).
+
+## shinyAssistantUI 0.1.0
+
+  - Initial release: `@assistant-ui/react` wrapped as a Shiny htmlwidget
+    with streaming output, slash commands, attachments, and tool-call
+    display; backend-agnostic (ClaudeAgentSDK, ellmer, or any R
+    backend).

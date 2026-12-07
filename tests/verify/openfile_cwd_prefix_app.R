@@ -4,6 +4,7 @@ library(shinyAssistantUI)
 
 fixture_root <- "/tmp/aui-openfile-cwd-prefix"
 project <- file.path(fixture_root, "ERP")
+fixture_project <- project
 unlink(fixture_root, recursive = TRUE, force = TRUE)
 dir.create(project, recursive = TRUE)
 live_name <- "\u4ea4\u63a5\u6587\u6863_xpt2sas\u5f02\u6b65\u5316.md"
@@ -27,6 +28,11 @@ server <- function(input, output, session) {
     handler = handler,
     persistence = "server",
     show_thread_list = TRUE,
+    # Plan 148: inline file references are clickable only after the backend confirms
+    # them; confirm with the same resolver the open uses.
+    file_reference_resolver = function(path, thread_id = NULL, project = NULL) {
+      shinyAssistantUI:::.addin_resolve_file_path(path, fixture_project)
+    },
     on_open_file = function(path, line = NULL) {
       value <- shinyAssistantUI:::.addin_resolve_file_path(path, project)
       resolved(if (is.null(value)) "<NULL>" else value)

@@ -1,11 +1,19 @@
 "use client";
 
-import { type ComponentProps, type FC, useMemo } from "react";
+import { type ComponentProps, type FC, useMemo, useRef, useState } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { cva, type VariantProps } from "class-variance-authority";
 import { diffLines } from "diff";
 
 import { cn } from "@/lib/utils";
+import {
+  PROGRESSIVE_CHUNK_LINES,
+  ProgressivePlaceholder,
+  progressiveEligible,
+  useMeasuredLineHeight,
+  useProgressiveChunks,
+  type ProgressiveOptions,
+} from "./progressive-lines";
 
 type DiffLineType = "add" | "del" | "normal";
 
@@ -434,6 +442,9 @@ export type DiffViewerProps = Partial<SyntaxHighlighterProps> &
     showStats?: boolean;
     className?: string;
     startLine?: number;
+    /** Plan 178: render the first 200 lines, the rest as they scroll into view. */
+    progressive?: ProgressiveOptions;
+    isRunning?: boolean;
   };
 
 function DiffViewer({
@@ -449,6 +460,8 @@ function DiffViewer({
   size,
   className,
   startLine = 1,
+  progressive,
+  isRunning = false,
 }: DiffViewerProps) {
   const diffPatch = patch ?? code;
 
@@ -475,6 +488,19 @@ function DiffViewer({
     return [];
   }, [diffPatch, oldFile, newFile, startLine]);
 
+  // Line numbers come from the complete diff; progressive mode only slices it.
+  const totalLines = parsedFiles.reduce((sum, file) => sum + file.lines.length, 0);
+  const eligible = viewMode === "unified" && parsedFiles.length === 1 &&
+    progressiveEligible(progressive, totalLines, isRunning);
+  const totalChunks = Math.max(1, Math.ceil(totalLines / PROGRESSIVE_CHUNK_LINES));
+  const { isRendered, complete, placeholderRef, showAll } = useProgressiveChunks(
+    totalChunks, eligible, progressive?.memoryKey,
+  );
+  const contentRef = useRef<HTMLDivElement>(null);
+  const lineHeight = useMeasuredLineHeight(contentRef, eligible && !complete, isRendered);
+  // Fixed at mount so the DOM structure never flips between layouts.
+  const [chunked] = useState(eligible);
+
   if (parsedFiles.length === 0) {
     return (
       <pre
@@ -492,6 +518,7 @@ function DiffViewer({
       data-view-mode={viewMode}
       data-variant={variant ?? "default"}
       data-size={size ?? "default"}
+      data-progressive-total={chunked ? totalLines : undefined}
       className={cn(diffViewerVariants({ variant, size }), className)}
     >
       {parsedFiles.map((file, fileIndex) => (
@@ -504,7 +531,11 @@ function DiffViewer({
             showIcon={showIcon}
             showStats={showStats}
           />
-          <div data-slot="diff-viewer-content" className="overflow-x-auto">
+          <div
+            ref={fileIndex === 0 ? contentRef : undefined}
+            data-slot="diff-viewer-content"
+            className="overflow-x-auto"
+          >
             {viewMode === "split"
               ? pairLinesForSplit(file.lines).map((pair, pairIndex) => (
                   <DiffViewerSplitLine
@@ -513,13 +544,40 @@ function DiffViewer({
                     showLineNumbers={showLineNumbers}
                   />
                 ))
-              : file.lines.map((line, lineIndex) => (
-                  <DiffViewerLine
-                    key={lineIndex}
-                    line={line}
-                    showLineNumbers={showLineNumbers}
-                  />
-                ))}
+              : chunked
+                ? Array.from({ length: totalChunks }, (_, chunkIndex) => {
+                    const start = chunkIndex * PROGRESSIVE_CHUNK_LINES;
+                    const slice = file.lines.slice(start, start + PROGRESSIVE_CHUNK_LINES);
+                    return isRendered(chunkIndex) ? (
+                      <div key={chunkIndex} data-progressive-chunk="true" data-progressive-lines={slice.length}>
+                        {slice.map((line, lineIndex) => (
+                          <DiffViewerLine
+                            key={start + lineIndex}
+                            line={line}
+                            showLineNumbers={showLineNumbers}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <ProgressivePlaceholder
+                        key={chunkIndex}
+                        placeholderRef={placeholderRef}
+                        index={chunkIndex}
+                        firstLine={start + 1}
+                        lines={slice.length}
+                        totalLines={totalLines}
+                        lineHeight={lineHeight}
+                        onShowAll={showAll}
+                      />
+                    );
+                  })
+                : file.lines.map((line, lineIndex) => (
+                    <DiffViewerLine
+                      key={lineIndex}
+                      line={line}
+                      showLineNumbers={showLineNumbers}
+                    />
+                  ))}
           </div>
         </div>
       ))}

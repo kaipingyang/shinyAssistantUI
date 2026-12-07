@@ -1,5 +1,7 @@
 # Plan 45 批3 无头验证:两档 composer 高度 → --composer-min-height 不同 + 自动增高仍在。
 suppressMessages({library(chromote); library(callr)})
+source("tests/verify/owned_process_cleanup.R")
+register_owned_process_cleanup()  # Plan 186: runner judged the shared Chromium a LEAK
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
 measure <- function(density, port) {

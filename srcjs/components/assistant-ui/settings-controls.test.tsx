@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ShinyConfigContext, type ShinyConfigCtx } from "../../shiny-config-context";
 import { PermissionModeControl, ThinkingControl, ModelPickerDialog, SidebarSettings } from "./settings-controls";
+import { InspectorProvider } from "../../inspector";
 
 const baseContext: ShinyConfigCtx = {
   tools: [], commands: [], actionItems: [], showTimestamps: false,
@@ -178,6 +179,93 @@ describe("SidebarSettings", () => {
     expect(setAutoStartCopilotApi).toHaveBeenCalledOnce();
     expect(setAutoStartCopilotApi).toHaveBeenCalledWith(false);
   });
+
+  it("links to the Performance panel instead of embedding live memory data (Plan 196)", () => {
+    const openTab = vi.fn();
+    const inspector = { open: false, tab: "activity" as const, available: ["activity", "performance"] as ("activity" | "performance")[], openTab, close: vi.fn() };
+    const context = ctxWith({ showPerformanceOrb: true, setShowPerformanceOrb: vi.fn() });
+    render(
+      <InspectorProvider value={inspector}>
+        <ShinyConfigContext.Provider value={context}><SidebarSettings /></ShinyConfigContext.Provider>
+      </InspectorProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("button", { name: "Memory monitor" })).toBeNull();
+    fireEvent.click(document.querySelector('[data-slot="aui_settings_open_performance"]') as HTMLButtonElement);
+    expect(openTab).toHaveBeenCalledWith("performance");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  });
+
+  it("shows confirmed diagnostics preference and truthful Job restart guidance", () => {
+    const setEnabled = vi.fn();
+    const context = ctxWith({
+      diagnosticsLogging: {
+        desired: false,
+        launchEnabled: false,
+        environmentOverride: "none",
+        launchKind: "job",
+        writerStartup: "off",
+        saving: false,
+        saveFailed: false,
+        setEnabled,
+      },
+    });
+    const rendered = render(
+      <ShinyConfigContext.Provider value={context}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const checkbox = screen.getByRole("checkbox", { name: "Save diagnostic logs" }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getByText("Logging was not requested for this process.")).toBeTruthy();
+    fireEvent.click(checkbox);
+    expect(setEnabled).toHaveBeenCalledWith(true);
+
+    rendered.rerender(
+      <ShinyConfigContext.Provider value={ctxWith({
+        diagnosticsLogging: {
+          ...context.diagnosticsLogging!, desired: true,
+        },
+      })}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    expect(screen.getByText(/Restart Background Job to apply this change/)).toBeTruthy();
+  });
+
+  it("shows the Performance Orb preference default-on and delegates immediate hide", () => {
+    const setShowPerformanceOrb = vi.fn();
+    render(<ShinyConfigContext.Provider value={ctxWith({
+      showPerformanceOrb: true,
+      setShowPerformanceOrb,
+    })}><SidebarSettings /></ShinyConfigContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const toggle = screen.getByRole("checkbox", { name: "Show Performance Orb" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    expect(setShowPerformanceOrb).toHaveBeenCalledWith(false);
+  });
+
+  it("distinguishes writer startup failure and environment override from restart", () => {
+    const context = ctxWith({
+      diagnosticsLogging: {
+        desired: true,
+        launchEnabled: true,
+        environmentOverride: "on",
+        launchKind: "foreground",
+        writerStartup: "failed",
+        saving: false,
+        saveFailed: false,
+        setEnabled: vi.fn(),
+      },
+    });
+    render(
+      <ShinyConfigContext.Provider value={context}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const checkbox = screen.getByRole("checkbox", { name: "Save diagnostic logs" }) as HTMLInputElement;
+    expect(checkbox.disabled).toBe(true);
+    expect(screen.getByText(/Logging could not start for this browser session/)).toBeTruthy();
+    expect(screen.getByText(/SHINYASSISTANTUI_DIAGNOSTICS controls startup/)).toBeTruthy();
+    expect(screen.queryByText(/Restart Background Job/)).toBeNull();
+  });
 });
 
 describe("ThinkingControl", () => {
@@ -232,30 +320,34 @@ describe("Assistant text size and constrained Settings layout", () => {
     expect(setAssistantTextSize).toHaveBeenCalledWith("compact");
   });
 
-  it("constrains the dialog to the sidebar and makes overflow scrollable", () => {
+  it("lays settings out as a page with a section list that jumps and closes on Escape or backdrop (Plan 196)", () => {
     const context = {
       ...baseContext,
       assistantTextSize: "medium",
       setAssistantTextSize: vi.fn(),
     } as ShinyConfigCtx;
     const { container } = render(
-      <div data-slot="aui_thread_sidebar" className="relative h-80">
+      <div className="aui-root relative h-96">
         <ShinyConfigContext.Provider value={context}>
           <SidebarSettings />
         </ShinyConfigContext.Provider>
       </div>,
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const wrapper = container.querySelector(".aui-sidebar-settings") as HTMLElement;
     const dialog = container.querySelector('[data-slot="aui_settings_dialog"]') as HTMLElement;
-    const header = container.querySelector('[data-slot="aui_settings_header"]') as HTMLElement;
-    expect(wrapper.className).not.toContain("relative");
-    expect(dialog.className).toContain("max-h-[calc(100%-4rem)]");
-    expect(dialog.className).toContain("overflow-y-auto");
-    expect(dialog.className).toContain("overscroll-contain");
-    expect(dialog.className).toContain("[scrollbar-gutter:stable]");
-    expect(header.className).toContain("sticky");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(container.querySelector('[data-slot="aui_settings_body"]')?.className).toContain("overflow-y-auto");
+    const nav = [...container.querySelectorAll('[data-slot="aui_settings_nav_item"]')].map((item) => item.getAttribute("data-section"));
+    expect(nav).toEqual(["appearance"]);  // only sections with content are listed
+    const appearance = container.querySelector('[data-section="appearance"]') as HTMLButtonElement;
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.click(appearance);
+    expect(appearance.getAttribute("aria-current")).toBe("true");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(container.querySelector('[data-slot="aui_settings_dialog"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.pointerDown(container.querySelector('[data-slot="aui_settings_backdrop"]') as HTMLElement);
+    expect(container.querySelector('[data-slot="aui_settings_dialog"]')).toBeNull();
   });
 });
 

@@ -44,6 +44,8 @@ test_that("开启同步 + 重选当前目录 都会导航 Files 面板（Bug2）
   )
 
   app <- .claude_chat_app(proj, options = list(), prewarm = FALSE)
+  # Stops the app's background workers and timers (OPT-023 single-process leak).
+  withr::defer(attr(app, "shinyAssistantUI_cleanup")())
   shiny::testServer(app$serverFuncSource(), {
     session$flushReact()
     server_args$on_toggle_files_pane_follow(TRUE)   # 开启 → 立即导航当前目录

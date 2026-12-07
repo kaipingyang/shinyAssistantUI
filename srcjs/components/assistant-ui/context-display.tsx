@@ -17,7 +17,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useShinyConfig } from "@/shiny-config-context";
+import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
 import {
   createContext,
   useContext,
@@ -417,7 +417,9 @@ export {
 };
 
 
-const ContextUsageUnavailable: FC = () => (
+const ContextUsageUnavailable: FC = () => {
+  const agentLabel = useAgentLabel();
+  return (
   <TooltipProvider>
     <Tooltip>
       <ContextDisplayTrigger
@@ -443,11 +445,12 @@ const ContextUsageUnavailable: FC = () => (
         <span className="font-mono tabular-nums">—</span>
       </ContextDisplayTrigger>
       <TooltipContent side="top" sideOffset={8}>
-        Context usage will appear after Claude reports it.
+        Context usage will appear after {agentLabel} reports it.
       </TooltipContent>
     </Tooltip>
   </TooltipProvider>
-);
+  );
+};
 
 // Shiny wrapper: keep a stable unknown affordance before the first real report
 // or after a host remount, but never invent a token count or denominator.

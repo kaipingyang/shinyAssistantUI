@@ -44,6 +44,31 @@ test_that("workspace snapshot annotates sessions with their owning project", {
   expect_identical(vapply(snapshot, `[[`, character(1), "projectLabel"), c(basename(one), basename(two)))
 })
 
+test_that("workspace snapshot includes the entire metadata catalog and older archived sessions", {
+  one <- withr::local_tempdir()
+  two <- withr::local_tempdir()
+  archive_path <- withr::local_tempfile(fileext = ".rds")
+  .write_archived_ids(archive_path, one, "old-140")
+  limits <- list()
+  fake_list <- function(directory, limit = 100L, archived_ids = character()) {
+    limits[[length(limits) + 1L]] <<- list(value = limit)
+    items <- lapply(seq_len(140L), function(i) list(
+      id = paste0("old-", i), title = paste("Session", i),
+      preview = paste("Catalog preview", i), archived = paste0("old-", i) %in% archived_ids
+    ))
+    if (is.null(limit)) items else utils::head(items, limit)
+  }
+  snapshot <- .workspace_session_snapshot(c(one, two), archive_path, fake_list)
+  expect_length(snapshot, 280L)
+  expect_length(limits, 2L)
+  expect_null(limits[[1L]]$value)
+  expect_null(limits[[2L]]$value)
+  expect_true(snapshot[[140L]]$archived)
+  expect_identical(snapshot[[140L]]$preview, "Catalog preview 140")
+  expect_identical(snapshot[[280L]]$project, normalizePath(two))
+  expect_identical(formals(list_claude_sessions)$limit, 100L)
+})
+
 test_that("assistant server snapshots project into the handler invocation", {
   calls <- list()
   handler <- function(message, thread_id, project, on_done, ...) {
@@ -199,6 +224,7 @@ test_that("chat app keeps ordinary defaults and enables workspace defaults", {
   )
 
   ordinary <- .claude_chat_app(project, options = list())
+  withr::defer(attr(ordinary, "shinyAssistantUI_cleanup")())  # OPT-023
   shiny::testServer(ordinary$serverFuncSource(), {
     session$flushReact()
     session$setInputs(chat_input_sessions_ready = list(ts = 1))
@@ -208,6 +234,7 @@ test_that("chat app keeps ordinary defaults and enables workspace defaults", {
     project, options = list(), workspace = TRUE,
     workspace_projects = other
   )
+  withr::defer(attr(workspace, "shinyAssistantUI_cleanup")())  # OPT-023
   shiny::testServer(workspace$serverFuncSource(), {
     session$flushReact()
     session$setInputs(chat_input_sessions_ready = list(ts = 2))
@@ -251,6 +278,9 @@ test_that("selecting a new Workspace project prepends it without reordering exis
 })
 
 test_that("background job preserves workspace spec and display name", {
+  # The default log factory writes under HOME: keep it in a temp folder.
+  temp_home <- withr::local_tempdir()
+  withr::local_envvar(HOME = temp_home, SHINYASSISTANTUI_HOME = file.path(temp_home, ".shinyassistantui"))
   seen <- new.env(parent = emptyenv())
   spec <- list(
     project = "/workspace/one",
@@ -270,11 +300,14 @@ test_that("background job preserves workspace spec and display name", {
     wait_ready = function(...) TRUE
   )
 
+  withr::defer(.claude_bg_remove_startup_dir(seen$working_dir))
   roundtrip <- readRDS(result$spec_path)
   expect_true(roundtrip$workspace)
+  expect_identical(roundtrip$project, spec$project)
   expect_identical(roundtrip$workspace_projects, spec$workspace_projects)
+  expect_identical(roundtrip$.claude_bg_startup_dir, seen$working_dir)
   expect_identical(seen$name, "Claude Workspace")
-  expect_identical(seen$working_dir, spec$project)
+  expect_false(.claude_bg_path_within(seen$working_dir, spec$project))
 })
 
 
@@ -301,7 +334,7 @@ test_that("Claude handler resolves cwd from the submitted thread project", {
     },
     .claude_drain_timeout_seconds = function() 0
   )
-  handler <- make_claude_handler(
+  handler <- local_claude_handler(
     options = list(
       permission_mode = "default",
       permission_prompt_tool_name = "stdio",
@@ -407,6 +440,23 @@ test_that("compatible callbacks preserve legacy positional prefixes", {
       list(thread_id = "thread-a", project = "/work/a")
     ),
     "/work/a"
+  )
+})
+
+test_that("compatible callbacks retain explicit NULL instead of shifting later protocol fields", {
+  expect_identical(
+    .call_compatible_callback(
+      function(path, project = "default") list(path, project),
+      list(path = "exists.R", thread_id = "history", project = NULL)
+    ),
+    list("exists.R", NULL)
+  )
+  expect_identical(
+    .call_compatible_callback(
+      function(p, l = 99L) list(p, l),
+      list(path = "exists.R", line = NULL, thread_id = "history")
+    ),
+    list("exists.R", NULL)
   )
 })
 

@@ -4,7 +4,7 @@
 # but NEVER ellmer/codeagent/curl.
 #   Round A (approve): a gated tool must fire (req_approval) AND the file appears.
 #   Round B (deny):    the gated tool fires but the file must NOT appear.
-HOME_LIB <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+HOME_LIB <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 .libPaths(c(HOME_LIB, .Library))
 suppressMessages({ library(shinyAssistantUI); library(promises); library(later) })
 `%||%` <- function(x,y) if(is.null(x))y else x

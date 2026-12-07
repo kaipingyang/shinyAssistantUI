@@ -1,4 +1,4 @@
-import { useEffect, forwardRef, lazy, Suspense, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, forwardRef, lazy, Suspense, type ReactNode } from "react";
 import { AssistantRuntimeProvider, AssistantModalPrimitive } from "@assistant-ui/react";
 
 // Build-time flag (vite define, default false). When false, the devtools dynamic import below
@@ -15,13 +15,35 @@ import { Thread } from "@/components/assistant-ui/thread";
 import { ThreadList } from "@/components/assistant-ui/thread-list";
 import { ThreadSidebar, SidebarToggleButton, useSidebarCollapse } from "@/components/assistant-ui/thread-sidebar";
 import { SidebarSettings } from "@/components/assistant-ui/settings-controls";
+import { parseAddinVersionAddon } from "./addin-version-addon";
+import { useBootScreen } from "./boot-screen";
 import { WorkingDirBar } from "@/components/assistant-ui/working-dir-bar";
 import { useShinyRuntime } from "./runtime";
-import { mergeSlashCommands } from "./helpers";
+import { mergeSlashCommands, resolveAgentLabel } from "./helpers";
 import { ShinyToolFallback } from "./shiny-tool-fallback";
-import { ArtifactPanel } from "./artifact-panel";
+import { ArtifactsTab } from "./components/assistant-ui/artifacts-tab";
 import { registerApprovalHandler, unregisterApprovalHandler } from "./approval-registry";
 import { ShinyConfigContext } from "./shiny-config-context";
+import { PerformanceOrb } from "./performance-orb";
+import { MessageJumpContext, createMessageJumpStore } from "./message-jump";
+import { useKiroCli } from "./kiro-cli-addon";
+import { useViewerZoom } from "./viewer-zoom-addon";
+import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
+import { useAddinQuit } from "./addin-quit-addon";
+import { useConnectionRecovery } from "./connection-recovery";
+import { parseViewerRestoreTarget, useViewerRestore, usePageViewReport } from "./viewer-restore";
+import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
+import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
+import { usePackageWatch } from "./package-watch-addon";
+import {
+  InspectorDrawer, InspectorProvider, InspectorToggleButton, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
+  type InspectorTab,
+} from "./inspector";
+import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
+import { PerformanceTab } from "./performance-orb";
+import { ShinyMcpTab } from "./components/assistant-ui/mcp-status";
+import { ShinyContextTab } from "./components/assistant-ui/context-view";
+import { AddinStoppedScreen, QuitAddinButton } from "./components/assistant-ui/quit-addin-button";
 
 // Dev-only(默认关):在浏览器加 `?aui-devtools=1`(或 config.devtools=TRUE)时,挂载官方
 // @assistant-ui/react-devtools 的浮层 modal,便于迁移期检查 ExternalStore 运行时/消息 parts。
@@ -59,8 +81,52 @@ const ModalButton = forwardRef<HTMLButtonElement, { "data-state"?: "open" | "clo
 );
 ModalButton.displayName = "ModalButton";
 
+const StableToolGroup = ({ children }: { children?: ReactNode }) => (
+  <div className="aui-tool-group flex flex-col gap-2">{children}</div>
+);
+StableToolGroup.displayName = "StableToolGroup";
+
 export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const rt = useShinyRuntime(inputId, config);
+  const kiroCli = useKiroCli(inputId, config);
+  // OPT-024: RStudio Viewer fullscreen toggle (addin in the Viewer pane only).
+  const viewerZoom = useViewerZoom(inputId, config);
+  const addinQuit = useAddinQuit(inputId, config);
+  // Plan 210: the package was reinstalled while this addin runs.
+  const packageWatch = usePackageWatch(inputId, config);
+  // Plan 201: tell the Job when the IDE page unloads, so it can show this page again.
+  useViewerRestore(inputId, config);
+  // Plan 211: tell the Job which conversation this page shows, so a restored page reopens it.
+  usePageViewReport(inputId, config, rt.runtime.thread.composer, rt.currentThreadId, rt.currentProject);
+  // LOCAL-010: remove the addin page's boot screen once mounted (after the restored
+  // conversation's history when this page came back through the Viewer restore).
+  const restoreThreadId = useMemo(() => parseViewerRestoreTarget(config)?.threadId ?? null, [config]);
+  const messageCount = useSyncExternalStore(
+    useCallback((notify: () => void) => rt.runtime.thread.subscribe(notify), [rt.runtime]),
+    () => rt.runtime.thread.getState().messages.length,
+  );
+  useBootScreen(restoreThreadId, { currentThreadId: rt.currentThreadId, readingHistory: rt.readingHistory, messageCount });
+  // Plan 196: right-hand inspector drawer (Activity, Performance).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inspectorTabs: InspectorTab[] = ["activity"];
+  if (rt.contextView) inspectorTabs.push("context");
+  if (rt.mcp) inspectorTabs.push("mcp");
+  if (rt.artifacts.length > 0) inspectorTabs.push("artifacts");
+  if (rt.performanceOrbController) inspectorTabs.push("performance");
+  const inspector = useInspectorState(inspectorTabs);
+  const inspectorMode = useInspectorMode(rootRef);
+  // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
+  const openInspectorTab = inspector.openTab;
+  useEffect(() => {
+    if (rt.activeArtifactId) openInspectorTab("artifacts");
+  }, [rt.activeArtifactId, openInspectorTab]);
+  useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
+  // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
+  const connection = useConnectionRecovery(
+    config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
+  );
+  // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
+  const [jumpStore] = useState(createMessageJumpStore);
 
   useEffect(() => {
     registerApprovalHandler(inputId, rt.sendToolApproval);
@@ -86,8 +152,13 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     }
   }, [config?.latex]);
 
-  const activeArtifact = rt.artifacts.find((a) => a.id === rt.activeArtifactId) ?? null;
   const showThreadList = config?.show_thread_list === true;
+  const orbActivity = rt.runPhase === "running"
+    ? (rt.runStage === "finalizing" ? "Finalizing" : "Streaming")
+    : rt.runPhase === "queued" ? "Queued"
+      : rt.runPhase === "connecting" ? "Connecting"
+        : rt.warming ? "Warming"
+          : "Idle";
   const isModal = config?.modal === true;
   // 侧栏默认展开：用户经常需要从历史列表里选会话，打开就该看得到。
   // 折叠只在本会话有效、不持久化（不传 storageKey），因此每次重开 addin 都回到展开态；
@@ -107,16 +178,22 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     actionItems,
     showTimestamps: config?.show_timestamps === true,
     workspaceMode: rt.workspaceMode,
+    currentThreadId: rt.currentThreadId,
+    dispatchA2uiAction: rt.dispatchA2uiAction,
     onEnqueue: rt.enqueueMessage,
     submissionRevision: rt.submissionRevision,
     onRename: rt.renameThread,
     onInvokeAction: rt.invokeAction,
-    onOpenFile: rt.openFile,
+    onOpenFile: rt.fileOpeningEnabled ? rt.openFile : undefined,
+    fileReferences: rt.fileReferences,
     onRunInConsole: rt.consoleRunEnabled ? rt.runInConsole : undefined,
     blockingAction: rt.blockingAction,
     permissionMode: rt.permissionMode,
     thinking: rt.thinking,
     model: rt.model,
+    mcp: rt.mcp,
+    contextView: rt.contextView,
+    artifactCount: rt.artifacts.length,
     ideContext: rt.ideContext,
     selectionVisible: rt.selectionVisible,
     setSelectionVisible: rt.setSelectionVisible,
@@ -124,7 +201,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     workspaceMentions: rt.workspaceMentions,
     searchWorkspace: rt.searchWorkspace,
     lazyToolResults: rt.lazyToolResults,
+    lazyFullText: rt.lazyFullText,
     readingHistory: rt.readingHistory,
+    historyIndexing: rt.historyIndexing,
+    historyStalled: rt.historyStalled,
+    retryHistory: rt.retryHistory,
     historyHasMore: rt.historyHasMore,
     loadingOlder: rt.loadingOlder,
     loadOlderHistory: rt.loadOlderHistory,
@@ -141,6 +222,15 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     rateLimit: rt.rateLimit,
     statusText: rt.statusText,
     serviceState: rt.serviceState,
+    claudeKiro: rt.claudeKiro,
+    kiroCli,
+    runROutputReview: rt.runROutputReview,
+    memoryMonitor: rt.memoryMonitor,
+    diagnosticsLogging: rt.diagnosticsLogging,
+    showPerformanceOrb: rt.showPerformanceOrb,
+    setShowPerformanceOrb: rt.setShowPerformanceOrb,
+    performanceOrbController: rt.performanceOrbController,
+    recordOwnedMarkdownPreprocess: rt.recordOwnedMarkdownPreprocess,
     pendingServiceSubmissions: rt.pendingServiceSubmissions,
     retryService: rt.retryService,
     cancelPendingServiceSubmissions: rt.cancelPendingSubmissions,
@@ -153,12 +243,18 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     warmingLabel: config?.warming_label as string | undefined,
     welcomeMessage: config?.welcome_message as string | undefined,
     stopTask: rt.stopTask,
+    // Plan 191: background activity bar and the interrupted-turn notice.
+    backgroundActivity: rt.backgroundActivity,
+    interruptedTurn: rt.interruptedTurn,
+    resumeInterruptedTurn: rt.resumeInterruptedTurn,
+    dismissInterruptedTurn: rt.dismissInterruptedTurn,
     forkThread: rt.forkThread,
     // 折叠时主面板左上角浮着展开按钮 → 让"当前提问"框左侧留白，二者并排不重叠
     sidebarCollapsed: showThreadList && sidebar.collapsed,
     // 工作目录选择器（addin）
     workingDir: rt.workingDir,
     gitBranch: rt.gitBranch,
+    currentProject: rt.currentProject,
     recentDirs: rt.recentDirs,
     nativePicker: rt.nativePicker,
     pickWorkingDir: rt.pickWorkingDir,
@@ -182,6 +278,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     setAssistantTextSize: rt.setAssistantTextSize,
     runREnabled: rt.runREnabled,
     setRunREnabled: rt.setRunREnabled,
+    agentLabel: resolveAgentLabel(config),
+    addinVersion: parseAddinVersionAddon(config),
     showClaudeEditsInRStudio: rt.showClaudeEditsInRStudio,
     setShowClaudeEditsInRStudio: rt.setShowClaudeEditsInRStudio,
     autoStartCopilotApi: rt.autoStartCopilotApi,
@@ -193,9 +291,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     <Thread
       components={{
         ToolFallback: ShinyToolFallback,
-        ToolGroup: ({ children }: { children?: ReactNode }) => (
-          <div className="aui-tool-group flex flex-col gap-2">{children}</div>
-        ),
+        ToolGroup: StableToolGroup,
       }}
     />
   );
@@ -214,7 +310,16 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
               sideOffset={16}
               className="aui-root bg-popover text-popover-foreground z-50 h-[500px] w-[400px] overflow-clip rounded-xl border p-0 shadow-md outline-none"
             >
-              <div className="flex h-full flex-col">{threadEl}</div>
+              <div className="relative flex h-full flex-col">
+                {threadEl}
+                {rt.showPerformanceOrb && rt.performanceOrbController && (
+                  <PerformanceOrb
+                    controller={rt.performanceOrbController}
+                    memoryMonitor={rt.memoryMonitor}
+                    activity={orbActivity}
+                  />
+                )}
+              </div>
             </AssistantModalPrimitive.Content>
           </AssistantModalPrimitive.Root>
           <ShinyDevTools config={config ?? {}} />
@@ -226,9 +331,21 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   return (
     <AssistantRuntimeProvider runtime={rt.runtime}>
       <ShinyConfigContext.Provider value={cfgValue}>
-        <div className="aui-root flex h-full min-h-0">
+        <MessageJumpContext.Provider value={jumpStore}>
+        <InspectorProvider value={inspector}>
+        <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
+          <AddinStoppedScreen view={addinQuit} />
+          <ConnectionLostBanner recovery={connection} />
+          <PackageChangedBanner status={packageWatch} quit={addinQuit}
+            activeReplies={rt.activeReplyCount} backgroundTasks={rt.backgroundTaskCount} />
           {showThreadList && (
-            <ThreadSidebar collapsed={sidebar.collapsed} onToggle={sidebar.toggle}>
+            <ThreadSidebar
+              collapsed={sidebar.collapsed}
+              onToggle={sidebar.toggle}
+              headerStart={<QuitAddinButton view={addinQuit} activeReplies={rt.activeReplyCount}
+                backgroundTasks={rt.backgroundTaskCount} />}
+              headerActions={<ViewerZoomButton view={viewerZoom} />}
+            >
               <WorkingDirBar />
               <div className="min-h-0 flex-1">
                 <ThreadList />
@@ -237,21 +354,55 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             </ThreadSidebar>
           )}
           <div className="relative min-h-0 min-w-0 flex-1">
-            {showThreadList && sidebar.collapsed && (
-              <SidebarToggleButton
-                collapsed
-                onToggle={sidebar.toggle}
-                className="bg-background/80 absolute start-2 top-2 z-30 border shadow-sm backdrop-blur"
-              />
+            {((showThreadList && sidebar.collapsed) || (!showThreadList && (viewerZoom || addinQuit))) && (
+              <div className="absolute start-2 top-2 z-30 flex items-center gap-1">
+                {/* Plan 202: Quit first, at the far left of the addin. */}
+                <QuitAddinButton
+                  view={addinQuit}
+                  activeReplies={rt.activeReplyCount}
+                  backgroundTasks={rt.backgroundTaskCount}
+                  className="bg-background/80 border shadow-sm backdrop-blur"
+                />
+                {showThreadList && (
+                  <SidebarToggleButton
+                    collapsed
+                    onToggle={sidebar.toggle}
+                    className="bg-background/80 border shadow-sm backdrop-blur"
+                  />
+                )}
+                <ViewerZoomButton
+                  view={viewerZoom}
+                  className="bg-background/80 border shadow-sm backdrop-blur"
+                />
+              </div>
+            )}
+            {/* Plan 202: the inspector's toggle mirrors the sidebar's, top right. */}
+            {(showThreadList || viewerZoom || addinQuit) && (
+              <div className="absolute end-2 top-2 z-30 flex items-center">
+                <InspectorToggleButton api={inspector}
+                  className="bg-background/80 border shadow-sm backdrop-blur" />
+              </div>
             )}
             {threadEl}
+            {rt.showPerformanceOrb && rt.performanceOrbController && (
+              <PerformanceOrb
+                controller={rt.performanceOrbController}
+                memoryMonitor={rt.memoryMonitor}
+                activity={orbActivity}
+                detailsInDrawer={inspector.open && inspector.tab === "performance"}
+                onOpenPanel={() => inspector.openTab("performance")}
+              />
+            )}
           </div>
-          {activeArtifact && (
-            <div className="w-[45%] min-w-[320px] shrink-0">
-              <ArtifactPanel artifact={activeArtifact} onClose={rt.closeArtifact} />
-            </div>
-          )}
+          <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
+            ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
+            : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
+            : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
+                onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
+            : <ShinyActivityTab />} />
         </div>
+        </InspectorProvider>
+        </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />
       </ShinyConfigContext.Provider>
     </AssistantRuntimeProvider>

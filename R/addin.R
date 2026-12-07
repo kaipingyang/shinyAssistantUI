@@ -26,6 +26,28 @@
            error = function(e) FALSE)
 }
 
+# Run an RStudio dialog (folder/file picker) from the background Job and wait for
+# the user. rstudioapi's job-to-IDE call gives up after `rstudioapi.remote.timeout`
+# (10 s by default); a slower pick then failed silently and its answer, written
+# later, was read by the *next* call, so switching folders needed a second click.
+# Wait as long as a person may take, and drop a stale answer left by an earlier
+# timed-out call. Returns the single non-empty string chosen, or NULL.
+.addin_rstudio_dialog <- function(select, timeout = 600) {
+  stale <- Sys.getenv("RSTUDIOAPI_IPC_RESPONSE_FILE", unset = "")
+  if (nzchar(stale) && file.exists(stale)) unlink(stale)
+  old <- options(rstudioapi.remote.timeout = timeout)
+  on.exit(options(old), add = TRUE)
+  picked <- tryCatch(select(), error = function(e) NULL)
+  if (is.character(picked) && length(picked) == 1L && !is.na(picked) && nzchar(picked)) picked else NULL
+}
+
+.addin_select_directory <- function(path = NULL,
+                                    select = function() rstudioapi::selectDirectory(
+                                      caption = "Select working directory", path = path),
+                                    timeout = 600) {
+  .addin_rstudio_dialog(select, timeout = timeout)
+}
+
 # 延迟一拍再导航 Files 面板：修复"selectDirectory 模态返回后紧跟 filesPaneNavigate 被吞"
 # (background job 里两个子进程 rstudioapi 调用相邻时,第二个不被主会话处理)。用 later 在
 # 下一个事件循环 tick 执行,让模态的 RPC 上下文完全退出;收藏/手输路径(无模态)也照常工作。
@@ -99,15 +121,153 @@
 #' @return A [shiny::shinyApp] object.
 #' @keywords internal
 #' @noRd
+.claude_once_handler_cleanup <- function(handler) {
+  cleaned <- FALSE
+  function() {
+    if (cleaned) return(invisible(FALSE))
+    cleaned <<- TRUE
+    adapter <- .addin_as_adapter(handler)
+    if (adapter_supports(adapter, "cleanup")) {
+      .run_handler_cleanup(function() .addin_adapter_call(adapter, "cleanup"))
+    } else if (!identical(adapter$id, "claude") && adapter_supports(adapter, "teardown")) {
+      # Kiro (spec 3.1): no `cleanup`; `teardown` closes every ACP process.
+      .run_handler_cleanup(function() .addin_adapter_call(adapter, "teardown"))
+    }
+    invisible(TRUE)
+  }
+}
+
+# Apply only the current-process effects that historically accompanied addin
+# setting callbacks. Durable state and frontend canonical state are updated by
+# the CAS coordinator; diagnostics deliberately remains restart-bound.
+.apply_addin_setting_side_effect <- function(
+    field, value, handler = NULL, copilot_plugins = list(),
+    run_r_available = TRUE, adapter = NULL, diagnostics_service = NULL) {
+  normalized <- .addin_setting_value(field, value, invalid_default = FALSE)
+  if (is.null(normalized)) return(FALSE)
+  invoke <- function(callback, ...) {
+    if (!is.function(callback)) return(invisible(FALSE))
+    tryCatch({ callback(...); TRUE }, error = function(error) FALSE)
+  }
+  plugins <- if (is.environment(copilot_plugins)) {
+    mget(ls(copilot_plugins, all.names = TRUE), envir = copilot_plugins,
+         inherits = FALSE)
+  } else if (is.list(copilot_plugins)) {
+    copilot_plugins
+  } else {
+    list()
+  }
+  if (identical(field, "autoStartCopilotApi")) {
+    for (plugin in plugins) {
+      setter <- if (is.list(plugin)) plugin$set_auto_start else NULL
+      invoke(setter, isTRUE(normalized))
+    }
+  } else if (identical(field, "defaultPermissionMode")) {
+    .addin_adapter_call(adapter %||% .addin_as_adapter(handler),
+                        "set_permission_mode", normalized,
+                        diagnostics_service = diagnostics_service)
+  } else if (identical(field, "runREnabled") && isTRUE(run_r_available)) {
+    .addin_adapter_call(adapter %||% .addin_as_adapter(handler),
+                        "set_run_r_enabled", isTRUE(normalized),
+                        diagnostics_service = diagnostics_service)
+  }
+  TRUE
+}
+
+.addin_diagnostics_launch_config <- function(
+    launch_values, diagnostics_service = NULL,
+    captured_diagnostics = list(), launch_kind = c("job", "foreground")) {
+  launch_kind <- match.arg(launch_kind)
+  launch_enabled <- is.list(launch_values) &&
+    is.list(launch_values$diagnostics) &&
+    isTRUE(launch_values$diagnostics$enabled)
+  service_snapshot <- if (is.list(diagnostics_service) &&
+      is.function(diagnostics_service$snapshot)) {
+    tryCatch(diagnostics_service$snapshot(), error = function(error) NULL)
+  } else {
+    NULL
+  }
+  service_state <- if (is.list(service_snapshot) &&
+      is.character(service_snapshot$state) && length(service_snapshot$state) == 1L) {
+    service_snapshot$state[[1L]]
+  } else {
+    "failed"
+  }
+  writer_startup <- if (!launch_enabled) {
+    "off"
+  } else if (identical(service_state, "started")) {
+    "started"
+  } else if (identical(service_state, "pending")) {
+    "pending"
+  } else {
+    "failed"
+  }
+  environment_override <- if (identical(captured_diagnostics$source, "env")) {
+    if (isTRUE(captured_diagnostics$value)) "on" else "off"
+  } else {
+    "none"
+  }
+  list(
+    version = 2L,
+    launchEnabled = launch_enabled,
+    environmentOverride = environment_override,
+    launchKind = launch_kind,
+    writerStartup = writer_startup
+  )
+}
+
 .claude_chat_app <- function(project, ctx = NULL, options = NULL,
                               permission_mode = "default", prewarm = TRUE,
                               models = NULL, console_url = NULL,
                               workspace = FALSE, workspace_projects = NULL,
-                              lifecycle_nonce = NULL, lifecycle_mode = NULL) {
-  if (!requireNamespace("ClaudeAgentSDK", quietly = TRUE))
+                              lifecycle_nonce = NULL, lifecycle_mode = NULL,
+                              memory_guard_config = NULL,
+                              memory_sampler = NULL,
+                              diagnostics = NULL,
+                              launch_contract = NULL,
+                              backend = "claude",
+                              viewer_pane = NULL,
+                              viewer_restore_request = NULL,
+                              package_watch = NULL) {
+  # OPT-024: `viewer_pane` = the page is shown in the RStudio Viewer pane. NULL (the
+  # Background Job app, always opened with rstudioapi::viewer()) means "when RStudio
+  # is available"; the foreground gadget passes viewer == "pane".
+  # Spec addin-backend-decoupling 3.1: the same shell serves Claude (default,
+  # unchanged) and Kiro. Claude-only construction stays in the Claude branch.
+  backend <- match.arg(backend, c("claude", "kiro"))
+  is_claude <- identical(backend, "claude")
+  # LOCAL-011: read once per app (find.package + DESCRIPTION), not per page.
+  version_info <- tryCatch(.aui_addin_version_info(backend, workspace),
+                           error = function(e) list(package = "unknown", mode = "", library = "other library"))
+  if (is_claude && !requireNamespace("ClaudeAgentSDK", quietly = TRUE))
     stop("The Claude Code addin needs the 'ClaudeAgentSDK' package. Install it first.",
          call. = FALSE)
-  if (is.null(options)) {
+  kiro_cli_service <- NULL
+  if (!is_claude) {
+    # Kiro process options (command / args / env); `mcp_servers` (shell format)
+    # are user servers merged with the shell's run_r / ui servers below.
+    options <- if (is.list(options)) options else list()
+    kiro_command <- .kiro_addin_command(options)
+    kiro_cli_available <- function() .kiro_cli_available(kiro_command)
+    if (!isTRUE(kiro_cli_available())) message(.kiro_cli_missing_message(kiro_command))
+    # OPT-022: the default launch needs a v3-engine kiro-cli (probe cached by
+    # path + mtime); custom `options$args` mean the caller owns the ACP launch.
+    app_env <- environment()
+    kiro_cli_service <- if (is.null(options$args)) {
+      .new_kiro_cli_service(
+        command = kiro_command,
+        # After a successful upgrade: stop the old Kiro processes (new ones
+        # start with the new CLI; each browser session prewarms its project).
+        on_upgraded = function() {
+          current <- get0("adapter", envir = app_env, inherits = FALSE)
+          if (is.list(current) && is.function(current$teardown)) current$teardown()
+        }
+      )
+    } else NULL
+    kiro_cli_gate <- function() if (is.null(kiro_cli_service)) NULL else kiro_cli_service$gate()
+    gate_text <- kiro_cli_gate()
+    if (!is.null(gate_text)) message(gate_text)
+  } else if (is.null(options)) {
     options <- ClaudeAgentSDK::ClaudeAgentOptions(
       cwd                         = project,
       system_prompt               = ClaudeAgentSDK::SystemPromptPreset(
@@ -117,21 +277,102 @@
       include_partial_messages    = TRUE
     )
   }
-  .migrate_addin_storage()
+  # Plan 176: reconcile old-file drift (cheap stats) and pin this process to the
+  # layout it starts with; background migration starts in onStart, never here.
+  .aui_storage_startup(pin = TRUE)
+  if (!.aui_layout_complete()) .migrate_addin_storage()
   # Plan 45/46:持久化 UI 偏好 —— 合并到 ~/.claude_addin/addin_settings.json(JSON,可手改)。
   # 首次运行若发现旧的 *_.rds 偏好,一次性迁移进 json 并删除旧文件(老用户无感)。
   .migrate_addin_settings()
+  settings_document <- .read_addin_settings_document()
   settings_state <- new.env(parent = emptyenv())
-  settings_state$v <- .read_addin_settings()
-  options$permission_mode <- settings_state$v$defaultPermissionMode  # handler 初始 + 新线程默认
+  settings_state$v <- settings_document$settings
+  settings_state$revisions <- settings_document$revisions
+  if (is.null(settings_state$revisions)) {
+    settings_state$revisions <- setNames(
+      as.list(rep(0, length(.addin_settings_fields()))), .addin_settings_fields()
+    )
+  }
+  if (is.null(launch_contract)) {
+    launch_contract <- .capture_addin_launch_contract(
+      settings_state$v, settings_state$revisions
+    )
+  }
+  launch_values <- .resolve_addin_launch_contract(
+    launch_contract,
+    diagnostics_override = if (is.null(diagnostics)) NULL else {
+      isTRUE(diagnostics) || (is.list(diagnostics) && isTRUE(diagnostics$enabled))
+    }
+  )
+  diagnostics_config <- if (!is.null(diagnostics)) diagnostics else launch_values$diagnostics
+  diagnostics_service <- if (isTRUE(diagnostics_config) ||
+      (is.list(diagnostics_config) && isTRUE(diagnostics_config$enabled))) {
+    tryCatch(.new_diagnostics_service(diagnostics_config), error = function(error) NULL)
+  } else NULL
+  # Plan 201: one restorer per Job app (process), shared by all of its pages.
+  # `viewer_restore_request`: the Job's request file (see .viewer_restore_request_path);
+  # the main session's watcher shows the page again.
+  viewer_restore <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
+                        !is.na(viewer_restore_request) && nzchar(viewer_restore_request)) {
+    grace <- .viewer_restore_grace_secs()
+    .new_viewer_restore(
+      reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
+      emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
+      grace = grace,
+      allow = function() .aui_package_watch_allows_restore(package_watch)
+    )
+  } else NULL
+  # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
+  network_watch <- if (!is.null(viewer_restore)) .new_network_watch() else NULL
+  # Plan 210: package-change events go to diagnostics too.
+  if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
+    package_watch$set_emit(diagnostics_service$emit)
+  export_capability <- .diagnostics_export_capability()
+  export_root <- .normalize_diagnostics_config(
+    if (isTRUE(diagnostics_config)) list(enabled = TRUE) else diagnostics_config %||% list(enabled = TRUE),
+    sample_uniform = function() 0
+  )$directory %||% .diagnostics_default_dir()
+  support_bundle_controller <- if (isTRUE(export_capability$available))
+    .new_support_bundle_controller(export_root) else NULL
+  handler <- NULL
+  adapter <- NULL
+  run_r_server <- NULL
+  copilot_plugins <- new.env(hash = TRUE, parent = emptyenv())
+  copilot_plugin_serial <- 0L
+  apply_confirmed_setting <- function(field, value) {
+    .apply_addin_setting_side_effect(
+      field, value, handler = handler, copilot_plugins = copilot_plugins,
+      run_r_available = !is.null(run_r_server), adapter = adapter,
+      diagnostics_service = diagnostics_service
+    )
+  }
+  settings_coordinator <- .new_addin_settings_coordinator(
+    document = settings_document,
+    transact = function(field, expected_revision, value) {
+      tx <- .transact_addin_setting(field, expected_revision, value)
+      if (isTRUE(tx$ok)) {
+        settings_state$v <- tx$settings
+        settings_state$revisions <- .read_addin_settings_document()$revisions
+      }
+      tx
+    },
+    on_confirmed = function(field, value, transaction) {
+      apply_confirmed_setting(field, value)
+    }
+  )
+  if (is_claude) {
+    options$permission_mode <- settings_state$v$defaultPermissionMode  # handler initial + new-thread default
+  }
   # session_map stored in user home to survive project switches
-  session_map_path <- .claude_addin_path("session_map.rds")
+  # (claude/ in the new layout; tool_decisions/tool_metadata follow its directory)
+  session_map_path <- .aui_storage_path("session_map")
   # 归档软隐藏存储（per-project，存于 home 以跨会话保留）
-  archived_path <- .claude_addin_path("archived.rds")
+  # Plan 176: per backend in the new layout (claude/ or kiro/archived.rds).
+  archived_path <- .aui_storage_path("archived", backend = backend)
   # Ordinary Chat keeps its historical single mutable cwd. Workspace uses a
   # thread-bound router so changing the selected project cannot reroute existing
   # or queued conversations.
-  projects_path <- .claude_addin_path("projects.rds")
+  projects_path <- .aui_storage_path("projects")
   dir_state <- new.env(parent = emptyenv())
   dir_state$cwd <- project
   workspace_router <- if (isTRUE(workspace)) {
@@ -153,7 +394,7 @@
   # Files 面板跟随偏好（持久化，默认 TRUE）：切目录时是否同步 RStudio Files 面板。
   follow_pref <- new.env(parent = emptyenv())
   follow_pref$on <- {
-    p <- .claude_addin_path("follow_files.rds")
+    p <- .aui_storage_path("follow_files")
     v <- if (file.exists(p)) tryCatch(readRDS(p), error = function(e) TRUE) else TRUE
     if (is.logical(v) && length(v) == 1L && !is.na(v)) v else TRUE
   }
@@ -161,21 +402,136 @@
   # 工具注入 options$mcp_servers,让 Claude 能在你的活 .GlobalEnv 执行 R(经角度 A
   # env-server,可见)。gadget 模式无 console_url → run_r_server 为 NULL,不注册。
   run_r_server <- if (!is.null(console_url)) .addin_run_r_server(console_url) else NULL
+  # Spec addin-backend-decoupling 1.4: shell MCP servers (run_r, ui) are converted
+  # by the backend. The handler (and so the adapter) does not exist yet because it
+  # captures these options, so the handler-independent Claude part is used here.
+  # Kiro keeps the shell format here; its adapter converts per thread (ACP).
+  backend_static <- if (is_claude) .claude_backend_static() else
+    list(id = "kiro", mcp_config = function(servers) servers)
+  # Plan 163: run_r output is reviewed in the browser before it reaches Claude.
+  # The URL is always passed: if the endpoint cannot start, requests fail and the
+  # subprocess declines to share the output (fail closed).
+  run_r_review_service <- NULL
+  run_r_review_server <- NULL
   if (!is.null(run_r_server)) {
-    ms <- options$mcp_servers %||% list()
-    ms[["r_session"]] <- run_r_server
-    options$mcp_servers <- ms
+    run_r_review_service <- .new_run_r_review_service(
+      enabled = function() .read_run_r_output_review_enabled()
+    )
+    review_url <- paste0("ipc://", tempfile("claude-addin-review-", fileext = ".sock"))
+    run_r_review_server <- .start_run_r_review_server(review_url, run_r_review_service)
+    run_r_server <- .addin_run_r_review_env(run_r_server, review_url)
   }
-  handler <- make_claude_handler(
+  run_r_review_bindings <- new.env(parent = emptyenv())
+  if (!is.null(run_r_server)) {
+    options$mcp_servers <- .addin_merge_mcp_servers(
+      options$mcp_servers, list(r_session = run_r_server), backend_static$mcp_config
+    )
+  }
+  # Plan 166: AskUserForm — Claude-callable form rendered as an A2UI surface.
+  ask_form_emitters <- .new_ask_form_emitters()
+  ask_form_service <- NULL
+  ask_form_endpoint <- NULL
+  form_url <- paste0("ipc://", tempfile("claude-addin-form-", fileext = ".sock"))
+  ask_form_config <- .addin_ask_form_server(form_url)
+  if (!is.null(ask_form_config) && "ui" %in% names(options$mcp_servers)) {
+    # Never replace a user-configured server named "ui"; the form tool stays off.
+    message("[shinyAssistantUI] An MCP server named 'ui' is already configured; AskUserForm is disabled.")
+    ask_form_config <- NULL
+  }
+  if (!is.null(ask_form_config)) {
+    ask_form_service <- .new_ask_form_service(ask_form_emitters)
+    ask_form_endpoint <- .start_run_r_review_server(form_url, ask_form_service)
+    if (is.null(ask_form_endpoint)) {
+      ask_form_service <- NULL
+    } else {
+      options$mcp_servers <- .addin_merge_mcp_servers(
+        options$mcp_servers, list(ui = ask_form_config), backend_static$mcp_config
+      )
+      # Kiro approves MCP tools through ACP permission requests instead.
+      if (is_claude) options$allowed_tools <- .addin_form_allowed_tools(options$allowed_tools)
+    }
+  }
+  # Plan 167: prefer UI cards whenever Claude needs the user's input.
+  # (Claude only: ACP `session/new` has no system-prompt field.)
+  if (is_claude) {
+    options$system_prompt <- .addin_append_system_prompt(
+      options$system_prompt, .addin_ui_first_guidance(form_available = !is.null(ask_form_service))
+    )
+  }
+  effective_memory_guard_config <- .normalize_memory_guard_config(
+    memory_guard_config %||% list(enabled = FALSE)
+  )
+  memory_monitor_plugin <- if (isTRUE(effective_memory_guard_config$enabled)) {
+    .new_memory_monitor_addin_plugin(effective_memory_guard_config)
+  } else {
+    NULL
+  }
+  # Model backend: "kiro" (claude-kiro's local kiro.rs proxy, default) or
+  # "copilot" (copilot-api). The Kiro overlay path is known once the session's
+  # backend service has run `claude-kiro --ensure-proxy`.
+  backend_rt <- new.env(parent = emptyenv())
+  backend_rt$value <- .read_addin_backend()
+  backend_rt$overlay <- NULL
+  claude_kiro_plugins <- new.env(parent = emptyenv())
+  backend_provider <- function(thread_id) {
+    if (!identical(backend_rt$value, "kiro")) return(NULL)
+    if (is.null(backend_rt$overlay)) {
+      stop("The Kiro proxy is not ready yet. Wait for it to start, or click Retry.", call. = FALSE)
+    }
+    .claude_kiro_backend(backend_rt$overlay)
+  }
+  if (is_claude) {
+  handler <- .call_compatible_callback(make_claude_handler, list(
     options          = options,
+    backend_provider = backend_provider,
     cwd_provider     = if (isTRUE(workspace)) project_for else cur_dir,
     models           = models,
-    session_map_path = session_map_path
-  )
+    session_map_path = session_map_path,
+    memory_guard_config = effective_memory_guard_config,
+    memory_sampler = memory_sampler,
+    on_memory_observation = if (is.null(memory_monitor_plugin)) {
+      NULL
+    } else {
+      memory_monitor_plugin$observe
+    }
+  ))
+  # Spec addin-backend-decoupling 1.3: the shell reaches backend controls only
+  # through the adapter; member failures are recorded, then degrade as before.
+  adapter <- claude_adapter(handler, session_map_path = session_map_path,
+                            archived_path = archived_path)
+  } else {
+    # Kiro: one ACP process per project, created by the adapter on first use.
+    # Shell MCP servers (run_r, ui) are filtered per thread at session creation
+    # (run_r toggle applies to new sessions) and converted to ACP by the adapter.
+    shell_mcp_servers <- options$mcp_servers
+    kiro_options <- options
+    kiro_options$mcp_servers <- function(thread_id) {
+      .filter_run_r_mcp(shell_mcp_servers, isTRUE(settings_state$v$runREnabled), thread_id)
+    }
+    # Plan 176: an explicit ask/trust_all wins; otherwise the persisted mode.
+    kiro_options$permission_mode <- .kiro_resolve_permission_mode(permission_mode)
+    adapter <- kiro_adapter(options = kiro_options)
+    handler <- .kiro_shell_handler(
+      adapter, project_for,
+      cli_available = kiro_cli_available, command = kiro_command,
+      permission_mode = kiro_options$permission_mode,
+      cli_gate = kiro_cli_gate,
+      # Plan 189: "not logged in" -> the "Set Kiro API key" notice.
+      on_auth_error = function() {
+        if (!is.null(kiro_cli_service)) kiro_cli_service$report_auth()
+      }
+    )
+    # Plan 176: the composer switch persists to kiro/settings.json.
+    handler <- .kiro_persist_permission_mode(handler)
+  }
+  backend_call <- function(member, ...) {
+    .addin_adapter_call(adapter, member, ...,
+                        diagnostics_service = diagnostics_service)
+  }
   # 应用持久化的 run_r 开关(仅当 run_r 可用;首次连接前设置,reset_clients 无 client 时无副作用)。
   if (!is.null(run_r_server))
-    tryCatch(attr(handler, "set_run_r_enabled")(settings_state$v$runREnabled), error = function(e) NULL)
-  skills <- tryCatch(load_claude_skills(project_dir = cur_dir()), error = function(e) list())
+    backend_call("set_run_r_enabled", settings_state$v$runREnabled)
+  skills <- backend_call("commands", cur_dir(), default = list())
   if (isTRUE(workspace)) {
     workspace_searchers <- new.env(parent = emptyenv())
     searcher_for <- function(project) {
@@ -206,22 +562,27 @@
     workspace_index_peek <- attr(workspace_search, "peek_index")
   }
 
-  ui <- .claude_chat_ui()
   # Inert per-generation markers let the main R session distinguish this exact
   # Shiny app from an unrelated process or an old app that reused the same port.
+  ui_head <- NULL
   if (is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
       !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce) &&
       is.character(lifecycle_mode) && length(lifecycle_mode) == 1L &&
       lifecycle_mode %in% c("chat", "workspace")) {
-    ui <- htmltools::tagList(
-      shiny::tags$head(
-        shiny::tags$meta(name = "shinyassistant-bg-nonce", content = lifecycle_nonce),
-        shiny::tags$meta(name = "shinyassistant-bg-mode", content = lifecycle_mode)
-      ),
-      ui
+    ui_head <- shiny::tags$head(
+      shiny::tags$meta(name = "shinyassistant-bg-nonce", content = lifecycle_nonce),
+      shiny::tags$meta(name = "shinyassistant-bg-mode", content = lifecycle_mode)
     )
   }
+  # LOCAL-010: built per request, so a page the Viewer restore brings back says
+  # "Restoring your conversation…" on its boot screen from the first paint.
+  ui <- .addin_page_ui(viewer_restore, head = ui_head)
   server <- function(input, output, session) {
+    # Plan 166: forms shown by runs of this browser session belong to it.
+    ask_form_owner <- paste0("session-", .diagnostics_hex_token())
+    if (!is.null(ask_form_service)) {
+      .bind_ask_form(ask_form_service, session, "chat_input", ask_form_owner)
+    }
     # runGadget(stopOnCancel = TRUE) implements cancellation by deliberately
     # raising "User cancel". Shiny invokes options(shiny.error) before an outer
     # tryCatch can catch that error, which opens RStudio's debugger. Handle the
@@ -238,10 +599,8 @@
       isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
     on_pick_wd <- function() {
       if (!native_picker) return(invisible(NULL))
-      d <- tryCatch(rstudioapi::selectDirectory(caption = "Select working directory",
-                                                path = cur_dir()),
-                    error = function(e) NULL)
-      if (!is.null(d) && nzchar(d)) apply_working_dir(d)
+      d <- .addin_select_directory(path = cur_dir())
+      if (!is.null(d)) apply_working_dir(d)
     }
     on_set_wd <- function(path) apply_working_dir(path)
 
@@ -267,12 +626,37 @@
       handler_params <- names(formals(handler))
       call_args <- if ("..." %in% handler_params) args
                    else args[names(args) %in% handler_params]
-      result <- do.call(handler, call_args)
+      # Plan 166: while this foreground run executes, AskUserForm may show its
+      # A2UI surface through the run's own on_a2ui (active-run authority).
+      release_form_emitter <- if (!is.null(ask_form_service) && is.function(args$on_a2ui)) {
+        ask_form_emitters$register(args$thread_id, args$run_id, args$on_a2ui,
+                                   owner = ask_form_owner)
+      } else NULL
+      result <- tryCatch(do.call(handler, call_args), error = function(error) {
+        if (is.function(release_form_emitter)) release_form_emitter()
+        stop(error)
+      })
+      if (is.function(release_form_emitter)) {
+        if (inherits(result, "promise")) {
+          result <- promises::finally(result, release_form_emitter)
+        } else {
+          release_form_emitter()
+        }
+      }
+      if (!is_claude) {
+        # Kiro announces its slash commands per ACP session: refresh the menu
+        # once a turn on this project has created one.
+        target <- project_for(args$thread_id, args$project)
+        if (inherits(result, "promise")) {
+          return(promises::finally(result, function() refresh_kiro_commands(target)))
+        }
+        refresh_kiro_commands(target)
+        return(result)
+      }
       if (!identical(args$message, "/reload-skills")) return(result)
       refresh_local <- function(value = NULL) {
-        ctrl$send_commands(tryCatch(
-          load_claude_skills(project_dir = project_for(args$thread_id, args$project)),
-          error = function(e) list()
+        ctrl$send_commands(backend_call(
+          "commands", project_for(args$thread_id, args$project), default = list()
         ))
         value
       }
@@ -281,24 +665,225 @@
     }
     for (attribute_name in names(attributes(handler)))
       attr(server_handler, attribute_name) <- attr(handler, attribute_name)
+    if (!is_claude) {
+      caps <- attr(server_handler, "ui_capabilities")
+      caps$permission_mode$value <- attr(handler, "permission_mode")()
+      attr(server_handler, "ui_capabilities") <- caps
+    }
+    base_action_handler <- attr(server_handler, "action_handler")
+    if (!is.null(support_bundle_controller)) {
+      attr(server_handler, "action_handler") <- function(id, ...) {
+        if (identical(as.character(id)[[1L]], "export-support-bundle"))
+          return(support_bundle_controller$pick())
+        if (is.function(base_action_handler))
+          return(.call_compatible_callback(base_action_handler, c(list(id = id), list(...))))
+        invisible(NULL)
+      }
+    }
 
-    # Internal addin feature: the generic assistant server only transports this
-    # opaque initial config and never probes, starts, or controls copilot-api.
+    # Every production settings write captures one target-field revision and
+    # schedules a zero-delay one-shot. Shiny/chat callbacks never acquire the
+    # cross-process lock or perform filesystem I/O on their own stack.
+    enqueue_setting_write <- function(field, value, on_success = NULL) {
+      normalized <- .addin_setting_value(field, value, invalid_default = FALSE)
+      expected <- settings_state$revisions[[field]]
+      if (is.null(normalized) || is.null(expected) ||
+          !requireNamespace("later", quietly = TRUE)) return(FALSE)
+      later::later(function() {
+        tx <- .transact_addin_setting(field, expected, normalized)
+        if (!isTRUE(tx$ok)) return(invisible(FALSE))
+        settings_state$v <- tx$settings
+        settings_state$revisions <- .read_addin_settings_document()$revisions
+        apply_confirmed_setting(field, normalized)
+        if (is.function(on_success)) tryCatch(on_success(normalized), error = function(e) NULL)
+        invisible(TRUE)
+      }, delay = 0)
+      TRUE
+    }
+
+    # Kiro slash menu: send the adapter's commands for the current project when
+    # they first appear (or change); other projects wait for their own switch.
+    kiro_menu <- new.env(parent = emptyenv())
+    kiro_menu$sent <- NULL
+    refresh_kiro_commands <- function(project) {
+      if (is_claude || !identical(project, cur_dir())) return(invisible(NULL))
+      cmds <- backend_call("commands", project, default = NULL)
+      if (!is.list(cmds) || !length(cmds) || identical(cmds, kiro_menu$sent)) {
+        return(invisible(NULL))
+      }
+      kiro_menu$sent <- cmds
+      tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
+      invisible(NULL)
+    }
+    # OPT-016: start the current project's kiro-cli + ACP initialize in the
+    # background (after this flush), so the first message skips that cold
+    # start. No ACP session is created, so nothing is written to ~/.kiro.
+    prewarm_kiro <- function(project) {
+      if (is_claude || !isTRUE(kiro_cli_available())) return(invisible(FALSE))
+      if (!is.null(kiro_cli_gate())) return(invisible(FALSE))
+      if (!is.character(project) || length(project) != 1L || is.na(project) ||
+          !nzchar(project)) return(invisible(FALSE))
+      later::later(function() backend_call("warmup", project), 0.2)
+      invisible(TRUE)
+    }
+    prewarm_kiro(cur_dir())
+    # OPT-022: kiro-cli v3 requirement / update notice (app-level service).
+    if (!is.null(kiro_cli_service)) {
+      kiro_cli_service$bind(session, "chat_input", on_restart = function() prewarm_kiro(cur_dir()))
+    }
+
+    # The copilot-api / claude-kiro proxy services belong to the Claude CLI
+    # (spec 3.1: Claude-only construction stays in the Claude branch).
+    claude_kiro_plugin <- NULL
+    copilot_plugin <- NULL
+    if (is_claude) {
+    # Notice when ~/.local/bin/claude-kiro is an earlier release than the
+    # installer copy shipped with this package (see R/addin-claude-kiro.R).
+    retry_backend_services <- function() {
+      for (key in ls(copilot_plugins, all.names = TRUE)) {
+        plugin <- get0(key, envir = copilot_plugins, inherits = FALSE)
+        if (is.list(plugin) && is.function(plugin$retry)) tryCatch(plugin$retry(), error = function(e) NULL)
+      }
+      invisible(NULL)
+    }
+    claude_kiro_plugin <- .new_claude_kiro_addin_plugin(
+      backend = function() backend_rt$value,
+      set_backend = function(value) {
+        if (identical(value, backend_rt$value) || !.write_addin_backend(value)) return(FALSE)
+        backend_rt$value <- value
+        backend_rt$overlay <- NULL
+        retry_backend_services()
+        # Connected CLIs keep their old backend; reconnect (resuming) on the next turn.
+        backend_call("reset")
+        TRUE
+      },
+      on_launcher_current = function() {
+        if (identical(backend_rt$value, "kiro")) retry_backend_services()
+      },
+      registry = claude_kiro_plugins
+    )
+    session$onSessionEnded(function() claude_kiro_plugin$dispose())
+
+    # The status banner and send gating follow the chosen backend: copilot-api
+    # (auto-start setting applies) or the Kiro proxy (always ensured).
     copilot_plugin <- .new_copilot_addin_plugin(
-      auto_start = settings_state$v$autoStartCopilotApi,
-      persist_auto_start = function(value) {
-        settings_state$v$autoStartCopilotApi <- isTRUE(value)
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
+      auto_start = identical(backend_rt$value, "kiro") || isTRUE(settings_state$v$autoStartCopilotApi),
+      persist_auto_start = function(value, on_confirmed) {
+        enqueue_setting_write("autoStartCopilotApi", isTRUE(value))
+      },
+      service_factory = function(auto_start, publish) {
+        svc <- NULL
+        svc <- .new_backend_service(
+          auto_start = settings_state$v$autoStartCopilotApi,
+          publish = function(value) {
+            if (identical(value$status, "ready") && identical(backend_rt$value, "kiro")) {
+              backend_rt$overlay <- svc$overlay()
+            }
+            publish(value)
+          },
+          backend = function() backend_rt$value
+        )
+        svc
       }
     )
+    copilot_plugin_serial <- copilot_plugin_serial + 1L
+    copilot_plugin_key <- paste0("copilot-", copilot_plugin_serial)
+    assign(copilot_plugin_key, copilot_plugin, envir = copilot_plugins)
+    session$onSessionEnded(function() {
+      if (exists(copilot_plugin_key, envir = copilot_plugins, inherits = FALSE)) {
+        rm(list = copilot_plugin_key, envir = copilot_plugins)
+      }
+      invisible(NULL)
+    })
+    }
+    settings_binding <- settings_coordinator$bind(session, "chat_input")
+    memory_binding <- if (!is.null(memory_monitor_plugin)) {
+      memory_monitor_plugin$bind(session, "chat_input")
+    } else NULL
+    if (!is.null(diagnostics_service)) {
+      attr(server_handler, "diagnostics_service") <- diagnostics_service
+    }
     ui_addons <- attr(server_handler, "ui_addons") %||% list()
-    ui_addons$copilotService <- copilot_plugin$config()
+    if (is_claude) {
+      ui_addons$copilotService <- copilot_plugin$config()
+      ui_addons$claudeKiro <- claude_kiro_plugin$config()
+    }
+    if (!is.null(kiro_cli_service)) ui_addons$kiroCli <- kiro_cli_service$config()
+    if (.addin_viewer_zoom_available(viewer_pane %||% native_picker)) {
+      ui_addons$viewerZoom <- .bind_viewer_zoom(session, "chat_input")
+    }
+    # Plan 192: only a Background Job outlives its Viewer page, so only it offers Quit.
+    if (is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
+        !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce)) {
+      ui_addons$addinQuit <- .bind_addin_quit(
+        session, "chat_input",
+        on_quit = function() if (!is.null(viewer_restore)) viewer_restore$disable()
+      )
+    }
+    # Plan 210: a banner when the package is reinstalled while this Job runs.
+    if (!is.null(package_watch)) {
+      ui_addons$packageWatch <- .bind_package_watch(package_watch, session, "chat_input")
+    }
+    # Plan 201: the Job shows its page again when an IDE reload leaves the Viewer blank.
+    if (!is.null(viewer_restore)) {
+      network_binding <- if (!is.null(network_watch))
+        .bind_network_watch(network_watch, session, "chat_input") else NULL
+      if (!is.null(network_binding)) ui_addons$networkWatch <- network_binding$addon
+      ui_addons$viewerRestore <- .bind_viewer_restore(
+        viewer_restore, session, "chat_input",
+        network = if (!is.null(network_binding)) network_binding$stats else NULL
+      )
+    }
+    # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
+    # itself once the user is back and the app still answers.
+    ui_addons$connectionRecovery <- list(version = 1L)
+    # LOCAL-011: the version line in Settings and the Quit confirmation.
+    ui_addons$addinVersion <- .aui_addin_version_addon(version_info)
+    if (!is.null(settings_binding)) {
+      ui_addons$diagnosticsSettings <- settings_binding$config
+    }
+    if (!is.null(memory_binding)) ui_addons$memoryMonitor <- memory_binding$config
+    if (!is.null(run_r_review_service)) {
+      review_key <- paste0("review-", .diagnostics_hex_token())
+      review_binding <- .bind_run_r_review(
+        run_r_review_service, session, "chat_input",
+        on_enabled_changed = function(enabled) {
+          for (key in ls(run_r_review_bindings, all.names = TRUE)) {
+            binding <- get0(key, envir = run_r_review_bindings, inherits = FALSE)
+            if (!is.null(binding)) tryCatch(binding$broadcast_enabled(enabled),
+                                            error = function(e) NULL)
+          }
+        }
+      )
+      assign(review_key, review_binding, envir = run_r_review_bindings)
+      session$onSessionEnded(function() {
+        if (exists(review_key, envir = run_r_review_bindings, inherits = FALSE)) {
+          rm(list = review_key, envir = run_r_review_bindings)
+        }
+      })
+      ui_addons$runROutputReview <- review_binding$config
+    }
+    captured_diagnostics <- launch_contract$captured_addin$diagnostics %||% list()
+    ui_addons$diagnosticsLaunch <- .addin_diagnostics_launch_config(
+      launch_values = launch_values,
+      diagnostics_service = diagnostics_service,
+      captured_diagnostics = captured_diagnostics,
+      launch_kind = if (!is.null(lifecycle_nonce)) "job" else "foreground"
+    )
     attr(server_handler, "ui_addons") <- ui_addons
 
-    base_session_loader <- make_claude_session_loader(
-      session_map_path = session_map_path
-    )
-    session_loader <- if (isTRUE(workspace)) {
+    # Created eagerly per browser session (as before), through the adapter.
+    base_session_loader <- if (adapter_supports(adapter, "new_session_loader")) {
+      adapter$new_session_loader()
+    } else NULL
+    session_loader <- if (!is_claude) {
+      # Kiro: ACP session/load through the adapter, routed to the thread's
+      # project; Kiro announces commands per session, so refresh the menu after.
+      .kiro_shell_session_loader(
+        adapter, project_for, cli_available = kiro_cli_available,
+        command = kiro_command, on_loaded = refresh_kiro_commands
+      )
+    } else if (isTRUE(workspace)) {
       function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
                project = NULL) {
         target <- project_for(thread_id, project)
@@ -317,10 +902,20 @@
 
     ctrl <- assistantUIServer(
       "chat", handler = server_handler,
+      a2ui_action_handler = if (!is.null(ask_form_service)) {
+        function(name, context, thread_id, surface_id, on_a2ui, on_error) {
+          ask_form_service$handle_action(name, context, thread_id, surface_id, on_error, on_a2ui,
+                                         owner = ask_form_owner)
+        }
+      } else NULL,
       show_thread_list = TRUE,
+      # Plan 203: only a Background Job outlives its page, so only it keeps a
+      # running reply when the page goes away (Viewer cleared, reload).
+      keep_runs_on_disconnect = is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
+        !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce),
       persistence      = "server",
       latex            = TRUE,   # Claude Code 常输出数学公式 → 默认启用 KaTeX 渲染
-      show_usage       = TRUE,   # 组合框下方环形显示上下文用量
+      show_usage       = is_claude,   # 组合框下方环形显示上下文用量(Kiro 无 usage 事件)
       context_window   = 200000L, # Claude 默认上下文窗口
       usage_style      = "ring",
       workspace_mode    = isTRUE(workspace),
@@ -336,65 +931,79 @@
       on_save_project   = on_save_project,
       on_remove_project = on_remove_project,
       # Plan 45:Settings 偏好 —— 新会话默认权限模式 + 危险模式可见性。
-      default_permission_mode = settings_state$v$defaultPermissionMode,
-      on_set_default_permission_mode = function(m) {
-        settings_state$v$defaultPermissionMode <- as.character(m)[[1L]]
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
-        tryCatch(attr(handler, "set_default_permission_mode")(settings_state$v$defaultPermissionMode),
-                 error = function(e) NULL)
+      # Claude permission modes only; Kiro (ask / trust_all) switches in the composer.
+      default_permission_mode = if (is_claude) settings_state$v$defaultPermissionMode,
+      on_set_default_permission_mode = if (is_claude) function(m) {
+        enqueue_setting_write(
+          "defaultPermissionMode", as.character(m)[[1L]]
+        )
       },
-      mode_visibility = settings_state$v$modeVisibility,
-      on_set_mode_visibility = function(v) {
-        settings_state$v$modeVisibility <- list(showBypass = isTRUE(v$showBypass), showYolo = isTRUE(v$showYolo))
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
+      mode_visibility = if (is_claude) settings_state$v$modeVisibility,
+      on_set_mode_visibility = if (is_claude) function(v) {
+        enqueue_setting_write("modeVisibility", list(
+          showBypass = isTRUE(v$showBypass), showYolo = isTRUE(v$showYolo)
+        ))
       },
       composer_density = settings_state$v$composerDensity,
       on_set_composer_density = function(d) {
-        settings_state$v$composerDensity <- if (identical(as.character(d), "compact")) "compact" else "comfortable"
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
+        value <- .addin_normalize_composer_density(d)
+        enqueue_setting_write("composerDensity", value)
       },
       assistant_text_size = settings_state$v$assistantTextSize,
       on_set_assistant_text_size = function(value) {
-        settings_state$v$assistantTextSize <- .normalize_assistant_text_size(value) %||% "medium"
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
+        enqueue_setting_write(
+          "assistantTextSize",
+          .normalize_assistant_text_size(value) %||% .addin_settings_defaults()$assistantTextSize
+        )
       },
       run_r_enabled = if (!is.null(run_r_server)) settings_state$v$runREnabled else NULL,
       on_toggle_run_r = if (!is.null(run_r_server)) function(v) {
-        settings_state$v$runREnabled <- isTRUE(v)
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
-        tryCatch(attr(handler, "set_run_r_enabled")(settings_state$v$runREnabled), error = function(e) NULL)
+        enqueue_setting_write(
+          "runREnabled", isTRUE(v)
+        )
       } else NULL,
-      show_claude_edits_in_rstudio = if (native_picker)
+      show_claude_edits_in_rstudio = if (native_picker && is_claude)
         settings_state$v$showClaudeEditsInRStudio else NULL,
-      on_toggle_claude_edits_in_rstudio = if (native_picker) function(v) {
-        settings_state$v$showClaudeEditsInRStudio <- isTRUE(v)
-        tryCatch(.write_addin_settings(settings_state$v), error = function(e) NULL)
+      on_toggle_claude_edits_in_rstudio = if (native_picker && is_claude) function(v) {
+        enqueue_setting_write("showClaudeEditsInRStudio", isTRUE(v))
       } else NULL,
       files_pane_follow = if (native_picker) follow_pref$on else NULL,
       on_toggle_files_pane_follow = function(v) {
         follow_pref$on <- isTRUE(v)
-        tryCatch(saveRDS(follow_pref$on, .claude_addin_path("follow_files.rds")),
+        tryCatch(saveRDS(follow_pref$on, .aui_storage_path("follow_files")),
                  error = function(e) NULL)
         # 刚开启 → 立即把 Files 面板跟到当前目录（Bug2：开启动作本身也导航）。
         if (isTRUE(v)) .addin_files_pane_navigate_soon(cur_dir())
       },
       # 角度 B:自动批准 run_r 开关(仅当 run_r 已注册才暴露;初始关)。
-      auto_run = if (!is.null(run_r_server)) FALSE else NULL,
-      on_toggle_auto_run = if (!is.null(run_r_server)) function(v) {
-        tryCatch(attr(handler, "set_autorun")(isTRUE(v)), error = function(e) NULL)
+      # Kiro has no autorun member; "Trust all" covers auto-approval.
+      auto_run = if (!is.null(run_r_server) && is_claude) FALSE else NULL,
+      on_toggle_auto_run = if (!is.null(run_r_server) && is_claude) function(v) {
+        backend_call("set_autorun", isTRUE(v))
       } else NULL,
       on_session_load  = session_loader,
       commands         = skills,
-      action_items     = .claude_action_items(),
+      action_items     = if (is_claude) .claude_action_items(
+        include_export = !is.null(support_bundle_controller)
+      ) else .kiro_action_items(include_export = !is.null(support_bundle_controller)),
       on_open_file     = if (native_picker) {
-        function(path, line = NULL, thread_id = NULL, project = NULL) {
+        function(path, line = NULL, thread_id = NULL, project = NULL, focus = TRUE) {
           target <- project_for(thread_id, project)
           peek <- if (isTRUE(workspace)) {
             function() workspace_index_peek(target)
           } else {
             workspace_index_peek
           }
-          .addin_open_file(path, line, target, peek)
+          .addin_open_file(path, line, target, peek, focus = focus)
+        }
+      } else NULL,
+      file_reference_resolver = if (native_picker) {
+        function(path, thread_id = NULL, project = NULL) {
+          target <- project_for(thread_id, project)
+          peek <- if (isTRUE(workspace)) {
+            function() workspace_index_peek(target)
+          } else workspace_index_peek
+          .addin_resolve_file_path(path, target, peek)
         }
       } else NULL,
       on_run_in_console = if (requireNamespace("rstudioapi", quietly = TRUE) &&
@@ -409,25 +1018,39 @@
         settings_state = settings_state,
         project_for = project_for
       ),
-      on_rename        = function(thread_id, title, project = NULL)
-        .claude_rename_session(
-          thread_id, title, session_map_path, project_for(thread_id, project)
-        ),
+      # Unsupported adapter members hide the entry (NULL callback).
+      on_rename        = if (adapter_supports(adapter, "rename_session")) {
+        function(thread_id, title, project = NULL)
+          adapter$rename_session(thread_id, title, project_for(thread_id, project))
+      },
       on_archive_session = function(session_id, archived, project = NULL) {
         # 仅服务端持久化软隐藏；前端已本地乐观更新（移入/移出归档区）。
         # 不再重推会话列表——重推会把"当前对话已生成的 server session"与其客户端新线程
         # 双显（同标题两条）。重开时初始推送（带 archived 标记）才是权威来源。
-        .toggle_archived_id(
-          archived_path, project_for(session_id, project), session_id, archived
-        )
+        # Plan 208: a chat created in this page archives by its local id; store
+        # the session it maps to so the catalog keeps the mark after a reload.
+        if (is_claude) {
+          .claude_archive_session(archived_path, session_map_path,
+                                  project_for(session_id, project), session_id, archived)
+        } else {
+          .toggle_archived_id(
+            archived_path, project_for(session_id, project), session_id, archived
+          )
+        }
       },
-      on_delete_session = function(session_id, project = NULL) {
+      on_delete_session = if (adapter_supports(adapter, "delete_session")) {
+        function(session_id, project = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
-        .claude_delete_session(
-          session_id, project = project_for(session_id, project), handler = handler,
-          archived_path = archived_path, session_map_path = session_map_path,
-          on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL)
+        # Plan 208: a local thread id deletes the session it maps to.
+        target <- if (is_claude) .claude_resolve_session_id(session_map_path, session_id) else session_id
+        # A local chat that never reached a session has nothing to delete on disk.
+        if (is_claude && identical(target, session_id) && isTRUE(startsWith(as.character(session_id)[1], "t_"))) return(invisible(FALSE))
+        adapter$delete_session(
+          target, project = project_for(session_id, project),
+          on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
+          diagnostics_service = diagnostics_service
         )
+        }
       },
       ide_context_provider = function(thread_id = NULL, project = NULL) {
         # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
@@ -435,14 +1058,18 @@
         .addin_editor_context(project_for(thread_id, project))
       },
       workspace_search_provider = workspace_search,
-      warming_label    = "Starting Claude Code\u2026",
+      warming_label    = if (is_claude) "Starting Claude Code\u2026" else "Starting Kiro\u2026",
       prewarm          = prewarm,
-      max_concurrent_runs = if (isTRUE(workspace)) 4L else 2L
+      max_concurrent_runs = if (isTRUE(workspace)) 4L else 2L,
+      diagnostics      = if (is.null(diagnostics_service)) FALSE else NULL
     )
 
     # Binding is session-local. The plugin starts its independent service only
     # after the frontend addon channel reports that its status handler is ready.
-    copilot_plugin$bind(session, "chat_input")
+    if (is_claude) {
+      copilot_plugin$bind(session, "chat_input")
+      claude_kiro_plugin$bind(session, "chat_input")
+    }
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。
@@ -450,7 +1077,10 @@
       payload <- if (isTRUE(workspace)) {
         snapshot <- .workspace_session_snapshot(
           workspace_router$projects(),
-          archived_path = archived_path
+          archived_path = archived_path,
+          list_sessions = function(directory, limit = NULL, archived_ids = character()) {
+            .addin_adapter_list_sessions(adapter, directory, archived_ids)
+          }
         )
         if (!isTRUE(workspace_router$order_initialized())) {
           workspace_router$reorder(.workspace_project_activity_order(
@@ -469,11 +1099,19 @@
         }
         list(sessions = snapshot, projectOrder = as.list(project_order))
       } else {
-        sessions <- .call_compatible_callback(list_claude_sessions, list(
-          directory = cur_dir(),
-          archived_ids = .read_archived_ids(archived_path, cur_dir())
-        ))
+        sessions <- .addin_adapter_list_sessions(
+          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
+        )
         list(sessions = sessions)
+      }
+      # Plan 208: list the local thread ids of each session so a chat created in
+      # this page and its catalog entry show as one row.
+      if (is_claude) {
+        aliases <- .claude_session_aliases(.read_claude_session_map(session_map_path))
+        payload$sessions <- .addin_attach_session_aliases(
+          payload$sessions, aliases,
+          archived_ids_for = function(project) .read_archived_ids(archived_path, project %||% cur_dir())
+        )
       }
       ctrl$send_sessions(payload)
     }
@@ -487,7 +1125,7 @@
     }, once = TRUE, ignoreNULL = TRUE, ignoreInit = TRUE)
 
     # 最近工作目录（存 home，跨会话保留；最近在前，上限 8）。
-    recent_path <- .claude_addin_path("recent_dirs.rds")
+    recent_path <- .aui_storage_path("recent_dirs")
     read_recent <- function() {
       if (!file.exists(recent_path)) return(character(0))
       v <- tryCatch(readRDS(recent_path), error = function(e) character(0))
@@ -497,6 +1135,16 @@
       r <- utils::head(unique(c(d, read_recent())), 8L)
       tryCatch(.atomic_save_rds(r, recent_path), error = function(e) NULL)
       r
+    }
+
+    # Working-dir switch: reload slash commands from the adapter. A failing member
+    # is recorded and, as before, the menu is left unchanged (no send).
+    no_commands <- structure(list(), class = "aui_no_backend_commands")
+    send_backend_commands <- function(project) {
+      cmds <- backend_call("commands", project, default = no_commands)
+      if (inherits(cmds, "aui_no_backend_commands")) return(invisible(NULL))
+      if (!is_claude) kiro_menu$sent <- cmds
+      tryCatch(ctrl$send_commands(cmds), error = function(e) NULL)
     }
 
     # 切换工作目录：校验 → 改 cwd → 断开所有 client（换目录=全部重连）→ 先发 :working-dir
@@ -512,10 +1160,8 @@
       if (isTRUE(workspace)) {
         if (identical(nd, cur_dir())) return(invisible(nd))
         workspace_router$select(nd)
-        tryCatch(
-          ctrl$send_commands(load_claude_skills(project_dir = nd)),
-          error = function(e) NULL
-        )
+        if (!is_claude) prewarm_kiro(nd)
+        send_backend_commands(nd)
         recent <- add_recent(nd)
         ctrl$send_working_dir(nd, as.list(recent))
         ctrl$send_git_branch(nd, .addin_git_branch(nd))
@@ -525,13 +1171,11 @@
       }
       if (identical(nd, dir_state$cwd)) return(invisible(nd))   # cwd 未变 → 跳过重连/收藏/推送
       dir_state$cwd <- nd
-      tryCatch(attr(handler, "reset_clients")(), error = function(e) NULL)
+      backend_call("reset")
+      if (!is_claude) prewarm_kiro(nd)
       # 切目录后重载新项目的 skills/commands 并热更新 slash 菜单(之前只在启动读一次 →
       # 切过去看不到新项目 .claude 的 skills)。
-      tryCatch(
-        ctrl$send_commands(load_claude_skills(project_dir = nd)),
-        error = function(e) NULL
-      )
+      send_backend_commands(nd)
       recent <- add_recent(nd)
       ctrl$send_working_dir(nd, as.list(recent))
       ctrl$send_git_branch(nd, .addin_git_branch(nd))
@@ -539,16 +1183,67 @@
       invisible(nd)
     }
   }
-  shiny::shinyApp(ui, server)
+  handler_cleanup <- .claude_once_handler_cleanup(adapter)
+  storage_background <- new.env(parent = emptyenv())
+  app_cleaned <- FALSE
+  app_cleanup <- function() {
+    if (app_cleaned) return(invisible(FALSE))
+    app_cleaned <<- TRUE
+    if (is.list(storage_background$job))
+      tryCatch(storage_background$job$cancel(), error = function(error) NULL)
+    tryCatch(settings_coordinator$dispose(), error = function(error) NULL)
+    if (!is.null(ask_form_endpoint)) {
+      tryCatch(ask_form_endpoint$close(), error = function(error) NULL)
+    }
+    if (!is.null(run_r_review_server)) {
+      tryCatch(run_r_review_server$close(), error = function(error) NULL)
+    } else if (!is.null(run_r_review_service)) {
+      tryCatch(run_r_review_service$close(), error = function(error) NULL)
+    }
+    if (!is.null(memory_monitor_plugin)) {
+      tryCatch(memory_monitor_plugin$dispose(), error = function(error) NULL)
+    }
+    if (!is.null(diagnostics_service)) {
+      tryCatch(diagnostics_service$close(), error = function(error) NULL)
+    }
+    if (!is.null(support_bundle_controller)) {
+      tryCatch(support_bundle_controller$close(), error = function(error) NULL)
+    }
+    if (.diagnostics_callr_supervisor$references == 0L)
+      tryCatch(.release_package_callr_supervisor(), error = function(error) NULL)
+    if (!is.null(kiro_cli_service)) tryCatch(kiro_cli_service$dispose(), error = function(error) NULL)
+    handler_cleanup()
+    invisible(TRUE)
+  }
+  cleanup_guard <- new.env(parent = emptyenv())
+  reg.finalizer(cleanup_guard, function(environment) app_cleanup(), onexit = TRUE)
+  app <- shiny::shinyApp(
+    ui,
+    server,
+    onStart = function() {
+      shiny::onStop(app_cleanup, session = NULL)
+      # Plan 176: migration + job-log pruning run later, in small ticks, after
+      # the app is serving; nothing here touches the disk.
+      storage_background$job <- .aui_storage_start_background()
+      # OPT-022: daily background `kiro-cli update --check` (after serving).
+      if (!is.null(kiro_cli_service)) kiro_cli_service$start()
+    }
+  )
+  attr(app, "shinyAssistantUI_cleanup") <- app_cleanup
+  attr(app, "shinyAssistantUI_cleanup_guard") <- cleanup_guard
+  app
 }
 
 # 删除一个会话：先断开仍连着它的 client（否则 CLI 会把 transcript 写回 → 删了又出现），
 # 再真删磁盘 transcript。删除失败**不静默**：warning + on_reappear（重推列表，让该会话重新出现，
 # 诚实反馈而非假装删了）。成功才清归档/映射。返回 TRUE/FALSE。
+# `handler` may be the backend adapter (addin shell) or a bare Claude handler.
 .claude_delete_session <- function(session_id, project, handler,
                                    archived_path, session_map_path,
-                                   on_reappear = function() invisible(NULL)) {
-  tryCatch(attr(handler, "release_session")(session_id), error = function(e) NULL)
+                                   on_reappear = function() invisible(NULL),
+                                   diagnostics_service = NULL) {
+  .addin_adapter_call(.addin_as_adapter(handler), "release", session_id,
+                      diagnostics_service = diagnostics_service)
   # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
   tool_ids <- tryCatch(
     .session_tool_use_ids(session_id, directory = project),
@@ -700,12 +1395,44 @@
 
 .claude_bg_mode <- function(spec) if (isTRUE(spec$workspace)) "workspace" else "chat"
 
-.claude_bg_registry_key <- function(spec) {
-  project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
-  paste(.claude_bg_mode(spec), project, sep = "::")
+# Spec addin-backend-decoupling 1.5: Background Job records are backend-aware.
+# `backend` is the adapter (or any list with `id` + `job_record_prefix`, e.g.
+# `.claude_backend_static()`); the main-session manager runs before any handler
+# exists, so Claude uses its handler-independent descriptor by default.
+.claude_bg_backend <- function(backend = NULL) {
+  backend <- backend %||% .claude_backend_static()
+  id <- backend$id
+  prefix <- backend$job_record_prefix
+  if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id) ||
+      !is.character(prefix) || length(prefix) != 1L || is.na(prefix) || !nzchar(prefix)) {
+    stop("Background Job backend needs an `id` and a `job_record_prefix`.", call. = FALSE)
+  }
+  list(id = id, prefix = prefix)
 }
 
-.claude_bg_request_snapshot <- function(spec) {
+# Records written before 1.5 carry no backend id: they are Claude records.
+.claude_bg_record_backend <- function(record) {
+  id <- record$backend
+  if (is.character(id) && length(id) == 1L && !is.na(id) && nzchar(id)) id else "claude"
+}
+
+# Prefix of a materialized launch spec. Legacy specs (and Claude) use
+# ".claude_bg_"; another backend's spec is recognised by its `<prefix>nonce`.
+.claude_bg_spec_prefix <- function(spec) {
+  legacy <- .claude_backend_static()$job_record_prefix
+  if (!is.null(spec[[paste0(legacy, "nonce")]])) return(legacy)
+  hits <- grep("_bg_nonce$", names(spec), value = TRUE)
+  if (length(hits)) sub("nonce$", "", hits[[1L]]) else legacy
+}
+
+.claude_bg_registry_key <- function(spec, backend_id = "claude") {
+  project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
+  key <- paste(.claude_bg_mode(spec), project, sep = "::")
+  # Claude keeps the historical key so records from before 1.5 are found.
+  if (identical(backend_id, "claude")) key else paste(backend_id, key, sep = "::")
+}
+
+.claude_bg_request_snapshot <- function(spec, prefix = .claude_backend_static()$job_record_prefix) {
   out <- spec
   out$project <- .canonical_workspace_project(spec$project) %||% as.character(spec$project %||% "")
   out$workspace <- isTRUE(spec$workspace)
@@ -715,14 +1442,14 @@
     NULL
   }
   for (name in c(
-    "console_url", "job_name", ".claude_bg_nonce", ".claude_bg_mode",
-    ".claude_bg_generation", ".claude_bg_log_path"
+    "console_url", "job_name",
+    paste0(prefix, c("nonce", "mode", "generation", "log_path", "backend"))
   )) out[[name]] <- NULL
   out
 }
 
-.claude_bg_request_fingerprint <- function(spec) {
-  serialize(.claude_bg_request_snapshot(spec), NULL, version = 2L)
+.claude_bg_request_fingerprint <- function(spec, prefix = .claude_backend_static()$job_record_prefix) {
+  serialize(.claude_bg_request_snapshot(spec, prefix), NULL, version = 2L)
 }
 
 .claude_bg_nonce <- function() {
@@ -732,13 +1459,17 @@
         sep = "-")
 }
 
+# Plan 176: <parent>/logs/jobs/<backend>-<mode>-<stamp>-g<n>-p<port>.log, pruned
+# in the background (30 days / 200 files) by .aui_storage_start_background().
 .claude_bg_log_path <- function(spec, port, nonce, generation,
-                                home = Sys.getenv("HOME", unset = "~")) {
-  directory <- .claude_addin_path("logs", home = home)
+                                home = NULL, backend = "claude") {
+  directory <- .aui_storage_path("logs", home = home)
   suppressWarnings(dir.create(directory, recursive = TRUE, showWarnings = FALSE))
   stamp <- format(Sys.time(), "%Y%m%dT%H%M%S", tz = "UTC")
+  backend <- gsub("[^a-z0-9]", "", tolower(as.character(backend %||% "claude")[[1L]]))
+  if (!nzchar(backend)) backend <- "claude"
   file.path(directory, sprintf(
-    "%s-%s-g%d-p%d.log", .claude_bg_mode(spec), stamp,
+    "%s-%s-%s-g%d-p%d.log", backend, .claude_bg_mode(spec), stamp,
     as.integer(generation), as.integer(port)
   ))
 }
@@ -753,7 +1484,14 @@
 # Explicit allowlisted lifecycle logger. Never redirect global output and never
 # record specs, environment values, condition text, prompts, or responses.
 .claude_bg_log_event <- function(path, event, mode = NULL, generation = NULL,
-                                 nonce = NULL, port = NULL, condition = NULL) {
+                                 nonce = NULL, port = NULL, condition = NULL,
+                                 duration_ms = NULL, summary = NULL,
+                                 reason = NULL, exit_code = NULL, signal = NULL) {
+  if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
+      is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
+      duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
+    duration_ms <- NULL
+  }
   tryCatch({
     if (is.null(path) || !length(path) || is.na(path[[1L]]) || !nzchar(path[[1L]]))
       return(invisible(NULL))
@@ -766,11 +1504,18 @@
       generation = generation,
       nonce = nonce,
       port = port,
+      duration_ms = duration_ms,
       package_version = tryCatch(
         as.character(utils::packageVersion("shinyAssistantUI")),
         error = function(e) "unknown"
       ),
-      condition_class = if (!is.null(condition)) class(condition)[[1L]] else NULL
+      condition_class = if (!is.null(condition)) class(condition)[[1L]] else NULL,
+      # Plan 204: a short, log-safe error summary (see .aui_condition_summary()).
+      condition = summary,
+      # Plan 204: exit records (normal/quit/error/killed/vanished).
+      reason = reason,
+      exit_code = exit_code,
+      signal = signal
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -854,9 +1599,13 @@
     is.character(record$status) && length(record$status) == 1L
 }
 
-.claude_bg_get_record <- function(registry, key) {
+.claude_bg_get_record <- function(registry, key, backend_id = NULL) {
   record <- get0(key, envir = registry, inherits = FALSE)
-  if (.claude_bg_valid_record(record)) record else NULL
+  if (!.claude_bg_valid_record(record)) return(NULL)
+  # Never adopt another backend's record (a missing id means legacy Claude).
+  if (!is.null(backend_id) && !identical(.claude_bg_record_backend(record), backend_id))
+    return(NULL)
+  record
 }
 
 .claude_bg_record_current <- function(registry, key, generation, identity = NULL) {
@@ -939,9 +1688,94 @@
   )
 }
 
+# Capture the exact package selected by the main session. The background Job
+# uses this explicit identity rather than re-running the project's renv startup.
+.claude_bg_package_identity <- function() {
+  path <- normalizePath(
+    find.package("shinyAssistantUI"), winslash = "/", mustWork = TRUE
+  )
+  list(
+    path = path,
+    version = as.character(utils::packageVersion("shinyAssistantUI")),
+    library = dirname(path)
+  )
+}
+
+.claude_bg_path_within <- function(path, parent) {
+  if (is.null(path) || is.null(parent) || !length(path) || !length(parent)) return(FALSE)
+  path <- normalizePath(path.expand(as.character(path[[1L]])), winslash = "/", mustWork = FALSE)
+  parent <- normalizePath(path.expand(as.character(parent[[1L]])), winslash = "/", mustWork = FALSE)
+  identical(path, parent) || startsWith(path, paste0(sub("/+$", "", parent), "/"))
+}
+
+# A neutral startup cwd prevents R from discovering the project's .Rprofile.
+# Prefer the main-session temp root; if the project contains that root (for
+# example a project opened at /tmp), fall back to plugin-owned HOME storage.
+.claude_bg_startup_root <- function(project = NULL) {
+  roots <- path.expand(c(
+    file.path(tempdir(), "shinyAssistantUI-job-startup"),
+    .aui_storage_path("job_startup")
+  ))
+  usable <- roots[!vapply(roots, .claude_bg_path_within, logical(1), parent = project)]
+  if (!length(usable)) {
+    stop("Could not allocate a neutral background-Job startup directory outside the project.",
+         call. = FALSE)
+  }
+  usable[[1L]]
+}
+
+.claude_bg_startup_dir <- function(nonce, root = NULL, project = NULL,
+                                   generation = NULL, transaction_id = NULL) {
+  root <- if (is.null(root)) .claude_bg_startup_root(project) else
+    path.expand(as.character(root[[1L]]))
+  if (.claude_bg_path_within(root, project)) {
+    stop("Could not allocate a neutral background-Job startup directory outside the project.",
+         call. = FALSE)
+  }
+  if (!dir.exists(root) && !dir.create(root, recursive = TRUE, mode = "0700")) {
+    stop("Could not create the background-Job startup root.", call. = FALSE)
+  }
+  identity <- Filter(function(value) !is.null(value) && length(value) &&
+                       !is.na(value[[1L]]) && nzchar(as.character(value[[1L]])),
+                     list(nonce, generation, transaction_id))
+  safe_nonce <- gsub(
+    "[^A-Za-z0-9._-]", "-",
+    paste(vapply(identity, function(value) as.character(value[[1L]]), character(1)),
+          collapse = "-")
+  )
+  if (!nzchar(safe_nonce)) stop("Background-Job startup nonce is empty.", call. = FALSE)
+  path <- file.path(root, safe_nonce)
+  if (file.exists(path) || dir.exists(path)) {
+    stop("Background-Job startup directory already exists.", call. = FALSE)
+  }
+  if (!dir.create(path, mode = "0700")) {
+    stop("Could not create the background-Job startup directory.", call. = FALSE)
+  }
+  try(Sys.chmod(path, mode = "0700"), silent = TRUE)
+  normalizePath(path, winslash = "/", mustWork = TRUE)
+}
+
+.claude_bg_remove_startup_dir <- function(path) {
+  if (is.null(path) || !length(path) || is.na(path[[1L]]) || !nzchar(path[[1L]])) {
+    return(invisible(FALSE))
+  }
+  path <- normalizePath(path.expand(as.character(path[[1L]])),
+                        winslash = "/", mustWork = FALSE)
+  if (!dir.exists(path)) return(invisible(FALSE))
+  if (.claude_bg_path_within(getwd(), path)) {
+    fallback <- tempdir()
+    if (.claude_bg_path_within(fallback, path)) fallback <- path.expand("~")
+    try(setwd(fallback), silent = TRUE)
+  }
+  unlink(path, recursive = TRUE, force = TRUE)
+  invisible(!dir.exists(path))
+}
+
 # Generate a background script with explicit identity/diagnostic parameters.
 .claude_bg_launch_script <- function(spec_path, port, host, libpaths,
-                                     log_path = NULL, nonce = NULL, mode = NULL) {
+                                     log_path = NULL, nonce = NULL, mode = NULL,
+                                     package_path = NULL, package_version = NULL,
+                                     startup_dir = NULL) {
   args <- c(
     deparse(spec_path),
     sprintf("port = %dL", as.integer(port)),
@@ -950,27 +1784,83 @@
   if (!is.null(log_path)) args <- c(args, sprintf("log_path = %s", deparse(log_path)))
   if (!is.null(nonce)) args <- c(args, sprintf("nonce = %s", deparse(nonce)))
   if (!is.null(mode)) args <- c(args, sprintf("mode = %s", deparse(mode)))
-  c(
+  if (!is.null(startup_dir)) {
+    args <- c(args, sprintf("startup_dir = %s", deparse(startup_dir)))
+  }
+  identity <- character()
+  if (!is.null(package_path) && !is.null(package_version)) {
+    identity <- c(
+      sprintf(".claude_expected_package <- normalizePath(%s, winslash = \"/\", mustWork = TRUE)", deparse(package_path)),
+      ".claude_resolved_package <- normalizePath(find.package(\"shinyAssistantUI\"), winslash = \"/\", mustWork = TRUE)",
+      "if (!identical(.claude_resolved_package, .claude_expected_package)) stop(\"Background Job resolved a different shinyAssistantUI installation.\", call. = FALSE)",
+      sprintf(".claude_expected_version <- %s", deparse(as.character(package_version))),
+      "if (!identical(as.character(utils::packageVersion(\"shinyAssistantUI\")), .claude_expected_version)) stop(\"Background Job resolved a different shinyAssistantUI version.\", call. = FALSE)"
+    )
+  }
+  body <- c(
     sprintf(".libPaths(%s)", paste(deparse(as.character(libpaths)), collapse = "")),
+    identity,
     "library(shinyAssistantUI)",
-    sprintf("shinyAssistantUI:::.claude_run_in_job(%s)", paste(args, collapse = ", "))
+    sprintf("utils::getFromNamespace(\".claude_run_in_job\", \"shinyAssistantUI\")(%s)", paste(args, collapse = ", "))
+  )
+  if (is.null(startup_dir)) return(body)
+  c(
+    "(function() {",
+    sprintf(".claude_startup_dir <- %s", deparse(startup_dir)),
+    "on.exit(unlink(.claude_startup_dir, recursive = TRUE, force = TRUE), add = TRUE)",
+    body,
+    "})()"
   )
 }
 
 # Job process: read immutable launch parameters, construct the shared app core,
 # and append only allowlisted lifecycle events to the dedicated log.
 .claude_run_in_job <- function(spec_path, port, host = "127.0.0.1",
-                               log_path = NULL, nonce = NULL, mode = NULL) {
+                               log_path = NULL, nonce = NULL, mode = NULL,
+                               startup_dir = NULL, diagnostics = NULL) {
   outcome <- "stopped"
+  failure_summary <- NULL
+  stop_instance <- function() invisible(FALSE)
+  package_watch <- NULL
+  on.exit(if (!is.null(package_watch)) package_watch$stop(), add = TRUE)
+  on.exit(.claude_bg_remove_startup_dir(startup_dir), add = TRUE)
+  # Plan 204: a Job killed by a signal earlier left its instance file behind.
+  if (!is.null(log_path)) tryCatch(.aui_sweep_stale_instances(dirname(log_path)), error = function(e) NULL)
   .claude_bg_log_event(log_path, "starting", mode = mode, nonce = nonce, port = port)
-  on.exit(.claude_bg_log_event(
-    log_path, outcome, mode = mode, nonce = nonce, port = port
-  ), add = TRUE)
+  started <- proc.time()[["elapsed"]]
+  on.exit({
+    stop_instance()
+    final <- .aui_exit_outcome(outcome)
+    exit <- .aui_exit_details(final)
+    .claude_bg_log_event(log_path, final, mode = mode, nonce = nonce, port = port,
+                         summary = failure_summary, reason = exit$reason,
+                         exit_code = exit$exit_code, signal = exit$signal,
+                         duration_ms = round(max(0, proc.time()[["elapsed"]] - started) * 1000))
+  }, add = TRUE)
   tryCatch({
     spec <- readRDS(spec_path)
-    nonce <- nonce %||% spec$.claude_bg_nonce
-    mode <- mode %||% spec$.claude_bg_mode %||% .claude_bg_mode(spec)
-    app <- .call_compatible_callback(.claude_chat_app, list(
+    launch_contract <- spec$launch_contract
+    diagnostics_value <- if (!is.null(diagnostics)) {
+      diagnostics
+    } else if (is.list(launch_contract) &&
+               identical(launch_contract$launch_contract_version, 2L)) {
+      .resolve_addin_launch_contract(launch_contract)$diagnostics
+    } else {
+      .diagnostics_launch_from_env()
+    }
+    # Reads legacy `.claude_bg_*` specs and backend-prefixed ones alike.
+    prefix <- .claude_bg_spec_prefix(spec)
+    nonce <- nonce %||% spec[[paste0(prefix, "nonce")]]
+    mode <- mode %||% spec[[paste0(prefix, "mode")]] %||% .claude_bg_mode(spec)
+    # Spec 3.1: the record's backend id picks the shell backend. Claude (and
+    # legacy records without an id) keep the historical argument list.
+    backend_id <- spec[[paste0(prefix, "backend")]] %||% "claude"
+    backend_args <- if (identical(backend_id, "claude")) list() else list(backend = backend_id)
+    # Plan 210: own copy of the page assets + watch for a reinstall of the package.
+    package_watch <- tryCatch(.aui_package_watch_start(
+      log_path = log_path, mode = mode, nonce = nonce, port = port
+    ), error = function(e) NULL)
+    app <- .call_compatible_callback(.claude_chat_app, c(list(
       project = spec$project,
       options = spec$options,
       permission_mode = spec$permission_mode %||% "default",
@@ -980,16 +1870,49 @@
       workspace = isTRUE(spec$workspace),
       workspace_projects = spec$workspace_projects,
       lifecycle_nonce = nonce,
-      lifecycle_mode = mode
-    ))
+      lifecycle_mode = mode,
+      memory_guard_config = .memory_guard_default_config(),
+      diagnostics = diagnostics_value,
+      launch_contract = launch_contract,
+      viewer_restore_request = .viewer_restore_request_path(log_path),
+      package_watch = package_watch
+    ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
+    # Plan 204: what addin_status() reads; refreshed every minute, removed at exit.
+    stop_instance <- .aui_instance_start_writer(.aui_instance_path(log_path), list(
+      version = 1L, pid = Sys.getpid(), start_token = .aui_process_token(Sys.getpid()),
+      host = host, port = as.integer(port), mode = mode,
+      nonce_prefix = substr(as.character(nonce %||% ""), 1L, 8L),
+      # The full nonce is what the instance's page echoes; it is required to
+      # confirm the identity before a later R session reuses the Job (it is
+      # already in the lifecycle log of the same private directory).
+      nonce = as.character(nonce %||% ""),
+      generation = spec[[paste0(prefix, "generation")]] %||% NA_integer_,
+      request_key = spec[[paste0(prefix, "request_key")]] %||% NA_character_,
+      request_hash = spec[[paste0(prefix, "request_hash")]] %||% NA_character_,
+      package_version = as.character(utils::packageVersion("shinyAssistantUI")),
+      started_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      log = log_path
+    ), interval = .aui_instance_refresh_secs(),
+    on_tick = if (!is.null(package_watch)) package_watch$check else NULL)
+    # LOCAL-011: which shinyAssistantUI this Job runs (after Shiny's "Listening on").
+    tryCatch(.aui_announce_version(.aui_addin_version_info(backend_id, identical(mode, "workspace"))),
+             error = function(e) NULL)
+    # LOCAL-014 (9056): shiny's loop mixes seconds and milliseconds; without this an
+    # idle Job used ~7 s CPU a minute. Job process only (R/addin-shiny-loop.R).
+    .aui_apply_shiny_service_fix()
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
     result
+  }, interrupt = function(e) {
+    # RStudio's "Stop" on the Job interrupts R first.
+    outcome <<- "interrupted"
+    invisible(NULL)
   }, error = function(e) {
     outcome <<- "failed"
+    failure_summary <<- .aui_condition_summary(e)
     .claude_bg_log_event(log_path, "failed", mode = mode, nonce = nonce,
-                         port = port, condition = e)
+                         port = port, condition = e, summary = failure_summary)
     stop(e)
   })
 }
@@ -998,6 +1921,8 @@
 .run_claude_bg_job <- function(
     spec, host = "127.0.0.1", port = NULL, libpaths = .libPaths(),
     job_run = NULL, show_viewer = NULL,
+    watch_viewer_restore = is.null(show_viewer),
+    reuse_instances = is.null(job_run),
     wait_ready = .claude_wait_for_instance,
     registry = .claude_bg_registry,
     port_factory = .claude_random_port,
@@ -1005,8 +1930,22 @@
     log_path = NULL,
     log_path_factory = .claude_bg_log_path,
     instance_probe = .claude_bg_probe_instance,
-    job_state = .claude_bg_default_job_state) {
+    job_state = .claude_bg_default_job_state,
+    startup_dir_factory = .claude_bg_startup_dir,
+    package_identity = .claude_bg_package_identity(),
+    backend = NULL) {
   stopifnot(is.environment(registry))
+  # Evaluate before `show_viewer` gets its default below (lazy default argument).
+  watch_viewer_restore <- isTRUE(watch_viewer_restore)
+  reuse_instances <- isTRUE(reuse_instances)  # evaluated before job_run gets a default
+  bg <- .claude_bg_backend(backend)
+  if (!is.list(package_identity) ||
+      !is.character(package_identity$path) || length(package_identity$path) != 1L ||
+      is.na(package_identity$path) || !nzchar(package_identity$path) ||
+      !is.character(package_identity$version) || length(package_identity$version) != 1L ||
+      is.na(package_identity$version) || !nzchar(package_identity$version)) {
+    stop("Invalid shinyAssistantUI package identity for background Job.", call. = FALSE)
+  }
   show_viewer <- show_viewer %||% function(u) {
     rstudioapi::viewer(tryCatch(
       rstudioapi::translateLocalUrl(u, absolute = TRUE), error = function(e) u
@@ -1017,9 +1956,9 @@
   request$workspace <- isTRUE(spec$workspace)
   if (request$workspace)
     request$workspace_projects <- .canonical_workspace_projects(spec$workspace_projects)
-  key <- .claude_bg_registry_key(request)
-  fingerprint <- .claude_bg_request_fingerprint(request)
-  existing <- .claude_bg_get_record(registry, key)
+  key <- .claude_bg_registry_key(request, bg$id)
+  fingerprint <- .claude_bg_request_fingerprint(request, bg$prefix)
+  existing <- .claude_bg_get_record(registry, key, bg$id)
   # A synchronous re-entrant invocation must observe the transaction reservation
   # instead of allocating another generation while the first submission callback
   # is still on the stack.
@@ -1040,8 +1979,18 @@
       nonce = record$nonce, mode = record$mode
     )), warning = function(w) FALSE, error = function(e) FALSE
   ))
-  open_viewer <- function(url) {
-    .call_compatible_callback(show_viewer, list(u = url))
+  open_viewer <- function(record) {
+    if (isTRUE(watch_viewer_restore)) tryCatch(.install_viewer_tracker(), error = function(e) NULL)
+    .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)))
+    # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
+    # page again and this (main) session shows it; the watcher ends with the Job.
+    if (isTRUE(watch_viewer_restore)) {
+      tryCatch(.watch_viewer_restore(
+        .viewer_restore_request_path(record$log_path), record$url,
+        show = function(u) .call_compatible_callback(show_viewer, list(u = u)),
+        alive = function() probe_record(record)
+      ), error = function(e) NULL)
+    }
     invisible(NULL)
   }
 
@@ -1062,7 +2011,7 @@
       existing$job_state <- state
       existing$last_checked_at <- Sys.time()
       assign(key, existing, envir = registry)
-      open_viewer(existing$url)
+      open_viewer(existing)
       return(.claude_bg_result(existing, ready = TRUE, reused = TRUE))
     }
     should_wait <- !healthy && (
@@ -1080,7 +2029,7 @@
       if (isTRUE(waited$ready)) {
         existing$status <- "ready"
         assign(key, existing, envir = registry)
-        open_viewer(existing$url)
+        open_viewer(existing)
         return(.claude_bg_result(existing, ready = TRUE, reused = TRUE))
       }
       existing$status <- "timeout"
@@ -1092,6 +2041,35 @@
     }
   }
 
+  # Plan 204: nothing in this R session's registry (e.g. after Restart R), but a
+  # Job for the same request may still be running: reuse it when its process is
+  # alive and its own port answers with its identity; otherwise drop the stale
+  # instance file and never reuse its old address.
+  if (is.null(existing) && isTRUE(reuse_instances)) {
+    found <- tryCatch(.aui_find_live_instance(
+      key, .aui_raw_hash(fingerprint),
+      probe = function(instance) probe_record(instance)
+    ), error = function(e) NULL)
+    if (is.list(found)) {
+      adopted <- list(
+        backend = bg$id, fingerprint = fingerprint, mode = found$mode,
+        project = request$project, workspace_projects = request$workspace_projects,
+        console_url = request$console_url %||% NULL,
+        generation = as.integer(found$generation %||% 1L), transaction_id = found$nonce,
+        nonce = found$nonce, job_id = NULL, host = found$host, port = as.integer(found$port),
+        url = sprintf("http://%s:%d", found$host, as.integer(found$port)),
+        script = NULL, spec_path = NULL, log_path = found$log, startup_dir = NULL,
+        status = "ready", job_state = NA_character_,
+        created_at = Sys.time(), last_checked_at = Sys.time()
+      )
+      assign(key, adopted, envir = registry)
+      .claude_bg_log_event(adopted$log_path, "adopted", mode = adopted$mode,
+                           generation = adopted$generation, port = adopted$port)
+      open_viewer(adopted)
+      return(.claude_bg_result(adopted, ready = TRUE, reused = TRUE))
+    }
+  }
+
   previous <- existing
   generation <- if (!is.null(existing)) as.integer(existing$generation) + 1L else 1L
   mode <- .claude_bg_mode(request)
@@ -1100,13 +2078,14 @@
   # logger factory, Job submitter, or state provider. It is rolled back only when
   # this exact transaction still owns the key.
   record <- list(
+    backend = bg$id,
     fingerprint = fingerprint, mode = mode, project = request$project,
     workspace_projects = request$workspace_projects,
     console_url = request$console_url %||% NULL,
     generation = generation, transaction_id = transaction_id,
     nonce = transaction_id, job_id = NULL,
     host = host, port = 0L, url = "",
-    script = NULL, spec_path = NULL, log_path = NULL,
+    script = NULL, spec_path = NULL, log_path = NULL, startup_dir = NULL,
     status = "submitting", job_state = NA_character_,
     created_at = Sys.time(), last_checked_at = Sys.time()
   )
@@ -1120,40 +2099,72 @@
     invisible(TRUE)
   }
 
+  startup_value <- NULL
   prepared <- tryCatch({
     port_value <- as.integer(port %||% .call_compatible_callback(port_factory, list()))
     nonce_value <- as.character(.call_compatible_callback(nonce_factory, list()))[[1L]]
+    startup_root <- .claude_bg_startup_root(request$project)
+    startup_value <- .call_compatible_callback(startup_dir_factory, list(
+      nonce = nonce_value, root = startup_root, project = request$project,
+      generation = generation, transaction_id = transaction_id, spec = request
+    ))
+    startup_value <- normalizePath(as.character(startup_value)[[1L]],
+                                   winslash = "/", mustWork = TRUE)
+    if (.claude_bg_path_within(startup_value, request$project)) {
+      stop("Background-Job startup directory must be outside the project.", call. = FALSE)
+    }
     url_value <- sprintf("http://%s:%d", host, port_value)
     log_value <- log_path
     if (is.null(log_value)) {
       log_value <- .call_compatible_callback(log_path_factory, list(
         spec = request, port = port_value, nonce = nonce_value,
-        generation = generation
+        generation = generation, backend = bg$id
       ))
     }
     log_value <- as.character(log_value)[[1L]]
+    # Plan 204: the port is recorded before the Job is submitted, so a port the
+    # Viewer points at can always be traced to the launch that got it.
+    .claude_bg_log_event(log_value, "port_allocated", mode = mode, generation = generation,
+                         port = port_value)
     spec_value <- tempfile("claude-addin-spec-", fileext = ".rds")
     script_value <- tempfile("claude-addin-job-", fileext = ".R")
+    # Field names come from the backend (Claude: the historical `.claude_bg_*`).
+    # `<prefix>backend` is new; readers look fields up by name, so older readers
+    # simply ignore it (and the Job pins this exact package path + version).
+    field <- function(name) paste0(bg$prefix, name)
     materialized <- request
-    materialized$.claude_bg_nonce <- nonce_value
-    materialized$.claude_bg_mode <- mode
-    materialized$.claude_bg_generation <- generation
-    materialized$.claude_bg_log_path <- log_value
+    materialized[[field("nonce")]] <- nonce_value
+    materialized[[field("mode")]] <- mode
+    materialized[[field("generation")]] <- generation
+    materialized[[field("log_path")]] <- log_value
+    materialized[[field("startup_dir")]] <- startup_value
+    materialized[[field("package_path")]] <- as.character(package_identity$path)[[1L]]
+    materialized[[field("package_version")]] <- as.character(package_identity$version)[[1L]]
+    materialized[[field("backend")]] <- bg$id
+    # Plan 204: lets a later R session find this Job again from its instance file.
+    materialized[[field("request_key")]] <- key
+    materialized[[field("request_hash")]] <- .aui_raw_hash(fingerprint)
     saveRDS(materialized, spec_value)
     writeLines(.claude_bg_launch_script(
       spec_value, port_value, host, libpaths,
-      log_path = log_value, nonce = nonce_value, mode = mode
+      log_path = log_value, nonce = nonce_value, mode = mode,
+      package_path = materialized[[field("package_path")]],
+      package_version = materialized[[field("package_version")]],
+      startup_dir = startup_value
     ), script_value)
     list(
       port = port_value, nonce = nonce_value, url = url_value,
-      log_path = log_value, spec_path = spec_value, script = script_value
+      log_path = log_value, spec_path = spec_value, script = script_value,
+      startup_dir = startup_value
     )
   }, error = function(e) {
+    .claude_bg_remove_startup_dir(startup_value)
     rollback()
     stop(e)
   })
   if (!.claude_bg_record_current(registry, key, generation, transaction_id)) {
     unlink(c(prepared$spec_path, prepared$script))
+    .claude_bg_remove_startup_dir(prepared$startup_dir)
     return(.claude_bg_result(
       record, ready = FALSE, reused = FALSE, superseded = TRUE
     ))
@@ -1164,6 +2175,7 @@
   record$log_path <- prepared$log_path
   record$spec_path <- prepared$spec_path
   record$script <- prepared$script
+  record$startup_dir <- prepared$startup_dir
   assign(key, record, envir = registry)
 
   job_run <- job_run %||% function(path, name, workingDir) {
@@ -1181,19 +2193,27 @@
     "Claude Code Chat"
   })[[1L]]
 
+  launch_started <- proc.time()[["elapsed"]]
+  launch_duration_ms <- function() {
+    value <- (proc.time()[["elapsed"]] - launch_started) * 1000
+    if (!is.finite(value) || value < 0) value <- 0
+    as.numeric(min(2^53 - 1, round(value)))
+  }
   .claude_bg_log_event(record$log_path, "submitting", mode = mode,
                        generation = generation, nonce = record$nonce,
                        port = record$port)
   job_id <- tryCatch(
     .call_compatible_callback(job_run, list(
-      path = record$script, name = job_name, workingDir = request$project
+      path = record$script, name = job_name, workingDir = record$startup_dir
     )),
     error = function(e) {
       .claude_bg_log_event(record$log_path, "submission_failed", mode = mode,
                            generation = generation, nonce = record$nonce,
-                           port = record$port, condition = e)
+                           port = record$port, condition = e,
+                           duration_ms = launch_duration_ms())
       rollback()
       unlink(c(record$spec_path, record$script))
+      .claude_bg_remove_startup_dir(record$startup_dir)
       stop(e)
     }
   )
@@ -1230,8 +2250,8 @@
     assign(key, record, envir = registry)
     .claude_bg_log_event(record$log_path, "ready", mode = mode,
                          generation = generation, nonce = record$nonce,
-                         port = record$port)
-    open_viewer(record$url)
+                         port = record$port, duration_ms = launch_duration_ms())
+    open_viewer(record)
     return(.claude_bg_result(record, ready = TRUE, reused = FALSE))
   }
 
@@ -1239,7 +2259,8 @@
   assign(key, record, envir = registry)
   .claude_bg_log_event(record$log_path, "timeout", mode = mode,
                        generation = generation, nonce = record$nonce,
-                       port = record$port, condition = waited$condition)
+                       port = record$port, condition = waited$condition,
+                       duration_ms = launch_duration_ms())
   stop(.claude_bg_startup_error(record, waited$state, existing = FALSE), call. = FALSE)
 }
 
@@ -1353,10 +2374,27 @@ claude_workspace_addin <- function(
 
 .launch_claude_addin <- function(project, viewer, permission_mode, prewarm,
                                  models, options, background, workspace = FALSE,
-                                 projects = NULL) {
+                                 projects = NULL, backend = "claude") {
+  backend <- match.arg(backend, c("claude", "kiro"))
+  is_claude <- identical(backend, "claude")
+  title <- if (is_claude) {
+    if (isTRUE(workspace)) "Claude Workspace" else "Claude Code"
+  } else {
+    if (isTRUE(workspace)) "Kiro Workspace" else "Kiro Chat"
+  }
   project <- project %||% .addin_project()
   in_rstudio <- requireNamespace("rstudioapi", quietly = TRUE) &&
     isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+  # Plan 176: merge old-file drift before reading launch settings (no pin: the
+  # main session follows layout.json; only app processes pin).
+  .aui_storage_startup(pin = FALSE)
+  .migrate_addin_settings()
+  if (!is_claude) permission_mode <- .kiro_resolve_permission_mode(permission_mode)
+  launch_document <- .read_addin_settings_document()
+  launch_contract <- .capture_addin_launch_contract(
+    launch_document$settings,
+    launch_document$revisions %||% setNames(as.list(rep(0, 9)), .addin_settings_fields())
+  )
 
   can_background <- isTRUE(background) && in_rstudio &&
     ("jobRunScript" %in% getNamespaceExports("rstudioapi"))
@@ -1374,20 +2412,32 @@ claude_workspace_addin <- function(
       console_url = console_url,
       workspace = isTRUE(workspace),
       workspace_projects = projects,
-      job_name = if (isTRUE(workspace)) "Claude Workspace" else "Claude Code Chat"
+      launch_contract = launch_contract,
+      job_name = if (!is_claude) title else if (isTRUE(workspace)) "Claude Workspace" else "Claude Code Chat"
     )
+    if (!is_claude) {
+      # Backend-aware Job record (`.kiro_bg_*`, key `kiro::mode::project`).
+      return(invisible(.run_claude_bg_job(spec, backend = .kiro_backend_static())))
+    }
     return(invisible(.run_claude_bg_job(spec)))
   }
 
-  app <- .claude_chat_app(
+  app_args <- list(
     project,
     options = options,
     permission_mode = permission_mode,
     prewarm = prewarm,
     models = models,
     workspace = workspace,
-    workspace_projects = projects
+    workspace_projects = projects,
+    launch_contract = launch_contract
   )
+  if (!is_claude) app_args$backend <- backend
+  app_args$viewer_pane <- in_rstudio && identical(viewer, "pane")
+  app <- do.call(.claude_chat_app, app_args)
+  # The foreground app pinned the layout in this (long-lived) session; release
+  # it when the gadget ends so later launches follow layout.json.
+  on.exit(.aui_storage_unpin(), add = TRUE)
   viewer_function <- if (!in_rstudio) {
     shiny::browserViewer()
   } else {
@@ -1395,7 +2445,7 @@ claude_workspace_addin <- function(
       viewer,
       pane = shiny::paneViewer(minHeight = 600),
       dialog = shiny::dialogViewer(
-        if (isTRUE(workspace)) "Claude Workspace" else "Claude Code",
+        title,
         width = 1000,
         height = 800
       ),

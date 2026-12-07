@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { Button } from "@/components/ui/button";
 import { useToolCard, ToolCardFrame } from "./tool-ui/tool-card-frame";
+import { useAgentLabel } from "./shiny-config-context";
 
 // CLI permission_suggestion → 人性化的 "Always allow …" 按钮标签。
 type PermSuggestion = {
@@ -41,6 +42,8 @@ function suggestionLabel(sug: PermSuggestion): string {
 
 export const ShinyToolFallback: ToolCallMessagePartComponent = (props) => {
   const card = useToolCard(props);
+  // OPT-019: name the backend's agent (Kiro shows "Deny & tell Kiro…").
+  const agentLabel = useAgentLabel();
   const { decide } = card;
   const suggestions = (card.ann?.suggestions as PermSuggestion[] | undefined) ?? [];
   const [denyOpen, setDenyOpen] = useState(false);
@@ -57,7 +60,7 @@ export const ShinyToolFallback: ToolCallMessagePartComponent = (props) => {
         className="aui-approval-deny-input min-h-[3.5rem] w-full resize-y rounded-md border border-input bg-background px-2 py-1 text-sm"
         rows={2}
         autoFocus
-        placeholder="Tell Claude what to do differently (optional)"
+        placeholder={`Tell ${agentLabel} what to do differently (optional)`}
         value={denyText}
         onChange={(e) => setDenyText(e.target.value)}
       />
@@ -144,7 +147,7 @@ export const ShinyToolFallback: ToolCallMessagePartComponent = (props) => {
         data-approval-deny-with-msg
         onClick={() => setDenyOpen(true)}
       >
-        Deny &amp; tell Claude&#8230;
+        Deny &amp; tell {agentLabel}&#8230;
       </Button>
     </div>
   );

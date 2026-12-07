@@ -172,31 +172,34 @@ chk("diff code block renders a diff viewer", wait_for("document.querySelectorAll
 chk("diff code block colours +/- lines", isTRUE(value(
   "!!document.querySelector('[data-slot=diff-viewer-line][data-type=add]') && !!document.querySelector('[data-slot=diff-viewer-line][data-type=del]')")))
 
-# ── 并行 active task：全部大卡 + 独立 Stop；latest 单项且 turn 后隐藏 ────────
+# ── 并行 active task（Plan 191：任务在输入框下方的活动栏浮层里）：每个都有独立 Stop；
+# 结束只移除自己并进入“最近完成”；本轮结束后仍在跑的后台任务继续显示。
+panel_js <- function(expr) paste0(
+  "(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');",
+  "if(b&&b.getAttribute('aria-expanded')==='false')b.click();return (", expr, ")})()")
+active_cards <- "[...document.querySelectorAll('[data-slot=aui_background_panel] [data-slot=aui_task_card]')]"
 type_text("stucktask please"); key("Enter", "Enter", 13L)
-chk("two parallel active task cards appear", wait_for("document.querySelectorAll('[data-slot=aui_task_card]').length===2", 10))
-chk("every active task has its own Stop", isTRUE(value(paste0(
-  "(function(){const ids=[...document.querySelectorAll('[data-slot=aui_task_stop]')].map(e=>e.getAttribute('data-stop-task')).sort();",
-  "return JSON.stringify(ids)===JSON.stringify(['task-read','task-tests'])})()"))))
+chk("two parallel active tasks appear in the activity panel", wait_for(panel_js(paste0(active_cards, ".length===2")), 10))
+chk("every active task has its own Stop", isTRUE(value(panel_js(paste0(
+  "JSON.stringify([...document.querySelectorAll('[data-slot=aui_task_stop]')].map(e=>e.getAttribute('data-stop-task')).sort())",
+  "===JSON.stringify(['task-read','task-tests'])")))))
 # gate 是 Bash 工具（requiresApproval → 强制展开）；当前 resolver 将 command 渲染为 bash code view。
 chk("Bash tool args render as highlighted code", wait_for("!!document.querySelector('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash] [data-syntax-highlighter=prism]')", 8))
 chk("Bash code view shows the command", isTRUE(value(
-  "(document.querySelector('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash]')?.textContent||'').includes('ls')")))
+  "([...document.querySelectorAll('[data-slot=tool-fallback-args][data-arg-view=code][data-arg-lang=bash]')].at(-1)?.textContent||'').includes('ls')")))
 value("(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));if(b)b.click();return !!b})()")
-# task-read 的真实 terminal 只移除自己；task-tests 继续运行。latest 只显示 task-read 一项。
-chk("one terminal event removes only its own active card", wait_for(paste0(
-  "document.querySelectorAll('[data-slot=aui_task_card]').length===1&&",
-  "document.querySelector('[data-slot=aui_task_card]')?.getAttribute('data-task-id')==='task-tests'"), 8))
-chk("latest activity exposes exactly one terminal item", wait_for(paste0(
-  "document.querySelectorAll('[data-slot=aui_task_recent]>span').length===1&&",
-  "document.querySelector('[data-slot=aui_task_recent]>span')?.getAttribute('data-task-id')==='task-read'"), 4))
+# task-read 的真实 terminal 只移除自己；task-tests 继续运行。
+chk("one terminal event removes only its own active task", wait_for(panel_js(paste0(
+  active_cards, ".length===1&&", active_cards, "[0].getAttribute('data-task-id')==='task-tests'")), 8))
+chk("the finished task is listed under recently finished", wait_for(panel_js(
+  "!!document.querySelector('[data-slot=aui_task_recent][data-task-id=task-read]')"), 4))
 chk("background turn completes", wait_for("document.body.innerText.includes('background turn done')", 8))
-# on_done 只隐藏 latest，不得伪完成仍为 running 的 background task。
-chk("latest activity hides when the turn ends", wait_for("!document.querySelector('[data-slot=aui_task_recent]')", 4))
-chk("non-terminal background task remains active after done", isTRUE(value(
-  "document.querySelector('[data-slot=aui_task_card]')?.getAttribute('data-task-id')==='task-tests'")))
-# 迟到的真实 killed terminal 到达后，大卡才消失。
-chk("late killed terminal clears the matching active card", wait_for("!document.querySelector('[data-slot=aui_task_card]')", 5))
+# on_done 不得伪完成仍为 running 的 background task。
+chk("non-terminal background task remains active after done", wait_for(panel_js(paste0(
+  active_cards, ".length===1&&", active_cards, "[0].getAttribute('data-task-id')==='task-tests'")), 4))
+# 迟到的真实 killed terminal 到达后，运行中的任务才消失。
+chk("late killed terminal clears the matching active task", wait_for(panel_js(paste0(
+  active_cards, ".length===0&&!(document.querySelector('[data-slot=aui_background_activity]')?.textContent||'').includes('running')")), 5))
 
 chk("no browser console errors", length(console_errors) == 0,
     if (length(console_errors)) paste(utils::head(console_errors, 3), collapse = " | ") else "0 errors")

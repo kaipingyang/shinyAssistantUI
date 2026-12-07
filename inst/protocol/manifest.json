@@ -1,0 +1,876 @@
+{
+  "version": 1,
+  "about": "R <-> JS names of the assistantUI Shiny channel. Messages are `<inputId>:<name>` (R -> JS), inputs `<inputId>_<name>` (JS -> R), addons `config$addons$<key>`. Maintained with tools/protocol.R.",
+  "messages": {
+    "a2ui": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui-action-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui-recovery": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui-recovery-failed": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "action-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "addin-quit-result": {
+      "direction": "r_to_js",
+      "js": [
+        "addin-quit-addon.ts"
+      ],
+      "note": "Ack of Quit addin {requestId, ok}; R stops the app right after (Plan 192)."
+    },
+    "artifact": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "auto-continue": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "background-run": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Plan 207: after load-thread, the thread's reply is still running in the background (kept after its page left); the page shows it running with Stop and takes its live events."
+    },
+    "chunk": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "claude-kiro-status": {
+      "direction": "r_to_js",
+      "js": [
+        "claude-kiro-addon.ts"
+      ],
+      "note": ""
+    },
+    "clear": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "commands": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "console-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "copilot-service-status": {
+      "direction": "r_to_js",
+      "js": [
+        "copilot-service-addon.ts"
+      ],
+      "note": ""
+    },
+    "data-ui": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "diagnostics-settings-bind": {
+      "direction": "r_to_js",
+      "js": [
+        "diagnostics-settings-addon.ts"
+      ],
+      "note": ""
+    },
+    "diagnostics-settings-canonical": {
+      "direction": "r_to_js",
+      "js": [
+        "diagnostics-settings-addon.ts"
+      ],
+      "note": ""
+    },
+    "diagnostics-settings-result": {
+      "direction": "r_to_js",
+      "js": [
+        "diagnostics-settings-addon.ts"
+      ],
+      "note": ""
+    },
+    "done": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "error": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "file-open-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "file-references": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "generative-ui": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "git-branch": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "ide-context": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "image": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "kiro-cli-status": {
+      "direction": "r_to_js",
+      "js": [
+        "kiro-cli-addon.ts"
+      ],
+      "note": ""
+    },
+    "load-thread": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "memory-monitor-sample": {
+      "direction": "r_to_js",
+      "js": [
+        "memory-monitor-addon.ts"
+      ],
+      "note": ""
+    },
+    "package-changed": {
+      "direction": "r_to_js",
+      "js": [
+        "package-watch-addon.ts"
+      ],
+      "note": "Addin Job: package reinstalled/updated while running (Plan 210). {version: 1, state, running, installed}."
+    },
+    "page-pong": {
+      "direction": "r_to_js",
+      "js": [
+        "network-watch.ts"
+      ],
+      "note": "Addin Job: answer to the page heartbeat (Plan 212). {seq}."
+    },
+    "proactive-messages": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "projects": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "rate-limit": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "run-r-review": {
+      "direction": "r_to_js",
+      "js": [
+        "run-r-review-addon.ts"
+      ],
+      "note": ""
+    },
+    "run-state": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "server-commands": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "sessions": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Session catalog snapshot (sessions[], Workspace adds projectOrder). Claude entries may carry aliases: local thread ids (t_...) mapped to the session, so a chat created in the page and its catalog entry show as one row (Plan 208)."
+    },
+    "source": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "state-snapshot": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "status": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "suggestions": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "task": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType)"
+    },
+    "thinking": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool-call": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool-call-delta": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool-call-start": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool-result-chunk": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "usage": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "viewer-zoom-result": {
+      "direction": "r_to_js",
+      "js": [
+        "viewer-zoom-addon.ts"
+      ],
+      "note": ""
+    },
+    "warming": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "working-dir": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "workspace-results": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    }
+  },
+  "inputs": {
+    "a2ui_action": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui_error": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui_recovery": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "a2ui_restore": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "action": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "addin_quit": {
+      "direction": "js_to_r",
+      "js": [
+        "addin-quit-addon.ts"
+      ],
+      "note": "Quit addin request {requestId} (Background Job only, Plan 192)."
+    },
+    "archive_session": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "assistant_text_size": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "auto_run_enabled": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "cancel": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "cancel_reserved_submissions": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "claude_kiro_action": {
+      "direction": "js_to_r",
+      "js": [
+        "claude-kiro-addon.ts"
+      ],
+      "note": ""
+    },
+    "composer_density": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "copilot_auto_start": {
+      "direction": "js_to_r",
+      "js": [
+        "copilot-service-addon.ts"
+      ],
+      "note": "Sent through copilot-service-addon.ts send(suffix)."
+    },
+    "copilot_retry": {
+      "direction": "js_to_r",
+      "js": [
+        "copilot-service-addon.ts"
+      ],
+      "note": "Sent through copilot-service-addon.ts send(suffix)."
+    },
+    "copilot_service_ready": {
+      "direction": "js_to_r",
+      "js": [
+        "copilot-service-addon.ts"
+      ],
+      "note": "Sent through copilot-service-addon.ts send(suffix)."
+    },
+    "default_permission_mode": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "delete_session": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "diagnostics_setting": {
+      "direction": "js_to_r",
+      "js": [
+        "diagnostics-settings-addon.ts"
+      ],
+      "note": ""
+    },
+    "diagnostics_settings_ready": {
+      "direction": "js_to_r",
+      "js": [
+        "diagnostics-settings-addon.ts"
+      ],
+      "note": ""
+    },
+    "feedback": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "files_pane_follow": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "ide_context_refresh": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "kiro_cli_action": {
+      "direction": "js_to_r",
+      "js": [
+        "kiro-cli-addon.ts"
+      ],
+      "note": ""
+    },
+    "memory_monitor_visible": {
+      "direction": "js_to_r",
+      "js": [
+        "memory-monitor-addon.ts"
+      ],
+      "note": ""
+    },
+    "mode_visibility": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "open_file": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "page_ping": {
+      "direction": "js_to_r",
+      "js": [
+        "network-watch.ts"
+      ],
+      "note": "Addin Job: page heartbeat every heartbeatSecs (Plan 212). {seq, rttP50Ms, rttMaxMs, offlineCount, offlineAgoMs?}; the last one goes into the page_session end row."
+    },
+    "page_state": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "Plan 204, Background Job only: the page's visibility and ms since the user last did something, sent at start, on visibility changes and (throttled) after activity; recorded in page_session end rows."
+    },
+    "page_unload": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "list(reason = \"ide_unload\"), sent with priority event from the parent page's pagehide; read in onSessionEnded (Plan 201)."
+    },
+    "page_view": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "Plan 211, Background Job only: list(threadId, project, draft) for the conversation the page shows; sent at once when it changes and debounced (800 ms) while a draft is typed. The Job keeps the latest one for the page its Viewer restore brings back."
+    },
+    "pick_working_dir": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "remove_project": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "rename": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "reserve_submission": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "resolve_files": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "run_in_console": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "run_r_enabled": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "run_r_review": {
+      "direction": "js_to_r",
+      "js": [
+        "run-r-review-addon.ts"
+      ],
+      "note": ""
+    },
+    "save_project": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "sessions_ready": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "set_working_dir": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "show_claude_edits_in_rstudio": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "telemetry": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool_approval": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "tool_result_chunk": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "viewer_zoom": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-zoom-addon.ts"
+      ],
+      "note": ""
+    },
+    "warmup": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    },
+    "workspace_search": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": ""
+    }
+  },
+  "addons": {
+    "addinQuit": {
+      "js": "addin-quit-addon.ts",
+      "messages": [
+        "addin-quit-result"
+      ],
+      "inputs": [
+        "addin_quit"
+      ],
+      "note": "Quit addin: stop the Background Job app after a confirmation (Plan 192; job mode only)."
+    },
+    "addinVersion": {
+      "js": "addin-version-addon.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only: which shinyAssistantUI runs (LOCAL-011). {version: 1, package, mode, library}; library is a label (Home library, a configured label, other library), never a path. Settings footer and Quit confirmation."
+    },
+    "claudeKiro": {
+      "js": "claude-kiro-addon.ts",
+      "messages": [
+        "claude-kiro-status"
+      ],
+      "inputs": [
+        "claude_kiro_action"
+      ],
+      "note": "Claude addin: claude-kiro launcher notice, installer, model backend. {version: 1, state}."
+    },
+    "connectionRecovery": {
+      "js": "connection-recovery.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only: after a lost Shiny connection, reload once the page is visible and the app answers; reports connection_gap diagnostics (Plan 194)."
+    },
+    "copilotService": {
+      "js": "copilot-service-addon.ts",
+      "messages": [
+        "copilot-service-status"
+      ],
+      "inputs": [
+        "copilot_service_ready",
+        "copilot_auto_start",
+        "copilot_retry"
+      ],
+      "note": "Claude addin: copilot-api / Kiro proxy status banner (label 'Kiro proxy' on the Kiro backend). {version: 1, state}."
+    },
+    "diagnosticsLaunch": {
+      "js": "runtime.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Launch facts for the diagnostics monitor (read at startup only)."
+    },
+    "diagnosticsSettings": {
+      "js": "diagnostics-settings-addon.ts",
+      "messages": [
+        "diagnostics-settings-bind",
+        "diagnostics-settings-canonical",
+        "diagnostics-settings-result"
+      ],
+      "inputs": [
+        "diagnostics_setting",
+        "diagnostics_settings_ready"
+      ],
+      "note": "Settings: diagnostics logging."
+    },
+    "kiroCli": {
+      "js": "kiro-cli-addon.ts",
+      "messages": [
+        "kiro-cli-status"
+      ],
+      "inputs": [
+        "kiro_cli_action"
+      ],
+      "note": "Kiro addin: kiro-cli v3 gate, update offer, install (Plan 189) and Kiro API key. {version: 1, state}."
+    },
+    "memoryMonitor": {
+      "js": "memory-monitor-addon.ts",
+      "messages": [
+        "memory-monitor-sample"
+      ],
+      "inputs": [
+        "memory_monitor_visible"
+      ],
+      "note": "Performance Orb samples (protocol v5, Plan 147/181)."
+    },
+    "networkWatch": {
+      "js": "network-watch.ts",
+      "messages": [
+        "page-pong"
+      ],
+      "inputs": [
+        "page_ping"
+      ],
+      "note": "Background Job only: heartbeat and network events around a blank Viewer (Plan 212). {version: 1, key (random, names the browser storage), heartbeatSecs (default 15, 0 = off)}; events go to diagnostics network_event / heartbeat_summary, also from the previous page."
+    },
+    "packageWatch": {
+      "js": "package-watch-addon.ts",
+      "messages": [
+        "package-changed"
+      ],
+      "inputs": [],
+      "note": "Addin Job only: the installed package changed while the Job runs (Plan 210). {version: 1, status: {version, state: unchanged|updated|reinstalling, running, installed}}; banner with Quit."
+    },
+    "runROutputReview": {
+      "js": "run-r-review-addon.ts",
+      "messages": [
+        "run-r-review"
+      ],
+      "inputs": [
+        "run_r_review"
+      ],
+      "note": "run_r output review before it is sent to the agent (Plan 163)."
+    },
+    "viewerRestore": {
+      "js": "viewer-restore.ts",
+      "messages": [],
+      "inputs": [
+        "page_unload"
+      ],
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 6 s (Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
+    },
+    "viewerZoom": {
+      "js": "viewer-zoom-addon.ts",
+      "messages": [
+        "viewer-zoom-result"
+      ],
+      "inputs": [
+        "viewer_zoom"
+      ],
+      "note": "RStudio Viewer Fullscreen / Exit fullscreen (OPT-024)."
+    }
+  },
+  "r_non_input_literals": {
+    "names": [
+      "default",
+      "freeze",
+      "input",
+      "meta"
+    ],
+    "note": "R string literals that start with '_' but are not input suffixes: '_input' is the chat input id itself (assistantUIServer builds `<id>_input`; JS receives it as inputId); the others are field/key suffixes."
+  }
+}

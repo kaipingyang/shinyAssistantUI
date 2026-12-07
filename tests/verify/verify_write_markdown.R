@@ -1,4 +1,8 @@
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+# OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
+# Chrome) on any exit, so the bounded runner no longer reports LEAK.
+source("/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
+register_owned_process_cleanup()
 project <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
 port <- 9642L
 unlink(c("/tmp/aui-write-md.out", "/tmp/aui-write-md.err"))
@@ -179,12 +183,15 @@ chk("history Write Source remains byte-identical", isTRUE(value(sprintf(
   as.character(toJSON(history_content, auto_unbox = TRUE))
 ))))
 chk("history is completed and has no approval form", isTRUE(value(
-  "!document.querySelector('.aui-shiny-approval') && document.body.innerText.includes('File written')"
+  # 9046 moved the result text behind the collapsed card header (summary only), so
+  # check the card state instead of the result text "File written".
+  "!document.querySelector('.aui-shiny-approval') && !document.querySelector('[data-status=running],[data-status=requires-action]') && document.querySelectorAll('[data-arg-view=markdown]').length>=1"
 )))
 chk("no browser console/runtime errors", length(console_errors) == 0,
     if (length(console_errors)) paste(console_errors, collapse = " | ") else "0 errors")
 
 try(browser$close(), silent = TRUE)
+invisible(.cleanup_runner_owned_descendants())
 try(app$kill(), silent = TRUE)
 if (length(failures)) stop("verification failed: ", paste(failures, collapse = ", "))
 cat("WRITE_MARKDOWN_VERIFY_DONE\n")

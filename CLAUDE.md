@@ -5,6 +5,144 @@
 
 Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript frontend.
 
+## ⚡ 2026-12-01 增补（截至 0.5.7.9029）—— 先读这节
+
+- **后端解耦**（spec `.claude/specs/addin-backend-decoupling/`，全部完成）：插件外壳经 S3 适配器
+  （`R/backend-adapter*.R`，`new_backend_adapter()`/`claude_adapter()`/`kiro_adapter()`）访问后端；
+  `assistantUIServer()` 的 handler 属性契约不变。新增 **Kiro Chat / Kiro Workspace**
+  （`kiro_addin()`，`kiro-cli acp`，会话与终端 kiro-cli 共享 `~/.kiro/sessions/cli`）。
+- **存储**：所有持久化经 `.aui_storage_path()`，新目录 `~/.shinyassistantui/{shared,claude,kiro,logs,diagnostics,cache}`
+  （`SHINYASSISTANTUI_HOME` 覆盖；测试必须指向临时目录），旧 `~/.claude_addin` 后台自动迁移、保留不删。
+- **持久清单**：`documents/REGRESSION-CHECKLIST.md`（反复回归的功能 + 门禁，改动前后按 Tier 复测）、
+  `documents/OPTIMIZATION-BACKLOG.md`（OPT-NNN 增量维护）、`documents/UI-BEHAVIOR-CONTRACT.md`。
+- **验证 skill**：`.claude/skills/shinyassistantui-verify/`（有界 runner）、
+  `.claude/skills/shinyassistantui-ide-cases/`（真 RStudio 用例，基于用户级 `~/.claude/skills/rstudio-ide-verify/`）；
+  `.kiro/skills/` 是指向它们的符号链接。重的全量测试用 Workbench jobs（`~/.claude/skills/workbench-jobs`）。
+- 契约测试 `tests/testthat/test-contract-*.R` 对 Claude 与 Kiro 双后端各跑一遍；新后端必须过。
+- **Kiro 双引擎（OPT-016，官方名称）**：kiro-cli 3.x 有 **v3**（最新 KAS 引擎，默认）与 **v2**（旧引擎）。v3：会话 `sess_<uuid>`
+  存 `~/.kiro/sessions/<hash>/<id>/`，通知 `_kiro/*`（MCP 就绪 `_kiro/mcp/status`）；v2：`~/.kiro/sessions/cli/<id>.json(l)`、
+  `_kiro.dev/*`。kiro-cli 会对部分 clientInfo 名或 v2-only 参数（如 `--trust-all-tools`）悄悄退回 v2，所以适配器用
+  `.kiro_default_acp_args()` 显式传 `--agent-engine v3`（旧 CLI 无此参数时不传）。两种存储都要读；探针用 `shinyAssistantUI` 作 clientInfo 并显式 `--agent-engine v3`。
+  历史从转录文件显示（`R/kiro-session-files.R`），`session/load` 只在首次发送时懒执行。
+- **kiro-cli 版本门禁（OPT-022，Plan 185，`R/kiro-cli-version.R`）**：默认启动（`options$args` 为 NULL）要求
+  `acp --help` 含 `--agent-engine` 且 `--version` ≥ 3.0，否则不开始对话（`.kiro_shell_handler(cli_gate=)`），
+  文件历史仍可打开；探针按可执行文件路径 + mtime 缓存并顺带写 `.kiro_acp_args_cache`；终端里升级后首次探测
+  到“不支持→支持”会 teardown 适配器并 prewarm（旧 handler 带着旧 ACP 参数）。`update --check` 每天至多一次，
+  结果与“以后再说”版本存 `kiro/cli-update.json`（storage key `kiro_cli_update`）。升级跑
+  `kiro-cli update --non-interactive`（CLI 自述 update 从不提示；该 flag 为兼容旧版保留）。前端 addon
+  `config$addons$kiroCli`、消息 `<id>:kiro-cli-status`、输入 `<id>_kiro_cli_action`。测试/门禁只用假 kiro-cli，
+  **绝不跑真实 `kiro-cli update`**；带假 kiro-cli 的门禁脚本须应答 `--version` / `acp --help` / `update --check`。
+- **claude-kiro 安装器（9026–9028）**：安装器句柄存进进程级 `.claude_kiro_installer_store`（callr 句柄被 GC 回收会杀子进程，
+  曾在用户粘贴 key 时关掉安装器）；安装器打开期间 launcher 变 current 或 `~/.bashrc`/`~/.Renviron` 变化时重试 Kiro 代理。
+  入口：Settings “claude-kiro setup”（Kiro 后端常驻）、代理失败时 “Open setup”，共用 `openClaudeKiroInstaller()`。
+  `inst/claude-kiro/` 必须与 Z 盘团队仓库 `zzz_tools/Rspace/setup-claude-kiro` 逐字节一致（`test-claude-kiro-copy.R`）：
+  `SOURCE.json` 只记仓库内相对路径（`Rspace/setup-claude-kiro`），副本里不得出现绝对路径（9057 前删掉了原版末尾写死的团队目录兜底）；
+  **先改团队原版并提交，再 `bash tools/sync-claude-kiro.sh sync`**，不要只改包内副本。真实门禁 `verify_claude_kiro_new_user.R`
+  （临时 HOME，key 只在进程内读取、从不打印）。
+- **Kiro key 兜底（9027，`R/kiro-api-key.R`）**：Workbench 会话只在启动时继承 `~/.bashrc` 环境；R 环境没有 `KIRO_API_KEY` 时，
+  适配器按 claude-kiro 规则（最后一行、只认字面值）从 `~/.bashrc` 读 key，仅传给 `kiro-cli acp`；`make_kiro_handler(env=)` 可为函数。
+- **Kiro 上手（9029，Plan 189 / OPT-027）**：kiro-cli 服务新增 `missing`（Install kiro-cli，确认后后台跑
+  `.kiro_cli_install_command()`，option 置空则只给说明）、`installing/installed`、`auth`（`.kiro_is_auth_error` 识别
+  ACP -32000，`.kiro_shell_handler(on_auth_error=)` 上报；Set Kiro API key 复用 claude-kiro 安装器与进程级 store，
+  key 文件变化后 restart）、`key_saved`；failed 带 `kind`（upgrade/install/key）。`.kiro_cli_available()` 找不到时用
+  `.kiro_cli_use_local_bin()` 把 `~/.local/bin` 加进本进程 PATH。门禁 `verify_kiro_onboarding.R`（假 CLI、假安装脚本、假 key）。
+- **协议清单与共享样例（OPT-028）**：`inst/protocol/manifest.json` 列出全部 R→JS 消息（`<id>:name`）、JS→R 输入
+  （`<id>_name`）和 addon（`config$addons$key`）。**新增/改名/删除任何消息、输入或 addon 后**：`Rscript tools/protocol.R update`
+  （保留已写的 note），给新条目写 note；`check` 核对。`inst/protocol/fixtures/<addon>/*.json` 是 R 真实代码生成的 addon 状态
+  （`tests/testthat/helper-protocol-fixtures.R`），改了状态结构后 `Rscript tools/protocol.R fixtures` 重新生成。
+  `test-protocol-manifest.R` 与 `srcjs/protocol-manifest.test.ts` 两边各自核对；新 addon 样例目录要在 JS 测试里登记解析函数。
+- **中断续接与后台活动栏（Plan 191，9032）**：恢复中途被杀的会话时 CLI 先发自己的 `Result(num_turns=0, duration_api_ms=0, result="")`，
+  `.claude_result_is_prelude()` 让它不结束本轮（本轮已有活动后不再适用）。历史转换给停在工具调用的末条助手消息标 `metadata.custom.endedAt`、
+  用户主动停止标 `userStopped`，并隐藏 `<synthetic>` 的 “No response requested.”；前端提示条只在用户点按钮或输入“继续/continue”时经
+  `bridge.markResumeInterrupted()` 发 `resumeInterrupted`，R 端 `.append_resume_context()` 加 `<resume_context>` 后缀（`.strip_ide_context_suffix`
+  一并剥掉）。任务事件统一走 `.claude_task_event()`（含 CLI `background_tasks_changed` 快照，kind `snapshot`）；前端 `selectBackgroundActivity`
+  产出层级，`started` 可复活已结束任务。任务行只在输入框下方活动栏的浮层里（`aui_background_activity` → `aui_background_panel`），
+  门禁要先点开活动栏再找 `aui_task_card`。
+- **Quit addin 与项目路径（Plan 192，9033）**：仅 Background Job（lifecycle nonce 存在）声明 addon `addinQuit`，`.bind_addin_quit()`
+  先回执 `<id>:addin-quit-result` 再 `later` 延迟 `stopApp()`；Kiro 代理（kiro-rs）按设计常驻，不随退出停止。会启动插件的门禁
+  要用临时 HOME（避免拉起真实 claude-kiro 代理）。输入框下方状态行的路径来自 runtime `currentProject`（当前会话项目 || workingDir）。
+- **历史迟到（Plan 193，9034）**：初始历史请求 15 s 超时后进入 `historyLateRequestsRef`（显示 stalled + Retry），同一 requestId 的迟到页面或
+  history-indexing / history-reading 状态仍被接收；R 端 > 16 MB 会话在阻塞的索引请求前先发 `history-reading`。
+- **稳定库发布**：单独一步执行，先装临时库验证再整体换入；不要和 commit/push 串联（9033 发布被中断曾清空稳定库）。
+- **重开接回后台回复（Plan 207，9048）**：kept turn 的路由有新 `ui_owner`（历史重开时 attach）时，`kept_dispatch` 把流式/工具/结束事件
+  转发给该页 `ui_callbacks`（`kept_forward_names`），无页面时丢弃；server 历史分支自带按 thread 的 on_done/on_error（默认实现对 NULL run_id 直接返回），
+  load-thread 后若 `handler_thread_running()` 发 `<id>:background-run`，前端 `onBackgroundRun` 用空 send 的 `startRun` 显示运行中 + Stop。
+  WebSearch 摘要只解析 `Links:` JSON（`webSearchLinks`），认不出就不显示。
+- **断线恢复（Plan 194，9035）**：addon `connectionRecovery`（仅插件）。Shiny 的 `shiny:connected/disconnected` 由 **jQuery trigger** 派发，
+  原生 `addEventListener` 收不到——监听一律用 `srcjs/shiny-events.ts` 的 `onShinyEvent()`。诊断事件 `connection_gap` 已加入 schema 与生成表。
+- **测试与存储隔离（Plan 195，9035）**：`tests/testthat/setup-isolate-home.R` 让所有单元测试用临时 HOME；`SHINYASSISTANTUI_HOME` 不在 HOME 下时
+  不再使用该 HOME 的 `~/.claude_addin`（`.aui_storage_ctx`），无旧目录的全新安装直接用新布局（`.aui_layout_effective`）。门禁仍须同时设临时 HOME。
+  浮在侧栏里的弹层要 portal 到 `.aui-root` + fixed 定位（侧栏 overflow 会裁剪）。
+- **检查器抽屉（Plan 196，9036）**：`srcjs/inspector.tsx`。UI 方向：状态行/小图标是入口（摘要 + 快速浮层），实时内容放右侧抽屉的标签页，
+  Settings 只放偏好。新的监控类功能（MCP、Context、子代理实时输出）做成抽屉标签页，不要再塞进 Settings。根宽 ≥ 840 并排、520–840 覆盖、< 520 铺满。
+- **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
+  页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
+  `R/addin-viewer-restore.R` 在最后一个页面**因任何原因**离开（Quit/disable 除外；9043 起，现场见过 Workbench 不重载 IDE、只清空 Viewer，
+  页面离开时 unload=none）且 6 s（9054 起；9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
+  **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
+  `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
+  `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
+  主会话不抢别人的 Viewer：`.install_viewer_tracker()` 幂等包装 `options(viewer=)`（保留原函数，记录出错不影响调用），插件自己的显示在
+  `.viewer_restore_own()` 内；`left_at` 之后、或插件上次显示（`own_at`，由 `.viewer_restore_own()` 记录）之后 Viewer 交给过非插件内容，则只消费请求不显示（0.5.8：widget 或应用把插件挤出 Viewer 时，页面离开晚于那次调用）。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
+  Quit 时 `disable()`。诊断事件 `page_session`（start/end/restore，`unload` 仍区分 ide_unload/none）。
+  门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
+  真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
+  诊断写入器就绪等待 10 s（option `shinyAssistantUI.diagnostics_ready_timeout`）；原 2 s 在高负载下使诊断静默关闭。
+- **页面断开后台不停（Plan 203，9044）**：`assistantUIServer(keep_runs_on_disconnect=)`，插件仅 Job 方式传 TRUE；需 handler 声明
+  `attr(,"keep_runs_on_disconnect")` 且 `detach_ui_owner(ui_owner, keep_active=)`（Claude 有，Kiro 无 → 旧行为）。teardown 不取消、
+  待审批 resolver 交给 `adopt_pending_approval`。handler 的 `kept_turns`：前台回调绑定的 owner/generation 失配但匹配 kept 时走
+  `kept_dispatch`（流式丢弃、`is_cancelled` 只看 Stop、`wait_for_approval` 挂起）；新页 `attach_ui_owner` 可接管（原 owner 已走），
+  `kept_deliver` 在新页重发卡片（`approval_cards` 记录前台 requiresApproval 调用）。回合结束：`reconciler$mark_unpublished` +
+  `reconcile(after_run_id = NULL)` 把完整历史发给当前页（带旧 run id 会被新页丢弃）；无 project（聊天模式）时按 cwd 解析。
+  历史加载时回复仍在跑：末条标 `custom.stillRunning`（前端 `detectInterruptedTurn` 跳过）。门禁 `verify_keep_runs_on_disconnect.R`
+  （假 CLI `fixtures/claude_keep_runs.py`；假 CLI 必须对未知 control（如 MCP 状态）回成功，否则进程退出）。
+
+- **插件状态与 CLI 回收（Plan 204，9045）**：Job 把 `<生命周期日志>.instance.json`（pid、启动令牌、端口、mode、版本、完整 nonce 与
+  request_key/hash、clients 快照）每 60 s 原子刷新、退出时删除；退出事件带 reason/exit_code/signal/duration_ms 与净化的 condition 摘要；
+  分到端口即写 `port_allocated`；被 SIGKILL 的 Job 由下次启动或 `addin_status()` 补写 `vanished`。`addin_status()`（导出）只探测实例文件里
+  存活进程自己的 127.0.0.1 端口。主会话 registry 为空时 `.run_claude_bg_job()` 经 `.aui_find_live_instance()` 复用存活且应答身份的 Job
+  （测试注入 `job_run` 时不复用）。Viewer 跟踪包装每次调用写 `logs/viewer.log`（只记 host:port，~500 行）。handler 按线程记录活动，
+  later 每 `cli_idle_check_seconds`（60）检查，空闲 ≥ `cli_idle_minutes`（30，0 关闭）且不忙（active/kept/compact/初始化/审批卡片/
+  后台 Task/coordinator busy）则 `retire_threads(async=TRUE)`，诊断 `cli_idle_close`。`.disconnect_claude_client_safely()` 断开前记下
+  CLI 进程树（pid+启动令牌），断开后结束残留后代。page_session 行新增 visibility/idleMs（前端 `<id>_page_state`）。
+  名称注意：`R/storage-layout.R` 已有 `.aui_write_json_atomic(value, path)` / `.aui_read_json`，实例代码用 `.aui_instance_*`。
+  门禁 `verify_idle_cli_reclaim.R`（假 CLI，短空闲）。
+
+- **运行中重装包（Plan 210，9052，`R/addin-package-watch.R`）**：Job 启动时把 `www` 复制到私有临时目录，option `shinyAssistantUI.job_assets`
+  让 `.assistantui_dependency()`/`.katex_dependency()` 从副本提供（重装时 `addResourcePath` 曾找不到 www → 白屏）。安装指纹在实例定时器
+  （option `shinyAssistantUI.instance_refresh_secs`，默认 60）和新页面连上时比对，变化发 `<id>:package-changed` / addon `packageWatch` → 顶部提示条 + Quit。
+  门禁 `verify_package_reinstall.R` 只动它自己复制的私有库。**用户在 Home 库跑插件时，门禁一律装临时库，不重装 Home 库。**
+
+- **空闲 CPU 与后台审批（9056）**：shiny `serviceApp()` 把 `later::next_op_secs()`（秒）当毫秒，有 later 定时器排队时每轮只等 1–5 ms；
+  Job 进程里 `.aui_apply_shiny_service_fix()`（`R/addin-shiny-loop.R`）只对已知写法修正单位（option `shinyAssistantUI.fix_shiny_service_timeout`）。
+  不要再加短周期的 `later` 轮询（run_r 审查服务已改为 nanonext promise 回调）。`release_run_ownership()` 不再删掉仍在等的审批 resolver，
+  只解除 run 绑定；归档/删除/关页之后才注册的审批立即拒绝（保持运行时交给下一页）。`defaultOpen` 的结果不并进 `Tool ×N`。
+  库标签可读已安装包目录下的 `LIBRARY_LABEL` 文件（发布脚本写入）。
+
+- **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
+  `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
+  `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，
+  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 6（9054 起，9053 为 10）。实例文件带 `host_id`
+  （`.aui_host_id()` = 主机名 + `/proc/self/ns/pid`）；`.aui_instance_gone_here()`：别的主机从不判死/写 vanished/删文件，旧格式文件须停止刷新
+  （`.aui_instance_stale_secs()` = max(300, 5 × 刷新周期)）且 pid 不在才清理。门禁 `verify_viewer_restore.R`（主会话重显用重设框架地址，
+  不要导航 IDE 页——往返缓存会留住带活页面的旧页）、`verify_instance_remote_host.R`。
+
+- **白屏前后的网络诊断（Plan 212，9054，`R/addin-network-watch.R`、`srcjs/network-watch.ts`）**：仅 Job（随 viewerRestore），addon `networkWatch`
+  （每进程随机 `key`，不是 nonce；`heartbeatSecs` = option `shinyAssistantUI.network_heartbeat_secs`，默认 15、最小 5、0 关）。页面心跳 `<id>_page_ping` →
+  `<id>:page-pong`；offline/online、WebSocket close（code）/重连、pagehide 同步写 localStorage `aui-net:v1:<key>`（≤ 50 条/页、≤ 4 页、≤ 32 KB），
+  有诊断 monitor 且已连接时报 `network_event`（live）；别的页面留下的（含 page_left 或静默 ≥ max(30 s, 2 个心跳)）作为 previous_page 补报并附 `heartbeat_summary`；
+  补报行带 `delayMs`（真实时刻 = ts − delayMs）。`page_session` 每行新增 pings/pingAgoMs/rttP50Ms/rttMaxMs/offlineCount/offlineAgoMs（start/restore 为 0）。
+  白屏后查：`shinyAssistantUI:::.addin_network_report()`。门禁 `verify_network_watch.R`（CDP 断网 + 关 WebSocket + 清空框架）。
+- **加载画面、版本号、弹出框标题栏（9055）**：插件页面（仅 `.claude_chat_ui()` / `.addin_page_ui()`，按请求生成）bundle 用
+  `.assistantui_dependency(defer = TRUE)`，body 第一个元素是 `.addin_boot_screen()`（`#aui-boot`，data-phase；Viewer 恢复待接的页面为 restoring，
+  `viewer_restore$restore_pending()`）；`srcjs/boot-screen.ts`：`initBootScreen()`（入口，跟随 shiny:connected/disconnected）+ `useBootScreen()`（挂载后移除；
+  恢复时历史骨架 ≤ 8 s）；内联定时器 30 s 后换提示。**公开 `assistantUIOutput()` 不要加 defer**（renderUI 场景）。版本：`R/addin-version.R`，
+  Job 在 runApp 前 `later` 排一行版本，addon `addinVersion` → Settings 底部（`AddinVersionLine`）与 Quit 确认框；库只显示标签，共享库标签来自
+  option `shinyAssistantUI.library_labels` / 环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（仓库里不写路径）。快速弹出框统一用 `PopoverHeader`
+  （`aui_popover_header` / `aui_popover_body`，胶囊 `.aui-open-panel-chip`）。Edit/Write 方块靛蓝，Agent 墨色 `#8E35C9`。门禁 `verify_boot_and_version.R`。
+
+> **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
+
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 
 > 本文档后半是**逐批次 changelog**（保留作历史）。若与本节冲突，**以本节 + `package.json` + `tests/` 为准**。
@@ -15,14 +153,14 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 `shiny-tool-fallback.tsx` 等）。`srcjs/AssistantUI.legacy.tsx` 是**死代码**，live 树**不 import 它**
 （CI 硬约束：`srcjs` 内不得出现 legacy import）。
 
-**关键依赖实际版本（以 package.json 为准）**：`@assistant-ui/react` 0.14.27、`react-lexical` 0.2.5、
-`lexical` 0.47.0、`react`/`react-dom` 19.2.7、`react-markdown` ^0.14.5、`react-syntax-highlighter` ^0.14.2、
-`radix-ui` ^1.6.1、`vite` ^5.4.21。构建为**单 IIFE**（`vite.config.mts` `lib.formats:["iife"]` +
+**关键依赖实际版本（截至 9031，以 package.json 为准）**：`@assistant-ui/react` 0.15.38（core 0.3.38 / store 0.3.25 / tap 0.9.27）、`react-lexical` 0.2.25、
+`react-markdown` 0.14.26、`react-generative-ui` 0.1.12、`react-devtools` 1.2.28、`@base-ui/react` 1.9.0、tailwindcss 4.3.5、
+`lexical`/host peers 0.51.0、`react`/`react-dom` 19.2.7、`radix-ui` ^1.6.1、`vite` ^5.4.21、vitest 4.1.12。
+构建为**单 IIFE**（`vite.config.mts` `lib.formats:["iife"]` +
 `inlineDynamicImports:true`）→ **无法代码分割**，减体积只能靠 tree-shaking / 少 import 重物。
 
-**测试规模**：JS `npx vitest run` = **9 文件 / 166 用例**；R `testthat` = 18 个 `test-*.R`（addin/context-usage/
-session-archive/session-warmup/persistence/workspace-cache/handler-permissions/ide-context/skills/theme…）。
-`tests/verify/` 有 40+ 真实 chromote 脚本（见下）。
+**测试规模**：JS **85 文件 / 979 用例**（9031）；R `testthat` **87 个 `test-*.R` / 3,538 断言**
+（另有 1 个既有 On CRAN skip）。`tests/verify/` 有 40+ 真实 chromote 脚本（见下）。
 
 **bundle 分析**：`npm run build` 产出 `inst/www/bundle-stats.html`（rollup-plugin-visualizer，gitignore）——
 想评估体积先看它。曾用它当场抓出"误用 `@assistant-ui/react-syntax-highlighter` 工厂把 ~200 语言全内联使
@@ -135,7 +273,7 @@ Key packages:
 
 ### Version constraints
 
-Node.js on this server is 18.x. Vite 6+ requires Node 20+, so pin:
+构建用 Node 24（`~/.nvm/versions/node/v24.15.0`）。Vite 仍固定 5.x：升 Vite 6/7 属于大版本，需单独立项并跑全量门禁，不随常规依赖升级：
 ```json
 "vite": "^5.4.21",
 "@vitejs/plugin-react": "^4.7.0"
@@ -164,7 +302,7 @@ npm run build   # outputs inst/www/shinyAssistantUI.js + style.css
 npm run dev     # watch mode
 ```
 
-Commit the compiled `inst/www/` files — end users must not need npm.
+Commit the compiled `inst/www/` files and generated `inst/htmlwidgets/assistantUI.yaml` cache version from `DESCRIPTION` — end users must not need npm or receive stale assets.
 
 ### ⚠️ 改完 R 或 JS 必须 `R CMD INSTALL .` 再测(否则测的是旧包)
 
@@ -258,6 +396,123 @@ devtools::build()      # build tarball
 
 ## Gotchas
 
+### Slash action chip 的尾随分隔符（Plan 153）
+
+`TrailingSpacePlugin` 对新建且处于行尾的 directive 统一补空格，包括 `slash-action`。
+不要恢复 `4cc7e42` 的 action 裸 chip 特例：react-lexical 0.2.14 同步真实光标后，
+裸 `/compact` 会重新进入 slash trigger 范围，使 Tab 补全后的菜单不关闭。
+空格不是 chip 标签的一部分；`matchSlashAction()` 的 trim 保持独立命令的本地路由，
+带参数的 `/compact focus on tests` 仍传给后端。保留 created-only 处理，不在用户
+主动删除分隔符时反复补写，也不通过强制关闭菜单掩盖光标与文本不一致。
+
+### 历史侧栏搜索与目录覆盖（Plan 151）
+
+`thread-search.ts` 只索引已加载会话标题和已有 `custom.preview`，按 NFKC、
+大小写无关的字面子串匹配；不读取正文、不临时生成摘要、不逐键请求 R。
+Claude SDK 的首条提问预览约 200 字，`sessionsToWorkspaceThreads()` 必须保留它。
+普通/Workspace addin 列举元数据时显式 `limit=NULL`，避免漏掉第 100 条之后的会话；
+公开 `list_claude_sessions()` 的默认值仍是 100，调用方可显式传 `NULL`。
+
+渲染先按完整元数据筛选，再分页（首批 100）。`ItemByIndex` 必须使用原运行时索引，
+不能用筛选后数组的下标。Workspace 搜索仅临时展开匹配项目，清除后恢复用户的
+折叠选择；搜索全局分页不能按项目叠加成无限量 DOM。`verify_history_search.R`
+用 2,001 条合成元数据、双实例、历史工具恢复和三轮有/无预览对照验收。
+
+会话目录接收路径不再逐条格式化 `createdAt` 到无消费者的 `sessionDates`。
+该旧缓存曾在启动补发目录时占用主线程并触发 GC，拖慢搜索首键；日期分组仍使用
+运行时的 `lastMessageAt`。保留 sessions-ready 补发协议，不通过推迟可输入时机掩盖开销。
+相同目录快照复用已有 thread/custom、项目顺序和消息表引用，避免握手补发再次
+刷新整个列表；真实标题、预览、归档、项目或顺序变化仍按服务端快照更新。
+
+**OPT-008（Plan 182）跳到命中消息**：搜索中点击命中项只记录跳转请求（`srcjs/message-jump.ts`），
+会话打开后在已加载页里按同一归一化找最新的文本命中；找不到才经现有 Load older 通道最多再取 4 页，
+仍无则显示 “Match not in loaded history”。命中行由 `MessageWindow` 固定、滚到视口 25%、复用 OPT-001
+`openEnd` 打开该轮 footer 并高亮 2.5 s。不为搜索新增任何 R 请求或正文索引。门禁 `verify_history_jump.R`。
+
+### 网页链接与按钮主色分离（Plan 152）
+
+助手/工具 Markdown 和 URL 参数使用 `.aui-web-link[href]`，在 `.aui-root` 内
+应用 `--aui-link-color` / `--aui-link-hover-color`：浅色 `#2563EB` / `#1D4ED8`，
+深色 `#60A5FA` / `#93C5FD`。保留下划线及键盘焦点，不能重新绑定灰阶 `--primary`，
+也不能全局改宿主的 `a`。无有效 `href` 的文本不使用链接色；本地文件引用保持自身确认协议。
+`verify_theme.R` 检查实际颜色与对比度、紫色按钮与蓝色链接隔离、系统主题切换和历史恢复。
+
+### 文件确认调度与首击回执（Plan 150）
+
+R 的 file-reference queue 每次最多4条，并在调用之间检查8ms预算；后续用1ms
+正延迟让出，至多1个owned timer。新请求退役旧工作，session teardown取消；
+resolver在显式Shiny domain与isolate中执行，不能恢复整批32条同步lapply。
+单次文件系统调用仍不可抢占，也可能超过8ms预算。
+
+确认缓存重验时保留同scope的旧positive结果，明确negative才撤掉链接；不能把首次
+未确认文件变成链接，也不能让旧request/thread/project回执操作新视图。
+file-open v1回执按requestId/thread匹配；Opening等待真实回执，重复pending点击合并，
+超时仅报告失败，不自动重放。旧无回执callback保留1500ms反馈。
+显式点击传focus=TRUE并直接navigateToFile（同文件也定位/聚焦），自动edit reveal传
+focus=FALSE才使用当前文件跳过逻辑。测试使用合成文件与IDE seam，不打开用户配置。
+
+### 行内文件引用必须先确认（Plan 148）
+
+文件扩展名只用于识别候选，不代表可以打开。`file-reference.ts` 仅订阅已挂载
+行内引用，25ms 合批、每批最多32条、每 widget 至多1批在途；按 thread/project
+隔离并缓存，未订阅项有界淘汰。历史替换、重开和前台结束失效相关缓存，禁止每次
+render 扫盘或新增轮询。只有后端确认的引用有蓝底、虚线、button语义与点击处理；
+未知/不存在/歧义引用保持灰色行内代码。
+
+`assistantUIServer(file_reference_resolver=)` 为可选追加参数，配合 `on_open_file`
+自动启用 v1 批量确认。addin 复用 `.addin_resolve_file_path`：显式 `~/` 先展开，
+普通相对路径必须留在项目内，裸名仅查询已经热过的 workspace index，且必须唯一。
+候选须为可读普通文件；不读取文件内容，不从 Bash 命令文本猜路径。
+打开时再确认，文件被删除或 IDE 导航失败要通知，不能静默假装成功。
+`verify_file_reference_confirmation.R` 在隔离 Home 与合成历史验证灰态、真实点击、
+行号、批量与线程隔离，不读取用户实际配置文件。
+
+### 会话内存口径与快照协议（Plan 147）
+
+Performance Orb 的 `Plugin guard` 只说明插件进程 PSS/RSS，不代表整个 Session 健康。
+`Raw total` 是含缓存的 cgroup 用量；工作集**估计**为 `current - inactive_file`，
+缺失或 `inactive_file > current` 时显示 Unavailable，不能当成精确可分配预算。
+`file` 包含 shmem，不应全部称为可立即回收缓存；dirty/writeback 分开展示。
+
+独立 memory-monitor 协议默认 v4，严格 allowlist 的 `session` 保存 nullable
+stat、PSI avg10、累计计数及采样间增量；旧 v2/v3 帧保持原形状。
+增量窗口取真实 `cgroup_captured_at`，不是点击 Refresh 的间隔；快 RSS tick
+复用缓存窗口，首样本、计数回退或时间缺失不能伪造零增量。只有明确的 `max`
+表示 Unlimited；缺值与真实零分开。stat/PSI 沿用原有慢采样节奏，不新建轮询。
+不改变 guard/admission/GC，也不修改 canonical diagnostics 日志 schema。
+`verify_memory_breakdown.R` 用已安装 Home 包与小型假 cgroup 验证真实浏览器，
+无需制造实际内存压力、执行清缓存或调用外部模型。
+
+**OPT-007（Plan 181）CPU / 事件循环**：协议默认 **v5**，sample 增加 allowlist 的 `cpu` 对象
+（cpu.stat 计数与按真实 `cpu_captured_at` 的差分、cpu.pressure avg10、`loopLagMs`/`loopLagMaxMs`、
+`admission`）；v2–v4 形状不变。CPU 文件随现有 cgroup 慢采样读取，滞后探针是 guard 自身 tick 的到期偏差，
+不新建定时器（分辨率即 guard 节奏）。CPU PSI 或滞后高时 `allows()` 只拒绝后台操作（warmup 等），
+前台从不看 CPU；CPU/滞后字段不写入冻结的诊断日志。门禁 `verify_cpu_pressure.R`。
+
+### 深色暂停、后端文案与窄工具条（Plan 186）
+
+OPT-018：内置深色调色板不完整，`dark_mode` 的 TRUE/"auto" 暂时都解析为浅色（R `.aui_resolve_dark_mode()`
+每会话警告一次；JS `resolveColorScheme()` 恒为 light）。`widget-theme.ts` 给挂载元素写
+`data-bs-theme="light"` + `color-scheme: light`，`globals.css` base 层让 `.assistantUI/.aui-root` 自带
+`color: var(--foreground)`——否则宿主 bslib 深色的浅色正文会继承进白底（实测对比 1.27）。调色板类与
+Tailwind `dark:` 变体改为 widget 自有 `.aui-dark`，宿主 `.dark` 不再影响。恢复深色时只改 `resolveColorScheme()`。
+OPT-019：用户可见的 agent 名走 `ui_capabilities$agent_label` → `useAgentLabel()`，缺省 "Claude"；
+新增提到 agent 的文案不要硬编码 "Claude"。OPT-020：`ComposerAction` 是 `flex-wrap`，控件组 `display: contents`，
+发送组 `ml-auto`；不要恢复 `justify-between` + 不换行（420 px 时互相压住）。门禁 `verify_ui_polish.R`。
+
+### bslib 与 Tailwind 主色类
+
+**间距类（9039）**：Bootstrap 的 `m*/p*-{3,4,5}`（含 `ms/me/ps/pe/mx/my/px/py`）与 Tailwind 同名但刻度不同（1/1.5/3rem vs 0.75/1/1.25rem）
+且未分层 `!important`；`globals.css` 在 `.aui-root` 内统一 `revert-layer !important`，`ul/ol` 的 2rem 缩进与表单控件
+`font-size/line-height: inherit` 也回退。0–2 档两者相同不处理。新写组件不必再为单个类打 `!important` 补丁。
+
+Bootstrap 的 `.bg-primary` / `.text-primary` 使用未分层的 `!important`，会盖过
+widget 的 `--primary`，使发送按钮和主色控件显示宿主主色。`globals.css`
+只在 `.aui-root` 内用 `revert-layer !important` 回退这些声明，让 Tailwind 原有
+普通、hover 和透明度样式继续生效；不要全局提高所有 utility 的优先级或硬编码主色。
+`verify_theme.R` 用已安装包验证三个实例的实际颜色、宿主隔离、媒体主题切换与历史重载。
+默认覆盖 bslib 页面；`AUI_THEME_HOST=standalone` 复核无 Bootstrap 的独立页面。
+
 ### useRef lazy initialization（关键）
 
 **不要** 写 `useRef(sideEffectFn())`——参数在**每次 render** 都会被求值，即使 `useRef` 只用第一次的值。凡是初始化有副作用（注册 handler、创建连接等）的 ref，必须用懒初始化模式：
@@ -277,23 +532,47 @@ if (!bridge.current) bridge.current = createShinyBridge(inputId);
 
 JS 通过 `Shiny.setInputValue` 发送 `{ threadId, text, ... }`，R 端用 `msg$threadId`（camelCase），**不是** `msg$thread_id`。Shiny 保留 JSON 属性名，不做任何大小写转换。
 
-### @assistant-ui/tap 生产模式 tapEffectEvent 陈旧回调（关键）
+### @assistant-ui/tap 必须保持生产模式（Plan 135）
 
-`tapEffectEvent` 在 `process.env.NODE_ENV === "production"` 时直接返回 `callbackRef.current`（旧回调），而不是稳定包装函数。导致 `@` mention 的 `handleKeyDown` 里捕获的 `open` 永远是上一帧的 `false`，键盘导航完全失效。
+旧版 `tapEffectEvent` 的生产分支曾返回陈旧回调，导致 `@` 菜单键盘导航失效。
+**当前安装版本已修复**：`useEffectEvent` 在生产模式也返回稳定包装函数，调用时读取最新 ref。
+原先强制整个 tap 包 `isDevelopment = true` 的 Vite 补丁已移除；它会保留额外快照检查和开发模式重放，
+增加长历史输入时的脚本成本，不能作为历史修复重新加回。
 
-**修复**：`vite.config.ts` 里加 transform 插件，把 `@assistant-ui/tap` 的 `env.js` 替换为 `export const isDevelopment = true`：
+`srcjs/tap-production.test.ts` 在独立生产进程验证回调身份稳定、状态更新可见及无开发模式重放。
+构建后仍需验证真实 `@`/slash 键盘行为。旧故障记录见 `.claude/docs/tap-production-bug.md`。
 
-```typescript
-{
-  name: "patch-tap-is-development",
-  transform(code, id) {
-    if (id.includes("@assistant-ui/tap") && id.endsWith("/env.js"))
-      return { code: "export const isDevelopment = true;\n", map: null };
-  },
-},
-```
+### 长历史的 store 事件上下文兼容（Plan 135 / 153）
 
-详见 `.claude/docs/tap-production-bug.md`。
+`@assistant-ui/store` 0.3.11 的 `useAuiRoot` 每次更新创建新的
+`{ clientRef, emit, destroySignal }` 事件上下文；所有消息的 ComposerClient 都订阅它，
+使输入时连未挂载的历史消息资源也重新计算。仅减少 DOM 数量不能解决这部分脚本成本。
+`vite.config.mts` 曾为此提供 `stabilizeAssistantStoreContext` 构建期转换。
+
+**0.3.15 起上游已自行修复，本地补丁已移除。** 现在 `dist/useAui.js` 自带
+`const tapContextValue = useMemo(() => ({ clientRef, emit: notifications.emit }),
+[clientRef, notifications.emit])`，与原本地转换语义等价。不要因为读到旧 Plan 记录
+就把补丁加回来：0.3.15 传给 provider 的是**变量**而非内联对象字面量，旧正则匹配数为 0，
+恢复补丁只会让构建 fail-fast 中止。
+
+`srcjs/assistant-store-context.test.ts` 现在是**不打任何补丁**的真实生产依赖行为门禁：
+输入不重算 240 条不变历史（`typingRenders: 0`）、单条消息更新仅重算该条、内容和事件仍正确。
+若上游日后退回“每次更新新建事件上下文”，该门禁会失败——它测行为而非代码形状，
+比正则守卫更可靠。实际性能与交互仍以安装后的 Chromium 验收为准。
+
+### 视口尺寸通知的布局反馈（Plan 145）
+
+历史切换时，上游 `useOnResizeContent` 的同步 ResizeObserver 回调会驱动滚动/
+at-bottom 状态与布局，可能产生 `ResizeObserver loop completed with undelivered notifications.`。
+这种原生 ErrorEvent 不触发 CDP `Runtime.exceptionThrown` 或 `console.error`；
+浏览器门禁还需直接监听 `window.error`，可复用 `tests/verify/window_error_capture.R`。
+
+`vite.config.mts` 的 `deferAssistantViewportResize` 仅转换已核实的
+`@assistant-ui/react/dist/utils/hooks/useOnResizeContent.js`：resize 通知合并到下一动画帧，
+调用最新回调，卸载时取消待执行帧；MutationObserver 的即时处理与 style 过滤保持不变。
+模块形状变化会显式中止构建，升级依赖时须复核。不要全局替换 ResizeObserver、
+过滤告警或关闭滚动/虚拟化来替代修复，也不要修改上游目录或 `node_modules`。
+`srcjs/assistant-viewport-resize.test.ts` 验证真实生产 hook 的调度与清理契约。
 
 ### useEffect 依赖数组与对象引用稳定性
 
@@ -334,6 +613,104 @@ session$sendCustomMessage("tool-result", list(
 JS 端用 `Shiny.renderHtml(html, $([]), dependencies).html` 解析后再插入 DOM。
 
 **纯静态 HTML**（无 Shiny input/output）不需要此序列，直接 `innerHTML` 即可。
+
+### Claude 前台协程必须保持小而纯编排（Plan 138 / 140）
+
+Shiny 默认深层异步栈会在 promise 订阅时捕获 coro 生成的状态机调用。
+不要把消息解析、工具处理等大函数定义塞回 `coro::async()` 的函数体内，
+即使只是内部嵌套一个普通 helper，AST 仍会进入状态机。
+`make_claude_handler()` 的同步状态位于兄弟闭包 `new_foreground_turn()`；
+async 只编排模型切换、warming、consumer acquire、单次 foreground pump await 与 reconcile。
+前台沿用单 owner coordinator，每批最多 32 条/8ms，审批与 Result 立即停止；
+`.claude_foreground_pump()` 用一个完成 promise 和至多一个待执行 timer，
+空队列等 50ms、缓冲未空时让出后立即继续。审批暂停聊天分发；
+同一个 owner/timer 每秒接收控制 ACK、Task 状态和失活信号，不得另起 reader。
+不要恢复每次 idle 都 `coro::await` 的热循环、逐消息固定 10ms 等待，
+也不要通过全局关闭 `shiny.deepstacktrace`/JIT 掩盖回归。
+当前 promises 无公开的 domain getter；内部 getter 的签名与 domain 形状有显式兼容检查，
+升级后若不兼容必须复核，不能静默丢失 Shiny 上下文。usage publisher 只捕获已求值小快照；
+默认 owner fallback 在兄弟 dispatcher 作用域创建，不能重新捕获已完成 turn。
+`later::later()` 返回的是绑定 owning loop 的取消函数；取消时调用它本身，
+不要传给内部 `later:::cancel(callback_id_s, loop_id)`。公共 `.cancel_later_timer()`
+与 pump 都使用该契约，非法 handle/取消异常不得伪装成成功。
+`verify_handler_performance.R` 用真实安装包、默认深栈与本地 SDK peer 检查内存和时延，
+`verify_foreground_pump.R` 覆盖 60/120 秒慢流、长静默及迟到/不回复 usage，
+`verify_handler_protocol.R` 覆盖历史工具、审批、Stop 和线程隔离；不再用 AST 克隆替换 handler。
+
+### Claude 长任务与终态恢复（Plan 142）
+
+120 秒是后台静默提示阈值，不是健康 CLI、工具或审批的总时长上限。
+parented Agent 消息不打开顶层 owner。取消/失败先 drain 已有 Result；
+超时未确认、死亡或 compact 失去终态则退役旧连接，不能交给下一轮复用，
+也不能自动重放可能已执行的工具。cleanup/delete 会立即退役并结算等待者；
+配置重连等待活跃后台 Task，不能只看前台 `active_turns`。
+
+后台审批仅沿结构化调用及活跃 Task 的父链登记，终态撤权；过期 promise
+的 cancel 只移除自己的 Shiny resolver，迟到决策不得操作新连接。
+审批的浏览器身份使用稳定 `ui_owner`，不能把同一浏览器的历史刷新
+（更新 `ui_generation`）当成换 owner。history/proactive 两个替换入口共用
+`mergePendingUiMessages()` 保留未回答审批与尚未结算的客户端动作回执；
+审批部分复用 `mergePendingApprovals()`；提交决策写 `approvalResult`，
+真实执行结果仍由 SDK 的 UserMessage ToolResult 回传，不能用批准代替完成。
+暴露 `attach_ui_owner` 的 handler 包装器即使只声明 `...`，server 也必须
+透传同一 `ui_owner`，否则前台 legacy owner 与历史 owner 会互相替换。
+history-only callbacks 同样携带当前 browser 的 `wait_for_approval`（run 为
+NULL）；否则历史重开之后才到达的新后台审批会被误判为没有交互通道。
+新浏览器尚未发送时，bridge 只为明确已知 threadId 的无 runId 工具事件
+使用独立后台回调，不污染普通 run map/legacy fallback。实际工具更新复用
+`makeToolCallbacks()`，不能创建伪 run。新 history owner 清旧浏览器 runId
+并失效旧同步 job，已确认的前台来源标记与浏览器因果 ID 分开保存。
+Task Stop 使用 SDK `stop_task_async()`：ACK 不是终态，失败/未确认可重试。
+必须配套 ClaudeAgentSDK `>= 0.2.5.9001`，升级后重启既有 Job。
+
+终态转录的短等待与最多 30 秒补读分离；首个已变化的 user-only 快照
+不代表完整答复已落盘。`reconcile()` 先 force 跨 timer 参数，完成通知后
+置空回调，`consumer_guard()` 在兄弟作用域捕获轻量 record，
+不能因补读重新留住整个 foreground turn。新轮次/连接代际失效旧补读。
+错误轮次可恢复权威回复但保留错误；本地取消和发送失败不准被旧快照覆盖。
+`verify_long_task_lifecycle.R` 是真实 SDK/JSONL/Chromium 长任务门禁，
+覆盖活跃审批时的历史分页，以及完整 browser reload 后才到达的新审批和结果；
+后者不能先发伪前台消息来注册回调。`smoke` 模式不能代替 125 秒验收。
+
+`/compact` 会先同步权威历史，再发送完成回执。history/proactive 替换前必须
+按 thread 快照尚未结算的 ack ID，并保留相应反馈卡；不能等 React state updater
+运行时才读 registry（同批终态可能已删请求）。只保留 ack，不保留本地动作 user
+气泡，避免重复 SDK 历史中的 `/compact`。终态后下一次权威替换正常清理临时反馈。
+`verify_long_task_lifecycle.R` 的 `AUI_LONG_TASK_MODE=controls` 用本地协议模拟端
+覆盖模型 ACK/拒绝、权限、context、compact 完成反馈及真实历史重载，不调用外部模型。
+
+### 历史会话异步冷连接（Plan 143）
+
+前台通过 SDK `connect_async()` 等待一次初始化 promise；不要在已有会话流式输出时
+重新调用阻塞的 `client$connect()`，也不要用嵌套 `later::run_now()` 假装异步。
+初始化只有自己的单个 timer/reader，完成后才交给原 coordinator。
+`pending_connections` 按 thread 保存取消句柄；取消初始化不发送 prompt、不进入普通
+resume 失败的 fresh fallback。真实 SDK 的能力检查必须包含 `connect_async()`；
+内部同步 fake client 仅用于原有无网络测试 seam，不能给旧生产 SDK 静默降级。
+`verify_addin_session_independence.R` 用真实安装 addin、SDK、Chromium 和隔离历史，
+让第二 CLI 延迟 3 秒初始化，检查第一会话流和 host heartbeat 不出现同等暂停。
+`AUI_INDEPENDENCE_MODE=cancel` 还检查初始化中 Stop、无 prompt、无孤儿进程和再次恢复。
+
+### ellmer / codeagent 的调度与清理（Plan 141）
+
+codeagent 本地适配器的同步逻辑放在普通 `new_turn()` 闭包，外层只做小协程编排；
+上游 codeagent 的 `codeagent_stream_async()` 也需使用共享小 driver，不能只更新本包。
+保留 JIT、深栈与 Shield/citation 全段扫描/渲染语义；不能靠关掉保护来缩短首块时间。
+ellmer 与上游 codeagent 用普通 promise callback 推进真实 iterator，外层协程只等待一次，
+不要改成固定空轮询；`finally` 必须等待 iterator 的异步 `close`，不能先释放本轮引用。
+标准 promise domain 传播须保留。两者都在异常安全的退出路径解除 current 回调。
+ellmer handler 可被多个 session 复用，因此关闭时取消 server 自己的
+`cancel_fns`，不能全局清空聊天缓存。
+remote 已是单完成 promise：每批最多 32 事件/8ms，保留原 40ms idle 间隔；
+完整 raw JSONL frame 才解码，双向 UTF-8 半帧必须保留。审批 promise 暂停分发，
+但继续轻量检查 worker 存活。关闭/错误只结算一次，失效句柄不能复用。
+worker 主循环用 `later::run_now()` 的工作信号；仅回调和命令都无工作时短暂 sleep，
+不能恢复每轮固定 10ms sleep，否则 promise 链会把快流节流成数十秒。
+`verify_codeagent_latency.R` 验默认 JIT 的真实安装组合，
+`verify_backend_handlers.R` 用本地 SSE peer 驱动真实后端与 Chromium，不读取模型凭据。
+200 片段快流门禁还未全部通过：最小公开 ellmer 通路也有同样的依赖内部开销，
+不能把外层 driver 变小或合成首块改善写成全负载性能已解决；`ellmer-direct`
+仅用于定位边界，不能代替实际 handler 验收。
 
 ### CRITICAL: coro::async 内禁止 if-as-expression 赋值
 

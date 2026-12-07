@@ -42,6 +42,144 @@ export function markStaleToolCalls(
   return { messages, changed };
 }
 
+type MessagePartLike = Exclude<ThreadMessageLike["content"], string | undefined>[number];
+type ToolCallPartLike = Extract<MessagePartLike, { type: "tool-call" }> & { toolCallId: string };
+
+function isPendingApproval(part: MessagePartLike): part is ToolCallPartLike {
+  if (part.type !== "tool-call" || typeof part.toolCallId !== "string" ||
+      !part.toolCallId || part.result !== undefined) return false;
+  const artifact = part.artifact;
+  return artifact !== null && typeof artifact === "object" &&
+    "requiresApproval" in artifact && artifact.requiresApproval === true &&
+    !("approvalResult" in artifact && artifact.approvalResult);
+}
+
+/**
+ * Plan 202: unanswered approval requests among the last `window` messages (the
+ * activity bar turns amber). Only the tail is scanned: a new request is always
+ * near the end, and long histories stay cheap.
+ */
+export function countPendingApprovals(messages: readonly ThreadMessageLike[], window = 30): number {
+  let count = 0;
+  for (let i = Math.max(0, messages.length - window); i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content) if (isPendingApproval(part as MessagePartLike)) count++;
+  }
+  return count;
+}
+
+export function mergePendingApprovals(
+  incoming: ThreadMessageLike[],
+  current: ThreadMessageLike[],
+): ThreadMessageLike[] {
+  const pending = new Map<string, ToolCallPartLike>();
+  for (const message of current) {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (isPendingApproval(part)) pending.set(part.toolCallId, part);
+    }
+  }
+  if (!pending.size) return incoming;
+  const merged = incoming.map((message): ThreadMessageLike => {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) return message;
+    let changed = false;
+    const content = message.content.map((part) => {
+      if (part.type !== "tool-call" || typeof part.toolCallId !== "string") return part;
+      const approval = pending.get(part.toolCallId);
+      if (!approval) return part;
+      pending.delete(part.toolCallId);
+      changed = true;
+      return approval;
+    });
+    return changed ? { ...message, content } : message;
+  });
+  for (const message of current) {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    const content = message.content.filter((part): part is ToolCallPartLike =>
+      part.type === "tool-call" && typeof part.toolCallId === "string" && pending.has(part.toolCallId));
+    if (!content.length) continue;
+    for (const part of content) pending.delete(part.toolCallId);
+    const index = message.id
+      ? merged.findIndex((item) => item.id === message.id && item.role === "assistant")
+      : -1;
+    if (index >= 0) {
+      const target = merged[index];
+      const previous = typeof target.content === "string"
+        ? [{ type: "text" as const, text: target.content }] : target.content;
+      merged[index] = { ...target, role: "assistant", content: [...previous, ...content] };
+    } else {
+      merged.push({ ...message, id: message.id ?? `tool-${content[0].toolCallId}`, content });
+    }
+  }
+  return merged;
+}
+
+// OPT-021 (Plan 184): an authoritative history replacement often repeats messages the
+// browser already shows (reload restore, reopening a session). Reusing the existing
+// object for a message whose serialized form is identical keeps the runtime's converted
+// message, so mounted rows do not re-render (markdown parse + Prism for every row).
+// Any difference (content, result, role, key order) keeps the incoming object.
+export function reuseUnchangedMessages(
+  incoming: ThreadMessageLike[],
+  current: ThreadMessageLike[],
+): ThreadMessageLike[] {
+  if (!incoming.length || !current.length) return incoming;
+  const byId = new Map<string, ThreadMessageLike>();
+  for (const message of current) if (typeof message.id === "string") byId.set(message.id, message);
+  let reused = false;
+  const result = incoming.map((message) => {
+    const previous = typeof message.id === "string" ? byId.get(message.id) : undefined;
+    if (!previous || previous === message || previous.role !== message.role) return message;
+    try {
+      if (JSON.stringify(previous) !== JSON.stringify(message)) return message;
+    } catch {
+      return message;
+    }
+    reused = true;
+    return previous;
+  });
+  return reused ? result : incoming;
+}
+
+export function mergePendingUiMessages(
+  incoming: ThreadMessageLike[],
+  current: ThreadMessageLike[],
+  pendingActionAckIds: ReadonlySet<string>,
+): ThreadMessageLike[] {
+  const merged = mergePendingApprovals(incoming, current);
+  if (!pendingActionAckIds.size) return merged;
+  const seen = new Set(merged.map((message) => message.id));
+  const acknowledgements = current.filter((message) => {
+    if (message.role !== "assistant" || !message.id ||
+        !pendingActionAckIds.has(message.id) || seen.has(message.id)) return false;
+    seen.add(message.id);
+    return true;
+  });
+  return acknowledgements.length ? [...merged, ...acknowledgements] : merged;
+}
+
+export function markToolApprovalSubmitted(
+  messages: ThreadMessageLike[],
+  toolCallId: string,
+  approved: boolean,
+): ThreadMessageLike[] {
+  let changed = false;
+  const updated = messages.map((message): ThreadMessageLike => {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) return message;
+    let touched = false;
+    const content = message.content.map((part) => {
+      if (part.type !== "tool-call" || part.toolCallId !== toolCallId ||
+          !isPendingApproval(part)) return part;
+      touched = changed = true;
+      const artifact = part.artifact && typeof part.artifact === "object" ? part.artifact : {};
+      return { ...part, artifact: { ...artifact, approvalResult: approved ? "approved" : "denied" } };
+    });
+    return touched ? { ...message, content } : message;
+  });
+  return changed ? updated : messages;
+}
+
 // 落盘前剥离附件里的大体积 base64 data（image/file），只保留元信息。
 // 原因：一张几 MB 的图片 base64 会撑爆 localStorage 配额（通常 5-10MB），
 // 触发 QuotaExceededError → 整个 thread 历史无法落盘 → 刷新丢失。
@@ -325,27 +463,25 @@ export function createRemovalWatcher(el: Element, onRemove: () => void): () => v
 
 // 计算编辑消息后的新消息数组：截断到 parentId（含）之后，再追加编辑后的 user 消息。
 // - parentId === null：从头截断（编辑首条消息）
-// - parentId 找不到（陈旧 id / 切线程竞态）：返回 aborted=true，调用方应放弃本次编辑
-//   （不截断、不发消息），避免只发 R 却不插 user 气泡导致 UI/R 发散。
-// 不在内部构造 id（依赖时钟），由调用方传入 newUserMessage。
+// 编辑必须是原子性的：parentId 找不到（陈旧 id / 切线程竞态）时返回
+// applied=false，调用方必须放弃本次后端 run，避免把编辑静默变成尾部新消息。
 export function applyEdit(
   threadMsgs: ThreadMessageLike[],
   parentId: string | null,
   newUserMessage: ThreadMessageLike,
-): ThreadMessageLike[] {
+): { messages: ThreadMessageLike[]; applied: boolean } {
   let cutIdx: number;
   if (parentId === null) {
     cutIdx = 0;
   } else {
     const idx = threadMsgs.findIndex((m) => m.id === parentId);
-    if (idx < 0) {
-      // parentId 找不到(如历史加载 / 工具轮次后消息 id 方案不一致):把编辑后的消息追加到
-      // 末尾并照常重发(不静默丢弃,否则"编辑后 Update 无反应")。
-      return [...threadMsgs, newUserMessage];
-    }
+    if (idx < 0) return { messages: threadMsgs, applied: false };
     cutIdx = idx + 1;
   }
-  return [...threadMsgs.slice(0, cutIdx), newUserMessage];
+  return {
+    messages: [...threadMsgs.slice(0, cutIdx), newUserMessage],
+    applied: true,
+  };
 }
 
 
@@ -440,6 +576,30 @@ export function themeToCssVars(
     out.push([cssVar, String(value)]);
   }
   return out;
+}
+
+// ── Colour scheme (OPT-018, Plan 186) ─────────────────────────────────────────
+// The built-in dark palette is incomplete (composer and tool results become
+// unreadable), so dark is temporarily disabled: every `dark_mode` value — FALSE,
+// TRUE and "auto" — and every system preference renders the light scheme. Keep
+// the signature so a proper dark theme can be re-enabled here in one place.
+export type WidgetColorScheme = "light" | "dark";
+export function resolveColorScheme(
+  _darkMode: unknown,
+  _systemPrefersDark: boolean,
+): WidgetColorScheme {
+  return "light";
+}
+
+// ── Agent label (OPT-019, Plan 186) ───────────────────────────────────────────
+// User-facing strings name the agent through the backend's
+// `ui_capabilities.agent_label` ("Claude", "Kiro"). Widgets whose handler does not
+// name itself keep the historical "Claude" wording.
+export function resolveAgentLabel(config: Record<string, unknown> | null | undefined): string {
+  const caps = config?.ui_capabilities as Record<string, unknown> | undefined;
+  const label = caps?.agent_label;
+  if (typeof label === "string" && label.trim()) return label.trim();
+  return "Claude";
 }
 
 // ── 消息时间戳:从消息 id 尾部的 epoch ms 解析并格式化为 HH:MM ────────────────

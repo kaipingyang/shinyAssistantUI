@@ -3,7 +3,55 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { visualizer } from "rollup-plugin-visualizer";
 import { resolve } from "path";
-import { writeFileSync, mkdirSync, copyFileSync, readdirSync } from "fs";
+import { writeFileSync, mkdirSync, copyFileSync, readdirSync, readFileSync } from "fs";
+
+const description = readFileSync(resolve(import.meta.dirname, "DESCRIPTION"), "utf8");
+const widgetVersion = description.match(/^Version:\s*(\S+)\s*$/m)?.[1];
+if (!widgetVersion) throw new Error("DESCRIPTION has no Version field");
+
+export function deferAssistantViewportResize(
+  code: string, id: string,
+): { code: string; map: null } | null {
+  // assistant-ui >= 0.15.30 moved viewport content observation into
+  // @assistant-ui/store's observeContentResize (shared auto-scroll controller).
+  if (!id.endsWith("/@assistant-ui/store/dist/utils/viewport-scroll.js")) return null;
+  const resize = /const resizeObserver = typeof ResizeObserver !== "undefined" \? new ResizeObserver\(\(\) => callback\(\)\) : null;/g;
+  const cleanup = /return \(\) => \{\s*for \(const dispose of disposers\) dispose\(\);\s*\};/g;
+  if ([...code.matchAll(resize)].length !== 1 || [...code.matchAll(cleanup)].length !== 1 ||
+      /\bresizeFrame\b/.test(code)) {
+    throw new Error("assistant-ui viewport resize hook changed; re-evaluate the deferred resize compatibility transform");
+  }
+  // Viewport state changes must not resize observed ancestors in the same delivery
+  // cycle (Plan 145). Only ResizeObserver work is coalesced into one frame; the
+  // MutationObserver branch and its style-only filter stay synchronous.
+  return {
+    code: code.replace(resize, `let resizeFrame = null;
+\tconst resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+\t\tif (resizeFrame !== null) return;
+\t\tresizeFrame = requestAnimationFrame(() => {
+\t\t\tresizeFrame = null;
+\t\t\tcallback();
+\t\t});
+\t}) : null;`).replace(cleanup, `return () => {
+\t\tfor (const dispose of disposers) dispose();
+\t\tif (resizeFrame !== null) {
+\t\t\tcancelAnimationFrame(resizeFrame);
+\t\t\tresizeFrame = null;
+\t\t}
+\t};`),
+    map: null,
+  };
+}
+
+export function inlineGenerativeUiNodeEnv(
+  code: string, id: string,
+): { code: string; map: null } | null {
+  if (!id.includes("/node_modules/@assistant-ui/react-generative-ui/")) return null;
+  const next = code
+    .replaceAll('process.env["NODE_ENV"]', '"production"')
+    .replaceAll("process.env['NODE_ENV']", '"production"');
+  return next === code ? null : { code: next, map: null };
+}
 
 export default defineConfig({
   resolve: {
@@ -12,15 +60,18 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    // @assistant-ui/tap 生产模式下 tapEffectEvent 直接返回 callbackRef.current（陈旧回调），
-    // 导致 handleKeyDown 内 open 捕获的是上一帧的 false，键盘导航完全失效。
-    // 开发模式返回稳定包装函数（每次调用最新 callback），行为正确。
-    // 此插件强制 tap 库走开发模式路径，不影响 React 自身的 production build。
+    {
+      name: "inline-generative-ui-node-env",
+      transform: inlineGenerativeUiNodeEnv,
+    },
+    {
+      name: "defer-assistant-viewport-resize",
+      transform: deferAssistantViewportResize,
+    },
     {
       name: "bump-widget-version",
       closeBundle() {
-        const version = `0.0.${Math.floor(Date.now() / 60000)}`;
-        const yaml = `dependencies:\n  - name: shinyAssistantUI\n    version: ${version}\n    src: www\n    script: shinyAssistantUI.js\n    stylesheet: style.css\n`;
+        const yaml = `dependencies:\n  - name: shinyAssistantUI\n    version: ${widgetVersion}\n    src: www\n    script: shinyAssistantUI.js\n    stylesheet: style.css\n`;
         writeFileSync("inst/htmlwidgets/assistantUI.yaml", yaml);
 
         // Plan 34 (fix): bundle KaTeX CSS + woff2 fonts LOCALLY into inst/www/katex/ so LaTeX
@@ -34,14 +85,6 @@ export default defineConfig({
           if (f.endsWith(".woff2")) {
             copyFileSync(`${katexSrc}/fonts/${f}`, `inst/www/katex/fonts/${f}`);
           }
-        }
-      },
-    },
-    {
-      name: "patch-tap-is-development",
-      transform(code: string, id: string) {
-        if (id.includes("@assistant-ui/tap") && id.endsWith("/env.js")) {
-          return { code: "export const isDevelopment = true;\n", map: null };
         }
       },
     },

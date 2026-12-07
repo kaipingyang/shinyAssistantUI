@@ -1,11 +1,14 @@
 import { describe, it, expect } from "vitest";
+import type { ThreadMessageLike } from "@assistant-ui/core";
 import {
+  countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
+  mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
   extractAttachments, expandSlashCommands, safeUrl, parseFileRef,
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
   matchSlashAction, mergeSlashCommands, rankMentionItems, mentionInsertText,
-  toolHistoryDefaultOpen, toolCallSummary, resolveToolFileReference,
+  toolHistoryDefaultOpen, toolCallSummary, resolveToolFileReference, reuseUnchangedMessages,
 } from "./helpers";
 
 describe("storageKey", () => {
@@ -148,6 +151,102 @@ describe("markStaleToolCalls", () => {
   });
 });
 
+describe("pending approval history merge", () => {
+  const part = {
+    type: "tool-call" as const, toolCallId: "pending", toolName: "Bash",
+    args: {}, argsText: "{}", artifact: { requiresApproval: true },
+  };
+  const live: ThreadMessageLike = {
+    id: "live-tool", role: "assistant",
+    content: [{ type: "text", text: "obsolete live text" }, part],
+  };
+
+  it("preserves only the unanswered tool rather than replaying obsolete text", () => {
+    expect(mergePendingApprovals([], [live])).toEqual([
+      { ...live, content: [part] },
+    ]);
+  });
+
+  it("matches the exact tool id across different canonical message ids without duplicates", () => {
+    const historical: ThreadMessageLike = {
+      id: "canonical-tool", role: "assistant",
+      content: [{ ...part, artifact: {}, result: "Session ended" }],
+    };
+    expect(mergePendingApprovals([historical], [live])).toEqual([
+      { ...historical, content: [part] },
+    ]);
+  });
+
+  it("merges a missing pending part into an existing message id", () => {
+    expect(mergePendingApprovals([
+      { id: "live-tool", role: "assistant", content: "Canonical text" },
+    ], [live])).toEqual([
+      { id: "live-tool", role: "assistant",
+        content: [{ type: "text", text: "Canonical text" }, part] },
+    ]);
+  });
+
+  it("does not preserve submitted or settled approvals and leaves unknown ids untouched", () => {
+    const current = [live];
+    expect(markToolApprovalSubmitted(current, "other", true)).toBe(current);
+    const approved = markToolApprovalSubmitted(current, "pending", true);
+    expect(JSON.stringify(approved)).toContain('"approvalResult":"approved"');
+    expect(JSON.stringify(current)).not.toContain("approvalResult");
+    expect(mergePendingApprovals([], approved)).toEqual([]);
+    expect(mergePendingApprovals([], [{
+      ...live, content: [{ ...part, result: "Actual result" }],
+    }])).toEqual([]);
+  });
+});
+
+describe("pending UI history merge", () => {
+  const acknowledgement: ThreadMessageLike = {
+    id: "ack-active", role: "assistant",
+    content: [{ type: "data", name: "action-progress", data: { kind: "compact", phase: "starting" } }],
+    metadata: { custom: { shinyActionAck: true } },
+  };
+  const canonical: ThreadMessageLike = {
+    id: "canonical", role: "assistant", content: [{ type: "text", text: "Canonical summary" }],
+  };
+  const pendingIds = new Set(["ack-active"]);
+
+  it("retains only pending acknowledgement IDs without duplicating local action prompts", () => {
+    const command: ThreadMessageLike = {
+      id: "user-active", role: "user", content: [{ type: "text", text: "/compact" }],
+    };
+    const finished = { ...acknowledgement, id: "ack-finished" };
+    expect(mergePendingUiMessages(
+      [canonical], [command, acknowledgement, acknowledgement, finished], pendingIds,
+    )).toEqual([canonical, acknowledgement]);
+  });
+
+  it("uses an existing canonical acknowledgement instead of duplicating or overwriting it", () => {
+    const authoritative: ThreadMessageLike = {
+      ...acknowledgement, content: [{ type: "text", text: "Canonical acknowledgement" }],
+    };
+    const incoming = [canonical, authoritative];
+    expect(mergePendingUiMessages(incoming, [acknowledgement], pendingIds)).toBe(incoming);
+  });
+
+  it("does not retain unknown or already-settled acknowledgements", () => {
+    const incoming = [canonical];
+    expect(mergePendingUiMessages(incoming, [acknowledgement], new Set())).toBe(incoming);
+    expect(mergePendingUiMessages(incoming, [acknowledgement], new Set(["ack-other"]))).toBe(incoming);
+  });
+
+  it("preserves unanswered approvals alongside pending action acknowledgements", () => {
+    const approval: ThreadMessageLike = {
+      id: "live-permission", role: "assistant",
+      content: [{
+        type: "tool-call", toolCallId: "pending", toolName: "Bash",
+        args: {}, argsText: "{}", artifact: { requiresApproval: true },
+      }],
+    };
+    expect(mergePendingUiMessages([], [approval, acknowledgement], pendingIds))
+      .toEqual([approval, acknowledgement]);
+  });
+});
+
 describe("stripAttachmentData", () => {
   it("清空 image.image 和 file.data，保留元信息", () => {
     const msgs = [{ id: "u1", role: "user", content: [], attachments: [
@@ -256,26 +355,29 @@ describe("applyEdit", () => {
 
   it("parentId=null 从头截断后追加（编辑首条）", () => {
     const msgs = [mk("u1"), mk("a1", "assistant"), mk("u2")];
-    const updated = applyEdit(msgs, null, newMsg);
-    expect(updated).toEqual([newMsg]); // 全截断 + 新消息
+    const result = applyEdit(msgs, null, newMsg);
+    expect(result.applied).toBe(true);
+    expect(result.messages).toEqual([newMsg]);
   });
 
   it("parentId 命中：截断到其后再追加", () => {
     const msgs = [mk("u1"), mk("a1", "assistant"), mk("u2"), mk("a2", "assistant")];
-    const updated = applyEdit(msgs, "a1", newMsg);
-    expect(updated.map((m: any) => m.id)).toEqual(["u1", "a1", "new-user"]);
+    const result = applyEdit(msgs, "a1", newMsg);
+    expect(result.applied).toBe(true);
+    expect(result.messages.map((m: any) => m.id)).toEqual(["u1", "a1", "new-user"]);
   });
 
-  it("parentId 找不到:追加到末尾并重发(不丢弃)", () => {
+  it("parentId 找不到时保持原消息并显式中止", () => {
     const msgs = [mk("u1"), mk("a1", "assistant")];
-    const updated = applyEdit(msgs, "ghost", newMsg);
-    // 不再丢弃:追加到末尾并重发(修复"编辑后 Update 无反应")
-    expect(updated).toEqual([...msgs, newMsg]);
+    const result = applyEdit(msgs, "ghost", newMsg);
+    expect(result.applied).toBe(false);
+    expect(result.messages).toBe(msgs);
   });
 
   it("空 thread + parentId=null：仅追加新消息", () => {
-    const updated = applyEdit([], null, newMsg);
-    expect(updated).toEqual([newMsg]);
+    const result = applyEdit([], null, newMsg);
+    expect(result.applied).toBe(true);
+    expect(result.messages).toEqual([newMsg]);
   });
 });
 
@@ -402,6 +504,7 @@ describe("matchSlashAction", () => {
 
   it("matches only an exact standalone slash action", () => {
     expect(matchSlashAction("/compact", actions)?.id).toBe("compact");
+    expect(matchSlashAction("/compact ", actions)?.id).toBe("compact");
     expect(matchSlashAction("  /context  ", actions)?.id).toBe("context");
     expect(matchSlashAction("/compact focus on tests", actions)).toBeUndefined();
     expect(matchSlashAction("prefix /compact", actions)).toBeUndefined();
@@ -550,5 +653,88 @@ describe("resolveToolFileReference", () => {
   it("does not rewrite explicit paths and falls back silently when unmatched", () => {
     expect(resolveToolFileReference("subfolder/dm.R", messages)).toBe("subfolder/dm.R");
     expect(resolveToolFileReference("vs.R", messages)).toBe("vs.R");
+  });
+
+  it("does not guess a bare filename from Bash command text", () => {
+    const history = [
+      { role: "assistant", content: [{ type: "text", text: "Now update `settings.json`." }] },
+      { role: "assistant", content: [{
+        type: "tool-call", toolName: "Bash",
+        args: { command: "ls -l ~/.config/example/settings.json" },
+      }] },
+    ];
+    expect(resolveToolFileReference("settings.json", history)).toBe("settings.json");
+    expect(resolveToolFileReference("~/.config/other/settings.json", history))
+      .toBe("~/.config/other/settings.json");
+    expect(resolveToolFileReference("other.json", history)).toBe("other.json");
+  });
+
+  it("keeps structured tool paths authoritative and ignores non-Bash text", () => {
+    const command = "cat /tmp/example/dm.R";
+    const bash = { content: [{ type: "tool-call", toolName: "Bash", args: { command } }] };
+    expect(resolveToolFileReference("dm.R", [...messages, bash])).toBe("/project/latest/dm.R");
+    expect(resolveToolFileReference("dm.R", [bash, ...messages])).toBe("/project/latest/dm.R");
+    expect(resolveToolFileReference("dm.R", [{
+      content: [{ type: "tool-call", toolName: "Read",
+        args: { file_path: "/project/explicit/dm.R", command } }],
+    }])).toBe("/project/explicit/dm.R");
+    expect(resolveToolFileReference("dm.R", [{
+      content: [{ type: "text", text: command },
+        { type: "tool-call", toolName: "Other", args: { command } }],
+    }])).toBe("dm.R");
+  });
+});
+
+// OPT-021 (Plan 184): identical history replacements keep message identity.
+describe("reuseUnchangedMessages", () => {
+  const msg = (id: string, text: string, role: "user" | "assistant" = "assistant") =>
+    ({ id, role, content: [{ type: "text" as const, text }] });
+
+  it("returns the current object for an identical incoming message", () => {
+    const current = [msg("a", "one"), msg("b", "two")];
+    const incoming = [msg("a", "one"), msg("b", "changed")];
+    const result = reuseUnchangedMessages(incoming, current);
+    expect(result[0]).toBe(current[0]);
+    expect(result[1]).toBe(incoming[1]);
+  });
+
+  it("keeps incoming order and ids absent from the current thread", () => {
+    const current = [msg("b", "two")];
+    const incoming = [msg("a", "one"), msg("b", "two")];
+    const result = reuseUnchangedMessages(incoming, current);
+    expect(result.map((m) => m.id)).toEqual(["a", "b"]);
+    expect(result[0]).toBe(incoming[0]);
+    expect(result[1]).toBe(current[0]);
+  });
+
+  it("does not reuse across a role change or a tool result change", () => {
+    const tool = (result?: string) => ({ id: "t", role: "assistant" as const, content: [
+      { type: "tool-call" as const, toolCallId: "c", toolName: "Bash", args: {}, result },
+    ] });
+    expect(reuseUnchangedMessages([msg("a", "x", "user")], [msg("a", "x")])[0]?.role).toBe("user");
+    const current = [tool(undefined)];
+    const incoming = [tool("done")];
+    expect(reuseUnchangedMessages(incoming, current)[0]).toBe(incoming[0]);
+  });
+
+  it("returns the incoming array itself when nothing is reused", () => {
+    const incoming = [msg("a", "one")];
+    expect(reuseUnchangedMessages(incoming, [])).toBe(incoming);
+    expect(reuseUnchangedMessages(incoming, [msg("a", "two")])).toBe(incoming);
+  });
+});
+
+describe("countPendingApprovals (Plan 202)", () => {
+  it("counts unanswered approvals in the last messages only", () => {
+    const tool = (id: string, extra: Record<string, unknown>) => ({ type: "tool-call", toolCallId: id, toolName: "Bash", args: {}, ...extra });
+    const msgs = [
+      { role: "assistant", content: [tool("old", { artifact: { requiresApproval: true } })] },
+      ...Array.from({ length: 30 }, () => ({ role: "user", content: [{ type: "text", text: "x" }] })),
+      { role: "assistant", content: [tool("a", { artifact: { requiresApproval: true } }),
+        tool("b", { artifact: { requiresApproval: true, approvalResult: "approved" } }),
+        tool("c", { artifact: { requiresApproval: true }, result: "done" })] },
+    ];
+    expect(countPendingApprovals(msgs as never, 30)).toBe(1);
+    expect(countPendingApprovals(msgs as never, 100)).toBe(2);
   });
 });

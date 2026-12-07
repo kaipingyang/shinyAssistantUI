@@ -1,0 +1,4 @@
+{
+  "status": "missing",
+  "command": "curl -fsSL https://cli.kiro.dev/install | bash"
+}

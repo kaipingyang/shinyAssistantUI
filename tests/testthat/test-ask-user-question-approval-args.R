@@ -55,7 +55,7 @@ test_that("PermissionRequest recovers complete streamed AskUserQuestion args", {
       .new_claude_options = function(...) list(...),
       .new_claude_client = function(options) client
     )
-    handler <- make_claude_handler(
+    handler <- local_claude_handler(
       options = list(
         permission_mode = "default",
         permission_prompt_tool_name = "stdio",

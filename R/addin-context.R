@@ -13,10 +13,12 @@
 
 # 活动编辑器上下文:list(path, rel, selection, first_line, last_line) 或 NULL。全程 guard。
 # 解析点击的文件引用。先走 cwd/显式路径快路径；裸名 miss 后只读取已经热过的
-# workspace memo（peek 不得触发索引构建），唯一 basename 命中才使用。其余静默。
+# workspace memo（peek 不得触发索引构建），唯一 basename 命中才使用。
 .addin_resolve_file_path <- function(path, project = NULL, workspace_index_peek = NULL) {
-  if (!is.character(path) || length(path) != 1L || !nzchar(path)) return(NULL)
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) return(NULL)
   path_slashes <- gsub("\\\\", "/", path)
+  if (startsWith(path_slashes, "~/")) path_slashes <- path.expand(path_slashes)
+  openable <- function(candidate) isTRUE(file_test("-f", candidate)) && file.access(candidate, 4L) == 0L
   is_absolute <- startsWith(path_slashes, "/") || grepl("^[A-Za-z]:", path_slashes)
   project_norm <- NULL
   project_prefix <- NULL
@@ -31,7 +33,7 @@
   candidate <- tryCatch(normalizePath(candidate, winslash = "/", mustWork = FALSE),
                         error = function(e) candidate)
   candidate_inside <- is.null(project_norm) || startsWith(candidate, project_prefix)
-  if (file.exists(candidate) && (is_absolute || candidate_inside)) return(candidate)
+  if ((is_absolute || candidate_inside) && openable(candidate)) return(candidate)
 
   # Claude有时在cwd已经是ERP时仍输出ERP/file。direct cwd/ERP/file不存在时，
   # 仅允许剥掉一个与cwd basename精确相同的首段；真实cwd/ERP/file始终由上面的
@@ -44,7 +46,7 @@
         fallback <- file.path(project, stripped)
         fallback <- tryCatch(normalizePath(fallback, winslash = "/", mustWork = FALSE),
                              error = function(e) fallback)
-        if (startsWith(fallback, project_prefix) && file.exists(fallback)) return(fallback)
+        if (startsWith(fallback, project_prefix) && openable(fallback)) return(fallback)
       }
     }
   }
@@ -67,29 +69,46 @@
   project_norm <- tryCatch(normalizePath(project, winslash = "/", mustWork = FALSE),
                            error = function(e) project)
   project_prefix <- paste0(sub("/+$", "", project_norm), "/")
-  if (!startsWith(resolved, project_prefix) || !file.exists(resolved)) return(NULL)
+  if (!startsWith(resolved, project_prefix) || !openable(resolved)) return(NULL)
   resolved
 }
 
 # 点击文件引用 / Claude 编辑后揭示 → 在 RStudio 编辑器打开。
 # RStudio 可用性已在 addin 启动时计算为 native_picker；这里不再为每次点击重复 RPC。
-.addin_open_file <- function(path, line = NULL, project = NULL, workspace_index_peek = NULL) {
-  if (!requireNamespace("rstudioapi", quietly = TRUE)) return(invisible(NULL))
+.addin_open_file <- function(path, line = NULL, project = NULL, workspace_index_peek = NULL,
+                             focus = TRUE) {
+  if (!requireNamespace("rstudioapi", quietly = TRUE)) {
+    shiny::showNotification("File navigation requires rstudioapi.", type = "error")
+    return(invisible(FALSE))
+  }
   abs_path <- .addin_resolve_file_path(path, project, workspace_index_peek)
-  if (is.null(abs_path)) return(invisible(NULL))
-
-  # 已聚焦同一文件则不跳转
-  current <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) NULL)
-  if (!is.null(current) && nzchar(current)) {
-    current_norm <- tryCatch(normalizePath(current, winslash = "/", mustWork = FALSE),
-                             error = function(e) current)
-    if (identical(current_norm, abs_path)) return(invisible(NULL))
+  if (is.null(abs_path)) {
+    shiny::showNotification(paste0("Unable to locate file: ", path, ". Use an explicit existing path."),
+                            type = "warning")
+    return(invisible(FALSE))
   }
 
   ln <- suppressWarnings(as.integer(line))
   if (length(ln) != 1L || is.na(ln) || ln < 1L) ln <- -1L
-  tryCatch(rstudioapi::navigateToFile(abs_path, line = ln), error = function(e) NULL)
-  invisible(NULL)
+  if (!isTRUE(focus) && ln < 0L) {
+    current <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) NULL)
+    if (!is.null(current) && nzchar(current)) {
+      current_norm <- tryCatch(normalizePath(current, winslash = "/", mustWork = FALSE),
+                               error = function(e) current)
+      if (identical(current_norm, abs_path)) return(invisible(TRUE))
+    }
+  }
+  ok <- tryCatch({
+    result <- rstudioapi::navigateToFile(abs_path, line = ln)
+    if (identical(result, FALSE)) {
+      shiny::showNotification("The editor did not accept file navigation.", type = "error")
+      FALSE
+    } else TRUE
+  }, error = function(e) {
+    shiny::showNotification(paste0("Unable to open file: ", conditionMessage(e)), type = "error")
+    FALSE
+  })
+  invisible(ok)
 }
 
 # 编辑前保存：判定活动文档是否该保存。有路径 + 有 doc id → 返回 id；untitled（无路径）→ NULL
@@ -180,4 +199,46 @@
              paste0("Use your file tools (Read/Edit/Bash/Grep) on the project as needed;",
                     " prefer paths relative to the project root."))
   paste(lines, collapse = "\n")
+}
+
+# Plan 167: whenever Claude needs the user's input or decision, it should use the
+# interactive cards instead of a plain-text question. PURE.
+.addin_ui_first_guidance <- function(form_available = TRUE) {
+  lines <- "Asking the user: whenever you need the user's input, a decision, a confirmation, or want them to choose between your proposals, ask through the UI instead of writing a plain-text question and stopping."
+  if (isTRUE(form_available)) {
+    lines <- c(lines,
+      "- Use AskUserQuestion for 1-2 single-choice questions with 2 to at most 4 options each, such as a quick confirmation or picking one of your proposals. Mark your recommendation in the option label or description.",
+      "- Use AskUserForm for everything else: 3 or more questions at once, any question that needs multiple selection or more than 4 options, and any text, numbers, dates or required fields. Pre-fill `default` with your best guess and list the full set of options rather than merging them into groups.",
+      "- If AskUserForm returns submitted=false, do not proceed with the action that needed it."
+    )
+  } else {
+    lines <- c(lines,
+      "- Use AskUserQuestion for every question: at most 4 questions per call with 2-4 choices each. Split larger sets across calls, pick the most useful options when there are more than 4, and rely on its Other answer for free text or numbers. Mark your recommendation in the option label or description."
+    )
+  }
+  lines <- c(lines,
+    "- Do not use these tools for tool permissions; those prompts appear automatically.",
+    "- Only fall back to a plain-text question when the answer cannot be expressed through these cards."
+  )
+  paste(lines, collapse = "\n")
+}
+
+# Append text to a system prompt without replacing it; idempotent. PURE.
+.addin_append_system_prompt <- function(system_prompt, text) {
+  if (!is.character(text) || length(text) != 1L || !nzchar(text)) return(system_prompt)
+  join <- function(base) {
+    base <- if (is.character(base) && length(base) == 1L && !is.na(base)) base else ""
+    if (nzchar(base) && grepl(text, base, fixed = TRUE)) return(base)
+    if (nzchar(base)) paste0(base, "\n\n", text) else text
+  }
+  if (is.null(system_prompt)) {
+    if (!requireNamespace("ClaudeAgentSDK", quietly = TRUE)) return(text)
+    return(ClaudeAgentSDK::SystemPromptPreset(append = text))
+  }
+  if (inherits(system_prompt, "SystemPromptPreset")) {
+    system_prompt$append <- join(system_prompt$append)
+    return(system_prompt)
+  }
+  if (is.character(system_prompt) && length(system_prompt) == 1L) return(join(system_prompt))
+  system_prompt
 }

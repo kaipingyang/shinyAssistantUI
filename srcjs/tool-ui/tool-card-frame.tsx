@@ -2,9 +2,10 @@
 // 缩进 + 决策记忆。ShinyToolFallback(默认审批体)和各 per-tool 交互组件(如 AskUserQuestion)
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
-import { useState, useEffect, useLayoutEffect, useRef, type ReactNode, type UIEvent } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
-import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
+import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
+import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
 import { ShinyToolResult } from "@/shiny-tool-result";
 import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary } from "@/helpers";
 import { resolveToolView } from "@/tool-views/resolve";
@@ -18,7 +19,37 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useOpeningFile } from "@/hooks/use-opening-file";
+import { followTargetScrollTop, isAwayFromNativeBottom, isViewportFollowing } from "@/viewport-bottom";
 import { isLazyToolResultDescriptor, useLazyToolResult } from "@/lazy-tool-result";
+import { useLazyFullText } from "@/lazy-full-text";
+import { NEAR_VIEWPORT_MARGIN, threadScrollRoot } from "@/viewport-roots";
+
+// Plan 179: lazy arguments / full results load only once the card is near the
+// viewport (sticky: never unloads). Without IntersectionObserver, load at once.
+function useNearViewport(ref: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const element = ref.current;
+    if (!enabled || near || !element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+    }, { root: threadScrollRoot(element), rootMargin: NEAR_VIEWPORT_MARGIN });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, enabled, near]);
+  return near;
+}
+
+const parseArgsObject = (text: string | null): Record<string, unknown> | undefined => {
+  if (text === null) return undefined;
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 // annotations.icon(lucide 名)→ 组件,对齐 v0.1.0 的 per-tool 图标。
 const TOOL_ICONS: Record<string, LucideIcon> = {
@@ -39,13 +70,41 @@ const _decisionRegistry = new Map<string, "approved" | "denied">();
 const _decisionOptsRegistry = new Map<string, ToolDecideOpts>();
 
 const _openRegistry = new Map<string, boolean>();
-type ToolScrollState = {
+export type ToolScrollState = {
   scrollTop: number;
   scrollLeft: number;
   atBottom: boolean;
   atRight: boolean;
 };
+const MAX_TOOL_SCROLL_STATES = 512;
 const _scrollRegistry = new Map<string, ToolScrollState>();
+
+export const _toolScrollKey = (
+  inputId: string | undefined,
+  threadId: string,
+  toolCallId: string,
+) => _regKey(inputId, `${threadId}::${toolCallId}`);
+
+export function _rememberToolScrollState(key: string, state: ToolScrollState) {
+  _scrollRegistry.delete(key);
+  _scrollRegistry.set(key, state);
+  while (_scrollRegistry.size > MAX_TOOL_SCROLL_STATES) {
+    const oldest = _scrollRegistry.keys().next().value;
+    if (oldest === undefined) break;
+    _scrollRegistry.delete(oldest);
+  }
+}
+export const _toolScrollStateCountForTests = () => _scrollRegistry.size;
+
+// Plan 178: a card whose argument regions have a remembered inner scroll position
+// renders fully, so the saved scrollTop is restored exactly (never into a placeholder).
+export function _hasSavedArgsScroll(registryKey: string): boolean {
+  const prefix = `${registryKey}::`;
+  for (const key of _scrollRegistry.keys()) {
+    if (key.startsWith(prefix) && key !== `${prefix}result`) return true;
+  }
+  return false;
+}
 
 export function _clearToolCardStateForTests() {
   _parentRegistry.clear();
@@ -70,6 +129,16 @@ type ToolCardOptions = {
 };
 
 // 共享工具卡状态 + 审批决策派发(供外壳与各交互体消费)。
+/** Plan 205: depth of a known tool call (for a merged run's header indent). */
+export function toolDepthOf(inputId: string | undefined, toolCallId: string): number {
+  const scoped = new Map<string, string | null | undefined>();
+  const prefix = `${inputId ?? "_"}::`;
+  for (const [k, v] of _parentRegistry) {
+    if (k.startsWith(prefix)) scoped.set(k.slice(prefix.length), v);
+  }
+  return computeToolDepth(toolCallId, scoped);
+}
+
 export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOptions = {}) {
   const { toolName, args, argsText, result, status, timing, artifact, toolCallId } = props;
   const ann = artifact as Record<string, unknown> | undefined;
@@ -89,8 +158,18 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   const resultLang = (ann?.resultLang as string | undefined) ?? "text";
   const isServerTool = ann?.serverTool === true;
   const isError = (status?.type === "incomplete") || ann?.isError === true;
+  // Plan 205: live errors arrive on part.isError. They count as failed for the header,
+  // the run summary and attention only; the expanded body renders exactly as before.
+  const failed = isError || (props as { isError?: boolean }).isError === true;
 
-  const registryKey = _regKey(ann?.inputId as string | undefined, toolCallId);
+  const { currentThreadId } = useShinyConfig();
+  const threadId = currentThreadId ??
+    (typeof ann?.threadId === "string" ? ann.threadId : "unscoped");
+  const registryKey = _toolScrollKey(
+    ann?.inputId as string | undefined,
+    threadId,
+    toolCallId,
+  );
   const [decision, setDecision] = useState<null | "approved" | "denied">(
     () =>
       _decisionRegistry.get(registryKey) ??
@@ -119,10 +198,16 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     wasAwaitingDecision.current = awaitingDecision;
   }, [awaitingDecision, options.collapseOnSettle, options.pendingDefaultOpen]);
 
-  const displayTitle = (() => {
-    const s = toolCallSummary(toolName, args);
-    return s ? `${toolName}(${s})` : toolName;
-  })();
+  const argsSummary = toolCallSummary(toolName, args);
+  const displayTitle = argsSummary ? `${toolName}(${argsSummary})` : toolName;
+  // Plan 205: CLI-style header. aria-label keeps displayTitle; only the visible text changes.
+  const header: ToolHeader = {
+    kind: toolKind(toolName),
+    name: toolHeaderName(toolName),
+    args: argsSummary || undefined,
+    summary: toolResultSummary(toolName, args, result, failed, pending),
+    failed,
+  };
 
   const iconName = (ann?.icon as string | undefined)?.toLowerCase();
   const ToolIcon = iconName ? TOOL_ICONS[iconName] : undefined;
@@ -148,6 +233,8 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
         : undefined;
 
   const decide = (approved: boolean, opts?: ToolDecideOpts) => {
+    // Persist before dispatch: the message update can remount this card.
+    if (options.collapseOnSettle) setOpen(false);
     resolveApprovalHandler(ann?.inputId as string | undefined)?.(toolCallId, approved, opts);
     _decisionRegistry.set(registryKey, approved ? "approved" : "denied");
     if (opts) _decisionOptsRegistry.set(registryKey, opts);
@@ -164,9 +251,9 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   })();
 
   return {
-    toolName, toolCallId, args, displayArgs, argsText, result, status, timing, ann, registryKey,
+    toolName, toolCallId, args, displayArgs, decisionOpts, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, decide, depth, open, setOpen,
-    displayTitle, resultType, resultLang, isError, isServerTool, filePath, ToolIcon, iconName,
+    displayTitle, header, resultType, resultLang, isError, failed, isServerTool, filePath, ToolIcon, iconName,
   };
 }
 
@@ -175,12 +262,12 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 // 工具卡外壳:头部(图标/server badge/文件路径)+ 折叠 chrome(参数 + 结果)+ 审批区
 // (pending && needsApproval && 未决策 时显示 meta + 传入的 approvalBody)+ 决策指示。
 export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approvalBody?: ReactNode }) {
-  const { onOpenFile, lazyToolResults } = useShinyConfig();
-  const { opening, open: openFile } = useOpeningFile(onOpenFile);
+  const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
+  const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
   const {
     toolName, displayArgs, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, depth, open, setOpen,
-    displayTitle, resultType, resultLang, isError, isServerTool, filePath, ToolIcon, iconName,
+    displayTitle, header, resultType, resultLang, isError, failed: cardFailed, isServerTool, filePath, ToolIcon, iconName,
   } = card;
   const lazyDescriptor = isLazyToolResultDescriptor(result) && result.toolCallId === card.toolCallId
     ? result
@@ -193,31 +280,93 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     card.toolCallId,
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  // Plan 179 (OPT-005): large args / html-table-image results arrive as descriptors.
+  const lazyArgsDescriptor = isLazyToolResultDescriptor(ann?.lazyArgs) &&
+    ann.lazyArgs.toolCallId === `${card.toolCallId}::args`
+    ? ann.lazyArgs
+    : undefined;
+  const fullResultDescriptor = isLazyToolResultDescriptor(result) &&
+    result.toolCallId === `${card.toolCallId}::full`
+    ? result
+    : undefined;
+  const nearViewport = useNearViewport(rootRef, !!(lazyArgsDescriptor || fullResultDescriptor));
+  const lazyArgs = useLazyFullText(lazyFullText, lazyArgsDescriptor, open && nearViewport);
+  const fullResult = useLazyFullText(lazyFullText, fullResultDescriptor, open && nearViewport);
+  const fullArgs = useMemo(() => parseArgsObject(lazyArgs.text), [lazyArgs.text]);
+  const viewArgs = (() => {
+    if (!fullArgs) return displayArgs;
+    const opts = card.decisionOpts;
+    if (opts?.answers) return { ...fullArgs, answers: opts.answers };
+    if (opts?.updatedInput) return { ...fullArgs, ...opts.updatedInput };
+    return fullArgs;
+  })();
+  const argsView = resolveToolView(
+    toolName, viewArgs, fullArgs ? lazyArgs.text ?? argsText : argsText, ann,
+  );
+  const argsPending = !!lazyArgsDescriptor && !fullArgs;
+  const pointerRegionRef = useRef<string | null>(null);
+  const upwardIntentRegionsRef = useRef(new Set<string>());
+  const regionTarget = (target: EventTarget | null): HTMLElement | null =>
+    target instanceof HTMLElement
+      ? target.closest<HTMLElement>("[data-tool-scroll-region]")
+      : null;
+  const suspendRegionFollow = (target: EventTarget | null) => {
+    const region = regionTarget(target);
+    const name = region?.dataset.toolScrollRegion;
+    if (!region || !name) return;
+    const key = `${registryKey}::${name}`;
+    const previous = _scrollRegistry.get(key) ?? {
+      scrollTop: region.scrollTop, scrollLeft: region.scrollLeft,
+      atBottom: true, atRight: true,
+    };
+    _rememberToolScrollState(key, { ...previous, scrollTop: region.scrollTop, atBottom: false });
+    upwardIntentRegionsRef.current.add(key);
+  };
   const captureScroll = (event: UIEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     const region = target.dataset.toolScrollRegion;
     if (!region) return;
+    const key = `${registryKey}::${region}`;
+    const previous = _scrollRegistry.get(key);
     const maxTop = Math.max(0, target.scrollHeight - target.clientHeight);
     const maxLeft = Math.max(0, target.scrollWidth - target.clientWidth);
-    _scrollRegistry.set(`${registryKey}::${region}`, {
+    const atBottomNow = maxTop - target.scrollTop <= 2;
+    const explicitUp = upwardIntentRegionsRef.current.delete(key) ||
+      (pointerRegionRef.current === key && previous !== undefined &&
+        target.scrollTop < previous.scrollTop - 1);
+    _rememberToolScrollState(key, {
       scrollTop: target.scrollTop,
       scrollLeft: target.scrollLeft,
-      atBottom: maxTop > 0 && maxTop - target.scrollTop <= 2,
-      atRight: maxLeft > 0 && maxLeft - target.scrollLeft <= 2,
+      // A delayed programmatic scroll event can arrive after content grew again.
+      // Preserve the prior follow latch unless the user explicitly moved upward;
+      // reaching the bottom always reattaches.
+      atBottom: explicitUp ? false : atBottomNow ? true : (previous?.atBottom ?? false),
+      atRight: maxLeft - target.scrollLeft <= 2,
     });
     if (region === "result" && lazyDescriptor && maxTop - target.scrollTop <= 128) {
       lazyResult.requestNext();
     }
   };
+  const liveScroll = pending || ann?.argsStreaming === true || lazyResult.snapshot.loading;
+  // The render that ends a live phase also carries its final content (e.g. a lazy
+  // chunk lands as loading flips false), so it must still honour the bottom latch.
+  const wasLiveRef = useRef(liveScroll);
   useLayoutEffect(() => {
     const root = rootRef.current;
+    const follow = liveScroll || wasLiveRef.current;
+    wasLiveRef.current = liveScroll;
     if (!root) return;
     for (const target of root.querySelectorAll<HTMLElement>("[data-tool-scroll-region]")) {
       const region = target.dataset.toolScrollRegion;
       if (!region) continue;
-      const saved = _scrollRegistry.get(`${registryKey}::${region}`);
+      const key = `${registryKey}::${region}`;
+      let saved = _scrollRegistry.get(key);
+      if (!saved && liveScroll) {
+        saved = { scrollTop: 0, scrollLeft: 0, atBottom: true, atRight: true };
+        _rememberToolScrollState(key, saved);
+      }
       if (!saved) continue;
-      target.scrollTop = saved.atBottom
+      target.scrollTop = saved.atBottom && follow
         ? Math.max(0, target.scrollHeight - target.clientHeight)
         : saved.scrollTop;
       target.scrollLeft = saved.atRight
@@ -225,6 +374,35 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
         : saved.scrollLeft;
     }
   });
+
+  // Markdown's progressive renderer can grow after this card's own layout
+  // effect has completed. Observe the real content boxes (not only the capped
+  // scroll container) so every later height step follows while pinned.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !liveScroll || typeof ResizeObserver === "undefined") return;
+    const observers: ResizeObserver[] = [];
+    for (const target of root.querySelectorAll<HTMLElement>("[data-tool-scroll-region]")) {
+      const region = target.dataset.toolScrollRegion;
+      if (!region) continue;
+      const key = `${registryKey}::${region}`;
+      if (!_scrollRegistry.has(key)) {
+        _rememberToolScrollState(key, { scrollTop: 0, scrollLeft: 0, atBottom: true, atRight: true });
+      }
+      const observer = new ResizeObserver(() => {
+        const saved = _scrollRegistry.get(key);
+        if (!saved?.atBottom) return;
+        target.scrollTop = Math.max(0, target.scrollHeight - target.clientHeight);
+        saved.scrollTop = target.scrollTop;
+      });
+      observer.observe(target);
+      for (const child of target.children) observer.observe(child);
+      observers.push(observer);
+    }
+    return () => {
+      for (const observer of observers) observer.disconnect();
+    };
+  }, [liveScroll, registryKey]);
 
   // 审批卡只在用户原本跟随底部时主动 reveal；如果用户正在上方阅读历史，
   // 不再用无条件 scrollIntoView 把视口劫持回来。审批完成后再次滚到底，
@@ -238,7 +416,6 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     : status;
   const approvalRef = useRef<HTMLDivElement>(null);
   const viewport = useThreadViewport({ optional: true });
-  const isAtBottom = viewport?.isAtBottom ?? false;
   const scrollToBottom = viewport?.scrollToBottom;
   const previousShowApprovalRef = useRef(false);
   const approvalWasFollowingRef = useRef(false);
@@ -246,22 +423,53 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     const justOpened = showApproval && !previousShowApprovalRef.current;
     const justSettled = !showApproval && previousShowApprovalRef.current && decision !== null;
     previousShowApprovalRef.current = showApproval;
-    if (justOpened) approvalWasFollowingRef.current = isAtBottom;
-    if (!((justOpened && isAtBottom) || (justSettled && approvalWasFollowingRef.current))) return;
-    if (!scrollToBottom) return;
-    const scroll = scrollToBottom;
+    // Native bottom, same rule as the thread's follow logic: assistant-ui >= 0.15.30
+    // counts the sticky footer as "at bottom", which would pull a reader down.
+    const outer = rootRef.current?.closest<HTMLElement>("[data-slot=aui_thread-viewport]");
+    // Plan 190: the thread's follow intent (cleared only by scrolling up); the 8 px
+    // native-bottom rule is the fallback outside the thread (it lags while streaming).
+    const following = outer
+      ? (isViewportFollowing(outer) ?? !isAwayFromNativeBottom(outer))
+      : false;
+    if (justOpened) approvalWasFollowingRef.current = following;
+    if (!((justOpened && following) || (justSettled && approvalWasFollowingRef.current))) return;
+    if (!outer) {
+      if (!scrollToBottom) return;
+      const scroll = scrollToBottom;
+      const fallback = window.setTimeout(() => scroll({ behavior: "smooth" }), 50);
+      return () => window.clearTimeout(fallback);
+    }
+    // Reveal: the bottom, capped so the approval block stays below the sticky
+    // question header when cards keep arriving after it (followTargetScrollTop).
     const id = window.setTimeout(() => {
-      scroll({ behavior: "smooth" });
+      outer.scrollTo({ top: followTargetScrollTop(outer), behavior: "smooth" });
     }, 50);
     return () => window.clearTimeout(id);
-  }, [showApproval, decision, isAtBottom, scrollToBottom]);
+  }, [showApproval, decision, scrollToBottom]);
 
   return (
     <div
       ref={rootRef}
       onScrollCapture={captureScroll}
+      onWheelCapture={(event) => {
+        if (event.deltaY < 0) suspendRegionFollow(event.target);
+      }}
+      onKeyDownCapture={(event) => {
+        if (["PageUp", "ArrowUp", "Home"].includes(event.key)) {
+          suspendRegionFollow(event.target);
+        }
+      }}
+      onPointerDownCapture={(event) => {
+        const target = regionTarget(event.target);
+        const region = target?.dataset.toolScrollRegion;
+        pointerRegionRef.current = target && region ? `${registryKey}::${region}` : null;
+      }}
+      onPointerUpCapture={() => { pointerRegionRef.current = null; }}
+      onPointerCancelCapture={() => { pointerRegionRef.current = null; }}
       className="aui-shiny-tool"
       data-tool-depth={depth}
+      data-tool-name={toolName}
+      data-tool-attention={triggerStatus?.type === "running" || showApproval || decision !== null || cardFailed ? "true" : undefined}
       style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
     >
       {(isServerTool || ToolIcon || (filePath && onOpenFile)) && (
@@ -279,9 +487,10 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
             <button
               type="button"
               data-open-file={filePath}
+              data-file-open-state={opening ? "opening" : failed ? "failed" : "idle"}
               aria-busy={opening}
-              aria-label={opening ? `Opening ${filePath}` : `Open ${filePath} in RStudio`}
-              title={opening ? `Opening ${filePath}…` : `Open ${filePath} in RStudio`}
+              aria-label={opening ? `Opening ${filePath}` : failed ? `Could not open ${filePath}. Retry` : `Open ${filePath} in RStudio`}
+              title={opening ? `Opening ${filePath}…` : failed ? `Could not open ${filePath}. Click to retry.` : `Open ${filePath} in RStudio`}
               onClick={() => openFile(filePath)}
               className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-[11px] transition-colors"
             >
@@ -295,12 +504,27 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
         </div>
       )}
       <ToolFallback.Root open={open} onOpenChange={setOpen}>
-        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} />
+        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header} />
         <ToolFallback.Content>
-          <ToolArgsView
-            view={resolveToolView(toolName, displayArgs, argsText, ann)}
-            isRunning={ann?.argsStreaming === true}
-          />
+          {lazyArgsDescriptor && argsPending && (
+            <p
+              data-lazy-args={lazyArgs.error ? "error" : "loading"}
+              role={lazyArgs.error ? "alert" : undefined}
+              className={(lazyArgs.error ? "text-destructive" : "text-muted-foreground") + " text-xs"}
+            >
+              {lazyArgs.error
+                ? `Full arguments unavailable (${lazyArgs.error}). Showing a preview.`
+                : `Loading full arguments (${Math.round(lazyArgsDescriptor.originalBytes / 1024)} KB)…`}
+            </p>
+          )}
+          {!(argsPending && argsView.kind === "diff") && (
+            <ToolArgsView
+              key={fullArgs ? "full-args" : "args"}
+              view={argsView}
+              isRunning={ann?.argsStreaming === true}
+              progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
+            />
+          )}
 
           {!pending && (
             <div className="aui-shiny-tool-result">
@@ -310,7 +534,25 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                 data-tool-scroll-region="result"
                 className="mt-1 max-h-96 overflow-auto overscroll-contain"
               >
-                {lazyDescriptor ? (
+                {fullResultDescriptor ? (
+                  <div data-lazy-full-result={fullResultDescriptor.handle}>
+                    {fullResult.text !== null ? (
+                      <ShinyToolResult
+                        result={fullResult.text}
+                        resultType={resultType}
+                        resultLang={resultLang}
+                        isError={isError}
+                        annotations={ann}
+                      />
+                    ) : fullResult.error ? (
+                      <p role="alert" className="text-destructive text-xs">{fullResult.error}</p>
+                    ) : (
+                      <p data-lazy-result-loading className="text-muted-foreground text-xs">
+                        Loading {Math.round(fullResultDescriptor.originalBytes / 1024)} KB result…
+                      </p>
+                    )}
+                  </div>
+                ) : lazyDescriptor ? (
                   <div
                     data-lazy-tool-result={lazyDescriptor.handle}
                     className="flex flex-col gap-1 [&_pre]:whitespace-pre [&_pre]:leading-4"
