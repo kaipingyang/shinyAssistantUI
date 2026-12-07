@@ -585,6 +585,13 @@
       ],
       "note": "list(reason = \"ide_unload\"), sent with priority event from the parent page's pagehide; read in onSessionEnded (Plan 201)."
     },
+    "page_view": {
+      "direction": "js_to_r",
+      "js": [
+        "viewer-restore.ts"
+      ],
+      "note": "Plan 211, Background Job only: list(threadId, project, draft) for the conversation the page shows; sent at once when it changes and debounced (800 ms) while a draft is typed. The Job keeps the latest one for the page its Viewer restore brings back."
+    },
     "pick_working_dir": {
       "direction": "js_to_r",
       "js": [
@@ -814,7 +821,7 @@
       "inputs": [
         "page_unload"
       ],
-      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 20 s the Job shows it in the Viewer again (Plan 201)."
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 10 s (Plan 211; was 20 s) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
     },
     "viewerZoom": {
       "js": "viewer-zoom-addon.ts",

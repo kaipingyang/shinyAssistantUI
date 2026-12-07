@@ -133,9 +133,10 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 ## Viewer restore (Plan 201; gates `verify_viewer_restore.R`, real-RStudio `case_viewer_restore.R`)
 
-1. When the addin page goes away for any reason other than Quit (IDE reload, or the Viewer emptied without one) and no addin page reconnects within 20 s, the addin is shown in the Viewer again (by the main R session; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
-2. If, after the page left, the Viewer was given to other content (a widget, another app), the addin does not take it back. Clearing the addin page by hand also brings it back after 20 s; Quit addin closes it for good.
+1. When the addin page goes away for any reason other than Quit (IDE reload, or the Viewer emptied without one) and no addin page reconnects within 10 s (Plan 211; was 20 s), the addin is shown in the Viewer again (by the main R session, which checks every second; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
+2. If, after the page left, the Viewer was given to other content (a widget, another app), the addin does not take it back. Clearing the addin page by hand also brings it back after 10 s; Quit addin closes it for good.
 3. After Quit addin nothing is restored; the main-session check ends when the Job stops answering.
+4. The page brought back this way opens the conversation the previous page showed (its project in a Workspace), with the unsent draft, and loads its history; a reply still running there shows as running with Stop. If that conversation was deleted or archived the page starts as usual (the draft goes into the new chat). Pages the IDE restores by itself and pages opened from the Addins menu start as before (Plan 211).
 
 ## Replies survive the page leaving (Plan 203; gate `verify_keep_runs_on_disconnect.R`)
 

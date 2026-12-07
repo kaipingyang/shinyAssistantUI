@@ -95,6 +95,50 @@
   isTRUE(tryCatch(tools::pskill(pid, 0L), error = function(error) FALSE))
 }
 
+
+# Plan 211 (0.5.7.9053): instance files live under HOME, which several hosts share
+# (another Workbench session, a Pod). A process id means something only on the
+# host (container: host name + process namespace) that wrote the file, so other
+# hosts never judge, record or remove it.
+.aui_host_id <- function() {
+  node <- tryCatch(Sys.info()[["nodename"]], error = function(error) "")
+  if (!is.character(node) || length(node) != 1L || is.na(node)) node <- ""
+  ns <- tryCatch(Sys.readlink("/proc/self/ns/pid"), error = function(error) "")
+  if (!is.character(ns) || length(ns) != 1L || is.na(ns)) ns <- ""
+  id <- paste0(node, if (nzchar(ns)) paste0("/", ns) else "")
+  if (nzchar(id)) id else "unknown-host"
+}
+
+# "local" (written on this host), "remote" (another host) or "unknown" (a file
+# from before 0.5.7.9053, without a host).
+.aui_instance_locality <- function(record) {
+  host <- if (is.list(record)) record$host_id else NULL
+  if (!is.character(host) || length(host) != 1L || is.na(host) || !nzchar(host)) return("unknown")
+  if (identical(host, .aui_host_id())) "local" else "remote"
+}
+
+# A running Job rewrites its file every refresh period; older than this, it has
+# most likely ended.
+.aui_instance_stale_secs <- function() {
+  max(300, 5 * .aui_instance_refresh_secs())
+}
+
+.aui_instance_stale <- function(record, now = Sys.time()) {
+  updated <- if (is.list(record) && is.character(record$updated_at))
+    suppressWarnings(as.POSIXct(record$updated_at, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")) else NA
+  if (length(updated) != 1L || is.na(updated)) return(TRUE)
+  as.numeric(difftime(now, updated, units = "secs")) > .aui_instance_stale_secs()
+}
+
+# Whether this host may decide that the instance's process is gone.
+.aui_instance_gone_here <- function(record, locality = .aui_instance_locality(record)) {
+  if (identical(locality, "remote")) return(FALSE)
+  alive <- is.list(record) && .aui_pid_alive(record$pid, record$start_token %||% NA_character_)
+  if (alive) return(FALSE)
+  # An older file may come from another host: only once it stopped refreshing.
+  identical(locality, "local") || .aui_instance_stale(record)
+}
+
 .aui_instance_write_json <- function(path, value) {
   tmp <- paste0(path, ".tmp")
   ok <- tryCatch({
@@ -107,7 +151,8 @@
 }
 
 .aui_instance_record <- function(info, clients = .aui_clients_snapshot()) {
-  c(info, list(
+  c(info[setdiff(names(info), "host_id")], list(
+    host_id = .aui_host_id(),
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
     clients = unname(clients)
   ))
@@ -166,12 +211,13 @@
 }
 
 # Instance files whose process is gone: record `vanished` (once) and remove them.
+# Plan 211: only files this host can judge (see .aui_instance_gone_here()).
 .aui_sweep_stale_instances <- function(directory = .aui_storage_path("logs")) {
   files <- list.files(directory, pattern = "\\.instance\\.json$", full.names = TRUE)
   swept <- character(0)
   for (file in files) {
     record <- .aui_instance_read_json(file)
-    if (is.list(record) && .aui_pid_alive(record$pid, record$start_token %||% NA_character_)) next
+    if (!.aui_instance_gone_here(record)) next
     log <- sub("\\.instance\\.json$", "", file)
     if (file.exists(log) && !.aui_log_has_exit(log)) {
       started <- if (is.list(record) && is.character(record$started_at))
@@ -294,11 +340,15 @@ addin_status <- function(n = 12L, probe = TRUE) {
   now <- Sys.time()
   instances <- lapply(files, function(file) {
     record <- .aui_instance_read_json(file) %||% list()
-    alive <- .aui_pid_alive(record$pid, record$start_token %||% NA_character_)
-    port_check <- if (isTRUE(probe) && alive) .aui_probe_instance_port(record$host, record$port)
+    where <- .aui_instance_locality(record)
+    # Plan 211: another host's process (and its 127.0.0.1) cannot be seen from here.
+    alive <- if (identical(where, "remote")) NA else
+      .aui_pid_alive(record$pid, record$start_token %||% NA_character_)
+    stale <- .aui_instance_stale(record, now)
+    port_check <- if (isTRUE(probe) && isTRUE(alive)) .aui_probe_instance_port(record$host, record$port)
       else list(ok = NA, ms = NA_real_)
     tracked <- record$clients %||% list()
-    processes <- if (alive) .aui_claude_children(record$pid) else list()
+    processes <- if (isTRUE(alive)) .aui_claude_children(record$pid) else list()
     clients <- lapply(processes, function(process) {
       match <- Filter(function(client) identical(as.integer(client$pid %||% NA), process$pid), tracked)
       client <- if (length(match)) match[[1L]] else list()
@@ -312,6 +362,7 @@ addin_status <- function(n = 12L, probe = TRUE) {
     })
     list(pid = record$pid, mode = record$mode, port = record$port, version = record$package_version,
          started_at = record$started_at, updated_at = record$updated_at, alive = alive,
+         where = where, stale = stale,
          answers = port_check$ok, answer_ms = port_check$ms, clients = clients, log = basename(record$log %||% ""))
   })
   recent <- .aui_recent_lifecycle(directory, n = n)
@@ -326,7 +377,13 @@ addin_status <- function(n = 12L, probe = TRUE) {
     cat("  No running addin Background Job.\n")
   }
   for (instance in instances) {
-    state <- if (!isTRUE(instance$alive)) "not running" else if (isTRUE(instance$answers)) "running, answers"
+    state <- if (identical(instance$where, "remote")) {
+      minutes <- .aui_minutes_since(instance$updated_at)
+      paste0("on another host (Workbench session or Pod), ",
+             if (isTRUE(instance$stale)) "no update for " else "last update ",
+             if (is.na(minutes)) "?" else minutes, " min ago",
+             if (isTRUE(instance$stale)) " (may have ended)" else "")
+    } else if (!isTRUE(instance$alive)) "not running" else if (isTRUE(instance$answers)) "running, answers"
       else if (isFALSE(instance$answers)) "running, NOT answering" else "running"
     cat(sprintf("  %s job (pid %s, port %s, %s): %s%s\n",
                 instance$mode %||% "?", instance$pid %||% "?", instance$port %||% "?",
@@ -378,15 +435,25 @@ addin_status <- function(n = 12L, probe = TRUE) {
     record <- .aui_instance_read_json(file)
     if (!is.list(record) || !identical(record$request_key, key) ||
         !identical(record$request_hash, hash)) next
+    # Plan 211: a Job on another host cannot be reached at its 127.0.0.1 address.
+    if (identical(.aui_instance_locality(record), "remote")) next
     usable <- .aui_pid_alive(record$pid, record$start_token %||% NA_character_) &&
       is.character(record$nonce) && nzchar(record$nonce) &&
       isTRUE(tryCatch(probe(list(host = record$host, port = record$port,
                                  nonce = record$nonce, mode = record$mode)),
                       error = function(error) FALSE))
     if (usable) return(record)
-    if (!.aui_pid_alive(record$pid, record$start_token %||% NA_character_)) {
+    if (.aui_instance_gone_here(record)) {
       .aui_sweep_stale_instances(directory)
     }
   }
   NULL
 }
+
+.aui_minutes_since <- function(stamp, now = Sys.time()) {
+  time <- if (is.character(stamp) && length(stamp) == 1L)
+    suppressWarnings(as.POSIXct(stamp, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")) else NA
+  if (length(time) != 1L || is.na(time)) return(NA_integer_)
+  as.integer(max(0, round(as.numeric(difftime(now, time, units = "mins")))))
+}
+

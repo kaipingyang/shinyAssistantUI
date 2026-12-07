@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9053
+
+- **Viewer 白屏恢复更快**：插件页面离开 Viewer 后，等待从 20 秒缩短到 10 秒，主会话检查从每 2 秒改为每 1 秒，从白屏到恢复大约 12–16 秒。可用 option `shinyAssistantUI.viewer_restore_grace_secs` 调整等待时间。
+- **恢复后回到原来的对话**：页面切换对话或输入草稿时会告诉插件的 Background Job；Job 把页面放回 Viewer 后，新页面直接打开原来的对话（Workspace 里同时切到它的项目），加载历史，输入框里还没发出的草稿也会回来；如果这个对话的回复还在后台跑，照常显示运行中和 Stop。对话已被删除或归档时照旧打开新对话（草稿放进新对话）。RStudio 自己恢复的页面、从 Addins 菜单打开的页面行为不变。
+- **修复：在别的 Workbench 会话或 Pod 里查看插件状态，会把正在运行的插件 Job 误记为已退出**。插件按进程号判断 Job 是否活着，但另一个容器看不到这个进程，于是写了一条 `vanished` 并删掉 Job 的状态文件（最长 60 秒后才会恢复），这期间从 Addins 菜单打开可能起第二个 Job。现在状态文件记录所在主机，别的主机不再判断、记录或删除；`addin_status()` 显示 “on another host”。
+- 包检查：代码里的非 ASCII 字符改为 `\u` 转义；`methods`、`stats` 写进 Imports，`digest` 写进 Suggests；不再用 `:::` 调用本包函数；补齐 `make_claude_handler(backend_provider=)` 与 `assistantUIServer(a2ui_action_handler=, a2ui_error_handler=, keep_runs_on_disconnect=)` 的文档；新增 `cran-comments.md` 说明 C 代码里 `_exit` 的用途。
+
 # shinyAssistantUI 0.5.7.9052
 
 - **修复：插件运行中重装包后 Viewer 白屏**。插件的 Background Job 运行时，如果有人重装了 shinyAssistantUI（例如 `R CMD INSTALL` 装进同一个库），旧 Job 再打开页面时找不到页面资源（`Couldn't normalize path in addResourcePath`），Viewer 一直白屏，Quit 按钮也点不到，只能去 Background Jobs 面板手动停止。现在 Job 启动时把页面资源复制一份，从自己的副本提供页面，重装期间和之后新打开的页面照常显示。

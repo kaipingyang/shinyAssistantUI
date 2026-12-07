@@ -2,6 +2,9 @@
 # Plan 201 (OPT-040) — when the IDE page reloads and the Viewer does not show the
 # addin again, the Background Job shows it again by itself; it never takes the
 # Viewer back when only the addin page was replaced, and never after Quit.
+# Plan 211 (0.5.7.9053): the default wait is 10 s (main session checks every 1 s),
+# and the page the restore brings back reopens the conversation (and draft) the
+# previous page showed; a page the IDE restored by itself starts as before.
 #
 # The IDE is played by a same-origin parent page (served by the Job app) that holds
 # the addin page in an iframe, like the RStudio Viewer pane. The app runs the way
@@ -31,6 +34,20 @@ writeLines(c(
 reopen_log <- file.path(work, "reopen.log")
 
 project <- file.path(work, "project"); dir.create(project)
+# Two saved conversations for the sidebar (read from the temporary HOME).
+sessions_dir <- file.path(work, "home", ".claude", "projects", gsub("[^a-zA-Z0-9]", "-", normalizePath(project)))
+dir.create(sessions_dir, recursive = TRUE)
+write_session <- function(id, question, reply, stamp) {
+  rec <- function(role, content, uuid, parent) as.character(jsonlite::toJSON(list(
+    type = role, uuid = uuid, parentUuid = parent, sessionId = id, cwd = normalizePath(project),
+    timestamp = stamp, message = list(role = role, content = content)
+  ), auto_unbox = TRUE, null = "null"))
+  writeLines(c(rec("user", question, paste0(id, "-u"), NULL),
+               rec("assistant", list(list(type = "text", text = reply)), paste0(id, "-a"), paste0(id, "-u"))),
+             file.path(sessions_dir, paste0(id, ".jsonl")))
+}
+write_session("11111111-1111-4111-8111-111111111111", "FIRST_QUESTION", "FIRST_REPLY", "2026-12-01T00:00:00Z")
+write_session("22222222-2222-4222-8222-222222222222", "SECOND_QUESTION", "SECOND_REPLY", "2026-12-02T00:00:00Z")
 spec <- file.path(work, "spec.rds")
 saveRDS(list(project = normalizePath(project), prewarm = FALSE, permission_mode = "default",
              .claude_bg_nonce = "nonce-restore", .claude_bg_mode = "chat"), spec)
@@ -95,9 +112,33 @@ reload_ide <- function(lose) {
   invisible(b$Page$reload()); Sys.sleep(1)
 }
 
-# 1. The IDE reloads and the Viewer does not come back: the Job shows it again once.
+# 0. Plan 211 defaults (checked in the build under test).
+defaults <- callr::r(function() {
+  ns <- asNamespace("shinyAssistantUI")
+  c(grace = if (exists(".viewer_restore_grace_secs", ns)) get(".viewer_restore_grace_secs", ns)() else
+      formals(get(".new_viewer_restore", ns))$grace,
+    interval = formals(get(".watch_viewer_restore", ns))$interval)
+})
+chk("default wait is 10 s and the main session checks every 1 s",
+    identical(unname(defaults), c(10, 1)), paste(names(defaults), defaults, collapse = " "))
+
+in_frame <- function(js) ev(paste0("(()=>{try{const d=document.getElementById('viewer').contentDocument;", js, "}catch(e){return null}})()"))
+frame_text_has <- function(text) isTRUE(in_frame(sprintf("return !!d.querySelector('.aui-thread-viewport, [data-slot=aui_thread-viewport]')?.textContent.includes(%s) || d.body.textContent.includes(%s)", toJSON(text, auto_unbox = TRUE), toJSON(text, auto_unbox = TRUE))))
+composer_text <- function() in_frame("return d.querySelector('.aui-lexical-input[contenteditable=true]')?.textContent||''") %||% ""
+open_thread <- function(title) isTRUE(in_frame(sprintf(
+  "const e=[...d.querySelectorAll('[data-slot=aui_thread-list-item]')].find(e=>(e.querySelector('[data-slot=aui_thread-list-item-title]')?.textContent||'').includes(%s));if(!e)return false;(e.querySelector('[data-slot=aui_thread-list-item-trigger]')||e.querySelector('button')||e).click();return true",
+  toJSON(title, auto_unbox = TRUE))))
+wait_frame <- function(test, secs = 20) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(test())) return(TRUE); Sys.sleep(0.3) }; FALSE }
+
+# 1. The IDE reloads and the Viewer does not come back: the Job shows it again once,
+#    and the page it brings back reopens the conversation and draft (Plan 211).
 chk("addin page mounts inside the IDE's Viewer frame", open_ide())
 Sys.sleep(1)
+chk("the sidebar lists the saved conversations", wait_frame(function() frame_text_has("SECOND_QUESTION")))
+chk("open the second conversation", open_thread("SECOND_QUESTION") && wait_frame(function() frame_text_has("SECOND_REPLY")))
+in_frame("d.querySelector('.aui-lexical-input[contenteditable=true]').focus(); return true"); Sys.sleep(0.3)
+b$Input$insertText(text = "DRAFT_KEPT"); Sys.sleep(1.5)
+chk("a draft is typed", grepl("DRAFT_KEPT", composer_text(), fixed = TRUE), composer_text())
 reload_ide(lose = TRUE)
 chk("after the reload the Viewer frame is empty", isTRUE(ev("document.getElementById('viewer').src==='about:blank'")))
 Sys.sleep(GRACE + 3)
@@ -105,11 +146,26 @@ chk("IDE reload without the page coming back reopens the Viewer once", reopens()
     sprintf("reopens=%d", reopens()))
 Sys.sleep(GRACE + 1)
 chk("no second reopen while nobody connects", reopens() == 1L, sprintf("reopens=%d", reopens()))
+# The main session shows the page again (played by loading the Viewer frame; a
+# navigation of the IDE page could keep a live page in the back/forward cache).
+ev("document.getElementById('viewer').src='/'; true")
+chk("the restored page mounts", waitf(frame_mounted, 40))
+chk("the restored page reopens the conversation it showed",
+    wait_frame(function() frame_text_has("SECOND_REPLY"), 30))
+chk("the restored page keeps the unsent draft",
+    wait_frame(function() grepl("DRAFT_KEPT", composer_text(), fixed = TRUE), 15), composer_text())
+if (nzchar(Sys.getenv("AUI_SHOTS"))) {
+  dir.create(Sys.getenv("AUI_SHOTS"), recursive = TRUE, showWarnings = FALSE)
+  b$screenshot(file.path(Sys.getenv("AUI_SHOTS"), "restore-reopens-conversation.png"))
+}
 
 # 2. The IDE reloads and restores the Viewer itself: the Job does nothing.
-chk("IDE page opens again", open_ide())
+chk("the IDE still shows the addin", waitf(frame_mounted, 10))
 reload_ide(lose = FALSE)
 chk("the restored Viewer frame mounts again", waitf(frame_mounted, 40))
+Sys.sleep(2)
+chk("a page the IDE restored by itself starts as before (no conversation reopened)",
+    !frame_text_has("SECOND_REPLY") && !grepl("DRAFT_KEPT", composer_text(), fixed = TRUE))
 Sys.sleep(GRACE + 2)
 chk("no reopen when the Viewer came back by itself", reopens() == 1L, sprintf("reopens=%d", reopens()))
 
@@ -125,7 +181,6 @@ chk("the Job output says how to close it for good",
 
 # 4. Quit addin, then the IDE reloads without the Viewer: never reopened.
 chk("IDE page opens for the Quit check", open_ide())
-in_frame <- function(js) ev(paste0("(()=>{const d=document.getElementById('viewer').contentDocument;", js, "})()"))
 in_frame("d.querySelector('[data-slot=aui_addin_quit]').click(); return true")
 waitf("(()=>{try{return !!document.getElementById('viewer').contentDocument.querySelector('[data-slot=aui_addin_quit_confirm_button]')}catch(e){return false}})()", 10)
 in_frame("d.querySelector('[data-slot=aui_addin_quit_confirm_button]').click(); return true")

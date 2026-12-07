@@ -311,10 +311,7 @@
   # the main session's watcher shows the page again.
   viewer_restore <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
                         !is.na(viewer_restore_request) && nzchar(viewer_restore_request)) {
-    grace <- suppressWarnings(as.numeric(getOption(
-      "shinyAssistantUI.viewer_restore_grace_secs", 20
-    ))[[1L]])
-    if (!is.finite(grace) || grace < 0) grace <- 20
+    grace <- .viewer_restore_grace_secs()
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,

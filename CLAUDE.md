@@ -77,9 +77,9 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
   页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
   `R/addin-viewer-restore.R` 在最后一个页面**因任何原因**离开（Quit/disable 除外；9043 起，现场见过 Workbench 不重载 IDE、只清空 Viewer，
-  页面离开时 unload=none）且 20 s 内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
+  页面离开时 unload=none）且 10 s（9053 起；原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
   **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
-  `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 2 s 查文件，连续两次探测不到 Job 即停止）。
+  `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
   `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
   主会话不抢别人的 Viewer：`.install_viewer_tracker()` 幂等包装 `options(viewer=)`（保留原函数，记录出错不影响调用），插件自己的显示在
   `.viewer_restore_own()` 内；`left_at` 之后 Viewer 交给过非插件内容则只消费请求不显示。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
@@ -111,6 +111,14 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   让 `.assistantui_dependency()`/`.katex_dependency()` 从副本提供（重装时 `addResourcePath` 曾找不到 www → 白屏）。安装指纹在实例定时器
   （option `shinyAssistantUI.instance_refresh_secs`，默认 60）和新页面连上时比对，变化发 `<id>:package-changed` / addon `packageWatch` → 顶部提示条 + Quit。
   门禁 `verify_package_reinstall.R` 只动它自己复制的私有库。**用户在 Home 库跑插件时，门禁一律装临时库，不重装 Home 库。**
+
+- **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
+  `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
+  `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，
+  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 10。实例文件带 `host_id`
+  （`.aui_host_id()` = 主机名 + `/proc/self/ns/pid`）；`.aui_instance_gone_here()`：别的主机从不判死/写 vanished/删文件，旧格式文件须停止刷新
+  （`.aui_instance_stale_secs()` = max(300, 5 × 刷新周期)）且 pid 不在才清理。门禁 `verify_viewer_restore.R`（主会话重显用重设框架地址，
+  不要导航 IDE 页——往返缓存会留住带活页面的旧页）、`verify_instance_remote_host.R`。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
 

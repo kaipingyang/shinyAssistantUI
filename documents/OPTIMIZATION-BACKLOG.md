@@ -477,7 +477,7 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 
 ### OPT-040 IDE 重载后 Viewer 白屏，插件自动回到 Viewer　【完成，P1；Plan 201；0.5.7.9041】
 现象：Workbench 页面刷新/重新登录后 Viewer 停在空白，后台 Job 仍健康（Addins 菜单再开可恢复）。页面内恢复（Plan 194）此时已不存在，无从介入。
-做法：页面监听同源 IDE 父窗口卸载并上报；最后一个页面因此离开且 20 s 内无重连时，Job 写请求文件，主会话（打开插件的会话）显示插件。
+做法：页面监听同源 IDE 父窗口卸载并上报；最后一个页面因此离开且 20 s（0.5.7.9053 起 10 s，见 OPT-048）内无重连时，Job 写请求文件，主会话（打开插件的会话）显示插件。
 实测：Background Job 内 rstudioapi 不可用、viewer() 不影响 IDE Viewer，所以必须由主会话执行。
 9043 修正：9042 现场又出现白屏，诊断显示页面离开原因为 none（Workbench 未重载 IDE，只清空 Viewer），旧规则只认 IDE 重载而未恢复。
 改为任何离开（Quit 除外）都请求恢复；主会话包装 `options(viewer=)` 记录别的内容是否占了 Viewer，占了就不抢回。后续可选：诊断写入器异步启动（当前高负载下约 8 s 才就绪）。
@@ -522,3 +522,14 @@ Context 标签（结构化 context usage）、Artifacts 并入抽屉 + 状态行
 函数在 Job 启动时强制加载。副本不可用时 Viewer 恢复不再重开。未覆盖：未用过的 R 函数在包被替换后首次调用仍可能 lazy-load 失败。
 门禁 verify_package_reinstall（9051 上复现：重装期间页面 HTML 为 “An error has occurred!”、Job 输出 addResourcePath 报错）。
 
+
+### OPT-048 Viewer 恢复更快、回到原对话；跨主机不误判 Job 已退出　【完成，P1；Plan 211；0.5.7.9053】
+用户反馈（2026-12-07）：白屏能自动恢复，但要等约 25 s，且恢复后停在默认位置，不在原来的对话。现在页面离开后等 10 s（原 20 s），主会话每 1 s
+（原 2 s）查请求文件；页面切换对话或输入草稿时经 `<id>_page_view` 报给 Job（草稿 800 ms 防抖，≤ 50,000 字），Job 记住最近一次；Viewer
+恢复写请求后连上的第一个页面（30 分钟内）在 addon `viewerRestore.restore` 里拿到 threadId/project/draft，前端在首个会话目录到达时打开该对话
+（按 id 或 aliases 匹配，未归档），Workspace 切到其项目，加载历史（仍在后台跑的回复按 9048 的 background-run 接回），草稿放回输入框；对话已删/归档
+时照旧（草稿放进新对话）。IDE 自己恢复、从 Addins 菜单打开的页面照旧。
+发布检查（2026-12-07）发现：别的主机（另一个 Workbench 会话或 Pod）调用 `addin_status()` / 打开插件时，按 pid 看不到正在运行的 Job，
+写了 `vanished` 并删掉其实例文件。现在实例文件记 `host_id`（主机名 + pid 命名空间）；别的主机不判死、不写、不删，`addin_status()` 标
+“on another host”（超过 max(5 分钟, 5 个刷新周期) 未刷新再注明 may have ended）；复用时跳过别的主机的 Job；旧格式文件只在停止刷新且 pid 不在时清理。
+门禁 verify_viewer_restore（扩展：默认时长、回到原对话与草稿、IDE 自己恢复照旧）、verify_instance_remote_host（9052 上复现误判）。

@@ -108,6 +108,7 @@ import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-to
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFileOpenClient } from "./file-open";
+import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
 import {
   AppMessageRepository,
   BROWSER_MESSAGE_WINDOW,
@@ -848,6 +849,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     thisSessionThreadIds.current.add(id);       // 本次新建，追踪
     return id;
   });
+  // Plan 211: the conversation to reopen when the Job brought this page back into
+  // the Viewer (read once; applied when the first catalog arrives).
+  const restoreTargetRef = useRef<PageView | null | undefined>(undefined);
+  if (restoreTargetRef.current === undefined) restoreTargetRef.current = parseViewerRestoreTarget(config);
+  const [pendingRestore, setPendingRestore] = useState<(PageView & { switchTo: boolean }) | null>(null);
   // 每次 render 更新 ref，让注册一次的回调（onSessions 等）始终读到最新值
   currentThreadIdRef.current = currentThreadId;
   selectionVisibleRef.current = selectionVisible;
@@ -2301,6 +2307,24 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // 当前线程若是被替换掉的 localStorage 孤儿线程，切换并加载第一个 active
       // session；本次新建的空白线程则继续保持冷启动，历史项等用户点击。
       // 注意：只看 active（归档项不该被 auto-load）。
+      // Plan 211: reopen the conversation the previous page showed (once).
+      const restoreTarget = restoreTargetRef.current;
+      if (restoreTarget) {
+        restoreTargetRef.current = null;
+        const match = activeSessions.find((s) => s.id === restoreTarget.threadId ||
+          (Array.isArray(s.aliases) && s.aliases.includes(restoreTarget.threadId)));
+        if (match) {
+          setPendingRestore({
+            threadId: match.id, project: match.project || restoreTarget.project,
+            draft: restoreTarget.draft, switchTo: true,
+          });
+          return;
+        }
+        if (restoreTarget.draft) {
+          setPendingRestore({ threadId: currentThreadIdRef.current, draft: restoreTarget.draft, switchTo: false });
+        }
+      }
+
       const cur = currentThreadIdRef.current;
       if (!serverIds.has(cur) && !thisSessionThreadIds.current.has(cur)) {
         if (activeSessions.length > 0) {
@@ -3679,6 +3703,28 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       return next;
     });
   }, [inputId, usesClientPersistence, isBlankLocalThread, setMessagesMap]);
+
+  // Plan 211: apply the restore target picked from the first catalog.
+  useEffect(() => {
+    if (!pendingRestore) return;
+    setPendingRestore(null);
+    const { threadId, project, draft, switchTo } = pendingRestore;
+    if (draft) composerDraftsRef.current.set(threadId, draft);
+    if (!switchTo || threadId === currentThreadIdRef.current) {
+      const composer = runtimeRef.current?.thread.composer;
+      if (draft && composer && composer.getState().text !== draft) composer.setText(draft);
+      return;
+    }
+    dropBlankLocalThreads(threadId);
+    switchCurrentThread(threadId, false);
+    if (workspaceMode && project && project !== workingDirRef.current) {
+      workingDirRef.current = project;
+      setWorkingDirState(project);
+      setGitBranch(undefined);
+      bridge.current.sendSetWorkingDir(project);
+    }
+    if (serverSessionIdsRef.current.has(threadId)) requestSessionLoad(threadId);
+  }, [pendingRestore, dropBlankLocalThreads, switchCurrentThread, workspaceMode, requestSessionLoad]);
 
   const createNewThread = useCallback((projectOverride?: string) => {
     const explicitProject = typeof projectOverride === "string" && projectOverride.length > 0
