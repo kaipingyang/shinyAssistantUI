@@ -236,6 +236,9 @@
   # unchanged) and Kiro. Claude-only construction stays in the Claude branch.
   backend <- match.arg(backend, c("claude", "kiro"))
   is_claude <- identical(backend, "claude")
+  # LOCAL-011: read once per app (find.package + DESCRIPTION), not per page.
+  version_info <- tryCatch(.aui_addin_version_info(backend, workspace),
+                           error = function(e) list(package = "unknown", mode = "", library = "other library"))
   if (is_claude && !requireNamespace("ClaudeAgentSDK", quietly = TRUE))
     stop("The Claude Code addin needs the 'ClaudeAgentSDK' package. Install it first.",
          call. = FALSE)
@@ -559,21 +562,21 @@
     workspace_index_peek <- attr(workspace_search, "peek_index")
   }
 
-  ui <- .claude_chat_ui()
   # Inert per-generation markers let the main R session distinguish this exact
   # Shiny app from an unrelated process or an old app that reused the same port.
+  ui_head <- NULL
   if (is.character(lifecycle_nonce) && length(lifecycle_nonce) == 1L &&
       !is.na(lifecycle_nonce) && nzchar(lifecycle_nonce) &&
       is.character(lifecycle_mode) && length(lifecycle_mode) == 1L &&
       lifecycle_mode %in% c("chat", "workspace")) {
-    ui <- htmltools::tagList(
-      shiny::tags$head(
-        shiny::tags$meta(name = "shinyassistant-bg-nonce", content = lifecycle_nonce),
-        shiny::tags$meta(name = "shinyassistant-bg-mode", content = lifecycle_mode)
-      ),
-      ui
+    ui_head <- shiny::tags$head(
+      shiny::tags$meta(name = "shinyassistant-bg-nonce", content = lifecycle_nonce),
+      shiny::tags$meta(name = "shinyassistant-bg-mode", content = lifecycle_mode)
     )
   }
+  # LOCAL-010: built per request, so a page the Viewer restore brings back says
+  # "Restoring your conversation…" on its boot screen from the first paint.
+  ui <- .addin_page_ui(viewer_restore, head = ui_head)
   server <- function(input, output, session) {
     # Plan 166: forms shown by runs of this browser session belong to it.
     ask_form_owner <- paste0("session-", .diagnostics_hex_token())
@@ -834,6 +837,8 @@
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.
     ui_addons$connectionRecovery <- list(version = 1L)
+    # LOCAL-011: the version line in Settings and the Quit confirmation.
+    ui_addons$addinVersion <- .aui_addin_version_addon(version_info)
     if (!is.null(settings_binding)) {
       ui_addons$diagnosticsSettings <- settings_binding$config
     }
@@ -1890,6 +1895,9 @@
       log = log_path
     ), interval = .aui_instance_refresh_secs(),
     on_tick = if (!is.null(package_watch)) package_watch$check else NULL)
+    # LOCAL-011: which shinyAssistantUI this Job runs (after Shiny's "Listening on").
+    tryCatch(.aui_announce_version(.aui_addin_version_info(backend_id, identical(mode, "workspace"))),
+             error = function(e) NULL)
     result <- shiny::runApp(app, port = as.integer(port), host = host, launch.browser = FALSE)
     outcome <- "completed"
     result

@@ -5,6 +5,7 @@ import AssistantUI from "./AssistantUI";
 import { createRemovalWatcher } from "./helpers";
 import { applyWidgetTheme } from "./widget-theme";
 import { ErrorBoundary } from "./error-boundary";
+import { initBootScreen } from "./boot-screen";
 
 // P1(组件形态,dev):从 htmlwidget 迁移到原生 Shiny OutputBinding + HTMLDependency
 // (对齐 shinychat)。挂载点是普通 <div class="assistantUI assistantUI-output">;R 侧
@@ -73,5 +74,8 @@ class AssistantUIOutputBinding extends Shiny.OutputBinding {
   renderError() { /* no-op: errors surfaced via bridge on_error */ }
   clearError() { /* no-op */ }
 }
+
+// LOCAL-010: the addin page's boot screen follows the connection until React mounts.
+initBootScreen();
 
 Shiny.outputBindings.register(new AssistantUIOutputBinding(), "shinyAssistantUI.assistantUIOutput");

@@ -543,3 +543,15 @@ pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 non
 `.addin_network_report()` 读诊断文件列出最近一次离开前后 60 s 的记录。顺带把 Viewer 恢复等待从 10 s 再缩到 6 s。
 未覆盖：页面所在的浏览器与 Workbench 之间的代理层、IDE 自身的重连看不到；隐藏标签页的定时器会被浏览器节流（心跳间隔可能被拉长到 1 分钟）。
 门禁 verify_network_watch。
+
+### OPT-050 加载画面、版本号、靛蓝 Edit/Write、弹出框标题栏　【完成，P2；0.5.7.9055】
+用户提出（2026-12-07）：白屏恢复时页面加载那几秒仍是白的；想知道插件跑的是哪个版本；Edit/Write 的琥珀色不协调；“Open in panel →” 位置不统一。
+- 加载画面：测量（9053，热缓存）发现首次可见 = React 挂载（约 1.0 s，降速 CPU 约 2.1 s，冷缓存慢网 5–8 s），因为 head 里同步加载的 bundle 挡住 body 解析。
+  插件页面（只这一处）改为 bundle `defer` + body 第一个元素放纯 HTML/CSS 加载画面（`.addin_boot_screen()`、`.addin_page_ui()` 按请求生成，
+  Viewer 恢复的页面从第一字节就是 restoring）；前端 `srcjs/boot-screen.ts` 跟随 shiny:connected / disconnected，挂载后移除，恢复时显示历史骨架
+  直到原对话加载（≤ 8 s）；内联定时器 30 s 后换成提示。公开 `assistantUIOutput()` 依赖不变（renderUI 场景已验证）。
+- 版本号：`R/addin-version.R`，Job 在 runApp 前用 `later` 排一行（在 “Listening on” 之后打印）；addon `addinVersion` → Settings 底部与 Quit 确认框。
+  只显示库标签（Home library / 配置的标签 / other library），共享库标签由 option `shinyAssistantUI.library_labels` 或环境变量提供，仓库里不写路径。
+- 配色：Edit/Write 靛蓝 `#ECEEFE`/`#4338CA`；Agent 墨色挪到 `#8E35C9`（与靛蓝色相差 ≥ 25°，单元测试守住）。
+- 弹出框：共享 `PopoverHeader`（`data-slot=aui_popover_header`，内容 `aui_popover_body`），胶囊 `.aui-open-panel-chip` 用 Read 方块的蓝色。
+

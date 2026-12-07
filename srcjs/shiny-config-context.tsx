@@ -1,3 +1,4 @@
+import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
@@ -71,6 +72,8 @@ export interface WorkspaceMentionState {
 export interface ShinyConfigCtx {
   /** OPT-019 (Plan 186): backend agent name for user-facing text ("Claude", "Kiro"). */
   agentLabel?: string;
+  /** LOCAL-011: which shinyAssistantUI the addin runs (addon addinVersion). */
+  addinVersion?: AddinVersionInfo;
   tools: ShinyToolItem[];
   commands: ShinyCommand[];
   actionItems: ShinyActionItem[];

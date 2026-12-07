@@ -499,9 +499,9 @@
 .aui-root {
   --aui-tile-shell-bg: #ECEFF3; --aui-tile-shell-fg: #3D4656;
   --aui-tile-read-bg: #E6EFFC;  --aui-tile-read-fg: #1D4ED8;
-  --aui-tile-edit-bg: #FDF1DC;  --aui-tile-edit-fg: #A15C07;
+  --aui-tile-edit-bg: #ECEEFE;  --aui-tile-edit-fg: #4338CA;
   --aui-tile-web-bg: #E1F4FB;   --aui-tile-web-fg: #0B6B8F;
-  --aui-tile-agent-bg: #EFE9FD; --aui-tile-agent-fg: #6D3FD0;
+  --aui-tile-agent-bg: #F4E8FD; --aui-tile-agent-fg: #8E35C9;
   --aui-tile-mcp-bg: #DEF5EE;   --aui-tile-mcp-fg: #0F7A5C;
   --aui-tile-other-bg: #EEF0F3; --aui-tile-other-fg: #5B6474;
   --aui-tile-failed: #DC2626;
@@ -522,6 +522,16 @@
   position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
   background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);
 }
+/* LOCAL-013 (0.5.7.9055): "Open in panel →" chip in every quick popover header. */
+.aui-root .aui-open-panel-chip {
+  /* Unlayered on purpose: Bootstrap's reboot sets button { border-radius: 0 } outside
+     any layer, which would square the pill on host pages that load Bootstrap. */
+  border-radius: 999px;
+  background-color: var(--aui-tile-read-bg); color: var(--aui-tile-read-fg);
+  transition: background-color 120ms ease;
+}
+.aui-root .aui-open-panel-chip:hover { background-color: #D6E4FA; }
+.aui-root .aui-open-panel-chip:focus-visible { outline: 2px solid var(--aui-tile-read-fg); outline-offset: 1px; }
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aui-root .aui-activity-sep { display: none; }

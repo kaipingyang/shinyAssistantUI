@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.7.9055
+
+- **打开和恢复时先显示加载画面**：插件页面一到就显示加载画面（转圈 + 一行字），不再先白屏几秒等插件脚本跑完。平时写 “Starting…”，连上 R 后写 “Loading conversations…”；白屏后被自动放回 Viewer 的页面写 “Restoring your conversation…”，插件挂载后接着显示历史骨架，直到原来的对话加载出来（最长 8 秒）。超过 30 秒还没加载出来，或者连接断了，加载画面会换成提示“如果一直不变，请从 Addins 菜单重新打开”，不会一直转圈。只改了插件页面：插件页面上的脚本改为延迟执行（`defer`），公开的 `assistantUIOutput()` 不变。
+- **显示当前版本**：插件的 Background Job 启动后，在 “Listening on …” 下面打印一行，例如 `[ADDIN] shinyAssistantUI 0.5.7.9055 · Claude Code Workspace · Home library`；Settings 底部有同样一行浅灰字和复制按钮，Quit 确认框里也会显示。只显示库的标签，不显示路径：用户库显示 “Home library”，其他库显示 “other library”；共享库的名字可用 option `shinyAssistantUI.library_labels`（如 `c("Stable shared" = "<库路径>")`）或环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（`"Dev shared=<路径>;Stable shared=<路径>"`）设置。
+- **Edit / Write 改成靛蓝**：工具卡里 Edit / Write 的小方块从琥珀色改成靛蓝底（`#ECEEFE` / `#4338CA`），和其他冷色调更协调。为了和靛蓝分得开，Agent（子代理）的紫色往紫红方向挪了一点（`#F4E8FD` / `#8E35C9`）。
+- **“Open in panel →” 统一放到弹出框顶部**：Background activity、MCP servers、Context usage、Performance 四个快速弹出框都用同一个固定标题栏，左边标题，右边是蓝字浅蓝底的 “Open in panel →” 小胶囊；只有下面的内容滚动。
+
 # shinyAssistantUI 0.5.7.9054
 
 - **Viewer 白屏恢复再快一些**：插件页面离开 Viewer 后的等待从 10 秒缩短到 6 秒（主会话仍每 1 秒检查一次）。门禁里测得：连接正常时 Viewer 被清空，约 6 秒后插件请求重新显示，约 8 秒后新页面在 Viewer 里显示（含页面加载）。option `shinyAssistantUI.viewer_restore_grace_secs` 仍可调。

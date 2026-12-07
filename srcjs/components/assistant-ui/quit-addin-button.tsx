@@ -1,5 +1,7 @@
 "use client";
 
+import { useShinyConfig } from "../../shiny-config-context";
+import { addinVersionText } from "../../addin-version-addon";
 import { useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PowerIcon } from "lucide-react";
@@ -53,6 +55,7 @@ const FloatingPanel: FC<{ anchor: HTMLElement | null; panelRef: React.RefObject<
 
 export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies, backgroundTasks, className, label }) => {
   const [confirming, setConfirming] = useState(false);
+  const version = useShinyConfig().addinVersion;
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -105,6 +108,11 @@ export const QuitAddinButton: FC<QuitAddinButtonProps> = ({ view, activeReplies,
           <p className="text-muted-foreground mt-1 leading-4" data-slot="aui_addin_quit_warning">
             {addinQuitWarning(activeReplies, backgroundTasks)}
           </p>
+          {version && (
+            <p className="text-muted-foreground mt-2 text-[11px] leading-4" data-slot="aui_addin_quit_version">
+              {addinVersionText(version)}
+            </p>
+          )}
           <div className="mt-3 flex justify-end gap-2">
             <button
               type="button"

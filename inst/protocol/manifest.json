@@ -744,6 +744,12 @@
       ],
       "note": "Quit addin: stop the Background Job app after a confirmation (Plan 192; job mode only)."
     },
+    "addinVersion": {
+      "js": "addin-version-addon.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only: which shinyAssistantUI runs (LOCAL-011). {version: 1, package, mode, library}; library is a label (Home library, a configured label, other library), never a path. Settings footer and Quit confirmation."
+    },
     "claudeKiro": {
       "js": "claude-kiro-addon.ts",
       "messages": [

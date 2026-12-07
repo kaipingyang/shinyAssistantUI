@@ -6,6 +6,7 @@ import { useInspector } from "../../inspector";
 import { countPendingApprovals } from "../../helpers";
 import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
+import { PopoverHeader } from "./popover-header";
 
 export function formatElapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -271,19 +272,14 @@ export const BackgroundActivityBar: FC<BackgroundActivityBarProps> = ({ activity
           className="aui-background-panel absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-lg"
         >
           {/* Plan 202: the header (and Open in panel) stays put; only the list scrolls. */}
-          <div data-slot="aui_background_panel_header"
-            className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">Background activity</span>
-            {onOpenPanel && (
-              <button type="button" data-slot="aui_background_open_panel"
-                onClick={() => { setOpen(false); onOpenPanel(); }}
-                className="aui-web-link-color shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium hover:bg-muted/60">
-                Open in panel →
-              </button>
-            )}
+          <div data-slot="aui_background_panel_header">
+            <PopoverHeader title="Background activity" chipSlot="aui_background_open_panel"
+              onOpenPanel={onOpenPanel ? () => { setOpen(false); onOpenPanel(); } : undefined} />
           </div>
-          <div data-slot="aui_background_panel_list" className="min-h-0 flex-1 overflow-y-auto p-2">
-            <BackgroundActivityList activity={activity} now={now} onStop={onStop} />
+          <div data-slot="aui_popover_body" className="flex min-h-0 flex-1 flex-col">
+            <div data-slot="aui_background_panel_list" className="min-h-0 flex-1 overflow-y-auto p-2">
+              <BackgroundActivityList activity={activity} now={now} onStop={onStop} />
+            </div>
           </div>
         </div>
       )}

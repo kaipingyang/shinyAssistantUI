@@ -283,10 +283,17 @@
     cancel_pending()
   }
 
+  # LOCAL-010: the next page is the one the restore brought back (its boot screen
+  # says "Restoring your conversation…"). Same conditions as session_started().
+  restore_pending <- function() {
+    is.numeric(state$restore_at) && !state$disabled && now() - state$restore_at <= target_ttl
+  }
+
   list(
     session_started = session_started,
     session_ended = session_ended,
     note_view = note_view,
+    restore_pending = restore_pending,
     disable = disable,
     snapshot = function() list(open_sessions = state$open, pending = is.function(state$cancel),
                                disabled = state$disabled)
