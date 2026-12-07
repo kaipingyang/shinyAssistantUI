@@ -9,7 +9,7 @@ local({
             mode == "protocol" || backend != "shield",
             backend != "ellmer-direct" || mode == "performance")
   project <- normalizePath(".")
-  home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   stopifnot(identical(
     normalizePath(find.package("shinyAssistantUI")),
     file.path(home, "shinyAssistantUI")

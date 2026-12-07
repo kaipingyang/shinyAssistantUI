@@ -1,6 +1,6 @@
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 .libPaths(c(
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4",
+  Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"),
   "/posit_share/site_library_u/4.4.3",
   .Library
 ))
@@ -11,7 +11,7 @@ suppressPackageStartupMessages({
 })
 
 project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+home <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 site <- "/posit_share/site_library_u/4.4.3"
 port <- 9678L
 stdout_path <- "/tmp/aui-plan88.out"

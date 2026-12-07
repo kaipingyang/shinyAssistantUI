@@ -12,7 +12,7 @@ main <- function() {
   source("tests/verify/window_error_capture.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  expected <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+  expected <- file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI")), expected))
   port <- httpuv::randomPort()
   logs <- c(tempfile("aui-model-out-"), tempfile("aui-model-err-"))

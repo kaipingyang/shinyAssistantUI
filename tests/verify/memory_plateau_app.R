@@ -3,7 +3,7 @@ suppressPackageStartupMessages({
   library(shinyAssistantUI)
 })
 
-expected_package <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+expected_package <- file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
 stopifnot(identical(
   normalizePath(find.package("shinyAssistantUI"), winslash = "/", mustWork = TRUE),
   expected_package

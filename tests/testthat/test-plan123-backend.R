@@ -261,6 +261,8 @@ test_that("Plan 123 settings lock protects live owner and recovers stale malform
 
 test_that("Plan 123 field CAS merges independent process writes and rejects ABA-stale revision", {
   skip_if_not_installed("callr")
+  skip_if_not_installed("pkgload")
+  skip_if_not_dev_tree("DESCRIPTION", "R")
   directory <- tempfile("plan123-process-cas-"); dir.create(directory)
   path <- file.path(directory, "addin_settings.json")
   on.exit(unlink(directory, recursive = TRUE, force = TRUE), add = TRUE)
@@ -268,7 +270,7 @@ test_that("Plan 123 field CAS merges independent process writes and rejects ABA-
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
   transact_in_process <- function(field, expected, value) callr::r(
     function(project, path, field, expected, value) {
-      devtools::load_all(project, quiet = TRUE)
+      pkgload::load_all(project, quiet = TRUE)
       shinyAssistantUI:::.transact_addin_setting(field, expected, value, path)
     },
     args = list(project = project, path = path, field = field,

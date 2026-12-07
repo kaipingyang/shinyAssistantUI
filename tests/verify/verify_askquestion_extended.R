@@ -6,7 +6,7 @@ source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   stopifnot(identical(normalizePath(.libPaths()[1], winslash = "/"), home))
   evidence <- Sys.getenv("AUI_ASK_EXT_OUT", file.path(project, ".kiro/verification-evidence",
     paste0("askquestion-extended-", format(Sys.time(), "%Y%m%d-%H%M%S"))))

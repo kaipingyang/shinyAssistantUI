@@ -2,7 +2,7 @@ suppressPackageStartupMessages(library(shiny))
 
 home_library <- Sys.getenv(
   "AUI_HOME_LIB",
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 )
 suppressPackageStartupMessages(
   library(shinyAssistantUI, lib.loc = home_library)

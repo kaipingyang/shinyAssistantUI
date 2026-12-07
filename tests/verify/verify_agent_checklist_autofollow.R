@@ -3,7 +3,7 @@ source("tests/verify/owned_process_cleanup.R")
 main <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
-  stopifnot(startsWith(installed, paste0(normalizePath(path.expand("~")), "/")))
+  stopifnot(startsWith(installed, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
   version <- as.character(utils::packageVersion("shinyAssistantUI"))
   port <- httpuv::randomPort()
   stdout <- tempfile("checklist-stdout-")

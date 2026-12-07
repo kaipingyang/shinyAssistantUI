@@ -6,7 +6,7 @@ suppressPackageStartupMessages({
 
 verify_performance_observability <- function() {
   project <- normalizePath(".")
-  home_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   expected <- file.path(home_lib, "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib)),
                       expected))

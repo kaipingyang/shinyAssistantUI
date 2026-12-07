@@ -183,7 +183,7 @@ run_backend <- function(backend) {
 main <- function() {
   stopifnot(identical(
     normalizePath(find.package("shinyAssistantUI")),
-    "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+    file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
   ))
   which <- Sys.getenv("AUI_LATENCY_BACKEND", "all")
   backends <- if (identical(which, "all")) c("claude", "kiro") else which

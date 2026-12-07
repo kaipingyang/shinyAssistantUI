@@ -11,7 +11,7 @@ main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
   # The Home library by default, or the temporary library R_LIBS points at.
   lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
-  if (is.na(lib) || !nzchar(lib)) lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  if (is.na(lib) || !nzchar(lib)) lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   home <- normalizePath(file.path(lib, "shinyAssistantUI"))
   stopifnot(
     identical(normalizePath(find.package("shinyAssistantUI")), home),

@@ -3,7 +3,7 @@
 main <- function() {
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
-  home_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   site_lib <- "/posit_share/site_library_u/4.4.3"
   .libPaths(c(home_lib, site_lib, .libPaths()))
   stopifnot(

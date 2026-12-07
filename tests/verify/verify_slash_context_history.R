@@ -15,7 +15,7 @@ log_paths <- c(tempfile("aui-slash-context-out-"), tempfile("aui-slash-context-e
 browser <- NULL
 installed <- normalizePath(find.package("shinyAssistantUI"))
 expected_version <- read.dcf("DESCRIPTION", fields = "Version")[1L, 1L]
-stopifnot(identical(installed, "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"))
+stopifnot(identical(installed, file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")))
 
 check <- function(name, condition, detail = "") {
   passed <- isTRUE(condition)

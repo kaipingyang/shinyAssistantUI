@@ -6,7 +6,7 @@ suppressPackageStartupMessages({
 })
 
 project <- normalizePath(getwd(), winslash = "/")
-home_library <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 installed <- normalizePath(find.package("shinyAssistantUI"), winslash = "/")
 failures <- character()
 check <- function(name, condition, detail = "") {

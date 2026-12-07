@@ -9,7 +9,7 @@ suppressPackageStartupMessages({
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-home_library <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 port <- httpuv::randomPort()
 session_map <- tempfile("plan91-real-cron-map-", fileext = ".rds")
 log_file <- tempfile("plan91-real-cron-", fileext = ".out")

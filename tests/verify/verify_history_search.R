@@ -25,7 +25,7 @@ main <- function() {
     setwd(project)
     library(shinyAssistantUI)
     installed <- normalizePath(find.package("shinyAssistantUI"))
-    stopifnot(startsWith(installed, paste0(normalizePath(path.expand("~")), "/")))
+    stopifnot(startsWith(installed, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
     message("INSTALL=", installed, " VERSION=", packageVersion("shinyAssistantUI"))
     shiny::runApp("tests/verify/history_search_app.R", host = "127.0.0.1",
                   port = port, launch.browser = FALSE)

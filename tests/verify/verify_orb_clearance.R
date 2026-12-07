@@ -20,7 +20,7 @@ source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()
 
 pkg_path <- normalizePath(find.package("shinyAssistantUI"))
-stopifnot(startsWith(pkg_path, paste0(normalizePath(path.expand("~")), "/")))
+stopifnot(startsWith(pkg_path, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
 cat("INSTALL=", pkg_path, " VERSION=", as.character(packageVersion("shinyAssistantUI")), "\n", sep = "")
 
 root <- tempfile("aui-orb-"); dir.create(root)

@@ -9,7 +9,7 @@ source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   stopifnot(identical(normalizePath(.libPaths()[1], winslash = "/"), home_lib))
   evidence <- Sys.getenv("AUI_RUN_R_REVIEW_OUT",
     file.path(project, ".kiro/verification-evidence",

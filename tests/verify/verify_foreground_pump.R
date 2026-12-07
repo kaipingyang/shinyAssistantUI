@@ -9,7 +9,7 @@ local({
     !identical(Sys.getenv("R_ENABLE_JIT"), "0"),
     identical(
       normalizePath(find.package("shinyAssistantUI")),
-      "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+      file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
     )
   )
   verify <- function(name, events = 32L, interval = 0.001, quiet = 0,

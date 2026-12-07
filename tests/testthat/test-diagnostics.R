@@ -43,6 +43,7 @@ test_that("generic diagnostics remains default-off and config is bounded", {
 })
 
 test_that("frontend transport limits are generated from the canonical R artifact", {
+  skip_if_not_dev_tree("srcjs/diagnostics-schema.generated.ts")
   limits <- shinyAssistantUI:::.diagnostics_schema()$limits[
     c("batchRows", "queueRows", "rowBytes")
   ]

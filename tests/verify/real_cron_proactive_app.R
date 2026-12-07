@@ -1,6 +1,6 @@
 home_library <- Sys.getenv(
   "PLAN91_HOME_LIBRARY",
-  "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 )
 project <- Sys.getenv("PLAN91_PROJECT", getwd())
 session_map <- Sys.getenv(

@@ -6,7 +6,7 @@ suppressPackageStartupMessages({
 project <- Sys.getenv("SAU_ADDIN_PROJECT", "")
 stopifnot(dir.exists(project))
 
-expected_package <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4/shinyAssistantUI"
+expected_package <- file.path(Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
 installed <- normalizePath(find.package("shinyAssistantUI"), winslash = "/")
 stopifnot(identical(installed, expected_package))
 cat("installed=", installed, "\n", sep = "")

@@ -5,7 +5,7 @@ suppressPackageStartupMessages({
 })
 
 project <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
-verify_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+verify_lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9263L
 stdout_log <- "/tmp/aui-oom-workdir-compact.out"
 stderr_log <- "/tmp/aui-oom-workdir-compact.err"
@@ -93,9 +93,10 @@ key_enter <- function() {
 browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
 browser$Page$loadEventFired()
 check("installed widget mounted", wait_for("!!document.querySelector('.aui-root')"))
+expected_version <- as.character(utils::packageDescription("shinyAssistantUI", lib.loc = verify_lib, fields = "Version"))
 check(
-  "fixture uses installed Home package 0.5.6",
-  wait_for("document.getElementById('fixture_package')?.textContent==='installed-0.5.6'")
+  paste("fixture uses the installed package", expected_version),
+  wait_for(sprintf("document.getElementById('fixture_package')?.textContent==='installed-%s'", expected_version))
 )
 
 # Restore a real server-persistence history payload. The converter receives a

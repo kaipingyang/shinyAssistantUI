@@ -1,4 +1,5 @@
 plan123_harness_env <- function() {
+  skip_if_not_dev_tree("tests/verify/plan123_benchmark_pure.R")
   env <- new.env(parent = baseenv())
   sys.source(
     testthat::test_path("..", "verify", "plan123_benchmark_pure.R"),
@@ -172,6 +173,7 @@ test_that("Plan123 aggregation rejects overlaps, mixed fingerprints, errors, and
 
 
 test_that("Plan123 shard and pure aggregate entrypoints expose the bounded browser contracts", {
+  skip_if_not_dev_tree("tests/verify")
   root <- testthat::test_path("..", "..")
   verify <- file.path(root, "tests", "verify")
   files <- file.path(verify, c(
@@ -200,6 +202,7 @@ test_that("Plan123 shard and pure aggregate entrypoints expose the bounded brows
 })
 
 test_that("Plan123 pure aggregate JSON roundtrip withholds incomplete verdict", {
+  skip_if_not_dev_tree("tests/verify/aggregate_plan123_performance_shards.R")
   skip_if_not_installed("jsonlite")
   env <- plan123_harness_env()
   aggregate_env <- new.env(parent = baseenv())

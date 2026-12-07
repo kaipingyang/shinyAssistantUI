@@ -8,7 +8,7 @@ main <- function() {
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/")
-  home_library <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   expected_version <- read.dcf("DESCRIPTION", fields = "Version")[[1L]]
   stopifnot(as.character(packageVersion("shinyAssistantUI", lib.loc = home_library)) == expected_version)
   for (file in c("shinyAssistantUI.js", "style.css")) {

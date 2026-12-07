@@ -114,5 +114,5 @@ check("reload has no stale active badge", isTRUE(ev("document.querySelectorAll('
 check("zero console/runtime errors", length(errors) == 0L,
       if (length(errors)) paste(unique(errors), collapse = " | ") else "")
 installed_line <- readLines(LOG, warn = FALSE)
-check("Home installed package used", any(grepl("installed=/home/kaiping.yang/R/", installed_line, fixed = TRUE)))
+check("installed package under test used", any(grepl(paste0("installed=", Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/")), installed_line, fixed = TRUE)))
 cat("PLAN67_BROWSER_DONE\n")

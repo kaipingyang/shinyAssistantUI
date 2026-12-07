@@ -1,6 +1,13 @@
 worker_socket_fixture <- function(.env = parent.frame()) {
-  port <- httpuv::randomPort()
-  server <- serverSocket(port)
+  # randomPort() only checks that a port is free; another process (parallel test
+  # runs) can take it before serverSocket() binds. Retry with a fresh port.
+  server <- NULL
+  for (attempt in seq_len(10L)) {
+    port <- httpuv::randomPort()
+    server <- tryCatch(serverSocket(port), error = function(error) NULL)
+    if (!is.null(server)) break
+  }
+  if (is.null(server)) stop("Could not bind a local test socket")
   on.exit(close(server), add = TRUE)
   con <- socketConnection("127.0.0.1", port, blocking = FALSE, open = "r+b")
   peer <- socketAccept(server, blocking = FALSE, open = "r+b")

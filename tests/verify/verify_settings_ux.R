@@ -21,7 +21,7 @@ main <- function() {
     library(shiny)
     library(shinyAssistantUI)
     package_path <- normalizePath(find.package("shinyAssistantUI"))
-    stopifnot(startsWith(package_path, paste0(normalizePath(path.expand("~")), "/")))
+    stopifnot(startsWith(package_path, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
     message("INSTALL=", package_path, " VERSION=", packageVersion("shinyAssistantUI"))
     shiny::runApp("tests/verify/settings_ux_app.R",
       host = "127.0.0.1", port = port, launch.browser = FALSE

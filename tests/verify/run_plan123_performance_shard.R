@@ -23,7 +23,7 @@ project <- normalizePath(file.path(script_dir, "..", ".."), winslash = "/")
 source(file.path(script_dir, "plan123_benchmark_pure.R"), local = TRUE)
 
 PLAN123_VIEWPORT <- list(width = 960L, height = 800L)
-PLAN123_HOME_LIBRARY <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+PLAN123_HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 `%||%` <- function(x, y) if (is.null(x) || !length(x)) y else x
 
 plan123_write_json_atomic <- function(value, path) {

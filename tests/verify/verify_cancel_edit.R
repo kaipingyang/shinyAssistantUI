@@ -5,7 +5,7 @@ source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   stopifnot(identical(normalizePath(.libPaths()[1], winslash = "/"), home))
   port <- httpuv::randomPort()
   logs <- c(tempfile("cancel-edit-out-"), tempfile("cancel-edit-err-"))

@@ -8,7 +8,7 @@ project <- "/usrfiles/shared-projects/users/kaiping_yang/shinyAssistantUI"
 setwd(project)
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
-home_library <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 port <- 9743L
 out_path <- "/tmp/aui-progressive.out"; err_path <- "/tmp/aui-progressive.err"
 unlink(c(out_path, err_path))

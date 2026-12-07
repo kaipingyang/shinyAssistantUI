@@ -8,7 +8,7 @@ source("tests/verify/window_error_capture.R")
 
 run_file_reference_benchmark <- function() {
   project <- normalizePath(".")
-  home_lib <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   installed <- normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib))
   stopifnot(identical(installed, file.path(home_lib, "shinyAssistantUI")))
   repetition <- as.integer(Sys.getenv("AUI_FILE_REFERENCE_PERF_REP", "1"))

@@ -1,4 +1,5 @@
 test_that("Plan 123 installed-browser gate assets are fixture-only and complete", {
+  skip_if_not_dev_tree("tests/verify")
   root <- testthat::test_path("..", "..")
   sidecar <- file.path(root, "tests", "verify", "plan123_performance_sidecar.js")
   app <- file.path(root, "tests", "verify", "plan123_performance_app.R")
@@ -35,6 +36,7 @@ test_that("Plan 123 installed-browser gate assets are fixture-only and complete"
 })
 
 test_that("Plan 123 percentile and heap budget helpers follow the exact formulas", {
+  skip_if_not_dev_tree("tests/verify/verify_plan123_performance_gate.R")
   env <- new.env(parent = baseenv())
   sys.source(
     testthat::test_path("..", "verify", "verify_plan123_performance_gate.R"),

@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-home_library <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
 site_library <- "/posit_share/site_library_u/4.4.3"
 .libPaths(c(home_library, site_library, .libPaths()))
 suppressPackageStartupMessages({

@@ -5,7 +5,7 @@ source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".")
-  home <- "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4"
+  home <- Sys.getenv("AUI_VERIFY_LIB", "/home/kaiping.yang/R/x86_64-pc-linux-gnu-library/4.4")
   port <- httpuv::randomPort()
   logs <- c(tempfile("a2ui-out-"), tempfile("a2ui-err-"))
   app <- browser <- NULL

@@ -29,7 +29,7 @@ main <- function() {
     Sys.setenv(AUI_HOST_FIXTURE_ROOT = root)
     library(shinyAssistantUI)
     installed <- normalizePath(find.package("shinyAssistantUI"))
-    stopifnot(startsWith(installed, paste0(normalizePath(path.expand("~")), "/")))
+    stopifnot(startsWith(installed, paste0(normalizePath(Sys.getenv("AUI_VERIFY_LIB", path.expand("~"))), "/")))
     message("INSTALL=", installed, " VERSION=", packageVersion("shinyAssistantUI"))
     shiny::runApp(
       "tests/verify/openfile_reveal_app.R",
