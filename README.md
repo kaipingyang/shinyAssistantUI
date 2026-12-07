@@ -27,7 +27,8 @@ remotes::install_github("kaipingyang/shinyAssistantUI", ref = "dev")
 ```
 
 GitHub's default branch is `main`, so omitting `ref` installs a different floating branch that may
-not match this site. For production, replace `"dev"` with a validated release tag or full commit
+not match this site. For production, replace `"dev"` with a validated release tag (for example
+`ref = "v0.5.8"`) or full commit
 SHA.
 
 The installed R package already ships its compiled React, assistant-ui, CSS, and KaTeX assets, so
