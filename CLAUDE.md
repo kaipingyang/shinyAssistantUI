@@ -83,7 +83,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
   `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
   主会话不抢别人的 Viewer：`.install_viewer_tracker()` 幂等包装 `options(viewer=)`（保留原函数，记录出错不影响调用），插件自己的显示在
-  `.viewer_restore_own()` 内；`left_at` 之后、或插件上次显示（`own_at`，由 `.viewer_restore_own()` 记录）之后 Viewer 交给过非插件内容，则只消费请求不显示（0.5.8：widget 或应用把插件挤出 Viewer 时，页面离开晚于那次调用）。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
+  `.viewer_restore_own()` 内；`left_at` 之后、或插件上次显示（`own_at`，由 `.viewer_restore_own()` 记录）之后 Viewer 交给过非插件内容，则只消费请求不显示（0.5.8：widget 或应用把插件挤出 Viewer 时，页面离开晚于那次调用）。多个插件 Job 共用主会话：`.viewer_restore_own(owner = <请求文件路径>)` 按插件记 `.viewer_restore_seen$shown`，`.viewer_restore_taken()` 把**仍在被看门的其他插件**后来的显示也当作外来内容（0.5.8.9001：Claude Chat 与 Kiro Chat 曾互相恢复、不停刷新）；看门结束时删掉自己的记录。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
   Quit 时 `disable()`。诊断事件 `page_session`（start/end/restore，`unload` 仍区分 ide_unload/none）。
   门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
   真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
