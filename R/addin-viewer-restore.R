@@ -110,8 +110,15 @@
   invisible(TRUE)
 }
 
-.viewer_restore_own <- function(fn, at = as.numeric(Sys.time())) {
+# When each addin (keyed by its Job's request file) last showed its page. Two
+# addins (e.g. Claude Code Chat and Kiro Chat) replace each other in the Viewer;
+# one shown after another counts as "someone else" for the other (2026-12-08).
+.viewer_restore_seen$shown <- list()
+
+.viewer_restore_own <- function(fn, at = as.numeric(Sys.time()), owner = NULL) {
   .viewer_restore_seen$own_at <- at
+  if (is.character(owner) && length(owner) == 1L && !is.na(owner))
+    .viewer_restore_seen$shown[[owner]] <- at
   .viewer_restore_seen$own <- .viewer_restore_seen$own + 1L
   on.exit(.viewer_restore_seen$own <- max(0L, .viewer_restore_seen$own - 1L), add = TRUE)
   fn()
@@ -131,6 +138,21 @@
   attr(wrapper, "shinyAssistantUI_viewer_original") <- original
   set_option(viewer = wrapper)
   invisible(TRUE)
+}
+
+# TRUE when the Viewer went to something else after `owner`'s page left or after
+# `owner` last showed it: non-addin content (widgets, apps) or another addin.
+.viewer_restore_taken <- function(owner, left_at, seen = .viewer_restore_seen) {
+  shown <- seen$shown
+  if (!is.list(shown)) shown <- list()
+  mine <- shown[[owner]]
+  if (!is.numeric(mine) || length(mine) != 1L) mine <- seen$own_at
+  # Only addins whose Job is still watched (an ended Job no longer competes).
+  live <- intersect(setdiff(names(shown), owner), ls(.viewer_restore_watchers, all.names = TRUE))
+  others <- unlist(shown[live], use.names = FALSE)
+  other_at <- if (length(others)) max(others) else -Inf
+  later_than <- function(at) isTRUE(at >= left_at) || isTRUE(at > mine)
+  later_than(seen$foreign_at) || later_than(other_at)
 }
 
 # Main session: one watcher per Job (keyed by its request file). It checks every
@@ -155,6 +177,7 @@
   assign(key, state, envir = .viewer_restore_watchers)
   stop_watch <- function() {
     if (identical(.viewer_restore_watchers[[key]], state)) rm(list = key, envir = .viewer_restore_watchers)
+    .viewer_restore_seen$shown[[key]] <- NULL
     unlink(request_path, force = TRUE)
     invisible(NULL)
   }
@@ -166,9 +189,9 @@
       unlink(request_path, force = TRUE)
       # The Viewer went to something else after the page left, or since the addin
       # last showed it (a widget or app that pushed the page out): leave it there.
-      seen <- .viewer_restore_seen
-      if (!(seen$foreign_at >= left_at || seen$foreign_at > seen$own_at))
-        tryCatch(.viewer_restore_own(function() state$show(state$url)), error = function(e) NULL)
+      if (!.viewer_restore_taken(key, left_at))
+        tryCatch(.viewer_restore_own(function() state$show(state$url), owner = key),
+                 error = function(e) NULL)
     }
     if (state$tick %% alive_every == 0L) {
       ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
