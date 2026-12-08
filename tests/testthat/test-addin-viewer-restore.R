@@ -360,3 +360,44 @@ test_that("content that pushed the page out of the Viewer is not replaced by the
   sched$run(1)
   expect_identical(shown, 1L)
 })
+
+test_that("two addins never take the Viewer back from each other (2026-12-08)", {
+  # Claude Code Chat open, then Kiro Chat opened: Kiro's page replaces Claude's, so
+  # Claude's page leaves and its Job asks to be shown again. Both displays used to
+  # count as "the addin", so Claude came back, pushed Kiro out, Kiro came back, ...
+  ns <- asNamespace("shinyAssistantUI")
+  dir <- withr::local_tempdir()
+  claude <- file.path(dir, "claude.log.viewer-request")
+  kiro <- file.path(dir, "kiro.log.viewer-request")
+  withr::defer(for (p in c(claude, kiro))
+    if (exists(p, envir = ns$.viewer_restore_watchers, inherits = FALSE))
+      rm(list = p, envir = ns$.viewer_restore_watchers))
+  old <- as.list(ns$.viewer_restore_seen, all.names = TRUE)
+  withr::defer({
+    rm(list = ls(ns$.viewer_restore_seen, all.names = TRUE), envir = ns$.viewer_restore_seen)
+    for (n in names(old)) assign(n, old[[n]], envir = ns$.viewer_restore_seen)
+  })
+  assign("foreign_at", -Inf, envir = ns$.viewer_restore_seen)
+  shown <- c(claude = 0L, kiro = 0L)
+  sched <- new_manual_schedule()
+  ns$.viewer_restore_own(function() NULL, at = 100, owner = claude)   # Claude Code Chat opened
+  ns$.watch_viewer_restore(claude, "http://127.0.0.1:1/", show = function(u) shown[["claude"]] <<- shown[["claude"]] + 1L,
+                           alive = function() TRUE, schedule = sched$schedule)
+  ns$.viewer_restore_own(function() NULL, at = 200, owner = kiro)     # then Kiro Chat
+  ns$.watch_viewer_restore(kiro, "http://127.0.0.1:2/", show = function(u) shown[["kiro"]] <<- shown[["kiro"]] + 1L,
+                           alive = function() TRUE, schedule = sched$schedule)
+  ns$.viewer_restore_request(claude, left_at = 200.5)                 # Claude's page was pushed out
+  sched$run(2)
+  expect_identical(shown, c(claude = 0L, kiro = 0L))                 # Kiro keeps the Viewer
+  # The Viewer is emptied later (white screen): Kiro, the one last shown, comes back.
+  ns$.viewer_restore_request(kiro, left_at = 900)
+  sched$run(2)
+  expect_identical(shown, c(claude = 0L, kiro = 1L))
+  # The user reopens Claude from the Addins menu: Kiro's page leaves and stays away.
+  # (Kiro's restore above was stamped with the real clock, so count from now.)
+  now <- as.numeric(Sys.time()) + 10
+  ns$.viewer_restore_own(function() NULL, at = now, owner = claude)
+  ns$.viewer_restore_request(kiro, left_at = now + 0.5)
+  sched$run(2)
+  expect_identical(shown, c(claude = 0L, kiro = 1L))
+})

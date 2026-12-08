@@ -1981,7 +1981,8 @@
   ))
   open_viewer <- function(record) {
     if (isTRUE(watch_viewer_restore)) tryCatch(.install_viewer_tracker(), error = function(e) NULL)
-    .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)))
+    .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)),
+                        owner = .viewer_restore_request_path(record$log_path))
     # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
     # page again and this (main) session shows it; the watcher ends with the Job.
     if (isTRUE(watch_viewer_restore)) {
