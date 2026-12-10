@@ -163,7 +163,9 @@ test_that("viewer restore skips a page the Job cannot render after a reinstall",
   restore$session_started(); restore$session_ended("ide_unload")
   timers[[1]]()
   expect_identical(reopened, 0L)
-  expect_match(notes, "reinstalled")
+  # 0.5.8.9002: the departure line comes first; the ask is then refused and not retried.
+  expect_match(utils::tail(notes, 1), "reinstalled")
+  expect_length(timers, 1L)
 })
 
 test_that("the instance timer runs the package check", {
