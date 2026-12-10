@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.8.9002
+
+- **重新登录后插件也能自己回到 Viewer**：Workbench 要求重新登录时，插件第一次把页面放回 Viewer 的请求可能在登录完成前就丢了，以前会一直停在 Connection refused，只能从 Addins 菜单重开。现在插件页面离开后 4 秒（原来 6 秒）第一次放回，之后如果页面还没回来，按 15 秒、30 秒、60 秒、之后每 60 秒再试，最多 2 小时（`options(shinyAssistantUI.viewer_restore_retry_max_secs = )` 可调，0 为不限）。页面回来、Viewer 里有了别的内容（图、应用、另一个插件）或点了 Quit 就停止。
+- **Background Jobs 面板写清每一步**：每行带 UTC 时间，例如 `[ADDIN] 14:48:32 Asked RStudio to show the addin (try 1). Next try in 15 s if it does not come back.`、`Not back yet. Asked again (try 3). Next try in 60 s.`、`The addin page is back after 41 min (try 43).`，停止时写明原因。Job 生命周期日志也记下每次请求、回来和停止。
+- **`logs/viewer.log` 记录插件自己的显示**：插件放回 Viewer 的每一次（以及因 Viewer 里有别的内容而跳过的）都写一行，排查白屏时能看到插件到底有没有去放。
+
 # shinyAssistantUI 0.5.8.9001
 
 （下面这条修复也单独作为补丁版 0.5.8.1 发布。）

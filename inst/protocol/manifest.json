@@ -851,7 +851,7 @@
       "inputs": [
         "page_unload"
       ],
-      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 6 s (Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 4 s (0.5.8.9002, then retries; 6 s in Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
     },
     "viewerZoom": {
       "js": "viewer-zoom-addon.ts",

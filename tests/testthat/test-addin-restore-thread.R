@@ -31,14 +31,14 @@ new_thread_harness <- function(grace = 10) {
 }
 
 test_that("the grace period and the watcher interval are shorter by default", {
-  expect_identical(formals(shinyAssistantUI:::.new_viewer_restore)$grace, 6)
+  expect_identical(formals(shinyAssistantUI:::.new_viewer_restore)$grace, 4)
   expect_identical(formals(shinyAssistantUI:::.watch_viewer_restore)$interval, 1)
   expect_identical(formals(shinyAssistantUI:::.watch_viewer_restore)$alive_every, 20)
-  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 6)
+  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 4)
   withr::local_options(shinyAssistantUI.viewer_restore_grace_secs = 3)
   expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 3)
   withr::local_options(shinyAssistantUI.viewer_restore_grace_secs = -1)
-  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 6)
+  expect_identical(shinyAssistantUI:::.viewer_restore_grace_secs(), 4)
 })
 
 test_that("the page brought back by the restore reopens the last conversation", {

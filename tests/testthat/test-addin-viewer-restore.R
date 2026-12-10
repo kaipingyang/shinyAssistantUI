@@ -44,8 +44,9 @@ test_that("an IDE reload with no page coming back reopens the Viewer once", {
   expect_identical(h$reopened, 0L)
   h$fire()
   expect_identical(h$reopened, 1L)
-  # Nobody connects after the reopen: no second attempt.
-  expect_identical(h$live(), 0L)
+  # 0.5.8.9002: nobody connects after the reopen, so the next ask is planned
+  # (the IDE may not have reconnected yet; see test-addin-viewer-restore-retry.R).
+  expect_identical(h$live(), 1L)
   expect_identical(h$restore$snapshot()$open_sessions, 0L)
 })
 
@@ -71,11 +72,12 @@ test_that("a page that left for any other reason is also brought back (2026-12-0
   expect_identical(h$reopened, 1L)
   expect_identical(h$events[[2]]$unload, "none")
   expect_identical(h$events[[3]]$phase, "restore")
-  h$restore$session_started()
+  h$restore$session_started()                # the page came back: no more asks
+  expect_identical(h$live(), 0L)
   h$restore$session_ended("something-else")
   h$fire()
-  expect_identical(h$reopened, 2L)            # once per departure
-  expect_identical(h$live(), 0L)
+  expect_identical(h$reopened, 2L)            # a new departure starts a new run
+  expect_identical(h$live(), 1L)
 })
 
 test_that("the reopen receives the departure time when it takes one", {
@@ -108,10 +110,12 @@ test_that("disable (Quit addin) stops any pending and future reopen", {
   expect_identical(h$live(), 0L)
   h$fire()
   expect_identical(h$reopened, 0L)
+  expect_match(h$notes[[2]], "Stopped asking: the addin was closed with Quit\\.$")
+  notes <- length(h$notes)
   h$restore$session_started()
   h$restore$session_ended("ide_unload")
   expect_identical(h$live(), 0L)
-  expect_length(h$notes, 0L)
+  expect_length(h$notes, notes)               # nothing more after Quit
 })
 
 test_that("extra session ends never make the count negative", {
@@ -135,8 +139,9 @@ test_that("a failing reopen is reported as a hint, not an error", {
   restore$session_started()
   restore$session_ended("ide_unload")
   expect_no_error(timers[[1]]())
-  expect_length(notes, 1L)
-  expect_match(notes, "Addins menu")
+  expect_length(notes, 2L)                    # "went away" and the hint
+  expect_match(notes[[2]], "Addins menu")
+  expect_length(timers, 1L)                   # a failed ask is not retried
 })
 
 test_that("session lifecycle is written to diagnostics without identifiers", {

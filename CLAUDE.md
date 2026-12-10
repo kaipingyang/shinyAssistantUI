@@ -78,7 +78,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
   页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
   `R/addin-viewer-restore.R` 在最后一个页面**因任何原因**离开（Quit/disable 除外；9043 起，现场见过 Workbench 不重载 IDE、只清空 Viewer，
-  页面离开时 unload=none）且 6 s（9054 起；9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
+  页面离开时 unload=none）且 4 s（0.5.8.9002 起；9054 为 6 s，9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
   **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
   `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
   `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
@@ -122,7 +122,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
   `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
   `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，
-  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 6（9054 起，9053 为 10）。实例文件带 `host_id`
+  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 4（0.5.8.9002 起；9054 为 6，9053 为 10）。实例文件带 `host_id`
   （`.aui_host_id()` = 主机名 + `/proc/self/ns/pid`）；`.aui_instance_gone_here()`：别的主机从不判死/写 vanished/删文件，旧格式文件须停止刷新
   （`.aui_instance_stale_secs()` = max(300, 5 × 刷新周期)）且 pid 不在才清理。门禁 `verify_viewer_restore.R`（主会话重显用重设框架地址，
   不要导航 IDE 页——往返缓存会留住带活页面的旧页）、`verify_instance_remote_host.R`。
@@ -140,6 +140,12 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   Job 在 runApp 前 `later` 排一行版本，addon `addinVersion` → Settings 底部（`AddinVersionLine`）与 Quit 确认框；库只显示标签，共享库标签来自
   option `shinyAssistantUI.library_labels` / 环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（仓库里不写路径）。快速弹出框统一用 `PopoverHeader`
   （`aui_popover_header` / `aui_popover_body`，胶囊 `.aui-open-panel-chip`）。Edit/Write 方块靛蓝，Agent 墨色 `#8E35C9`。门禁 `verify_boot_and_version.R`。
+
+- **Viewer 恢复重试（0.5.8.9002，LOCAL-017）**：重新登录时第一次显示会在 IDE 重连前丢失。`.new_viewer_restore()` 的 `state$run`
+  按 `retry_delays`（15/30/60 s，之后每 60 s）重写请求，上限 `.viewer_restore_retry_max_secs()`（option `shinyAssistantUI.viewer_restore_retry_max_secs`，默认 7200，0 不限）；
+  页面回来、Quit、主会话写的 `<request>.skipped` 回执（`.viewer_restore_taken_reason()`：other_content/other_addin）或到上限即停。每步一行带 UTC 时间的
+  `[ADDIN]` 输出 + 生命周期事件 `viewer_restore_request/back/stop`（attempt、next_secs、reason）。`.viewer_restore_own(url=, kind=)` 把插件自己的显示写进
+  `logs/viewer.log`（经 tracker 时不重复）。`/proc/.../children` 警告按用户要求保留。真实 RStudio 用例只在 Workbench Pod 上跑。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

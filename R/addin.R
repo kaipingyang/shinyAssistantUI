@@ -315,11 +315,19 @@
   viewer_restore <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
                         !is.na(viewer_restore_request) && nzchar(viewer_restore_request)) {
     grace <- .viewer_restore_grace_secs()
+    # 0.5.8.9002: each ask, the page coming back and why the asks stopped go to the
+    # Job's lifecycle log (the request file sits next to it).
+    lifecycle_log <- sub("\\.viewer-request$", "", viewer_restore_request)
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
       grace = grace,
-      allow = function() .aui_package_watch_allows_restore(package_watch)
+      allow = function() .aui_package_watch_allows_restore(package_watch),
+      retry_max = .viewer_restore_retry_max_secs(),
+      skipped = function() .viewer_restore_read_skip(viewer_restore_request),
+      log_event = function(event, attempt = NULL, next_secs = NULL, reason = NULL, duration_ms = NULL)
+        .claude_bg_log_event(lifecycle_log, event, attempt = attempt, next_secs = next_secs,
+                             reason = reason, duration_ms = duration_ms)
     )
   } else NULL
   # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
@@ -1486,7 +1494,8 @@
 .claude_bg_log_event <- function(path, event, mode = NULL, generation = NULL,
                                  nonce = NULL, port = NULL, condition = NULL,
                                  duration_ms = NULL, summary = NULL,
-                                 reason = NULL, exit_code = NULL, signal = NULL) {
+                                 reason = NULL, exit_code = NULL, signal = NULL,
+                                 attempt = NULL, next_secs = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1515,7 +1524,10 @@
       # Plan 204: exit records (normal/quit/error/killed/vanished).
       reason = reason,
       exit_code = exit_code,
-      signal = signal
+      signal = signal,
+      # 0.5.8.9002: Viewer restore asks (try number, seconds to the next ask).
+      attempt = attempt,
+      next_secs = next_secs
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -1982,7 +1994,8 @@
   open_viewer <- function(record) {
     if (isTRUE(watch_viewer_restore)) tryCatch(.install_viewer_tracker(), error = function(e) NULL)
     .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)),
-                        owner = .viewer_restore_request_path(record$log_path))
+                        owner = .viewer_restore_request_path(record$log_path),
+                        url = record$url, kind = "open")
     # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
     # page again and this (main) session shows it; the watcher ends with the Job.
     if (isTRUE(watch_viewer_restore)) {

@@ -2,10 +2,12 @@
 # Plan 201 (OPT-040) — when the IDE page reloads and the Viewer does not show the
 # addin again, the Background Job shows it again by itself; it never takes the
 # Viewer back when only the addin page was replaced, and never after Quit.
-# Plan 211 (0.5.7.9053): the default wait is 6 s since 9054 (10 s in 9053; main
-# session checks every 1 s),
+# Plan 211 (0.5.7.9053): the default wait is 4 s since 0.5.8.9002 (6 s in 9054,
+# 10 s in 9053; main session checks every 1 s),
 # and the page the restore brings back reopens the conversation (and draft) the
 # previous page showed; a page the IDE restored by itself starts as before.
+# 0.5.8.9002: while the page stays away the Job keeps asking (15/30/60 s, then every
+# 60 s; 4 s here) and says each try in its output; the page coming back stops it.
 #
 # The IDE is played by a same-origin parent page (served by the Job app) that holds
 # the addin page in an iframe, like the RStudio Viewer pane. The app runs the way
@@ -17,6 +19,7 @@ source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 GRACE <- 3
+RETRY <- 4   # every retry interval in this gate (15/30/60 s by default)
 
 work <- tempfile("viewer-restore-")
 dir.create(file.path(work, "home"), recursive = TRUE)
@@ -53,12 +56,18 @@ spec <- file.path(work, "spec.rds")
 saveRDS(list(project = normalizePath(project), prewarm = FALSE, permission_mode = "default",
              .claude_bg_nonce = "nonce-restore", .claude_bg_mode = "chat"), spec)
 port <- httpuv::randomPort()
-proc <- callr::r_bg(function(spec, port, work, grace, reopen_log) {
+proc <- callr::r_bg(function(spec, port, work, grace, reopen_log, retry) {
   Sys.setenv(SHINYASSISTANTUI_HOME = file.path(work, "storage"), HOME = file.path(work, "home"),
              SHINYASSISTANTUI_DIAGNOSTICS = "1")
   options(shinyAssistantUI.viewer_restore_grace_secs = grace,
           # The diagnostics writer starts slowly on a busy session; this gate checks events, not startup speed.
           shinyAssistantUI.diagnostics_ready_timeout = 30)
+  # Short retry intervals for the gate (0.5.8.9002; older builds have no retries).
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  if ("retry_delays" %in% names(formals(make))) {
+    formals(make)$retry_delays <- c(retry, retry, retry)
+    assignInNamespace(".new_viewer_restore", make, "shinyAssistantUI")
+  }
   # The Job asks the main session through a request file next to its log; record
   # each request instead (the main-session watcher has its own unit tests and the
   # real-RStudio case .claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R).
@@ -69,7 +78,7 @@ proc <- callr::r_bg(function(spec, port, work, grace, reopen_log) {
   shiny::addResourcePath("gate", file.path(work, "gate"))
   run <- getFromNamespace(".claude_run_in_job", "shinyAssistantUI")
   run(spec, port, log_path = file.path(work, "job.log"), nonce = "nonce-restore", mode = "chat")
-}, args = list(spec = spec, port = port, work = work, grace = GRACE, reopen_log = reopen_log),
+}, args = list(spec = spec, port = port, work = work, grace = GRACE, reopen_log = reopen_log, retry = RETRY),
 supervise = TRUE, stdout = file.path(work, "app.out"), stderr = file.path(work, "app.err"))
 for (i in 1:300) {
   if (!proc$is_alive() || tryCatch({ readLines(sprintf("http://127.0.0.1:%d/", port), warn = FALSE); TRUE },
@@ -120,8 +129,9 @@ defaults <- callr::r(function() {
       formals(get(".new_viewer_restore", ns))$grace,
     interval = formals(get(".watch_viewer_restore", ns))$interval)
 })
-chk("default wait is 6 s and the main session checks every 1 s",
-    identical(unname(defaults), c(6, 1)), paste(names(defaults), defaults, collapse = " "))
+chk("default wait is 4 s and the main session checks every 1 s",
+    identical(unname(defaults), c(4, 1)), paste(names(defaults), defaults, collapse = " "))
+wait_until <- function(test, secs) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(test())) return(TRUE); Sys.sleep(0.3) }; FALSE }
 
 in_frame <- function(js) ev(paste0("(()=>{try{const d=document.getElementById('viewer').contentDocument;", js, "}catch(e){return null}})()"))
 frame_text_has <- function(text) isTRUE(in_frame(sprintf("return !!d.querySelector('.aui-thread-viewport, [data-slot=aui_thread-viewport]')?.textContent.includes(%s) || d.body.textContent.includes(%s)", toJSON(text, auto_unbox = TRUE), toJSON(text, auto_unbox = TRUE))))
@@ -143,14 +153,30 @@ chk("a draft is typed", grepl("DRAFT_KEPT", composer_text(), fixed = TRUE), comp
 reload_ide(lose = TRUE)
 chk("after the reload the Viewer frame is empty", isTRUE(ev("document.getElementById('viewer').src==='about:blank'")))
 Sys.sleep(GRACE + 3)
-chk("IDE reload without the page coming back reopens the Viewer once", reopens() == 1L,
+chk("IDE reload without the page coming back asks for the page", reopens() >= 1L,
     sprintf("reopens=%d", reopens()))
-Sys.sleep(GRACE + 1)
-chk("no second reopen while nobody connects", reopens() == 1L, sprintf("reopens=%d", reopens()))
-# The main session shows the page again (played by loading the Viewer frame; a
-# navigation of the IDE page could keep a live page in the back/forward cache).
+# 0.5.8.9002: the first shows are lost (the IDE had not reconnected yet, like a
+# Workbench sign-in): nothing shows the page here, so the Job asks again.
+chk("the Job asks again while the page stays away (try 2 and 3)",
+    wait_until(function() reopens() >= 3L, 2 * RETRY + 8), sprintf("reopens=%d", reopens()))
+chk("the Job output gives each try with its time and the next interval",
+    grepl("\\[ADDIN\\] [0-9]{2}:[0-9]{2}:[0-9]{2} Asked RStudio to show the addin \\(try 1\\)\\. Next try in 4 s", app_out()) &&
+      grepl("\\[ADDIN\\] [0-9]{2}:[0-9]{2}:[0-9]{2} Not back yet\\. Asked again \\(try 3\\)\\. Next try in 4 s\\.", app_out()),
+    paste(utils::tail(grep("\\[ADDIN\\]", strsplit(app_out(), "\n")[[1]], value = TRUE), 4), collapse = " | "))
+# This show works (played by loading the Viewer frame; a navigation of the IDE page
+# could keep a live page in the back/forward cache).
 ev("document.getElementById('viewer').src='/'; true")
 chk("the restored page mounts", waitf(frame_mounted, 40))
+chk("the Job output says the page is back and after which try",
+    wait_until(function() grepl("The addin page is back after [0-9]+ s \\(try [3-9]\\)\\.", app_out()), 10),
+    paste(utils::tail(grep("\\[ADDIN\\]", strsplit(app_out(), "\n")[[1]], value = TRUE), 2), collapse = " | "))
+asked <- reopens(); Sys.sleep(RETRY + 2)
+chk("no more asks once the page is back", reopens() == asked, sprintf("reopens=%d -> %d", asked, reopens()))
+life <- if (file.exists(file.path(work, "job.log"))) readLines(file.path(work, "job.log"), warn = FALSE) else character()
+chk("the lifecycle log records each ask and the page coming back",
+    any(grepl("event=viewer_restore_request .*attempt=1 next_secs=4", life)) &&
+      any(grepl("event=viewer_restore_back .*attempt=[3-9]", life)),
+    paste(utils::tail(grep("viewer_restore", life, value = TRUE), 2), collapse = " | "))
 chk("the restored page reopens the conversation it showed",
     wait_frame(function() frame_text_has("SECOND_REPLY"), 30))
 chk("the restored page keeps the unsent draft",
@@ -167,16 +193,18 @@ chk("the restored Viewer frame mounts again", waitf(frame_mounted, 40))
 Sys.sleep(2)
 chk("a page the IDE restored by itself starts as before (no conversation reopened)",
     !frame_text_has("SECOND_REPLY") && !grepl("DRAFT_KEPT", composer_text(), fixed = TRUE))
+before <- reopens()
 Sys.sleep(GRACE + 2)
-chk("no reopen when the Viewer came back by itself", reopens() == 1L, sprintf("reopens=%d", reopens()))
+chk("no reopen when the Viewer came back by itself", reopens() == before, sprintf("reopens=%d -> %d", before, reopens()))
 
 # 3. The Viewer is emptied without an IDE reload (Workbench, 2026-12-06): the page
 #    leaves with no IDE unload; the Job asks again. (Whether the main session then
 #    leaves the Viewer to other content is unit-tested and covered in real RStudio.)
+before <- reopens()
 ev("document.getElementById('viewer').src='about:blank'; true")
 Sys.sleep(GRACE + 3)
-chk("an emptied Viewer without an IDE reload is restored too", reopens() == 2L,
-    sprintf("reopens=%d", reopens()))
+chk("an emptied Viewer without an IDE reload is restored too", reopens() > before,
+    sprintf("reopens=%d -> %d", before, reopens()))
 chk("the Job output says how to close it for good",
     grepl("Use Quit addin to close it for good", app_out(), fixed = TRUE))
 
@@ -187,9 +215,10 @@ waitf("(()=>{try{return !!document.getElementById('viewer').contentDocument.quer
 in_frame("d.querySelector('[data-slot=aui_addin_quit_confirm_button]').click(); return true")
 chk("Quit shows the stopped screen",
     waitf("(()=>{try{return document.getElementById('viewer').contentDocument.querySelector('[data-slot=aui_addin_stopped]')?.getAttribute('data-phase')==='stopped'}catch(e){return false}})()", 15))
+before <- reopens()
 reload_ide(lose = TRUE)
-Sys.sleep(GRACE + 2)
-chk("no reopen after Quit", reopens() == 2L, sprintf("reopens=%d", reopens()))
+Sys.sleep(GRACE + RETRY + 2)
+chk("no reopen after Quit", reopens() == before, sprintf("reopens=%d -> %d", before, reopens()))
 
 # Diagnostics: page sessions and the restore are recorded, without identifiers.
 rows <- unlist(lapply(list.files(work, pattern = "^diag-.*\\.jsonl$", recursive = TRUE, full.names = TRUE, all.files = TRUE),
