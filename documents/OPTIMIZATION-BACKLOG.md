@@ -563,3 +563,9 @@ pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 non
 - 审批：`release_run_ownership()` 删掉仍在等的审批 resolver 而不结算 → 后台任务的审批卡片点了无效、任务永远等待。改为解除与回复的绑定（run = NULL），cancel 句柄按 resolver 比较；归档/删除/关页之后才注册的审批立即拒绝（保持运行时交给下一页）。
 - `Tool ×N` 合并跳过 `defaultOpen = TRUE` 的结果（HTML 报告等），`verify_html_lazy_mount.R` 由此恢复通过。
 - 库标签：已安装包目录下 `LIBRARY_LABEL` 文件（发布脚本写入）。
+
+### OPT-052 Viewer 恢复重试与日志　【完成，P1；LOCAL-017；0.5.8.9002】
+现场（2026-12-09/10）：重新登录时 Job 6 s 后请求一次，主会话约 1 s 内显示；IDE 若晚于请求十几秒以上才重连（还在登录页），这次显示丢失，
+RStudio 还原旧 Viewer 地址（`system error 111 (Connection refused)`），之后再无请求。改为首次 4 s，未回来按 15/30/60 s、之后每 60 s 重试，
+最多 2 h；页面回来/Quit/Viewer 被占用（主会话 `.skipped` 回执）/到上限即停。Job 面板每步带 UTC 时间，生命周期事件
+`viewer_restore_request/back/stop`；插件自己的显示写进 `logs/viewer.log`。门禁 `verify_viewer_restore.R`（Pod）。
