@@ -26,6 +26,8 @@ import {
   hoverableTurnEnd,
   messageFooterStates,
   messageRowGaps,
+  overlayFooterRows,
+  withOverlayFooterGaps,
   messageRowKindSignature,
   parseMessageRowKinds,
   type MessageFooterState,
@@ -93,11 +95,14 @@ const MessageContext = createContext<{
 } | null>(null);
 
 const MessageFooterContext = createContext<MessageFooterState | null>(null);
+/** True when this row's footer floats in the row gap (see overlayFooterRows). */
+const MessageFooterOverlayContext = createContext(false);
 /**
  * Footer state of the current message row inside the virtualized list (Plan 172):
  * `open` shows the Copy/Reload footer, `closed`/`none` reserve no space. Null outside the list.
  */
 export const useMessageFooterState = () => useContext(MessageFooterContext);
+export const useMessageFooterOverlay = () => useContext(MessageFooterOverlayContext);
 
 const WindowMessage = () => {
   const context = useContext(MessageContext);
@@ -139,12 +144,14 @@ const JUMP_HIGHLIGHT_STYLE = {
 // `legend + *` sibling rule turns every child insertion into a parent-subtree
 // invalidation), so each idle chunk would cost as much as the entire mounted page.
 const MessageRow = memo(({
-  id, index, gap, footer, register, highlighted = false, placeholderHeight,
+  id, index, gap, footer, overlayFooter = false, register, highlighted = false, placeholderHeight,
 }: {
   id: string;
   index: number;
   gap: number;
   footer: MessageFooterState;
+  /** The footer floats in this row's gap instead of taking layout. */
+  overlayFooter?: boolean;
   register: (id: string, element: HTMLDivElement | null) => void;
   highlighted?: boolean;
   /** Set while the row is deferred: total row height (content estimate + gap). */
@@ -181,7 +188,9 @@ const MessageRow = memo(({
         : { display: "flow-root", paddingBottom: gap }}
     >
       <MessageFooterContext.Provider value={footer}>
-        <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+        <MessageFooterOverlayContext.Provider value={overlayFooter}>
+          <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+        </MessageFooterOverlayContext.Provider>
       </MessageFooterContext.Provider>
     </div>
   );
@@ -241,7 +250,11 @@ const MessageWindow = memo(({
   // Rows mounted (not placeholders) in the last commit.
   const mountedRef = useRef<ReadonlySet<string>>(new Set());
   const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
-  const gaps = useMemo(() => messageRowGaps(kinds, spacing), [kinds, spacing]);
+  const overlayFooters = useMemo(() => overlayFooterRows(kinds), [kinds]);
+  const gaps = useMemo(
+    () => withOverlayFooterGaps(messageRowGaps(kinds, spacing), overlayFooters),
+    [kinds, spacing, overlayFooters],
+  );
   const layout = useMemo(
     () => buildMessageLayout(ids, heightsRef.current, 120, gaps),
     [ids, heightRevision, gaps],
@@ -645,6 +658,7 @@ const MessageWindow = memo(({
             index={item.index}
             gap={gaps[item.index] ?? 0}
             footer={footers[item.index] ?? "none"}
+            overlayFooter={overlayFooters[item.index] ?? false}
             register={register}
             highlighted={item.id === jumpedId}
             placeholderHeight={item.deferred

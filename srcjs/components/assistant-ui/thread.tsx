@@ -22,7 +22,7 @@ import {
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
-import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
+import { VirtualizedMessages, scrollViewportInstant, useMessageFooterOverlay, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
@@ -1355,6 +1355,9 @@ const AssistantMessage: FC = () => {
   // Plan 172: inside the message list only a turn's last row owns the footer, open on the
   // last turn and on hover/focus of an earlier turn. Outside the list keep the text-only footer.
   const footerState = useMessageFooterState();
+  // 0.5.8.9006: a hover-only footer floats in the row gap (reserved by the list), so
+  // showing or hiding it never changes the row's height.
+  const footerOverlay = useMessageFooterOverlay();
   const showFooter = footerState === null ? hasActionableText : footerState === "open";
 
   // reserves space for action bar and compensates with `-mb` for consistent msg spacing
@@ -1404,7 +1407,7 @@ const AssistantMessage: FC = () => {
       data-tool-run-open={runInfo ? (runOpen ? "true" : "false") : undefined}
       className={cn(
         "fade-in slide-in-from-bottom-1 animate-in relative duration-150",
-        showFooter && "-mb-7.5 pb-7.5",
+        showFooter && !footerOverlay && "-mb-7.5 pb-7.5",
       )}
     >
       <div
@@ -1530,7 +1533,12 @@ const AssistantMessage: FC = () => {
       {showFooter && (
         <div
           data-slot="aui_assistant-message-footer"
-          className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
+          data-footer-overlay={footerOverlay ? "true" : undefined}
+          className={cn(
+            "ms-2 flex items-center",
+            ACTION_BAR_HEIGHT,
+            footerOverlay && "absolute start-0 top-full z-10",
+          )}
         >
           <BranchPicker />
           <AssistantActionBar
