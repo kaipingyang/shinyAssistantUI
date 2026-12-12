@@ -2,19 +2,34 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
+  ActivityIcon,
   AlertCircleIcon,
+  BellIcon,
   BotIcon,
+  CalendarClockIcon,
   CheckIcon,
   ChevronDownIcon,
+  CircleStopIcon,
+  ClipboardListIcon,
   FilePenIcon,
   FileSearchIcon,
   FileTextIcon,
+  GitBranchIcon,
   GlobeIcon,
   ListTodoIcon,
   LoaderIcon,
+  MessageCircleQuestionMarkIcon,
+  PackageSearchIcon,
+  PaletteIcon,
+  PanelsTopLeftIcon,
   PlugIcon,
+  ScrollTextIcon,
   SearchIcon,
+  SendIcon,
+  SparklesIcon,
   SquareTerminalIcon,
+  UsersIcon,
+  WorkflowIcon,
   WrenchIcon,
   XCircleIcon,
 } from "lucide-react";
@@ -120,6 +135,34 @@ export const TOOL_KIND_ICONS: Record<ToolKind, React.ElementType> = {
   other: WrenchIcon,
 };
 
+/**
+ * Built-in Claude Code tools that have no kind of their own (they would all get the
+ * wrench). The kind still sets the tile colour; only the icon changes. Names come from
+ * the CLI's init tool list (2.1.346) plus a few older names.
+ */
+export const TOOL_NAME_ICONS: Record<string, React.ElementType> = {
+  ToolSearch: PackageSearchIcon,
+  TaskStop: CircleStopIcon, KillShell: CircleStopIcon, KillBash: CircleStopIcon,
+  Monitor: ActivityIcon,
+  BashOutput: ScrollTextIcon, TaskOutput: ScrollTextIcon,
+  SendMessage: SendIcon,
+  ListAgents: UsersIcon,
+  Skill: SparklesIcon,
+  AskUserQuestion: MessageCircleQuestionMarkIcon,
+  EnterPlanMode: ClipboardListIcon, ExitPlanMode: ClipboardListIcon,
+  EnterWorktree: GitBranchIcon, ExitWorktree: GitBranchIcon,
+  CronCreate: CalendarClockIcon, CronDelete: CalendarClockIcon, CronList: CalendarClockIcon,
+  PushNotification: BellIcon,
+  Workflow: WorkflowIcon,
+  DesignSync: PaletteIcon,
+  Artifact: PanelsTopLeftIcon,
+  TaskCreate: ListTodoIcon, TaskUpdate: ListTodoIcon, TaskList: ListTodoIcon, TaskGet: ListTodoIcon,
+};
+
+/** Icon for a tool: its own icon when it has one, else the icon of its kind. */
+export const toolIcon = (kind: ToolKind, name?: string): React.ElementType =>
+  (name ? TOOL_NAME_ICONS[name] : undefined) ?? TOOL_KIND_ICONS[kind];
+
 /** LOCAL-004: tile colour family per tool kind (colours live in globals.css). */
 export type ToolTileTone = "shell" | "read" | "edit" | "web" | "agent" | "mcp" | "other";
 
@@ -144,19 +187,22 @@ export const toolTileTone = (kind: ToolKind): ToolTileTone => TILE_TONE_BY_KIND[
  */
 export function ToolKindTile({
   kind,
+  name,
   running = false,
   failed = false,
   icon,
   className,
 }: {
   kind: ToolKind;
+  /** Raw tool name; picks a tool's own icon from TOOL_NAME_ICONS. */
+  name?: string;
   running?: boolean;
   failed?: boolean;
   /** Overrides the kind icon (cards with a custom icon annotation). */
   icon?: React.ElementType;
   className?: string;
 }) {
-  const Icon = running ? LoaderIcon : icon ?? TOOL_KIND_ICONS[kind];
+  const Icon = running ? LoaderIcon : icon ?? toolIcon(kind, name);
   const state = running ? "running" : failed ? "failed" : "idle";
   return (
     <span
@@ -285,6 +331,7 @@ function ToolFallbackTrigger({
       {header ? (
         <ToolKindTile
           kind={header.kind}
+          name={header.name}
           running={isRunning}
           failed={!isCancelled && (isFailed || header.failed === true)}
         />

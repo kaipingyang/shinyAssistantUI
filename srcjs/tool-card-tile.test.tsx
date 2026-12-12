@@ -7,7 +7,7 @@ import { cleanup, render } from "@testing-library/react";
 import { ShinyToolFallback } from "./shiny-tool-fallback";
 import { _clearToolCardStateForTests } from "./tool-ui/tool-card-frame";
 import { ToolRunHeader } from "./components/assistant-ui/tool-run";
-import { ToolKindTile, toolTileTone } from "./components/assistant-ui/tool-fallback";
+import { TOOL_NAME_ICONS, ToolKindTile, toolTileTone } from "./components/assistant-ui/tool-fallback";
 
 afterEach(() => { cleanup(); _clearToolCardStateForTests(); });
 
@@ -118,5 +118,36 @@ describe("LOCAL-004 collapsible panels animate the measured height", () => {
       expect(panel.className).not.toContain("animate-collapsible");
       expect(panel.innerHTML).not.toContain("blur-");
     }
+  });
+});
+
+describe("built-in tools without a kind get their own icon", () => {
+  const iconClass = (root: ParentNode) =>
+    tileOf(root)?.querySelector("svg")?.getAttribute("class") ?? "";
+
+  it.each(["ToolSearch", "TaskStop", "Monitor", "SendMessage", "Skill", "AskUserQuestion", "CronCreate"])(
+    "%s is not drawn with the wrench", (name) => {
+      const view = card({
+        toolName: name, toolCallId: `t-${name}`, args: {}, argsText: "{}", result: "ok",
+        status: { type: "complete" }, artifact: {},
+      });
+      expect(iconClass(view.container)).not.toContain("lucide-wrench");
+      expect(tileOf(view.container)?.getAttribute("data-tone")).toBe("other");
+    });
+
+  it("keeps the wrench for unknown tools and the kind icon for known kinds", () => {
+    const other = card({ toolName: "SomethingNew", toolCallId: "u1", args: {}, argsText: "{}",
+      result: "ok", status: { type: "complete" }, artifact: {} });
+    expect(iconClass(other.container)).toContain("lucide-wrench");
+    cleanup();
+    const bash = card({ toolName: "Bash", toolCallId: "u2", args: { command: "ls" }, argsText: "{}",
+      result: "ok", status: { type: "complete" }, artifact: {} });
+    expect(iconClass(bash.container)).toContain("lucide-square-terminal");
+  });
+
+  it("uses the tool's icon on a merged run header too", () => {
+    const view = render(<ToolKindTile kind="other" name="TaskStop" />);
+    expect(iconClass(view.container)).toContain("lucide-circle-stop");
+    expect(Object.keys(TOOL_NAME_ICONS)).toContain("Monitor");
   });
 });

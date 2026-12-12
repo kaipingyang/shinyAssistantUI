@@ -56,7 +56,7 @@ export const ToolRunHeader: FC<{
       style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
       className="aui-tool-run-trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full items-center gap-2 py-1 text-sm transition-colors"
     >
-      <ToolKindTile kind={toolKind(name)} running={running} failed={failed > 0} />
+      <ToolKindTile kind={toolKind(name)} name={name} running={running} failed={failed > 0} />
       <span data-slot="aui_tool_run_name" className="text-foreground font-semibold">{toolHeaderName(name)}</span>
       <span data-slot="aui_tool_run_count" className="tabular-nums">×{count}</span>
       {results !== undefined && (

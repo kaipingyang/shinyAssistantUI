@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9004
+
+- **更多内置工具有了自己的图标**：ToolSearch、TaskStop / KillShell、Monitor、BashOutput / TaskOutput、SendMessage、ListAgents、Skill、AskUserQuestion、Enter/ExitPlanMode、Enter/ExitWorktree、Cron*、PushNotification、Workflow、DesignSync、Artifact、TaskCreate/Update/List 以前都画成扳手，现在各有图标（方块颜色仍按类别）。合并的 `Tool ×N` 行同样生效。认不出的工具仍是扳手。
+- 新门禁 `tests/verify/verify_bg_subagent_approval.R`（假 CLI 按真实 CLI 2.1.346 的帧顺序回放）：主回合结束后，后台子代理的权限请求在页面上直接可见，点 Approve 后 CLI 收到 allow。
+
 # shinyAssistantUI 0.5.8.9003
 
 - **在右侧抽屉里预览文件**：Read / Edit / Write 工具卡标题右侧多了一个眼睛按钮，点开后右侧抽屉出现 **Files** 标签：带行号和语法高亮的完整内容，本轮改过的行有浅蓝底；可切到“本轮改动”看红绿对比（直接由工具调用的参数算出，不读磁盘历史）；“在 RStudio 打开 ↗”跳到编辑器；底部“最近查看”最多 4 个文件，点一下切换。只有确认在项目目录里的文件才有眼睛按钮，项目外的文件不能预览。
