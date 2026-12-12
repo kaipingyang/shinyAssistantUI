@@ -283,7 +283,45 @@ main <- function() {
     run_phase("down-300ms", 100, 0.3)
   )
 
-  result <- list(mode = mode, opt = opt, profileTop = profile_top, n = n, pointer = pointer, smooth = smooth, wheelSteps = wheel_steps, probeEarly = probe_early, pkgPath = pkg_path, open = open,
+  # MLS_SCROLL_ALL=1: read through the whole history (top, then back to the bottom in
+  # viewport-sized steps), then measure heap/DOM and typing again. Rows rendered by a
+  # lazy renderer stay rendered, so this is its steady state after a long read.
+  after_all <- NULL
+  if (identical(Sys.getenv("MLS_SCROLL_ALL", ""), "1")) {
+    ev("window.__mlp.blockWrites = false")
+    total <- ev("document.querySelector('[data-slot=aui_thread-viewport]').scrollHeight")
+    for (step in seq(total, 0, by = -800)) {
+      ev(sprintf("document.querySelector('[data-slot=aui_thread-viewport]').scrollTop = %f", step))
+      Sys.sleep(0.05)
+    }
+    Sys.sleep(1)
+    ev("(()=>{const v=document.querySelector('[data-slot=aui_thread-viewport]');v.scrollTop=v.scrollHeight})()")
+    Sys.sleep(2)
+    b$HeapProfiler$collectGarbage()
+    Sys.sleep(0.5)
+    ma <- metrics()
+    for (i in 1:20) {
+      if (isTRUE(ev("(()=>{const el=document.querySelector('.aui-lexical-input[contenteditable=\"true\"]');if(el)el.focus();return !!el})()"))) break
+      Sys.sleep(0.25)
+    }
+    ev("window.__mlp.keyTimes=[]")
+    s0 <- metrics()
+    for (ch in strsplit(text, "")[[1]]) {
+      b$Input$insertText(text = ch)
+      Sys.sleep(0.03)
+    }
+    Sys.sleep(0.5)
+    s1 <- metrics()
+    keys2 <- as.numeric(unlist(evj("window.__mlp.keyTimes")))
+    after_all <- list(jsHeapUsedMB = ma[["JSHeapUsedSize"]] / 2^20, nodes = ma[["Nodes"]],
+                      p50 = stats::median(keys2), p95 = unname(stats::quantile(keys2, 0.95)),
+                      max = max(keys2), scriptMs = (s1[["ScriptDuration"]] - s0[["ScriptDuration"]]) * 1000)
+    cat(sprintf("[after full read] heap=%.1fMB nodes=%d typing p50=%.1f p95=%.1f max=%.1f ms script=%.0f ms\n",
+                after_all$jsHeapUsedMB, as.integer(after_all$nodes), after_all$p50, after_all$p95,
+                after_all$max, after_all$scriptMs))
+  }
+
+  result <- list(afterFullRead = after_all, mode = mode, opt = opt, profileTop = profile_top, n = n, pointer = pointer, smooth = smooth, wheelSteps = wheel_steps, probeEarly = probe_early, pkgPath = pkg_path, open = open,
                  geometry = geometry, memory = memory, typing = typing, wheel = wheel,
                  errors = unique(errs))
   writeLines(jsonlite::toJSON(result, auto_unbox = TRUE, pretty = TRUE, digits = 6, null = "null"), out)

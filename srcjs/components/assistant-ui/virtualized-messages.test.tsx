@@ -198,7 +198,9 @@ it("uses the given gap between messages and none after the last one", () => {
   const view = render(<Harness spacing={{ turn: 8, text: 4, tool: 2 }} />);
   const rows = [...view.container.querySelectorAll<HTMLElement>("[data-slot=aui_message-slot]")];
   expect(rows.length).toBeGreaterThan(1);
-  expect(rows.slice(0, -1).every((row) => row.style.paddingBottom === "8px")).toBe(true);
+  // 0.5.8.9006: a hover-only turn end reserves the floating footer's 30 px.
+  expect(rows.slice(0, -1).every((row) =>
+    row.style.paddingBottom === (row.dataset.footer === "none" ? "8px" : "30px"))).toBe(true);
   expect(rows[rows.length - 1]?.style.paddingBottom).toBe("0px");
   view.unmount();
   const fallback = render(<Harness />);
@@ -224,7 +226,8 @@ describe("Plan 172 message spacing and turn footers", () => {
   it("derives row gaps from adjacent row kinds", () => {
     const view = render(<Harness items={turnMessages} spacing={COMFORTABLE_MESSAGE_SPACING} />);
     const pads = turnMessages.map((m) => rowOf(view, m.id!).style.paddingBottom);
-    expect(pads).toEqual(["24px", "8px", "2px", "2px", "8px", "24px", "24px", "0px"]);
+    // a2 ends an earlier turn: its gap holds the floating footer (30 px, 0.5.8.9006).
+    expect(pads).toEqual(["24px", "8px", "2px", "2px", "8px", "30px", "24px", "0px"]);
   });
 
   it("opens only the last turn footer, and an earlier turn's footer on hover", () => {

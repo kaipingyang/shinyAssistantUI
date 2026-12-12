@@ -110,3 +110,24 @@ export const hoverableTurnEnd = (
   while (end + 1 < kinds.length && kinds[end + 1] !== "user") end += 1;
   return end === kinds.length - 1 ? null : end;
 };
+
+/** Height of the Copy / Reload footer under an assistant turn (`min-h-7.5`). */
+export const FOOTER_OVERLAY_HEIGHT = 30;
+
+/**
+ * 0.5.8.9006: rows whose footer only shows on hover (turn ends before the last turn).
+ * Their footer floats in the row gap instead of taking layout, so hovering never
+ * changes a row's height (it used to move the content 30 px against the wheel).
+ */
+export const overlayFooterRows = (kinds: readonly MessageRowKind[]): boolean[] => {
+  const ends = messageTurnEnds(kinds);
+  const last = kinds.length - 1;
+  return kinds.map((kind, index) => kind !== "user" && ends[index] === index && index !== last);
+};
+
+/** Gaps with room for a floating footer below every hover-only turn end. */
+export const withOverlayFooterGaps = (
+  gaps: readonly number[],
+  overlay: readonly boolean[],
+  footerHeight: number = FOOTER_OVERLAY_HEIGHT,
+): number[] => gaps.map((gap, index) => (overlay[index] ? Math.max(gap, footerHeight) : gap));

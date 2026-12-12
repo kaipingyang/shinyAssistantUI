@@ -140,11 +140,13 @@ describe("OPT-021 bottom-first progressive mount", () => {
     const following = { current: false };
     const view = render(<Harness items={heavy(50)} following={following} />);
     const viewport = view.getByTestId("viewport");
-    // h49 measured 100px; h0..h48 estimated 120px; 24px turn gaps.
-    const h49Top = 49 * 144;
+    // h49 measured 100px; h0..h48 estimated 120px. Gaps: 24px below the 25 user rows,
+    // 30px below the 24 assistant turn ends (floating hover footer, 0.5.8.9006).
+    const gaps = 25 * 24 + 24 * 30;
+    const h49Top = 49 * 120 + gaps;
     fireEvent.scroll(viewport, { target: { scrollTop: h49Top + 10 } });
     await waitFor(() => expect(pending(view)).toBe(0), { timeout: 5000 });
-    await waitFor(() => expect(viewport.scrollTop).toBe(49 * 124 + 10));
+    await waitFor(() => expect(viewport.scrollTop).toBe(49 * 100 + gaps + 10));
     expect(following.current).toBe(false);
   });
 

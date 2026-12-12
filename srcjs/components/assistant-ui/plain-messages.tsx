@@ -8,7 +8,8 @@
 // above the reader is handled by the browser's native scroll anchoring.
 //
 // Kept equal to MessageWindow so the comparison isolates the windowing: the same row
-// element and per-kind gaps, the same footer states (last turn open; no hover footers),
+// element and per-kind gaps, the same footer states (last turn open; an earlier turn's
+// footer on hover, floating in the reserved row gap as on dev 0.5.8.9006),
 // bottom follow while `followingRef` is set, and the scroll-spy callback.
 
 import {
@@ -20,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type CSSProperties,
   type RefObject,
@@ -31,7 +33,10 @@ import {
 } from "@assistant-ui/react";
 import {
   COMFORTABLE_MESSAGE_SPACING,
+  hoverableTurnEnd,
   messageFooterStates,
+  overlayFooterRows,
+  withOverlayFooterGaps,
   messageRowGaps,
   messageRowKindSignature,
   parseMessageRowKinds,
@@ -39,7 +44,7 @@ import {
   type MessageRowKind,
   type MessageSpacing,
 } from "./message-spacing";
-import { MessageFooterContext, scrollViewportInstant } from "./virtualized-messages";
+import { MessageFooterContext, MessageFooterOverlayContext, scrollViewportInstant } from "./virtualized-messages";
 import { followTargetScrollTop, isViewportFollowing } from "@/viewport-bottom";
 import { upstreamOptimisations } from "@/message-list-mode";
 
@@ -56,12 +61,41 @@ type RowInfo = {
   indexById: ReadonlyMap<string, number>;
   gaps: readonly number[];
   footers: readonly MessageFooterState[];
+  overlay: readonly boolean[];
+  hover: HoverStore;
   kinds: readonly MessageRowKind[];
   Message: ComponentType;
 };
 
+// The hovered turn end, outside React state so a hover change re-renders only the two
+// rows whose footer opens or closes (not every mounted row).
+type HoverStore = {
+  get: () => number | null;
+  set: (value: number | null) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+const createHoverStore = (): HoverStore => {
+  let value: number | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set: (next) => {
+      if (next === value) return;
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+};
+const FOOTER_OPEN_DELAY = 120;
+const FOOTER_CLOSE_DELAY = 200;
+
 const RowContext = createContext<RowInfo | null>(null);
 const noop = () => {};
+const noSubscribe = () => noop;
 
 const OPTS = upstreamOptimisations();
 // Typical rendered heights of the row kinds (synthetic and real histories: user prompt,
@@ -133,6 +167,10 @@ const PlainRow = ({ id }: { id: string }) => {
   const info = useContext(RowContext);
   const index = info?.indexById.get(id) ?? 0;
   const total = info?.indexById.size ?? 0;
+  const hovered = useSyncExternalStore(
+    info?.hover.subscribe ?? noSubscribe,
+    () => info?.hover.get() === index,
+  );
   const [revealed, setRevealed] = useState(() => !OPTS.has("lazy") || index >= total - LAZY_TAIL);
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -144,7 +182,8 @@ const PlainRow = ({ id }: { id: string }) => {
     return observeRowSize(shellRef.current);
   }, []);
   if (!info) return null;
-  const footer = info.footers[index] ?? "none";
+  const footer: MessageFooterState = hovered ? "open" : info.footers[index] ?? "none";
+  const overlayFooter = info.overlay[index] ?? false;
   const kind = info.kinds[index] ?? "text";
   const gap = info.gaps[index] ?? 0;
   const { Message } = info;
@@ -164,7 +203,9 @@ const PlainRow = ({ id }: { id: string }) => {
     >
       {revealed && (
         <MessageFooterContext.Provider value={footer}>
-          <Message />
+          <MessageFooterOverlayContext.Provider value={overlayFooter}>
+            <Message />
+          </MessageFooterOverlayContext.Provider>
         </MessageFooterContext.Provider>
       )}
     </div>
@@ -178,12 +219,45 @@ export const PlainMessages = memo(({
   const ids = unstable_useThreadMessageIds();
   const kindSignature = useAuiState((s) => messageRowKindSignature(s.thread.messages));
   const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
-  const gaps = useMemo(() => messageRowGaps(kinds, spacing), [kinds, spacing]);
+  const overlay = useMemo(() => overlayFooterRows(kinds), [kinds]);
+  const gaps = useMemo(
+    () => withOverlayFooterGaps(messageRowGaps(kinds, spacing), overlay),
+    [kinds, spacing, overlay],
+  );
+  const running = useAuiState((s) => s.thread.isRunning);
+  const hoverRef = useRef<HoverStore | null>(null);
+  hoverRef.current ??= createHoverStore();
+  const hover = hoverRef.current;
+  const hoverTimerRef = useRef<number | null>(null);
+  const pendingHoverRef = useRef<number | null>(null);
+  const kindsRef = useRef(kinds);
+  kindsRef.current = kinds;
+  const scheduleHover = useCallback((end: number | null) => {
+    if (pendingHoverRef.current === end && hoverTimerRef.current !== null) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    pendingHoverRef.current = end;
+    if (end === hover.get()) return;
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      hover.set(end);
+    }, end === null ? FOOTER_CLOSE_DELAY : FOOTER_OPEN_DELAY);
+  }, [hover]);
+  useEffect(() => {
+    if (!running) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    pendingHoverRef.current = null;
+    hover.set(null);
+  }, [running, hover]);
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+  }, []);
   const footers = useMemo(() => messageFooterStates(kinds, null), [kinds]);
   const indexById = useMemo(() => new Map(ids.map((id, index) => [id, index])), [ids]);
   const info = useMemo<RowInfo>(
-    () => ({ indexById, gaps, footers, kinds, Message }),
-    [indexById, gaps, footers, kinds, Message],
+    () => ({ indexById, gaps, footers, overlay, hover, kinds, Message }),
+    [indexById, gaps, footers, overlay, hover, kinds, Message],
   );
   const listRef = useRef<HTMLDivElement>(null);
   // The list element exists only with rows; effects re-attach when it appears.
@@ -250,6 +324,13 @@ export const PlainMessages = memo(({
         data-slot="aui_plain-messages"
         data-message-count={ids.length}
         style={{ display: "flow-root" }}
+        onPointerOver={(event) => {
+          if (running || !(event.target instanceof Element)) return;
+          const row = event.target.closest<HTMLElement>("[data-message-index]");
+          const index = row ? Number(row.dataset.messageIndex) : NaN;
+          scheduleHover(Number.isFinite(index) ? hoverableTurnEnd(kindsRef.current, index) : null);
+        }}
+        onPointerLeave={() => scheduleHover(null)}
       >
         <ThreadPrimitive.Messages>{renderRow}</ThreadPrimitive.Messages>
       </div>

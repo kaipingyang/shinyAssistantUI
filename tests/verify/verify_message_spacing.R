@@ -143,7 +143,10 @@ main <- function() {
         gap <- round(b$top - a$bottom, 1)
         pair <- sprintf("gap %d %s->%s", i, a$kind, b$kind)
         if (a$kind == "user" || b$kind == "user") {
-          check(pair, identical(a$pad, paste0(turn_gap, "px")) && gap >= turn_gap - 1,
+          # 0.5.8.9006: a turn end before a user row floats its hover footer in the
+          # gap, which reserves at least the footer's 30 px.
+          want_pad <- if (a$kind != "user" && b$kind == "user") max(turn_gap, 30L) else turn_gap
+          check(pair, identical(a$pad, paste0(want_pad, "px")) && gap >= want_pad - 1,
                 sprintf("visual=%s pad=%s want row gap %dpx", gap, a$pad, turn_gap))
         } else if (a$kind == "tool" && b$kind == "tool") {
           check(pair, gap >= -0.5 && gap <= 2.5, sprintf("visual=%s want 0-2px", gap))
@@ -190,7 +193,7 @@ main <- function() {
       gap_during <- during$rows[[end_index + 1L]]$top - end_row$bottom
       check("hover shows the earlier turn footer with Copy and Reload",
             isTRUE(end_row$footerVisible) && isTRUE(end_row$copy) && isTRUE(end_row$reload))
-      check("hover opens the gap", gap_during >= gap_before + 20,
+      check("hover keeps the gap (footer floats, no layout shift)", abs(gap_during - gap_before) <= 1,
             sprintf("%.1f -> %.1f", gap_before, gap_during))
       check("hover does not move scrollTop", abs(during$scrollTop - before$scrollTop) <= 1,
             sprintf("%.1f -> %.1f", before$scrollTop, during$scrollTop))
