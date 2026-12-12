@@ -19,7 +19,9 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentType,
+  type CSSProperties,
   type RefObject,
 } from "react";
 import {
@@ -34,10 +36,12 @@ import {
   messageRowKindSignature,
   parseMessageRowKinds,
   type MessageFooterState,
+  type MessageRowKind,
   type MessageSpacing,
 } from "./message-spacing";
 import { MessageFooterContext, scrollViewportInstant } from "./virtualized-messages";
-import { followTargetScrollTop } from "@/viewport-bottom";
+import { followTargetScrollTop, isViewportFollowing } from "@/viewport-bottom";
+import { upstreamOptimisations } from "@/message-list-mode";
 
 type PlainProps = {
   children: ComponentType;
@@ -52,36 +56,117 @@ type RowInfo = {
   indexById: ReadonlyMap<string, number>;
   gaps: readonly number[];
   footers: readonly MessageFooterState[];
+  kinds: readonly MessageRowKind[];
   Message: ComponentType;
 };
 
 const RowContext = createContext<RowInfo | null>(null);
 const noop = () => {};
 
-const ROW_STYLE_BASE = {
+const OPTS = upstreamOptimisations();
+// Typical rendered heights of the row kinds (synthetic and real histories: user prompt,
+// collapsed tool card, assistant markdown). `auto` keeps the last rendered size.
+const KIND_HEIGHT: Record<MessageRowKind, number> = { user: 90, tool: 44, text: 360 };
+const rowStyle = (kind: MessageRowKind, gap: number): CSSProperties => ({
   display: "flow-root",
-  contentVisibility: "auto",
-  containIntrinsicSize: "auto 200px",
-} as const;
+  ...(OPTS.has("nocv") ? null : { contentVisibility: "auto" }),
+  containIntrinsicSize: `auto ${OPTS.has("cis") ? KIND_HEIGHT[kind] : 200}px`,
+  ...(OPTS.has("contain") ? { contain: "layout style paint" } : null),
+  paddingBottom: gap,
+});
 
-const PlainRow = () => {
+// OPT lazy: one shared observer per page; rows register a reveal callback.
+const LAZY_MARGIN = "1500px 0px";
+const LAZY_TAIL = 8;
+let lazyObserver: IntersectionObserver | null = null;
+const lazyCallbacks = new WeakMap<Element, () => void>();
+const observeLazy = (element: Element, reveal: () => void) => {
+  if (typeof IntersectionObserver === "undefined") { reveal(); return () => {}; }
+  lazyObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      lazyCallbacks.get(entry.target)?.();
+      lazyObserver?.unobserve(entry.target);
+      lazyCallbacks.delete(entry.target);
+    }
+  }, { rootMargin: LAZY_MARGIN });
+  lazyCallbacks.set(element, reveal);
+  lazyObserver.observe(element);
+  return () => {
+    lazyObserver?.unobserve(element);
+    lazyCallbacks.delete(element);
+  };
+};
+
+
+// OPT anchor: Chromium's native scroll anchoring did not compensate rows that change
+// size above the reader in this layout (measured: content moved against the wheel
+// when a lazily revealed or content-visibility row got its real height). One page-wide
+// ResizeObserver keeps the reader's place: a row whose top is above the viewport top
+// shifts scrollTop by its own height change, unless the thread follows the bottom.
+let rowSizeObserver: ResizeObserver | null = null;
+const rowHeights = new WeakMap<Element, number>();
+const observeRowSize = (element: Element) => {
+  if (typeof ResizeObserver === "undefined") return () => {};
+  rowSizeObserver ??= new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      const previous = rowHeights.get(entry.target);
+      rowHeights.set(entry.target, height);
+      if (previous === undefined || Math.abs(height - previous) <= 0.5) continue;
+      const viewport = entry.target.closest<HTMLDivElement>("[data-slot=aui_thread-viewport]");
+      if (!viewport || isViewportFollowing(viewport)) continue;
+      if (entry.target.getBoundingClientRect().top >= viewport.getBoundingClientRect().top) continue;
+      scrollViewportInstant(viewport, viewport.scrollTop + height - previous);
+    }
+  });
+  rowSizeObserver.observe(element);
+  return () => {
+    rowSizeObserver?.unobserve(element);
+    rowHeights.delete(element);
+  };
+};
+
+// `id` comes from ThreadPrimitive.Messages' render accessor (re-run whenever the id
+// list changes), so a row adds no store subscription of its own.
+const PlainRow = ({ id }: { id: string }) => {
   const info = useContext(RowContext);
-  const id = useAuiState((s) => s.message.id);
+  const index = info?.indexById.get(id) ?? 0;
+  const total = info?.indexById.size ?? 0;
+  const [revealed, setRevealed] = useState(() => !OPTS.has("lazy") || index >= total - LAZY_TAIL);
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (revealed || !shellRef.current) return undefined;
+    return observeLazy(shellRef.current, () => setRevealed(true));
+  }, [revealed]);
+  useEffect(() => {
+    if (!OPTS.has("anchor") || !shellRef.current) return undefined;
+    return observeRowSize(shellRef.current);
+  }, []);
   if (!info) return null;
-  const index = info.indexById.get(id) ?? 0;
   const footer = info.footers[index] ?? "none";
+  const kind = info.kinds[index] ?? "text";
+  const gap = info.gaps[index] ?? 0;
   const { Message } = info;
+  // The shell and the rendered row are the SAME element: replacing the element made
+  // Chromium lose its scroll anchor when the replaced shell was the anchor node.
   return (
     <div
-      data-slot="aui_message-slot"
+      ref={shellRef}
+      data-slot={revealed ? "aui_message-slot" : "aui_message-placeholder"}
       data-message-id={id}
       data-message-index={index}
-      data-footer={footer}
-      style={{ ...ROW_STYLE_BASE, paddingBottom: info.gaps[index] ?? 0 }}
+      data-footer={revealed ? footer : undefined}
+      aria-hidden={revealed ? undefined : true}
+      style={revealed
+        ? rowStyle(kind, gap)
+        : { display: "flow-root", boxSizing: "border-box", paddingBottom: gap, height: KIND_HEIGHT[kind] + gap }}
     >
-      <MessageFooterContext.Provider value={footer}>
-        <Message />
-      </MessageFooterContext.Provider>
+      {revealed && (
+        <MessageFooterContext.Provider value={footer}>
+          <Message />
+        </MessageFooterContext.Provider>
+      )}
     </div>
   );
 };
@@ -97,8 +182,8 @@ export const PlainMessages = memo(({
   const footers = useMemo(() => messageFooterStates(kinds, null), [kinds]);
   const indexById = useMemo(() => new Map(ids.map((id, index) => [id, index])), [ids]);
   const info = useMemo<RowInfo>(
-    () => ({ indexById, gaps, footers, Message }),
-    [indexById, gaps, footers, Message],
+    () => ({ indexById, gaps, footers, kinds, Message }),
+    [indexById, gaps, footers, kinds, Message],
   );
   const listRef = useRef<HTMLDivElement>(null);
   // The list element exists only with rows; effects re-attach when it appears.
@@ -154,7 +239,9 @@ export const PlainMessages = memo(({
     };
   }, [viewportRef, onVisibleMessageChange, hasRows]);
 
-  const renderRow = useCallback(() => <PlainRow />, []);
+  const renderRow = useCallback(
+    ({ message }: { message: { id: string } }) => <PlainRow id={message.id} />, [],
+  );
   if (ids.length === 0) return null;
   return (
     <RowContext.Provider value={info}>

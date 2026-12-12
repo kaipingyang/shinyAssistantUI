@@ -85,7 +85,9 @@ main <- function() {
     stats::setNames(vapply(v, function(x) x$value, numeric(1)), vapply(v, function(x) x$name, character(1)))
   }
 
-  b$Page$navigate(sprintf("http://127.0.0.1:%d/?aui_message_list=%s&aui_message_cap=%d", port, page_mode, max(240L, n)))
+  opt <- Sys.getenv("MLS_OPT", "")
+  b$Page$navigate(sprintf("http://127.0.0.1:%d/?aui_message_list=%s&aui_message_cap=%d&aui_upstream_opt=%s",
+                          port, page_mode, max(240L, n), utils::URLencode(opt, reserved = TRUE)))
   b$Page$loadEventFired()
   for (i in 1:60) {
     if (isTRUE(ev("!!document.querySelector('[data-slot=aui_thread-list-item]') && /Long History/.test(document.body.innerText)"))) break
@@ -145,12 +147,36 @@ main <- function() {
   lt_before <- ev("window.__mlp.longtasks.length")
   m0 <- metrics()
   text <- "typing latency probe with a long history 0123456789"
+  profile_on <- identical(Sys.getenv("MLS_PROFILE", ""), "1")
+  if (profile_on) {
+    b$Profiler$enable()
+    b$Profiler$setSamplingInterval(interval = 200L)
+    b$Profiler$start()
+  }
   for (ch in strsplit(text, "")[[1]]) {
     b$Input$insertText(text = ch)
     Sys.sleep(0.03)
   }
   Sys.sleep(0.5)
   m1 <- metrics()
+  profile_top <- NULL
+  if (profile_on) {
+    prof <- b$Profiler$stop()$profile
+    b$Profiler$disable()
+    dt <- unlist(prof$timeDeltas)
+    hits <- table(unlist(prof$samples))
+    rows <- do.call(rbind, lapply(prof$nodes, function(node) {
+      f <- node$callFrame
+      data.frame(id = node$id, fn = f$functionName %||% "", url = basename(f$url %||% ""),
+                 line = f$lineNumber %||% 0, col = f$columnNumber %||% 0, stringsAsFactors = FALSE)
+    }))
+    rows$hits <- as.numeric(hits[as.character(rows$id)])
+    rows$hits[is.na(rows$hits)] <- 0
+    us <- mean(dt) / 1000
+    agg <- aggregate(hits ~ fn + url + line + col, rows, sum)
+    agg$selfMs <- agg$hits * us
+    profile_top <- utils::head(agg[order(-agg$selfMs), c("fn", "url", "line", "col", "selfMs")], 40)
+  }
   keys <- as.numeric(unlist(evj("window.__mlp.keyTimes")))
   typing_lt <- as.numeric(unlist(evj(sprintf("window.__mlp.longtasks.slice(%d).map(t=>t.duration)", lt_before))))
   typing <- list(n = length(keys), p50 = stats::median(keys), p95 = unname(stats::quantile(keys, 0.95)),
@@ -257,7 +283,7 @@ main <- function() {
     run_phase("down-300ms", 100, 0.3)
   )
 
-  result <- list(mode = mode, n = n, pointer = pointer, smooth = smooth, wheelSteps = wheel_steps, probeEarly = probe_early, pkgPath = pkg_path, open = open,
+  result <- list(mode = mode, opt = opt, profileTop = profile_top, n = n, pointer = pointer, smooth = smooth, wheelSteps = wheel_steps, probeEarly = probe_early, pkgPath = pkg_path, open = open,
                  geometry = geometry, memory = memory, typing = typing, wheel = wheel,
                  errors = unique(errs))
   writeLines(jsonlite::toJSON(result, auto_unbox = TRUE, pretty = TRUE, digits = 6, null = "null"), out)

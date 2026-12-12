@@ -39,3 +39,25 @@ export function experimentMessageCap(fallback: number): number {
   }
   return fallback;
 }
+
+// Experiment only: optimisation flags of the upstream renderer, `aui_upstream_opt=a,b`.
+//   cis      per-kind contain-intrinsic-size instead of one 200px estimate
+//   contain  `contain: layout style paint` on every row
+//   lazy     a row renders a light shell until it first comes near the viewport
+//            (IntersectionObserver); once rendered it stays rendered (never unmounted)
+//   nocv     no `content-visibility: auto` on rows (diagnostic)
+//   anchor   keep the reading place with a ResizeObserver on rows (overflow-anchor off)
+export type UpstreamOptimisation = "cis" | "contain" | "lazy" | "nocv" | "anchor";
+let cachedOpts: ReadonlySet<UpstreamOptimisation> | null = null;
+export function upstreamOptimisations(): ReadonlySet<UpstreamOptimisation> {
+  if (cachedOpts) return cachedOpts;
+  const known = new Set<string>(["cis", "contain", "lazy", "nocv", "anchor"]);
+  let raw = "";
+  try {
+    raw = new URLSearchParams(window.location.search).get("aui_upstream_opt") ?? "";
+  } catch {
+    raw = "";
+  }
+  cachedOpts = new Set(raw.split(",").map((s) => s.trim()).filter((s) => known.has(s)) as UpstreamOptimisation[]);
+  return cachedOpts;
+}

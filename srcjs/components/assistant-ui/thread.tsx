@@ -24,7 +24,7 @@ import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
 import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
 import { PlainMessages } from "@/components/assistant-ui/plain-messages";
-import { messageListMode } from "@/message-list-mode";
+import { messageListMode, upstreamOptimisations } from "@/message-list-mode";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
@@ -399,7 +399,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
         scrollToBottomOnInitialize={false}
         scrollToBottomOnRunStart={false}
         scrollToBottomOnThreadSwitch={false}
-        style={plainMessageList ? undefined : { overflowAnchor: "none" }}
+        style={plainMessageList && !upstreamOptimisations().has("anchor") ? undefined : { overflowAnchor: "none" }}
         data-slot="aui_thread-viewport"
         data-message-list={plainMessageList ? "upstream" : "window"}
         onWheelCapture={(event) => {
