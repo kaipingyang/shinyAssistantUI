@@ -23,6 +23,8 @@ import {
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
 import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
+import { PlainMessages } from "@/components/assistant-ui/plain-messages";
+import { messageListMode } from "@/message-list-mode";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
@@ -261,6 +263,8 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   });
   const followRunning = useAuiState((state) => state.thread.isRunning);
   const followingRef = useRef(true);
+  // Experiment switch (exp/upstream-message-list); fixed for the page lifetime.
+  const plainMessageList = messageListMode() === "upstream";
   const previousThreadIdRef = useRef(activeThreadId);
   const previousMetricsRef = useRef<StreamingViewportMetrics | null>(null);
   const previousSubmissionRevisionRef = useRef(submissionRevision);
@@ -395,8 +399,9 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
         scrollToBottomOnInitialize={false}
         scrollToBottomOnRunStart={false}
         scrollToBottomOnThreadSwitch={false}
-        style={{ overflowAnchor: "none" }}
+        style={plainMessageList ? undefined : { overflowAnchor: "none" }}
         data-slot="aui_thread-viewport"
+        data-message-list={plainMessageList ? "upstream" : "window"}
         onWheelCapture={(event) => {
           if (event.deltaY < 0) {
             upwardWheelRef.current = true;
@@ -462,15 +467,27 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             className="mb-14 flex flex-col gap-y-6 empty:hidden"
           >
             <ShinyHistoryControls onLoadOlder={requestOlder} />
-            <VirtualizedMessages
-              viewportRef={viewportRef}
-              followingRef={followingRef}
-              onScrollCorrection={updateCorrectedMetrics}
-              onVisibleMessageChange={updateActiveQuestion}
-              spacing={composerDensity === "compact" ? COMPACT_MESSAGE_SPACING : COMFORTABLE_MESSAGE_SPACING}
-            >
-              {ThreadMessage}
-            </VirtualizedMessages>
+            {plainMessageList ? (
+              <PlainMessages
+                viewportRef={viewportRef}
+                followingRef={followingRef}
+                onScrollCorrection={updateCorrectedMetrics}
+                onVisibleMessageChange={updateActiveQuestion}
+                spacing={composerDensity === "compact" ? COMPACT_MESSAGE_SPACING : COMFORTABLE_MESSAGE_SPACING}
+              >
+                {ThreadMessage}
+              </PlainMessages>
+            ) : (
+              <VirtualizedMessages
+                viewportRef={viewportRef}
+                followingRef={followingRef}
+                onScrollCorrection={updateCorrectedMetrics}
+                onVisibleMessageChange={updateActiveQuestion}
+                spacing={composerDensity === "compact" ? COMPACT_MESSAGE_SPACING : COMFORTABLE_MESSAGE_SPACING}
+              >
+                {ThreadMessage}
+              </VirtualizedMessages>
+            )}
             <ShinyWarmingIndicator />
           </div>
 

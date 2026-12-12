@@ -5,8 +5,9 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/core";
 import { classifyCanonicalPart } from "./a2ui/protocol";
+import { experimentMessageCap } from "./message-list-mode";
 
-export const BROWSER_MESSAGE_WINDOW = 240;
+export const BROWSER_MESSAGE_WINDOW = experimentMessageCap(240);
 export const BROWSER_ALTERNATE_WINDOW = 24;
 
 type OwnedMessage = ThreadMessageLike & { id: string; createdAt: Date };

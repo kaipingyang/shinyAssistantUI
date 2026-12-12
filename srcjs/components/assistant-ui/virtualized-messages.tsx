@@ -92,7 +92,7 @@ const MessageContext = createContext<{
   pinA2ui: (id: string, pinned: boolean) => void;
 } | null>(null);
 
-const MessageFooterContext = createContext<MessageFooterState | null>(null);
+export const MessageFooterContext = createContext<MessageFooterState | null>(null);
 /**
  * Footer state of the current message row inside the virtualized list (Plan 172):
  * `open` shows the Copy/Reload footer, `closed`/`none` reserve no space. Null outside the list.
