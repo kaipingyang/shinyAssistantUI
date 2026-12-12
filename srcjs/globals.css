@@ -503,6 +503,7 @@
   --aui-tile-web-bg: #E1F4FB;   --aui-tile-web-fg: #0B6B8F;
   --aui-tile-agent-bg: #F4E8FD; --aui-tile-agent-fg: #8E35C9;
   --aui-tile-mcp-bg: #DEF5EE;   --aui-tile-mcp-fg: #0F7A5C;
+  --aui-tile-plan-bg: #DDEDF0;  --aui-tile-plan-fg: #2B6A78;
   --aui-tile-other-bg: #EEF0F3; --aui-tile-other-fg: #5B6474;
   --aui-tile-failed: #DC2626;
 }
@@ -518,6 +519,7 @@
 .aui-root .aui-tool-tile[data-tone="web"]   { background-color: var(--aui-tile-web-bg);   color: var(--aui-tile-web-fg); }
 .aui-root .aui-tool-tile[data-tone="agent"] { background-color: var(--aui-tile-agent-bg); color: var(--aui-tile-agent-fg); }
 .aui-root .aui-tool-tile[data-tone="mcp"]   { background-color: var(--aui-tile-mcp-bg);   color: var(--aui-tile-mcp-fg); }
+.aui-root .aui-tool-tile[data-tone="plan"]  { background-color: var(--aui-tile-plan-bg);  color: var(--aui-tile-plan-fg); }
 .aui-root .aui-tool-tile-failed {
   position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
   background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);
@@ -564,6 +566,36 @@
    hidden, except those that need the user (running, awaiting approval, failed). */
 .aui-root .aui-tool-run[data-open="false"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool:not([data-tool-attention="true"]) {
   display: none;
+}
+/* 0.5.8.9005: tool chains (prototype B). A sub-agent's card is indented 16 px per
+   level and draws one 1 px rail under each ancestor's icon (tile centre = 11 px into
+   its level). Cards of an open merged run indent a further 24 px and hang on a rail
+   from the run header's icon. Rails reach 8 px up so they bridge the row gap. */
+.aui-root { --aui-tool-rail: #D5DAE2; }
+.aui-root .aui-shiny-tool {
+  position: relative;
+  padding-inline-start: calc(var(--aui-tool-depth, 0) * 16px + var(--aui-tool-run-indent, 0px));
+}
+.aui-root .aui-tool-run-trigger {
+  position: relative;
+  padding-inline-start: calc(var(--aui-tool-depth, 0) * 16px);
+}
+.aui-root .aui-shiny-tool[style*="--aui-tool-depth"]::before,
+.aui-root .aui-tool-run-trigger[style*="--aui-tool-depth"]::before {
+  content: ""; position: absolute; pointer-events: none;
+  left: 0; top: -8px; bottom: 0; width: calc(var(--aui-tool-depth) * 16px);
+  background: repeating-linear-gradient(to right, var(--aui-tool-rail) 0 1px, transparent 1px 16px)
+    11px 0 / calc(var(--aui-tool-depth) * 16px) 100% no-repeat;
+}
+.aui-root .aui-tool-run[data-open="true"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool,
+.aui-root [data-tool-run-open="true"] .aui-shiny-tool {
+  --aui-tool-run-indent: 24px;
+}
+.aui-root .aui-tool-run[data-open="true"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool::after,
+.aui-root [data-tool-run-open="true"] .aui-shiny-tool::after {
+  content: ""; position: absolute; pointer-events: none;
+  left: calc(var(--aui-tool-depth, 0) * 16px + 11px); top: -8px; bottom: 0;
+  border-inline-start: 1px solid var(--aui-tool-rail);
 }
 /* The run header and a card header scale with the assistant text size, like the cards. */
 [data-slot="aui_assistant-message-content"] .aui-tool-run-trigger {

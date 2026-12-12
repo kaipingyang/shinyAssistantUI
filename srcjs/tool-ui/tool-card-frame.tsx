@@ -476,7 +476,8 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       data-tool-depth={depth}
       data-tool-name={toolName}
       data-tool-attention={triggerStatus?.type === "running" || showApproval || decision !== null || cardFailed ? "true" : undefined}
-      style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
+      // 0.5.8.9005: indentation and the rails are drawn in CSS from --aui-tool-depth.
+      style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
     >
       {(isServerTool || ToolIcon || (filePath && onOpenFile)) && (
         <div className="mb-1 flex items-center gap-1.5">

@@ -127,7 +127,7 @@ main <- function() {
     "JSON.stringify([...document.querySelectorAll('[data-tool-depth]')].map(e=>Number(e.dataset.toolDepth)))===JSON.stringify([0,1,1,2])"
   )))
   check("nested cards have increasing visual indentation", isTRUE(value(
-    "(()=>{const rows=[...document.querySelectorAll('[data-tool-depth]')];return parseFloat(getComputedStyle(rows[1]).marginInlineStart)>0&&parseFloat(getComputedStyle(rows[3]).marginInlineStart)>parseFloat(getComputedStyle(rows[1]).marginInlineStart)})()"
+    "(()=>{const rows=[...document.querySelectorAll('[data-tool-depth]')];return parseFloat(getComputedStyle(rows[1]).paddingInlineStart)>0&&parseFloat(getComputedStyle(rows[3]).paddingInlineStart)>parseFloat(getComputedStyle(rows[1]).paddingInlineStart)})()"
   )))
   value("document.querySelectorAll('[data-slot=tool-fallback-trigger][aria-expanded=false]').forEach(e=>e.click());true")
   check("synthetic tool results are readable", wait_for(

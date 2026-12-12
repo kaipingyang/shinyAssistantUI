@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9005
+
+- **调用链展开后有缩进和竖线**：子代理的工具卡每层缩进 16 px，每一层都有一条 1 px 浅色竖线从上级图标正下方往下延伸；合并的 `Tool ×N` 展开后，子条目再缩进一级，挂在组头图标下的竖线上。多层嵌套时能一眼看出哪些步骤属于哪个子代理、哪一组。
+- **新图标按用途上色**：后台进程类（TaskStop / KillShell、BashOutput / TaskOutput、Monitor）和 worktree 用 Bash 的石板灰；SendMessage、ListAgents、Workflow 用 Agent 的紫；Skill 用 MCP 的绿；ToolSearch 用 Read 的蓝；Artifact、DesignSync 用 Web 的青；计划模式与任务清单（含 TodoWrite）新加一种偏灰的青蓝。AskUserQuestion、PushNotification、Cron* 保持默认灰。
+
 # shinyAssistantUI 0.5.8.9004
 
 - **更多内置工具有了自己的图标**：ToolSearch、TaskStop / KillShell、Monitor、BashOutput / TaskOutput、SendMessage、ListAgents、Skill、AskUserQuestion、Enter/ExitPlanMode、Enter/ExitWorktree、Cron*、PushNotification、Workflow、DesignSync、Artifact、TaskCreate/Update/List 以前都画成扳手，现在各有图标（方块颜色仍按类别）。合并的 `Tool ×N` 行同样生效。认不出的工具仍是扳手。

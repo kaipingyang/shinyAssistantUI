@@ -6,7 +6,7 @@
 // running, awaiting approval, or failed (CSS on [data-tool-attention]).
 // Two places use it: ToolRun for several tool calls inside one message, and the
 // run header in the first of several single-tool messages (thread.tsx).
-import { useState, type FC, type ReactNode } from "react";
+import { useState, type CSSProperties, type FC, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
@@ -53,7 +53,7 @@ export const ToolRunHeader: FC<{
       aria-expanded={open}
       aria-label={`${toolHeaderName(name)} ×${count}`}
       onClick={onToggle}
-      style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
+      style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as CSSProperties) : undefined}
       className="aui-tool-run-trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full items-center gap-2 py-1 text-sm transition-colors"
     >
       <ToolKindTile kind={toolKind(name)} name={name} running={running} failed={failed > 0} />

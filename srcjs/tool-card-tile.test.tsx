@@ -25,7 +25,7 @@ describe("LOCAL-004 tool kind tile", () => {
     expect(toolTileTone("web")).toBe("web");
     expect(toolTileTone("agent")).toBe("agent");
     expect(toolTileTone("mcp")).toBe("mcp");
-    expect(toolTileTone("todo")).toBe("other");
+    expect(toolTileTone("todo")).toBe("plan");
     expect(toolTileTone("other")).toBe("other");
   });
 
@@ -132,8 +132,20 @@ describe("built-in tools without a kind get their own icon", () => {
         status: { type: "complete" }, artifact: {},
       });
       expect(iconClass(view.container)).not.toContain("lucide-wrench");
-      expect(tileOf(view.container)?.getAttribute("data-tone")).toBe("other");
     });
+
+  it.each([
+    ["TaskStop", "shell"], ["Monitor", "shell"], ["EnterWorktree", "shell"],
+    ["SendMessage", "agent"], ["Workflow", "agent"], ["Skill", "mcp"], ["ToolSearch", "read"],
+    ["Artifact", "web"], ["EnterPlanMode", "plan"], ["TaskList", "plan"], ["TodoWrite", "plan"],
+    ["AskUserQuestion", "other"], ["PushNotification", "other"], ["CronCreate", "other"],
+  ])("%s takes the %s tile colour", (name, tone) => {
+    const view = card({
+      toolName: name, toolCallId: `c-${name}`, args: {}, argsText: "{}", result: "ok",
+      status: { type: "complete" }, artifact: {},
+    });
+    expect(tileOf(view.container)?.getAttribute("data-tone")).toBe(tone);
+  });
 
   it("keeps the wrench for unknown tools and the kind icon for known kinds", () => {
     const other = card({ toolName: "SomethingNew", toolCallId: "u1", args: {}, argsText: "{}",

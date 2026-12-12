@@ -164,7 +164,7 @@ export const toolIcon = (kind: ToolKind, name?: string): React.ElementType =>
   (name ? TOOL_NAME_ICONS[name] : undefined) ?? TOOL_KIND_ICONS[kind];
 
 /** LOCAL-004: tile colour family per tool kind (colours live in globals.css). */
-export type ToolTileTone = "shell" | "read" | "edit" | "web" | "agent" | "mcp" | "other";
+export type ToolTileTone = "shell" | "read" | "edit" | "web" | "agent" | "mcp" | "plan" | "other";
 
 const TILE_TONE_BY_KIND: Record<ToolKind, ToolTileTone> = {
   terminal: "shell",
@@ -175,11 +175,28 @@ const TILE_TONE_BY_KIND: Record<ToolKind, ToolTileTone> = {
   web: "web",
   agent: "agent",
   mcp: "mcp",
-  todo: "other",
+  todo: "plan",
   other: "other",
 };
 
-export const toolTileTone = (kind: ToolKind): ToolTileTone => TILE_TONE_BY_KIND[kind] ?? "other";
+/**
+ * Tools without a kind of their own take the colour of the family they belong to
+ * (0.5.8.9005). Tools that address the user (AskUserQuestion, PushNotification,
+ * Cron*) stay grey on purpose.
+ */
+const TILE_TONE_BY_NAME: Record<string, ToolTileTone> = {
+  TaskStop: "shell", KillShell: "shell", KillBash: "shell", BashOutput: "shell", TaskOutput: "shell",
+  Monitor: "shell", EnterWorktree: "shell", ExitWorktree: "shell",
+  SendMessage: "agent", ListAgents: "agent", Workflow: "agent",
+  Skill: "mcp",
+  ToolSearch: "read",
+  Artifact: "web", DesignSync: "web",
+  EnterPlanMode: "plan", ExitPlanMode: "plan",
+  TaskCreate: "plan", TaskUpdate: "plan", TaskList: "plan", TaskGet: "plan",
+};
+
+export const toolTileTone = (kind: ToolKind, name?: string): ToolTileTone =>
+  (name ? TILE_TONE_BY_NAME[name] : undefined) ?? TILE_TONE_BY_KIND[kind] ?? "other";
 
 /**
  * LOCAL-004: the kind icon in a small light tile tinted by kind. Running → the
@@ -209,7 +226,7 @@ export function ToolKindTile({
       aria-hidden
       data-slot="aui_tool_tile"
       data-tool-kind={kind}
-      data-tone={toolTileTone(kind)}
+      data-tone={toolTileTone(kind, name)}
       data-state={state}
       className={cn("aui-tool-tile", className)}
     >
