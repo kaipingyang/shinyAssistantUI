@@ -569,3 +569,11 @@ pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 non
 RStudio 还原旧 Viewer 地址（`system error 111 (Connection refused)`），之后再无请求。改为首次 4 s，未回来按 15/30/60 s、之后每 60 s 重试，
 最多 2 h；页面回来/Quit/Viewer 被占用（主会话 `.skipped` 回执）/到上限即停。Job 面板每步带 UTC 时间，生命周期事件
 `viewer_restore_request/back/stop`；插件自己的显示写进 `logs/viewer.log`。门禁 `verify_viewer_restore.R`（Pod）。
+
+### OPT-053 右侧抽屉文件预览　【完成，P2；LOCAL-016；0.5.8.9003】
+用户确认原型（2026-12-10）。点文件名照旧在 RStudio 打开；工具卡眼睛按钮与回复末尾“本轮改动的文件”卡片打开抽屉 Files 标签。
+协议：输入 `<id>_file_preview`、消息 `<id>:file-preview`（按 requestId 对应，带 threadId/project），`assistantUIServer(file_preview_reader=)` 默认关闭、插件启用；
+R 端 `.file_preview_read()` 复用 `.addin_resolve_file_path`，限项目内、512 KB / 5000 行、NUL 判二进制、图片 ≤ 2 MB 转 data URI。
+改动对比由工具参数计算（`srcjs/file-preview.ts` 的 LCS 行对比），不读磁盘历史。文件引用确认对项目外绝对路径也返回已确认，眼睛按钮因此另判项目内。
+未做：只认 Read/Edit/Write/MultiEdit/NotebookEdit/NotebookRead 这些工具名，其他后端工具名不同时不显示眼睛、不进卡片；大文件只截断，不分页。
+

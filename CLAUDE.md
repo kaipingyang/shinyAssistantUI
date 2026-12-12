@@ -147,6 +147,12 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `[ADDIN]` 输出 + 生命周期事件 `viewer_restore_request/back/stop`（attempt、next_secs、reason）。`.viewer_restore_own(url=, kind=)` 把插件自己的显示写进
   `logs/viewer.log`（经 tracker 时不重复）。`/proc/.../children` 警告按用户要求保留。真实 RStudio 用例只在 Workbench Pod 上跑。
 
+- **抽屉文件预览（0.5.8.9003，LOCAL-016）**：`assistantUIServer(file_preview_reader=)`（默认 NULL；插件传 `.file_preview_read` + `.addin_resolve_file_path`），
+  输入 `<id>_file_preview` → 消息 `<id>:file-preview`（requestId 对应），config `file_preview_protocol = 1`。前端 `srcjs/file-preview.ts`（纯逻辑：行对比、
+  `turnFileChanges` 按消息数组缓存、`createFilePreviewClient`）+ `components/assistant-ui/file-preview-ui.tsx`（眼睛按钮、`TurnFilesCard`、`FilesTab`，抽屉标签 `files`）。
+  **点文件名的打开行为不动**；眼睛按钮要求文件引用已确认**且**确认路径在当前项目内（`insideProject`；文件引用确认对项目外绝对路径也会返回已确认）。
+  本轮改动卡片挂在 `AssistantMessage`，运行中的最后一轮返回 null。门禁 `verify_file_preview.R`（假 CLI `fixtures/claude_file_preview.py`，只在 Pod 上跑）。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

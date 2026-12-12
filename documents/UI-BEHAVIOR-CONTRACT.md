@@ -168,3 +168,12 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 2. The Background Job prints `[ADDIN] shinyAssistantUI <version> · <addin> · <library label>` after "Listening on". Settings ends with the same text in muted type and a copy button; the Quit confirmation shows it too. A library is named by a label (Home library, a configured label, other library), never by its path.
 3. Every quick popover (Background activity, MCP servers, Context usage, Performance) has a fixed header: title on the left, "Open in panel →" on the right as a blue pill on a light-blue ground. Only the body below the header scrolls.
 4. Tool tiles: Edit / Write are indigo; Agent stays a visibly different purple.
+
+## File preview in the drawer (LOCAL-016, 0.5.8.9003; gate `verify_file_preview.R`)
+
+1. Clicking a file name or path anywhere still opens it in RStudio, exactly as before. Previewing is a separate control.
+2. Read / Edit / Write / MultiEdit / NotebookEdit cards with a path get an eye button (aria-label "Preview <file>") at the right of the title row, only for files the backend confirmed and that lie inside the current project. It opens the drawer's **Files** tab.
+3. The Files tab shows a type tile, the file name and full path, a "完整内容 / 本轮改动" toggle (the second only when the turn changed the file), "在 RStudio 打开 ↗" (the same on_open_file path), line numbers with highlighting and the turn's written lines marked, and "最近查看" chips (at most 4). The diff is built from the tool-call arguments, never from disk history.
+4. `.html` files add a "渲染" view in `<iframe sandbox="">` (no scripts); source stays the default. Images show inline; binary files or files over 512 KB show a note and "在 RStudio 打开"; text over 5000 lines is cut with a note.
+5. After a reply ends (never while it runs) the turn's last message lists "本轮改动的文件": tile, file name (opens in RStudio), directory, +/− counts or "新建 +N", and "预览 ↗" (opens the diff). More than 5 files fold into "还有 N 个文件". Reopening the conversation from history shows the same card.
+6. The R reader (`assistantUIServer(file_preview_reader=)`, off unless set; the addins set it) reads only readable regular files inside the project, follows no symlink out of it, and answers every request by requestId with either content or an explicit error.
