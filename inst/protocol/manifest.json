@@ -156,6 +156,13 @@
       ],
       "note": ""
     },
+    "file-preview": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, or error code."
+    },
     "file-references": {
       "direction": "r_to_js",
       "js": [
@@ -535,6 +542,13 @@
         "bridge.ts"
       ],
       "note": ""
+    },
+    "file_preview": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Files tab read request {version, requestId, threadId, path, project}; only when config file_preview_protocol is 1 (file_preview_reader set)."
     },
     "files_pane_follow": {
       "direction": "js_to_r",

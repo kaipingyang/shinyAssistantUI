@@ -39,6 +39,7 @@ import {
   InspectorDrawer, InspectorProvider, InspectorToggleButton, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
   type InspectorTab,
 } from "./inspector";
+import { FilePreviewContext, FilesTab, useFilePreviewStore, type FilePreviewOpenOptions } from "./components/assistant-ui/file-preview-ui";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
 import { PerformanceTab } from "./performance-orb";
 import { ShinyMcpTab } from "./components/assistant-ui/mcp-status";
@@ -113,6 +114,9 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   if (rt.mcp) inspectorTabs.push("mcp");
   if (rt.artifacts.length > 0) inspectorTabs.push("artifacts");
   if (rt.performanceOrbController) inspectorTabs.push("performance");
+  // 0.5.8.9003 (LOCAL-016): Files tab, shown once a file has been previewed.
+  const filePreview = useFilePreviewStore(rt.filePreviewEnabled ? rt.filePreviewClient : undefined, rt.filePreviewScope);
+  if (rt.filePreviewEnabled && filePreview.state.current) inspectorTabs.push("files");
   const inspector = useInspectorState(inspectorTabs);
   const inspectorMode = useInspectorMode(rootRef);
   // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
@@ -121,6 +125,23 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     if (rt.activeArtifactId) openInspectorTab("artifacts");
   }, [rt.activeArtifactId, openInspectorTab]);
   useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
+  const openFilePreview = filePreview.open;
+  const resetFilePreview = filePreview.reset;
+  const pendingFilesTab = useRef(false);
+  const filePreviewApi = useMemo(() => ({
+    enabled: rt.filePreviewEnabled,
+    project: rt.filePreviewScope.project,
+    open: (path: string, options?: FilePreviewOpenOptions) => { openFilePreview(path, options); pendingFilesTab.current = true; },
+  }), [rt.filePreviewEnabled, rt.filePreviewScope.project, openFilePreview]);
+  // The tab exists only after the first open, so switch to it after that render.
+  useEffect(() => {
+    if (pendingFilesTab.current && inspectorTabs.includes("files")) {
+      pendingFilesTab.current = false;
+      openInspectorTab("files");
+    }
+  });
+  // A different conversation starts with an empty Files tab.
+  useEffect(() => { resetFilePreview(); }, [rt.currentThreadId, resetFilePreview]);
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
   const connection = useConnectionRecovery(
     config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
@@ -333,6 +354,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
       <ShinyConfigContext.Provider value={cfgValue}>
         <MessageJumpContext.Provider value={jumpStore}>
         <InspectorProvider value={inspector}>
+        <FilePreviewContext.Provider value={filePreviewApi}>
         <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
           <ConnectionLostBanner recovery={connection} />
@@ -397,10 +419,13 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
           <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
             ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
             : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
+            : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
+                openRecent={(path) => filePreview.open(path)} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />
         </div>
+        </FilePreviewContext.Provider>
         </InspectorProvider>
         </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />

@@ -1014,6 +1014,16 @@
           .addin_resolve_file_path(path, target, peek)
         }
       } else NULL,
+      # 0.5.8.9003 (LOCAL-016): the inspector's Files tab reads project files only.
+      file_preview_reader = function(path, thread_id = NULL, project = NULL) {
+        target <- project_for(thread_id, project)
+        peek <- if (isTRUE(workspace)) {
+          function() workspace_index_peek(target)
+        } else workspace_index_peek
+        .file_preview_read(path, target, resolve = function(path, project) {
+          .addin_resolve_file_path(path, project, peek)
+        })
+      },
       on_run_in_console = if (requireNamespace("rstudioapi", quietly = TRUE) &&
                               isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),
                                               error = function(e) FALSE))) {

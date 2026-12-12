@@ -11,7 +11,7 @@ import {
 import { PanelRightOpen, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type InspectorTab = "activity" | "artifacts" | "context" | "mcp" | "performance";
+export type InspectorTab = "activity" | "artifacts" | "context" | "files" | "mcp" | "performance";
 export type InspectorMode = "push" | "overlay" | "full";
 
 export const INSPECTOR_WIDTH = 360;
@@ -124,7 +124,9 @@ export function useReadingAnchorOnResize(rootRef: RefObject<HTMLElement | null>,
   }, [layoutKey, rootRef]);
 }
 
-const LABELS: Record<InspectorTab, string> = { activity: "Activity", artifacts: "Artifacts", context: "Context", mcp: "MCP", performance: "Performance" };
+const LABELS: Record<InspectorTab, string> = { activity: "Activity", artifacts: "Artifacts", context: "Context", files: "Files", mcp: "MCP", performance: "Performance" };
+// Plan 200 / 0.5.8.9003: documents and file previews need more room than a status list.
+const WIDE_TABS = new Set<InspectorTab>(["artifacts", "files"]);
 
 export const InspectorDrawer: FC<{
   api: InspectorApi;
@@ -149,14 +151,14 @@ export const InspectorDrawer: FC<{
       data-slot="aui_inspector"
       data-mode={mode}
       data-tab={api.tab}
-      data-width={api.tab === "artifacts" ? "wide" : "normal"}
+      data-width={WIDE_TABS.has(api.tab) ? "wide" : "normal"}
       className={cn(
         "aui-inspector bg-background flex min-h-0 flex-col border-s border-border",
         mode === "push" && "relative shrink-0",
         mode === "overlay" && "absolute inset-y-0 end-0 z-40 shadow-2xl",
         mode === "full" && "absolute inset-0 z-40",
       )}
-      style={mode === "full" ? undefined : { width: api.tab === "artifacts" ? ARTIFACTS_WIDTH : INSPECTOR_WIDTH }}
+      style={mode === "full" ? undefined : { width: WIDE_TABS.has(api.tab) ? ARTIFACTS_WIDTH : INSPECTOR_WIDTH }}
     >
       <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Inspector tabs">
         {api.available.map((tab) => (
@@ -186,7 +188,7 @@ export const InspectorDrawer: FC<{
           <XIcon className="size-4" />
         </button>
       </div>
-      <div className={cn("min-h-0 flex-1", api.tab === "artifacts" ? "overflow-hidden" : "overflow-y-auto p-2")}
+      <div className={cn("min-h-0 flex-1", WIDE_TABS.has(api.tab) ? "overflow-hidden" : "overflow-y-auto p-2")}
         role="tabpanel" data-slot="aui_inspector_body">
         {render(api.tab)}
       </div>

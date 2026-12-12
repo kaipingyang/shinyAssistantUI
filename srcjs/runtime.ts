@@ -107,6 +107,7 @@ import { adoptLocalAliases, projectLabel, reuseThreadMetadata, sessionsToWorkspa
 import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-tool-result";
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
+import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
 import { createFileOpenClient } from "./file-open";
 import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
@@ -409,6 +410,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onFileReferences((data) => fileReferenceClient.current.accept(data));
   }
   useEffect(() => () => fileReferenceClient.current.clear(), []);
+  // 0.5.8.9003 (LOCAL-016): file content for the inspector's Files tab.
+  const filePreviewClient = useRef<FilePreviewClient>(null!);
+  if (!filePreviewClient.current) {
+    filePreviewClient.current = createFilePreviewClient((request) => bridge.current.requestFilePreview(request));
+    bridge.current.onFilePreview((data) => filePreviewClient.current.accept(data));
+  }
+  useEffect(() => () => filePreviewClient.current.clear(), []);
   const fileOpenClient = useRef<ReturnType<typeof createFileOpenClient>>(null!);
   if (!fileOpenClient.current) {
     fileOpenClient.current = createFileOpenClient((request) => bridge.current.sendOpenFile(
@@ -4289,6 +4297,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,
     fileOpeningEnabled, fileReferences,
+    filePreviewEnabled: config?.file_preview_protocol === 1,
+    filePreviewClient: filePreviewClient.current,
+    filePreviewScope: { threadId: currentThreadId, project: projectForThreadId(currentThreadId) || workingDir || undefined },
     runInConsole, consoleRunEnabled,
     invokeAction, permissionMode, thinking, model, mcp, contextView,
     blockingAction: blockingActions[currentThreadId],

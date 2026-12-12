@@ -71,7 +71,8 @@ assistantUIServer(
   max_concurrent_runs = 1L,
   diagnostics = NULL,
   file_reference_resolver = NULL,
-  keep_runs_on_disconnect = FALSE
+  keep_runs_on_disconnect = FALSE,
+  file_preview_reader = NULL
 )
 }
 \arguments{
@@ -466,6 +467,12 @@ handler supports it, a reply that is running when the page goes away (the
 page is reloaded or the Viewer is cleared) keeps running; a page opened
 later shows it. Only Stop or ending the app cancels it. Handlers that do not
 support it keep the previous behaviour (the reply is cancelled).}
+
+\item{file_preview_reader}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
+returning a list describing a file for the inspector's Files tab (\code{ok}, \code{kind}
+(\code{"text"}, \code{"image"}, \code{"binary"}, \code{"too_large"}), \code{content}, \code{lines},
+\code{truncated}, \code{dataUri}, or \code{error}). When supplied, tool cards show a preview
+button next to confirmed file paths. The Claude addin reads project files only.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

@@ -3,6 +3,8 @@
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
+import { PreviewFileButton } from "@/components/assistant-ui/file-preview-ui";
+import { PREVIEW_TOOLS, fileChangesFromParts } from "@/file-preview";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
 import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
@@ -280,6 +282,10 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     card.toolCallId,
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  // 0.5.8.9003 (LOCAL-016): this call's own change, for the Files tab's diff view.
+  const previewChange = useMemo(() => fileChangesFromParts([{
+    type: "tool-call", toolName, args: card.args, result, isError: cardFailed,
+  }])[0], [toolName, card.args, result, cardFailed]);
   // Plan 179 (OPT-005): large args / html-table-image results arrive as descriptors.
   const lazyArgsDescriptor = isLazyToolResultDescriptor(ann?.lazyArgs) &&
     ann.lazyArgs.toolCallId === `${card.toolCallId}::args`
@@ -500,6 +506,9 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                 <><ExternalLinkIcon className="size-3 shrink-0" /><span className="aui-tool-file-path break-all text-start">{filePath}</span></>
               )}
             </button>
+          )}
+          {filePath && onOpenFile && PREVIEW_TOOLS.has(toolName) && (
+            <PreviewFileButton path={filePath} change={previewChange} />
           )}
         </div>
       )}

@@ -4,6 +4,7 @@
 import type { LazyToolResultChunk, LazyToolResultRequest } from "./lazy-tool-result";
 import type { DiagnosticsBatch } from "./diagnostics";
 import type { FileReferenceRequest } from "./file-reference";
+import type { FilePreviewRequest } from "./file-preview";
 
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
@@ -208,6 +209,9 @@ export interface ShinyBridge {
   onFileOpenResult: (handler: (data: unknown) => void) => void;
   resolveFiles: (request: FileReferenceRequest) => void;
   onFileReferences: (handler: (data: unknown) => void) => void;
+  /** 0.5.8.9003: ask R for a file's content for the Files tab. */
+  requestFilePreview: (request: FilePreviewRequest) => void;
+  onFilePreview: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
   sendDeleteSession: (sessionId: string, project?: string) => void;
@@ -282,6 +286,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   let loadThreadHandler: ((data: HistoryLoadPayload) => void) | null = null;
   let toolResultChunkHandler: ((data: LazyToolResultChunk) => void) | null = null;
   let fileReferencesHandler: ((data: unknown) => void) | null = null;
+  let filePreviewHandler: ((data: unknown) => void) | null = null;
   let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
   // 缓冲最后一条，onSessions() 注册时立即回放
@@ -323,6 +328,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   // 注册一次，内部路由到对应 threadId 的回调
   Shiny.addCustomMessageHandler(`${inputId}:file-references`, (data) => fileReferencesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-open-result`, (data) => fileOpenResultHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:file-preview`, (data) => filePreviewHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
     routeCallback(d.threadId)?.onChunk(d.text);
@@ -560,6 +566,12 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onFileReferences(handler) {
       fileReferencesHandler = handler;
+    },
+    requestFilePreview(request) {
+      Shiny.setInputValue(`${inputId}_file_preview`, request, { priority: "event" });
+    },
+    onFilePreview(handler) {
+      filePreviewHandler = handler;
     },
 
     sendRunInConsole(code, threadId, project) {

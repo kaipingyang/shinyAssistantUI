@@ -209,6 +209,11 @@
 #'   Defaults to checking explicit paths or paths relative to `working_dir` when
 #'   `on_open_file` is supplied. The Claude addin also uses its warm workspace index.
 #'   It must not read file contents or build a recursive index.
+#' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL)`
+#'   returning a list describing a file for the inspector's Files tab (`ok`, `kind`
+#'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
+#'   `truncated`, `dataUri`, or `error`). When supplied, tool cards show a preview
+#'   button next to confirmed file paths. The Claude addin reads project files only.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -407,7 +412,8 @@ assistantUIServer <- function(id, handler,
                               max_concurrent_runs = 1L,
                               diagnostics       = NULL,
                               file_reference_resolver = NULL,
-                              keep_runs_on_disconnect = FALSE) {
+                              keep_runs_on_disconnect = FALSE,
+                              file_preview_reader = NULL) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -430,6 +436,10 @@ assistantUIServer <- function(id, handler,
   force(on_rename)
   force(on_open_file)
   force(file_reference_resolver)
+  force(file_preview_reader)
+  if (!is.null(file_preview_reader) && !is.function(file_preview_reader)) {
+    stop("`file_preview_reader` must be a function or NULL.", call. = FALSE)
+  }
   if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
     stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
   }
@@ -708,6 +718,8 @@ assistantUIServer <- function(id, handler,
     config$file_open_protocol <- 1L
     config$file_reference_protocol <- 1L
   }
+  # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
+  if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
   if (diagnostics_active) {
     config$diagnostics <- list(
       version = 2L,
@@ -1589,6 +1601,35 @@ assistantUIServer <- function(id, handler,
         return()
       }
       file_reference_queue$submit(msg)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # 0.5.8.9003 (LOCAL-016): the Files tab asks for a file's content. One reply per
+  # requestId; a reader error is sent back as `read_failed`, never swallowed.
+  if (is.function(file_preview_reader)) {
+    preview_string <- function(value) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_file_preview")]], {
+      msg <- session$input[[paste0(input_id, "_file_preview")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !preview_string(msg$requestId) || !preview_string(msg$threadId) ||
+          !preview_string(msg$path) || (!is.null(msg$project) && !preview_string(msg$project))) {
+        warning("Invalid file-preview request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        .call_compatible_callback(file_preview_reader, list(
+          path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir
+        )),
+        error = function(e) list(ok = FALSE, error = "read_failed", detail = conditionMessage(e))
+      )
+      if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed", detail = "Invalid reader result.")
+      if (session_finalized) return()
+      session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+        result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+      ))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
   # 代码块"Run in Console" → 在用户的活 R 会话执行,并把捕获结果回传前端(喂给 Claude)。

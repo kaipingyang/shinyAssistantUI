@@ -32,6 +32,8 @@ import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/t
 import { renderDataPart } from "@/generative/data-ui";
 import { A2uiRuntimeView } from "@/a2ui/render";
 import { useFooterHeightVar } from "@/footer-height-var";
+import { turnFileChanges } from "@/file-preview";
+import { TurnFilesCard } from "./file-preview-ui";
 import {
   classifyCanonicalPart,
   normalizeCanonicalA2uiPart,
@@ -1335,6 +1337,11 @@ const AssistantMessage: FC = () => {
   ));
   const runInfo = useMemo(() => (runKey ? JSON.parse(runKey) as RunInfo : null), [runKey]);
   const runOpen = useRunOpen(runInfo?.run);
+  // 0.5.8.9003: the turn's last row lists the files its successful Edit/Write calls changed.
+  const turnChanges = useAuiState((s) => turnFileChanges(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    s.thread.messages as any, s.message.id, s.thread.isRunning,
+  ));
   const {
     assistantTextSize = "medium",
     currentThreadId,
@@ -1517,6 +1524,7 @@ const AssistantMessage: FC = () => {
           }}
         </MessagePrimitive.GroupedParts>
         <MessageError />
+        <TurnFilesCard changes={turnChanges} />
       </div>
 
       {showFooter && (
