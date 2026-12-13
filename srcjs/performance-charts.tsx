@@ -25,8 +25,8 @@ export function StatusIcon({ status }: { status: PerfStatus }) {
   if (status === "warning") return (
     <svg viewBox="0 0 16 16" aria-hidden="true" data-shape="triangle">
       <path d="M8 1.2l6.8 12.2H1.2z" fill="currentColor" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-      <path d="M8 6v3.6" stroke="var(--aui-perf-surface)" strokeWidth="1.7" strokeLinecap="round" />
-      <circle cx="8" cy="11.6" r="1" fill="var(--aui-perf-surface)" />
+      <path d="M8 6v3.6" stroke="var(--aui-perf-warn-mark, var(--aui-perf-surface))" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="8" cy="11.6" r="1" fill="var(--aui-perf-warn-mark, var(--aui-perf-surface))" />
     </svg>
   );
   if (status === "critical") return (

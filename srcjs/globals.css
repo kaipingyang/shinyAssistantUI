@@ -654,15 +654,18 @@
 .aui-root .aui-panel-resizer:focus-visible { outline: none; }
 
 /* 0.5.8.9014: Performance view (quick popover + drawer tab), from the approved prototype.
-   Status colours: Normal = MCP green, Warning = calm blue, Critical = red; every status
-   also has its own icon shape and word. */
+   Status colours: Normal = MCP green, Warning = amber, Critical = red; every status
+   also has its own icon shape and word. 0.5.8.9015: Warning moved from blue to amber.
+   The amber mark (#d99100) is much lighter than the red, so the pair stays apart under
+   deutan/protan simulation (dataviz validator: ΔE 17 deutan, 22 normal vision); chip text
+   uses a darker amber ink (5.6:1 on the chip background) and the triangle's "!" is dark. */
 .aui-root {
   --aui-perf-surface: #ffffff; --aui-perf-surface-2: #f6f7f9; --aui-perf-border: #e3e6ea;
   --aui-perf-fg: #1f2329; --aui-perf-muted: #5b6474; --aui-perf-faint: #8a93a0;
   --aui-perf-grid: #e7e9ec; --aui-perf-axis: #c4c9d0; --aui-perf-spark: #9aa1ac; --aui-perf-spark-end: #3d4656;
   --aui-perf-track: #eef0f3; --aui-perf-ref: #5b6474;
   --aui-perf-ok: #0f7a5c; --aui-perf-ok-bg: #def5ee;
-  --aui-perf-warn: #3b6fd4; --aui-perf-warn-bg: #e6edfb;
+  --aui-perf-warn: #d99100; --aui-perf-warn-bg: #fdf0d5; --aui-perf-warn-ink: #8a5300; --aui-perf-warn-mark: #1f2329;
   --aui-perf-crit: #c62f2f; --aui-perf-crit-bg: #fde7e7;
   --aui-perf-unknown: #5b6474; --aui-perf-unknown-bg: #eef0f3;
   --aui-perf-anon: #6a4ce2; --aui-perf-file: #f47230; --aui-perf-file-in: #f9b796; --aui-perf-other: #9aa1ac;
@@ -671,8 +674,8 @@
   --aui-perf-surface: #1b1d21; --aui-perf-surface-2: #22252a; --aui-perf-border: #30343a;
   --aui-perf-fg: #e8eaed; --aui-perf-muted: #a2a9b4; --aui-perf-faint: #7d8591; --aui-perf-grid: #2c3036;
   --aui-perf-axis: #474c54; --aui-perf-spark: #6c7480; --aui-perf-spark-end: #d5d9df; --aui-perf-track: #2a2e34;
-  --aui-perf-ref: #a2a9b4; --aui-perf-ok: #22a06b; --aui-perf-ok-bg: #143328; --aui-perf-warn: #6f8cf0;
-  --aui-perf-warn-bg: #1d2742; --aui-perf-crit: #f0605d; --aui-perf-crit-bg: #3a1c1c;
+  --aui-perf-ref: #a2a9b4; --aui-perf-ok: #22a06b; --aui-perf-ok-bg: #143328; --aui-perf-warn: #f2b13a;
+  --aui-perf-warn-bg: #3a2a10; --aui-perf-warn-ink: #f2b13a; --aui-perf-warn-mark: #1b1d21; --aui-perf-crit: #f0605d; --aui-perf-crit-bg: #3a1c1c;
   --aui-perf-unknown: #a2a9b4; --aui-perf-unknown-bg: #2a2e34;
   --aui-perf-anon: #9887ef; --aui-perf-file: #e76624; --aui-perf-file-in: #8a4b2c; --aui-perf-other: #6c7480;
 }
@@ -686,7 +689,8 @@
 }
 .aui-root .aui-perf-chip svg { width: 13px; height: 13px; flex: none; }
 .aui-root .aui-perf-chip[data-status="normal"] { background: var(--aui-perf-ok-bg); color: var(--aui-perf-ok); }
-.aui-root .aui-perf-chip[data-status="warning"] { background: var(--aui-perf-warn-bg); color: var(--aui-perf-warn); }
+.aui-root .aui-perf-chip[data-status="warning"] { background: var(--aui-perf-warn-bg); color: var(--aui-perf-warn-ink); }
+.aui-root .aui-perf-chip[data-status="warning"] svg { color: var(--aui-perf-warn); }
 .aui-root .aui-perf-chip[data-status="critical"] { background: var(--aui-perf-crit-bg); color: var(--aui-perf-crit); }
 .aui-root .aui-perf-chip[data-status="unknown"] { background: var(--aui-perf-unknown-bg); color: var(--aui-perf-unknown); }
 .aui-root .aui-perf-chip-small { height: 20px; font-size: 11.5px; font-weight: 500; }

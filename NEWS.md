@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.8.9015
+
+- **性能视图的 Warning 改为琥珀色**（原为沉稳的蓝色，看起来不像警告）。标记色 `#d99100`（三角图标、小卡片左侧色条、折线末端点、条形填充），胶囊底色 `#fdf0d5`、文字用更深的琥珀 `#8a5300`（对胶囊底色 5.6:1），三角里的感叹号改为深色。琥珀比 Critical 红 `#c62f2f` 亮得多，所以正常视觉（ΔE 22）和红绿色弱模拟（deutan ΔE 17）下都能分开；深一些的橙色在红绿色弱下几乎与红色重合（ΔE 约 2），因此没有采用。三角形图标和文字照旧，不只靠颜色区分。深色调色板（当前暂停使用）同步改为 `#f2b13a`。原型 `.claude/artifacts/performance-prototype.html` C 节同步更新；新增 `srcjs/performance-palette.test.ts` 检查色值、与红色的亮度差和文字对比度。
+
 # shinyAssistantUI 0.5.8.9014
 
 - **性能视图按确认过的原型重做**（`.claude/artifacts/performance-prototype.html`）。
