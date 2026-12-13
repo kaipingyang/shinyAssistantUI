@@ -5,6 +5,8 @@ import type { LazyToolResultChunk, LazyToolResultRequest } from "./lazy-tool-res
 import type { DiagnosticsBatch } from "./diagnostics";
 import type { FileReferenceRequest } from "./file-reference";
 import type { FilePreviewRequest } from "./file-preview";
+import type { TaskOutputRequest } from "./task-output";
+import type { TaskLogWireEntry } from "./task-monitor";
 
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
@@ -212,6 +214,9 @@ export interface ShinyBridge {
   /** 0.5.8.9003: ask R for a file's content for the Files tab. */
   requestFilePreview: (request: FilePreviewRequest) => void;
   onFilePreview: (handler: (data: unknown) => void) => void;
+  /** LOCAL-018: ask R for the end of a background shell's output. */
+  requestTaskOutput: (request: TaskOutputRequest) => void;
+  onTaskOutput: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
   sendDeleteSession: (sessionId: string, project?: string) => void;
@@ -261,7 +266,7 @@ export interface ShinyBridge {
   onLoadThread: (handler: (data: HistoryLoadPayload) => void) => void;
   onUsage: (handler: (data: { threadId?: string; costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number }) => void) => void;
   onStateSnapshot: (handler: (data: { threadId?: string; state?: unknown }) => void) => void;
-  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; toolUseId?: string; text?: string; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
+  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; toolUseId?: string; text?: string; entries?: TaskLogWireEntry[]; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
   onRateLimit: (handler: (data: { threadId?: string; status?: string; resetsAt?: string; utilization?: number; type?: string }) => void) => void;
   onStatus: (handler: (data: { threadId?: string; status: string; text?: string }) => void) => void;
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
@@ -287,6 +292,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   let toolResultChunkHandler: ((data: LazyToolResultChunk) => void) | null = null;
   let fileReferencesHandler: ((data: unknown) => void) | null = null;
   let filePreviewHandler: ((data: unknown) => void) | null = null;
+  let taskOutputHandler: ((data: unknown) => void) | null = null;
   let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
   // 缓冲最后一条，onSessions() 注册时立即回放
@@ -329,6 +335,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   Shiny.addCustomMessageHandler(`${inputId}:file-references`, (data) => fileReferencesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-open-result`, (data) => fileOpenResultHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-preview`, (data) => filePreviewHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:task-output`, (data) => taskOutputHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
     routeCallback(d.threadId)?.onChunk(d.text);
@@ -572,6 +579,12 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onFilePreview(handler) {
       filePreviewHandler = handler;
+    },
+    requestTaskOutput(request) {
+      Shiny.setInputValue(`${inputId}_task_output`, request, { priority: "event" });
+    },
+    onTaskOutput(handler) {
+      taskOutputHandler = handler;
     },
 
     sendRunInConsole(code, threadId, project) {

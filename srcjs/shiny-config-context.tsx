@@ -1,5 +1,6 @@
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
+import type { TaskOutputClient } from "./task-output";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
 import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
@@ -192,6 +193,8 @@ export interface ShinyConfigCtx {
   stopTask?: (taskId: string) => void;
   /** Plan 191: background agents/shells for the activity bar (tree + recent). */
   backgroundActivity?: (now: number) => BackgroundActivity;
+  /** LOCAL-018: background shell output tails (Claude handlers only). */
+  taskOutput?: { client: TaskOutputClient; threadId: string };
   /** Plan 191: restored history stopped mid-turn; resumed only after the user agrees. */
   interruptedTurn?: InterruptedTurn | null;
   resumeInterruptedTurn?: () => void;

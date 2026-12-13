@@ -108,6 +108,7 @@ import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-to
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
+import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
 import { createFileOpenClient } from "./file-open";
 import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
@@ -417,6 +418,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onFilePreview((data) => filePreviewClient.current.accept(data));
   }
   useEffect(() => () => filePreviewClient.current.clear(), []);
+  // LOCAL-018: output tails of background shells for the activity rows.
+  const taskOutputClient = useRef<TaskOutputClient>(null!);
+  if (!taskOutputClient.current) {
+    taskOutputClient.current = createTaskOutputClient((request) => bridge.current.requestTaskOutput(request));
+    bridge.current.onTaskOutput((data) => taskOutputClient.current.accept(data));
+  }
+  useEffect(() => () => taskOutputClient.current.clear(), []);
   const fileOpenClient = useRef<ReturnType<typeof createFileOpenClient>>(null!);
   if (!fileOpenClient.current) {
     fileOpenClient.current = createFileOpenClient((request) => bridge.current.sendOpenFile(
@@ -1924,6 +1932,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         subagentType: d.subagentType,
         toolUseId: d.toolUseId,
         text: d.text,
+        entries: d.entries,
         tasks: d.tasks,
       }));
       const activeRunId = activeTaskRunIdsRef.current[tid];
@@ -4463,6 +4472,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     warmingResuming: warmingResumingThreads.has(currentThreadId),        // 该冷启动是否为"恢复历史"
     stopTask,
     backgroundActivity: (now: number) => selectBackgroundActivity(taskMonitorState, currentThreadId, now),
+    taskOutput: config?.task_output_protocol === 1
+      ? { client: taskOutputClient.current, threadId: currentThreadId }
+      : undefined,
     // Plan 192: what Quit addin would stop, across all threads.
     activeReplyCount: usesRunStateProtocol
       ? Object.values(runPhaseMap).filter((phase) => phase === "running" || phase === "connecting" || phase === "queued").length

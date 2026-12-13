@@ -499,6 +499,8 @@ assistantUIServer <- function(id, handler,
   handler_adopt_pending_approval <- attr(handler, "adopt_pending_approval")
   handler_cancel_kept_turn <- attr(handler, "cancel_kept_turn")
   handler_thread_running <- attr(handler, "thread_running")
+  # LOCAL-018: background shell output tails, read on request.
+  handler_task_output <- attr(handler, "task_output")
 
   diagnostics_service <- attr(handler, "diagnostics_service")
   if (!is.list(diagnostics_service) ||
@@ -720,6 +722,7 @@ assistantUIServer <- function(id, handler,
   }
   # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
+  if (is.function(handler_task_output)) config$task_output_protocol <- 1L
   if (diagnostics_active) {
     config$diagnostics <- list(
       version = 2L,
@@ -1629,6 +1632,39 @@ assistantUIServer <- function(id, handler,
       session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
         list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
         result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+      ))
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # LOCAL-018: while a background shell row is open the page asks for the end of
+  # its output (about every 1.5 s, page-driven). The handler reads only the file
+  # the CLI named for that task; the page never sends a path.
+  if (is.function(handler_task_output)) {
+    task_output_string <- function(value, max = 256L) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    task_output_number <- function(value) {
+      is.null(value) || (is.numeric(value) && length(value) == 1L && is.finite(value) && value >= 0)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_task_output")]], {
+      msg <- session$input[[paste0(input_id, "_task_output")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !task_output_string(msg$requestId) || !task_output_string(msg$threadId) ||
+          !task_output_string(msg$taskId, 64L) ||
+          !task_output_number(msg$knownSize) || !task_output_number(msg$knownMtime)) {
+        warning("Invalid task-output request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        handler_task_output(msg$threadId, msg$taskId, known_size = msg$knownSize,
+                            known_mtime = msg$knownMtime),
+        error = function(e) list(ok = FALSE, error = "read_failed")
+      )
+      if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed")
+      if (session_finalized) return()
+      session$sendCustomMessage(paste0(input_id, ":task-output"), c(
+        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, taskId = msg$taskId),
+        result[setdiff(names(result), c("version", "requestId", "threadId", "taskId"))]
       ))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
@@ -2556,7 +2592,8 @@ assistantUIServer <- function(id, handler,
                                   tool_name = NULL, summary = NULL, thread_id = NULL,
                                   run_id = NULL, task_type = NULL, parent_task_id = NULL,
                                   owned_by_subagent = NULL, subagent_type = NULL,
-                                  tasks = NULL, tool_use_id = NULL, text = NULL, ...) {
+                                  tasks = NULL, tool_use_id = NULL, text = NULL,
+                                  entries = NULL, ...) {
   payload <- list(taskId = task_id, kind = kind, description = description,
                   status = status, toolName = tool_name, summary = summary,
                   threadId = thread_id, runId = run_id)
@@ -2566,6 +2603,7 @@ assistantUIServer <- function(id, handler,
   if (!is.null(subagent_type)) payload$subagentType <- subagent_type
   if (!is.null(tool_use_id)) payload$toolUseId <- tool_use_id
   if (identical(kind, "output") && is.character(text) && length(text) == 1L) payload$text <- text
+  if (identical(kind, "log") && is.list(entries)) payload$entries <- unname(entries)
   if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
   payload
 }

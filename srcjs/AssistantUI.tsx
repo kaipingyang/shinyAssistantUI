@@ -266,6 +266,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     stopTask: rt.stopTask,
     // Plan 191: background activity bar and the interrupted-turn notice.
     backgroundActivity: rt.backgroundActivity,
+    taskOutput: rt.taskOutput,
     interruptedTurn: rt.interruptedTurn,
     resumeInterruptedTurn: rt.resumeInterruptedTurn,
     dismissInterruptedTurn: rt.dismissInterruptedTurn,

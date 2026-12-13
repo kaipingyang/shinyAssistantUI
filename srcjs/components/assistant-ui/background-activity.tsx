@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type FC } from "react";
-import { BotIcon, ChevronDownIcon, ChevronUpIcon, TerminalIcon } from "lucide-react";
-import type { AgentGroup, BackgroundActivity, MonitoredTask } from "../../task-monitor";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type FC } from "react";
+import { BotIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, LoaderIcon, TerminalIcon, XIcon } from "lucide-react";
+import { isTaskTerminalStatus, type AgentGroup, type BackgroundActivity, type MonitoredTask } from "../../task-monitor";
+import { useTaskOutputTail } from "../../task-output";
 import { useShinyConfig } from "../../shiny-config-context";
 import { useInspector } from "../../inspector";
 import { countPendingApprovals } from "../../helpers";
@@ -113,6 +114,134 @@ export const TaskOutput: FC<{ task: MonitoredTask; now: number }> = ({ task, now
   );
 };
 
+/** Keep a log box pinned to its end unless the user scrolled up. */
+function useFollowEnd<T extends HTMLElement>(dependency: unknown) {
+  const ref = useRef<T>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    const element = ref.current;
+    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [dependency]);
+  const onScroll = () => {
+    const element = ref.current;
+    if (element) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+  };
+  return { ref, onScroll };
+}
+
+const logBoxClass = "!mx-0 !mb-0 !mt-1 max-h-48 overflow-y-auto rounded-md bg-muted/50 p-2 text-xs leading-5 text-foreground";
+
+/** LOCAL-018: a sub-agent's tool calls (name, short argument, ok / failed) and its text. */
+export const AgentLog: FC<{ task: MonitoredTask }> = ({ task }) => {
+  const log = task.log ?? [];
+  const { ref, onScroll } = useFollowEnd<HTMLOListElement>(log);
+  if (!log.length) {
+    return (
+      <div data-slot="aui_task_log_empty" className="mt-1 text-xs text-muted-foreground">
+        {isTaskTerminalStatus(task.status) ? "No tool calls were recorded." : "No tool calls yet."}
+      </div>
+    );
+  }
+  return (
+    <ol ref={ref} onScroll={onScroll} data-slot="aui_task_log" data-task-id={task.taskId}
+      className={cn(logBoxClass, "list-none !ps-2 space-y-0.5")}>
+      {log.map((entry) => {
+        if (entry.type === "text") {
+          return (
+            <li key={entry.id} data-slot="aui_task_log_entry" data-entry-type="text"
+              className="whitespace-pre-wrap break-words text-muted-foreground">{entry.text}</li>
+          );
+        }
+        const status = entry.ok === undefined ? (isTaskTerminalStatus(task.status) ? "ended" : "running") : entry.ok ? "ok" : "failed";
+        return (
+          <li key={entry.id} data-slot="aui_task_log_entry" data-entry-type="tool" data-entry-status={status}
+            className="flex min-w-0 items-start gap-1.5">
+            <span className="mt-1 shrink-0" aria-label={status}>
+              {status === "ok" ? <CheckIcon className="size-3 text-emerald-600" />
+                : status === "failed" ? <XIcon className="size-3 text-destructive" />
+                : status === "running" ? <LoaderIcon className="size-3 animate-spin text-muted-foreground" />
+                : <span className="block size-3 text-center leading-3 text-muted-foreground">·</span>}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate" title={entry.detail ? `${entry.name}: ${entry.detail}` : entry.name}>
+                <span className="font-medium">{entry.name}</span>
+                {entry.detail && <span className="font-mono text-muted-foreground"> {entry.detail}</span>}
+              </span>
+              {entry.error && (
+                <span className="block truncate text-destructive" data-slot="aui_task_log_error" title={entry.error}>{entry.error}</span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+};
+
+/** LOCAL-018: the live end of a background shell's output, read while open. */
+export const ShellOutput: FC<{ task: MonitoredTask; now: number }> = ({ task, now }) => {
+  const { taskOutput } = useShinyConfig();
+  const finished = isTaskTerminalStatus(task.status);
+  const tail = useTaskOutputTail(taskOutput?.client, taskOutput?.threadId, task.taskId, true, finished);
+  const { ref, onScroll } = useFollowEnd<HTMLPreElement>(tail.text);
+  let note: string | undefined;
+  if (tail.text === undefined) {
+    note = tail.error === "not_found" ? "No output yet."
+      : tail.error === "unknown_task" ? "Output is not available for this shell."
+      : tail.error ? "Output could not be read."
+      : "Loading output…";
+  } else if (!tail.text.trim()) {
+    note = "No output yet.";
+  }
+  return (
+    <div data-slot="aui_task_shell_output_root" data-task-id={task.taskId} className="mt-1">
+      {note ? (
+        <div data-slot="aui_task_shell_output_note" className="text-xs text-muted-foreground">{note}</div>
+      ) : (
+        <>
+          <pre ref={ref} onScroll={onScroll} data-slot="aui_task_shell_output"
+            className={cn(logBoxClass, "whitespace-pre-wrap break-all !font-mono")}>{tail.text}</pre>
+          <div className="mt-0.5 text-[11px] text-muted-foreground" data-slot="aui_task_shell_output_meta">
+            {tail.truncated ? "Last 400 lines" : "Full output"}
+            {tail.updatedAt != null && ` · updated ${formatElapsed(now - tail.updatedAt)} ago`}
+            {!finished && " · live"}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+/** LOCAL-018: open / close the log of one row. */
+const ExpandToggle: FC<{ task: MonitoredTask; open: boolean; onToggle: () => void; agent: boolean }> = ({ task, open, onToggle, agent }) => (
+  <button type="button" data-slot="aui_task_expand" data-task-id={task.taskId} aria-expanded={open}
+    aria-label={`${open ? "Hide" : "Show"} ${agent ? "log" : "output"} of ${taskLabel(task)}`}
+    title={agent ? (open ? "Hide log" : "Show log") : (open ? "Hide output" : "Show output")}
+    onClick={onToggle}
+    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+    {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+  </button>
+);
+
+/**
+ * Which rows are open, kept by the list: a task that finishes while its log is
+ * open moves to "Recently finished" and stays open there.
+ */
+const OpenRowsContext = createContext<{ open: ReadonlySet<string>; toggle: (taskId: string) => void } | null>(null);
+function useRowOpen(taskId: string): [boolean, () => void] {
+  const shared = useContext(OpenRowsContext);
+  const [local, setLocal] = useState(false);
+  if (shared) return [shared.open.has(taskId), () => shared.toggle(taskId)];
+  return [local, () => setLocal((value) => !value)];
+}
+
+/** Whether a row can open a log: agents always, shells when R can read their output. */
+function useExpandable(task: MonitoredTask) {
+  const { taskOutput } = useShinyConfig();
+  const agent = isAgentTask(task);
+  return { agent, expandable: agent || Boolean(taskOutput) };
+}
+
 const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop, showOutput = false }) => {
   const agent = isAgentTask(task);
   const Icon = agent ? BotIcon : TerminalIcon;
@@ -122,16 +251,20 @@ const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop, showOu
     : task.stopping ? "stopping" : task.status ?? "running";
   const latestTool = agent && task.toolName && task.toolName !== task.taskType ? task.toolName : undefined;
   const stoppable = !waitingOn && onStop;
+  const { expandable } = useExpandable(task);
+  const [open, toggleOpen] = useRowOpen(task.taskId);
   return (
     <div
       data-slot="aui_task_card"
+      data-task-open={open ? "true" : "false"}
       data-task-id={task.taskId}
       data-task-active="true"
       data-task-type={task.taskType ?? ""}
       data-parent-task-id={task.parentTaskId ?? ""}
       data-task-depth={depth}
       className={cn(
-        "aui-task-card flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60",
+        "aui-task-card flex gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60",
+        open ? "items-start" : "items-center",
         // A shell started by a sub-agent is nested under it, with a guide line.
         depth > 0 && "ms-5 rounded-s-none border-s-2 border-border",
       )}
@@ -152,8 +285,10 @@ const TaskRow: FC<RowProps> = ({ task, now, depth = 0, waitingOn, onStop, showOu
         {task.stopError && (
           <span className="block text-xs text-destructive" data-task-stop-error>{task.stopError}</span>
         )}
-        {showOutput && <TaskOutput task={task} now={now} />}
+        {showOutput && !open && <TaskOutput task={task} now={now} />}
+        {open && (agent ? <AgentLog task={task} /> : <ShellOutput task={task} now={now} />)}
       </span>
+      {expandable && <ExpandToggle task={task} open={open} agent={agent} onToggle={toggleOpen} />}
       {stoppable && (
         <button
           type="button"
@@ -181,11 +316,44 @@ const AgentBlock: FC<{ group: AgentGroup; now: number; onStop?: (taskId: string)
 );
 
 
+const RecentTask: FC<{ task: MonitoredTask; now: number; showOutput: boolean }> = ({ task, now, showOutput }) => {
+  const { agent, expandable } = useExpandable(task);
+  const [open, toggleOpen] = useRowOpen(task.taskId);
+  return (
+    <div
+      data-slot="aui_task_recent"
+      data-task-id={task.taskId}
+      data-task-status={task.status}
+      data-task-open={open ? "true" : "false"}
+      className="flex items-start gap-1 px-2 py-1 text-xs text-muted-foreground"
+    >
+      <div className="min-w-0 flex-1">
+        <span className="block truncate" title={taskLabel(task)}>
+          {taskLabel(task)} · {task.status}
+        </span>
+        {task.summary && task.summary !== task.description && (
+          <span className="block truncate opacity-80" title={task.summary}>{task.summary}</span>
+        )}
+        {showOutput && !open && <TaskOutput task={task} now={now} />}
+        {open && (agent ? <AgentLog task={task} /> : <ShellOutput task={task} now={now} />)}
+      </div>
+      {expandable && <ExpandToggle task={task} open={open} agent={agent} onToggle={toggleOpen} />}
+    </div>
+  );
+};
+
 /** Plan 196: the activity list, shared by the composer popover and the inspector drawer. */
 export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: number; onStop?: (taskId: string) => void; showOutput?: boolean }> = ({ activity, now, onStop, showOutput = false }) => {
   const running = activity.counts.agents + activity.counts.shells > 0;
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback((taskId: string) => setOpenIds((previous) => {
+    const next = new Set(previous);
+    if (next.has(taskId)) next.delete(taskId); else next.add(taskId);
+    return next;
+  }), []);
+  const openRows = useMemo(() => ({ open: openIds, toggle }), [openIds, toggle]);
   return (
-    <>
+    <OpenRowsContext.Provider value={openRows}>
       {activity.agents.map((group) => (
         <AgentBlock key={group.task.taskId} group={group} now={now} onStop={onStop} showOutput={showOutput} />
       ))}
@@ -201,25 +369,11 @@ export const BackgroundActivityList: FC<{ activity: BackgroundActivity; now: num
             Recently finished
           </div>
           {activity.recent.map((task) => (
-            <div
-              key={task.taskId}
-              data-slot="aui_task_recent"
-              data-task-id={task.taskId}
-              data-task-status={task.status}
-              className="px-2 py-1 text-xs text-muted-foreground"
-            >
-              <span className="block truncate" title={taskLabel(task)}>
-                {taskLabel(task)} · {task.status}
-              </span>
-              {task.summary && task.summary !== task.description && (
-                <span className="block truncate opacity-80" title={task.summary}>{task.summary}</span>
-              )}
-              {showOutput && <TaskOutput task={task} now={now} />}
-            </div>
+            <RecentTask key={task.taskId} task={task} now={now} showOutput={showOutput} />
           ))}
         </div>
       )}
-    </>
+    </OpenRowsContext.Provider>
   );
 };
 

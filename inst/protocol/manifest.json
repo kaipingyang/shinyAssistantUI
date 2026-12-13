@@ -315,7 +315,14 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType)"
+      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType); LOCAL-018: kind log = a sub-agent's tool calls/results (toolUseId = the Agent call, entries = [{id, type tool|result, name, detail, ok}])"
+    },
+    "task-output": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "LOCAL-018: reply to <id>_task_output by requestId: ok + text (end of a background shell's output, <= 64 KB / 400 lines, truncated), size, mtime; unchanged = TRUE when knownSize/knownMtime still match; or error unknown_task/not_found/not_a_file/read_failed"
     },
     "thinking": {
       "direction": "r_to_js",
@@ -703,6 +710,13 @@
         "bridge.ts"
       ],
       "note": ""
+    },
+    "task_output": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "LOCAL-018: version 1, requestId, threadId, taskId, knownSize?, knownMtime?; sent about every 1.5 s while a shell row is open (page-driven); R reads only the output file the CLI named for that task"
     },
     "telemetry": {
       "direction": "js_to_r",

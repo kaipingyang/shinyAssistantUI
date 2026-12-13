@@ -1825,6 +1825,17 @@ make_ellmer_session_loader <- function(store) {
   params <- names(formals(callback))
   extra <- event[-(1:2)]
   if (!"..." %in% params) extra <- extra[names(extra) %in% params]
+  # LOCAL-018: a forwarding wrapper (`function(...)`, the page-owner dispatcher)
+  # hands the arguments to `.call_compatible_callback()`, which fills unmatched
+  # formals by position: a field the event lacks (`status` of a started task)
+  # took the next named one (`task_type`), so agents showed as
+  # "shell · local_agent". Wrappers get every standard field by name.
+  if (identical(params, "...")) {
+    standard <- c("description", "status", "tool_name", "summary")
+    args <- list(task_id = event$task_id, kind = event$kind)
+    for (name in standard) args[name] <- list(event[[name]])
+    return(do.call(callback, c(args, extra[setdiff(names(extra), standard)])))
+  }
   do.call(callback, c(list(event$task_id, event$kind), extra))
 }
 
@@ -4209,6 +4220,8 @@ make_claude_handler <- function(options       = NULL,
     route$on_tool_result <- NULL
     route$wait_for_approval <- NULL
     route$background_tasks <- .new_claude_background_task_ownership()
+    # LOCAL-018: output files the CLI named for this thread's background shells.
+    route$task_outputs <- .new_claude_task_outputs()
     persistent_routes[[thread_id]] <<- route
     route
   }
@@ -4544,6 +4557,10 @@ make_claude_handler <- function(options       = NULL,
     safely <- function(callback, ...) {
       if (is.function(callback)) tryCatch(callback(...), error = function(error) NULL)
       invisible(NULL)
+    }
+    route$task_outputs$observe(message)
+    if (!is.null(log_event <- .claude_task_log_event(message))) {
+      safely(.claude_call_task, route$on_task, log_event)
     }
     if (inherits(message, "UserMessage")) {
       for (result in .claude_user_tool_results(message)) {
@@ -6279,6 +6296,10 @@ make_claude_handler <- function(options       = NULL,
 
     process_message <- function(msg) {
       route$background_tasks$observe(msg, foreground = TRUE)
+      route$task_outputs$observe(msg)
+      if (!is.null(on_task) && !is.null(log_event <- .claude_task_log_event(msg))) {
+        tryCatch(.claude_call_task(on_task, log_event), error = function(error) NULL)
+      }
       # Only a freshly resumed connection runs the CLI bookkeeping turn first.
       if (isTRUE(cold) && .claude_result_is_prelude(msg, turn_activity_seen)) {
         persist_session(thread_id, msg$session_id)
@@ -7225,6 +7246,15 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "adopt_pending_approval") <- adopt_pending_approval
   attr(handler_fn, "cancel_kept_turn") <- cancel_kept_turn
   attr(handler_fn, "thread_running") <- thread_running
+  # LOCAL-018: the tail of a background shell's output file, read only from the
+  # path the CLI named for that task in that thread.
+  attr(handler_fn, "task_output") <- function(thread_id, task_id, known_size = NULL,
+                                              known_mtime = NULL) {
+    thread_id <- .task_log_scalar(thread_id)
+    route <- if (is.null(thread_id)) NULL else persistent_routes[[thread_id]]
+    path <- if (is.null(route)) NULL else route$task_outputs$path(task_id)
+    .claude_read_task_output(path, known_size = known_size, known_mtime = known_mtime)
+  }
   attr(handler_fn, "ui_owner_snapshot") <- ui_owner_snapshot
   # Internal read-only hooks keep generation/retention tests on the same route
   # machinery used by idle reconciliation without exposing captured UI closures.

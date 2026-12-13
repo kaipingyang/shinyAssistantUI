@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9010
+
+- **后台活动里能看实时日志**（LOCAL-018）：输入框下方的后台活动浮层和右侧抽屉的 Activity 标签里，每个后台任务行右侧多了一个展开箭头。
+  - **后台 shell**：展开后显示命令输出的末尾（最多 400 行 / 64 KB，去掉终端颜色码），运行中约每 1.5 秒刷新一次；收起、页面隐藏或命令结束后不再请求。结束的 shell 在“Recently finished”里也能展开，看到完整输出和 `[exited with code N]`。
+  - **后台子代理**：展开后是一份小日志：每次工具调用一行（工具名 + 简短参数，如命令或文件路径），运行中转圈，成功打勾，失败打叉并显示错误的第一行；子代理自己的文字也按顺序列在里面（每个任务最多保留 80 条）。
+  - 数据来源：真实 CLI 2.1.346 在后台 Bash 的工具结果里给出输出文件路径（`backgroundOutputPath`，结束时 `task_notification` 的 `output_file` 再给一次），R 只读 CLI 为该任务给出的 `tasks/<任务 id>.output`，不接受页面传来的路径，也不读符号链接（子代理的输出文件是指向转录的链接）。子代理的工具调用来自 CLI 已经转发的带 `parent_tool_use_id` 的消息，R 不额外保存。
+  - 新消息 `<id>:task-output`、新输入 `<id>_task_output`，`<id>:task` 新增 kind `log`；已写入 `inst/protocol/manifest.json`。Kiro 后端没有这个功能，箭头只出现在子代理行。
+- **修复：后台子代理在活动栏里被当成 shell**（显示成“shell · local_agent”，计数也算进 shells）。Claude 后端把任务事件经页面分发器转发时，开始事件没有 `status`，按位置补参数把 `task_type` 填进了 `status`；现在分发器按名字传全部字段。
+- 新门禁 `tests/verify/verify_bg_task_logs.R`（假 CLI `fixtures/claude_bg_task_logs.py` 按真实帧顺序回放）。
+
 # shinyAssistantUI 0.5.8.9009
 
 - **修复：Files 预览里 Markdown 表格每个单元格各占一行**。语法高亮把表格行标成 `token table` 等 class，正好与 Tailwind 的 `.table`（`display: table`）和 Bootstrap 的 `.table` 同名，每个单元格变成独立方块、一个行号下竖排一串。现在所有高亮片段一律按行内文字显示（颜色仍来自高亮主题），任何语言的每一行源码都只占一行，过长时才折行；对话里的代码块同样受益。门禁 `verify_file_preview.R` 的 README.md 加了一个中英混排表格和一行长文本，逐行检查高度。
