@@ -51,6 +51,7 @@ import {
   type MemoryMonitorFrame,
   type MemoryMonitorSample,
 } from "./memory-monitor-addon";
+import { appendBackendPoint, backendPoint, type BackendPoint } from "./performance-model";
 import {
   createRunRReviewBridge,
   parseRunRReviewAddon,
@@ -709,9 +710,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     frame: MemoryMonitorFrame | null;
     receivedAt: number | null;
     refreshing: boolean;
+    /** Performance view sparklines: snapshots received so far, bounded (no polling). */
+    history: readonly BackendPoint[];
   };
   const [memoryMonitorView, setMemoryMonitorView] = useState<MemoryMonitorView | undefined>(
-    () => memoryMonitorConfig ? { state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false } : undefined,
+    () => memoryMonitorConfig ? { state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false, history: [] } : undefined,
   );
   const [diagnosticsSettingsSnapshot, setDiagnosticsSettingsSnapshot] =
     useState<DiagnosticsSettingsSnapshot | undefined>(undefined);
@@ -736,7 +739,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
     const monitorBridge = createMemoryMonitorBridge(inputId, parsed);
     memoryMonitorBridgeRef.current = monitorBridge;
-    setMemoryMonitorView({ state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false });
+    setMemoryMonitorView({ state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false, history: [] });
     monitorBridge.onPendingChange((refreshing) => {
       setMemoryMonitorView((previous) => {
         if (!previous || memoryMonitorBridgeRef.current !== monitorBridge ||
@@ -748,7 +751,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const receivedAt = Date.now();
       setMemoryMonitorView((previous) => {
         if (!previous || memoryMonitorBridgeRef.current !== monitorBridge) return previous;
-        return { state: frame.sample.state, sample: frame.sample, frame, receivedAt, refreshing: false };
+        return {
+          state: frame.sample.state, sample: frame.sample, frame, receivedAt, refreshing: false,
+          history: appendBackendPoint(previous.history, backendPoint(frame.sample, receivedAt)),
+        };
       });
     });
     return () => {

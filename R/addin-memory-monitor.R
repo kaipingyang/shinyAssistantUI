@@ -27,7 +27,8 @@
   is.list(value) && identical(names(value), c(
     "version", "ownerId", "openId", "visible", "revision", "sample"
   )) && (identical(value$version, 2L) || identical(value$version, 3L) ||
-         identical(value$version, 4L) || identical(value$version, 5L)) &&
+         identical(value$version, 4L) || identical(value$version, 5L) ||
+         identical(value$version, 6L)) &&
     !is.null(.settings_safe_integer(value$ownerId, positive = TRUE)) &&
     !is.null(.settings_safe_integer(value$openId, positive = TRUE)) &&
     .diagnostics_scalar_logical(value$visible) &&
@@ -162,12 +163,19 @@
       high = "paused", normal = "normal", "unknown"
     )
     if (at == 0) counters[] <- list(NULL)
+    # v6: cgroup cpu.max. An unlimited quota ("max") is a known period with a
+    # NULL quota; an unreadable file leaves both NULL.
+    cpu_max <- if (is.list(sample$cgroup_cpu_max)) sample$cgroup_cpu_max else list()
+    period <- if (at > 0) .settings_safe_integer(cpu_max$period, positive = TRUE) else NULL
+    quota <- if (!is.null(period)) .settings_safe_integer(cpu_max$quota, positive = TRUE) else NULL
     c(counters, deltas, list(
       psiSomeAvg10 = .memory_monitor_percentage(pressure$some),
       psiFullAvg10 = .memory_monitor_percentage(pressure$full),
       loopLagMs = lag_ms(lag$latest_seconds),
       loopLagMaxMs = lag_ms(lag$max_seconds),
-      admission = admission
+      admission = admission,
+      quotaUsec = quota,
+      periodUsec = period
     ))
   }
 
@@ -201,6 +209,9 @@
         !isTRUE(binding$expanded) || isTRUE(binding$sent_for_open) ||
         is.null(state$latest)) return(invisible(FALSE))
     sample <- state$latest
+    if (binding$version < 6L && is.list(sample$cpu)) {
+      sample$cpu[c("quotaUsec", "periodUsec")] <- NULL
+    }
     if (binding$version < 5L) sample$cpu <- NULL
     if (binding$version < 4L) sample$session <- NULL
     if (identical(binding$version, 2L)) {
@@ -263,7 +274,7 @@
     binding <- new.env(parent = emptyenv())
     binding$session <- session; binding$input_id <- as.character(input_id)[[1L]]
     binding$owner_id <- state$owner_allocator; binding$open_id <- 0
-    binding$version <- 5L
+    binding$version <- 6L
     binding$expanded <- FALSE; binding$sent_for_open <- FALSE
     binding$sent_revision <- 0; binding$retry_used <- FALSE
     binding$disposed <- FALSE; binding$observer <- NULL
@@ -310,7 +321,7 @@
     )
     session$onSessionEnded(function() dispose_binding(key))
     list(
-      config = list(version = 5L, ownerSeed = binding$owner_id,
+      config = list(version = 6L, ownerSeed = binding$owner_id,
                     lastRevision = binding$sent_revision),
       unbind = function() dispose_binding(key)
     )
@@ -342,7 +353,7 @@
   }
 
   list(
-    config = function() list(version = 5L, protocol = "latest-snapshot"),
+    config = function() list(version = 6L, protocol = "latest-snapshot"),
     observe = observe, bind = bind, dispose = dispose, snapshot = snapshot
   )
 }

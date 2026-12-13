@@ -158,6 +158,13 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   （`.project_tree_list`，2000 项分页 cursor，隐藏 `.WORKSPACE_BLOCK_DIRS` / 点开头项 / `git check-ignore`），筛选用 `@` 索引（`.project_tree_search`；索引的 `incomplete` 属性）。
   前端 store 按项目存在 AssistantUI（切标签不丢），窗口化渲染；不轮询，只在 Refresh 或回合结束（`dirsToRefresh`）时重读已展开目录。门禁 `verify_project_tab.R`。
 
+- **性能视图（0.5.8.9014）**：`srcjs/performance-model.ts`（状态映射、有界历史 `appendBounded`/`appendBackendPoint`、推导值、格式化）、
+  `performance-charts.tsx`（内联 SVG，宽度用 ResizeObserver，不在更新时 getBoundingClientRect）、`performance-view.tsx`（Orb 快速弹出框 `PerformanceQuick` +
+  抽屉 `PerformanceDrawer`）。状态只映射现有状态（guard soft/recovering → Warning、hard → Critical；admission paused → Warning；Orb warning → Warning），
+  会话 cgroup 数值不参与状态。折线历史：后台快照每收到一份记一点（runtime `memoryMonitorView.history`，≤ 60，重复快照不记）；帧 p95 借 Orb 已有 1 s 刷新。
+  memory-monitor 协议默认 **v6**：cpu 对象加 `quotaUsec`/`periodUsec`（`cpu.max`；`max` = quota null + period 有值）；v5 帧不带这两个键。详细 slot 在抽屉里，
+  门禁先点 Orb 再点 `aui_performance_open_panel`；Refresh（`aria-label="Refresh backend memory"`）在抽屉工具条。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

@@ -857,7 +857,7 @@
       "inputs": [
         "memory_monitor_visible"
       ],
-      "note": "Performance Orb samples (protocol v5, Plan 147/181)."
+      "note": "Performance Orb samples (protocol v6 adds cpu.max quotaUsec/periodUsec; Plan 147/181)."
     },
     "networkWatch": {
       "js": "network-watch.ts",

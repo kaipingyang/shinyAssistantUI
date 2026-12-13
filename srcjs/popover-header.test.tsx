@@ -92,7 +92,12 @@ describe("LOCAL-013 popover header", () => {
       fireEvent.click(screen.getByRole("button", { name: "Performance diagnostics" }));
       const panel = container.querySelector('[data-slot="aui_performance_panel"]')!;
       expect(panel).not.toBeNull();
-      fireEvent.click(expectHeaderChip(panel, "Performance", "aui_performance_open_panel"));
+      // 0.5.8.9014 (approved prototype): title + status in the header, "Open in panel →" in the footer.
+      const header = panel.querySelector('[data-slot="aui_popover_header"]')!;
+      expect(header.textContent).toContain("Performance");
+      const chip = panel.querySelector<HTMLElement>('[data-slot="aui_performance_open_panel"]')!;
+      expect(chip.textContent).toBe("Open in panel →");
+      fireEvent.click(chip);
       expect(onOpen).toHaveBeenCalled();
     } finally {
       controller.dispose();

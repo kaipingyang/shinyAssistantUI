@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9014
+
+- **性能视图按确认过的原型重做**（`.claude/artifacts/performance-prototype.html`）。
+  - **快速弹出框**（点 Performance Orb）：标题栏是 “Performance”、总状态胶囊和 “sampled N s ago”；下面是 Memory / CPU / UI 三块小卡片，各带一条迷你折线和当前值（工作集与上限占比、CPU 核数、帧时间 p95）；底部一行说明当前状态的原因，右边 “Open in panel →” 打开右侧抽屉。没有抽屉的弹窗式部件（modal）把完整视图放在小卡片下面。
+  - **抽屉 Performance 标签**：顶部工具条（状态、Chat 活动、采样时间 ⓘ、Refresh），四个概览格（Working set、Plugin PSS/RSS、CPU used、Frame p95，窄时两列）；Memory 卡片有插件守卫条（带 soft / hard 虚线标记）、会话内存（cgroup）按类型分段的条形图、计数胶囊和 “Table view” 表格；Backend CPU 卡片有核数条、限流与 CPU PSI 胶囊、R 事件循环滞后折线（标出最大值）；Browser UI 卡片有帧时间 p95 折线和 60 fps 预算线。原来的说明文字都移进 ⓘ（可聚焦的按钮，`title` + `aria-describedby`）。
+  - **状态**：Normal（绿色、圆形对勾）、Warning（沉稳的蓝色、三角形）、Critical（红色、八边形），另有 Unknown（灰色虚线圈）；每种都有图标形状和文字，被标记的小卡片左侧有色条，不只靠颜色区分。映射只用现有状态，不新增阈值：插件守卫 normal → Normal，soft / recovering → Warning，hard → Critical，disabled / unknown / 等待中 → Unknown；后台工作 admission normal → Normal，paused → Warning；浏览器 Orb severity healthy → Normal，warning（有卡顿或长任务）→ Warning。总状态取已知部分里最严重的。会话 cgroup 的 PSI、OOM 计数等只显示，不参与状态（守卫并不依据它们，Plan 147 口径不变）。
+  - **数据**：只用页面已经收到的数据，不新增定时器或轮询。迷你折线来自内存里最多 60 个点的有界历史：内存与 CPU 每收到一份后台快照（打开、Refresh）记一个点，重复的快照不记；帧时间借用已有的 1 秒刷新，每秒一个点，重新打开时清空。由其他计数推出的值都标 “(derived)”：File active = 文件页 − 非活跃文件页，Kernel & other = raw total − anon − 文件页；计数缺失或对不上时整段显示 Unavailable，不拼凑。
+  - **CPU 核数上限**：memory-monitor 协议升到 **v6**，cpu 对象新增 `quotaUsec`、`periodUsec`，来自 cgroup `cpu.max`（与 `cpu.stat` 同在慢采样里读一行文件）；`max` 表示无配额（quota 为 null、period 有值），读不到时两者都是 null。有配额才显示 “of N cores” 的刻度条，否则隐藏。v2–v5 帧形状不变。
+- 新增 `srcjs/performance-model.ts`（状态映射、有界历史、推导值、格式化）、`srcjs/performance-charts.tsx`（内联 SVG 迷你折线、折线图、阈值条，无新依赖）、`srcjs/performance-view.tsx`；vitest 覆盖状态映射、有界历史、推导值与格式化。门禁 `verify_memory_breakdown.R`、`verify_cpu_pressure.R` 改为检查新 DOM（弹出框小卡片、抽屉卡片、cpu.max 刻度、按快照计点的折线、窄屏两列、无横向溢出），设 `AUI_SHOTS=<目录>` 时保存 1280 与 420 px 的弹出框和抽屉截图。
+
 # shinyAssistantUI 0.5.8.9013
 
 - **后台活动的日志更好读**（LOCAL-019，接 0.5.8.9010 的 LOCAL-018）：以前浮层里展开的子代理日志是一个带自己滚动条的灰框，每条命令被截成一行约 25 个字，看不清内容。

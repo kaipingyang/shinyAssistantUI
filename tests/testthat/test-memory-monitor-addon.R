@@ -30,11 +30,11 @@ test_that("memory monitor advertises v5 latest-snapshot capability", {
   plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
   on.exit(plugin$dispose(), add = TRUE)
   expect_identical(plugin$config(), list(
-    version = 5L, protocol = "latest-snapshot"
+    version = 6L, protocol = "latest-snapshot"
   ))
   bound <- bind_memory_v2(plugin, "chat_input")
   expect_named(bound$binding$config, c("version", "ownerSeed", "lastRevision"))
-  expect_identical(bound$binding$config$version, 5L)
+  expect_identical(bound$binding$config$version, 6L)
   expect_gt(bound$binding$config$ownerSeed, 0)
 })
 
@@ -186,7 +186,7 @@ test_that("memory v3 exposes real sample times and keeps cached refreshes honest
   plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
   on.exit(plugin$dispose(), add = TRUE)
   bound <- bind_memory_v2(plugin, "timed_input")
-  expect_identical(bound$binding$config$version, 5L)
+  expect_identical(bound$binding$config$version, 6L)
   captured <- as.POSIXct("2026-09-18 09:17:43", tz = "UTC")
   plugin$observe(list(
     pss_bytes = 80, rss_bytes = 90,
@@ -359,6 +359,7 @@ memory_v5_sample <- function(at, usage = 1e6, throttled = 3, throttled_usec = 50
   sample$loop_lag <- list(latest_seconds = lag, max_seconds = lag_max,
                           measured_at = as.numeric(at), ring_size = 3L)
   sample$cpu_admission <- admission
+  sample$cgroup_cpu_max <- list(quota = 4e5, period = 1e5)
   sample
 }
 
@@ -369,7 +370,7 @@ test_that("memory v5 adds an allowlisted cpu block; v4 keeps its exact shape", {
   read <- memory_v5_reader(bound)
   at <- as.POSIXct("2026-12-01 09:00:00", tz = "UTC")
   plugin$observe(memory_v5_sample(at), "normal", "normal")
-  sample <- read()
+  sample <- read(5L)
   expect_identical(sample$cpu, list(
     usageUsec = 1e6, nrThrottled = 3, throttledUsec = 5000,
     usageDeltaUsec = NULL, nrThrottledDelta = NULL, throttledUsecDelta = NULL,
@@ -381,6 +382,32 @@ test_that("memory v5 adds an allowlisted cpu block; v4 keeps its exact shape", {
   v4 <- read(4L)
   expect_false("cpu" %in% names(v4))
   expect_true("session" %in% names(v4))
+})
+
+test_that("memory v6 adds the cpu.max core limit; v5 keeps its exact cpu shape", {
+  plugin <- shinyAssistantUI:::.new_memory_monitor_addin_plugin(memory_v2_config())
+  on.exit(plugin$dispose(), add = TRUE)
+  bound <- bind_memory_v2(plugin, "cpu_max_input")
+  read <- memory_v5_reader(bound)
+  at <- as.POSIXct("2026-12-01 09:00:00", tz = "UTC")
+  plugin$observe(memory_v5_sample(at), "normal", "normal")
+  cpu <- read(6L)$cpu
+  expect_identical(cpu$quotaUsec, 4e5)
+  expect_identical(cpu$periodUsec, 1e5)
+  expect_false(any(c("quotaUsec", "periodUsec") %in% names(read(5L)$cpu)))
+  unlimited <- memory_v5_sample(at + 10)
+  unlimited$cgroup_cpu_max <- list(quota = Inf, period = 1e5)
+  plugin$observe(unlimited, "normal", "normal")
+  cpu <- read(6L)$cpu
+  expect_null(cpu$quotaUsec)
+  expect_identical(cpu$periodUsec, 1e5)
+  expect_true(all(c("quotaUsec", "periodUsec") %in% names(cpu)))
+  unknown <- memory_v5_sample(at + 20)
+  unknown$cgroup_cpu_max <- NULL
+  plugin$observe(unknown, "normal", "normal")
+  cpu <- read(6L)$cpu
+  expect_null(cpu$quotaUsec)
+  expect_null(cpu$periodUsec)
 })
 
 test_that("cpu deltas use real cpu capture times, not refreshes", {
