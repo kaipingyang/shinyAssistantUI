@@ -552,6 +552,26 @@
 }
 .aui-root .aui-open-panel-chip:hover { background-color: #D6E4FA; }
 .aui-root .aui-open-panel-chip:focus-visible { outline: 2px solid var(--aui-tile-read-fg); outline-offset: 1px; }
+/* 0.5.8.9020: files touched in a turn. */
+.aui-root .aui-turn-tag {
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 6px;
+  font-size: 10.5px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap;
+}
+.aui-root .aui-turn-card { container-type: inline-size; }
+@container (max-width: 520px) { .aui-root .aui-turn-dir { display: none; } }
+.aui-root .aui-turn-mentions:not(:has(button)) { display: none; }
+.aui-root .aui-file-ref-changed::after {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--aui-tile-edit-fg); margin-left: 5px; vertical-align: 1px;
+}
+.aui-root .aui-file-ref-eye {
+  position: absolute; left: calc(100% + 2px); top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0;
+  border-width: 1px; border-style: solid; border-radius: 5px; opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.aui-root .aui-file-ref-wrap:hover .aui-file-ref-eye,
+.aui-root .aui-file-ref-wrap:focus-within .aui-file-ref-eye { opacity: 1; pointer-events: auto; }
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aui-root .aui-activity-sep { display: none; }

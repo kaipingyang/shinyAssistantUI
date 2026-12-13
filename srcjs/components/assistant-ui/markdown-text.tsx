@@ -24,6 +24,7 @@ import { safeUrl, parseFileRef } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { useResolvedFileReference } from "@/file-reference";
+import { InlineFileRef } from "./file-preview-ui";
 
 export const preprocessLatexMarkdown = (text: string): string =>
   escapeCurrencyDollars(normalizeMathDelimiters(text));
@@ -331,7 +332,9 @@ const defaultComponents = memoizeMarkdownComponents({
     const fileRef = !isCodeBlock ? parseFileRef(text) : null;
     const confirmedPath = useResolvedFileReference(onOpenFile ? fileReferences : undefined, fileRef?.path);
     if (fileRef && confirmedPath && onOpenFile) {
+      // 0.5.8.9020: the wrapper adds the preview eye, the changed-this-turn dot and the hover card.
       return (
+        <InlineFileRef path={fileRef.path} resolved={confirmedPath} line={fileRef.line} render={(changed) => (
         <code
           role="button"
           tabIndex={0}
@@ -354,6 +357,7 @@ const defaultComponents = memoizeMarkdownComponents({
             "aui-md-inline-code aui-file-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
             opening && "inline-flex items-center gap-1",
             failed && "text-destructive",
+            changed && "aui-file-ref-changed",
             className,
           )}
           {...props}
@@ -362,6 +366,7 @@ const defaultComponents = memoizeMarkdownComponents({
             <><LoaderCircleIcon aria-hidden="true" className="size-3 animate-spin" /><span>Opening…</span></>
           ) : children}
         </code>
+        )} />
       );
     }
     return (

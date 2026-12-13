@@ -373,6 +373,13 @@
       ],
       "note": ""
     },
+    "turn-files": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9020: reply to <id>_turn_files (requestId, threadId, ok, status ok/timeout/not_git/error, files [{path relative to the project, added, removed, created, binary}], elapsedMs)."
+    },
     "usage": {
       "direction": "r_to_js",
       "js": [
@@ -752,6 +759,13 @@
         "bridge.ts"
       ],
       "note": ""
+    },
+    "turn_files": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9020: when a turn that used Bash ends (or on Check now): {version, requestId, threadId, project, elapsedMs since the turn started (page clock), exclude: Edit/Write paths}; the checker runs git in child processes with a 3 s budget."
     },
     "viewer_zoom": {
       "direction": "js_to_r",

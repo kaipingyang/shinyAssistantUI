@@ -112,6 +112,7 @@ import { createFileReferenceClient, type FileReferenceClient, type FileReference
 import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
 import { createProjectTreeClient, type ProjectTreeClient } from "./project-tree";
 import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
+import { agentLogFiles, createTurnFilesStore, turnEditPaths, turnSummaries, type TurnFilesStore } from "./turn-files";
 import { createFileOpenClient } from "./file-open";
 import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
@@ -421,6 +422,17 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onFilePreview((data) => filePreviewClient.current.accept(data));
   }
   useEffect(() => () => filePreviewClient.current.clear(), []);
+  // 0.5.8.9020: files changed by commands in a turn (git, checked once per turn).
+  const turnFilesStore = useRef<TurnFilesStore>(null!);
+  if (!turnFilesStore.current) {
+    turnFilesStore.current = createTurnFilesStore((request) => bridge.current.requestTurnFiles(request));
+    bridge.current.onTurnFiles((data) => turnFilesStore.current.accept(data));
+  }
+  useEffect(() => () => turnFilesStore.current.clear(), []);
+  const turnFilesEnabledRef = useRef(false);
+  turnFilesEnabledRef.current = config?.turn_files_protocol === 1;
+  // Page-clock start of each thread's current turn (the check keeps files newer than it).
+  const turnStartedAtRef = useRef<Record<string, number>>({});
   // 0.5.8.9011: directory listings for the inspector's Project tab.
   const projectTreeClient = useRef<ProjectTreeClient>(null!);
   if (!projectTreeClient.current) {
@@ -2660,6 +2672,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const mySeq = (runSeqRef.current[threadId] ?? 0) + 1;
       runSeqRef.current[threadId] = mySeq;
       const runId = `run-${Date.now()}-${threadId}-${mySeq}`;
+      turnStartedAtRef.current[threadId] = Date.now();
       activeTaskRunIdsRef.current[threadId] = runId;
       a2uiControllerRef.current!.activateRun(threadId, runId);
       clearLatestTaskActivity(threadId);
@@ -2958,6 +2971,21 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             bridge.current.retireRunCallbacks(threadId);
           }
           advancePendingSubmissionsRef.current(threadId, runId, true);
+          // 0.5.8.9020: a turn that used Bash asks once which files commands changed.
+          if (turnFilesEnabledRef.current && isLatestRun()) {
+            const turnMessages = messagesMapRef.current[threadId] ?? [];
+            const lastAssistant = [...turnMessages].reverse().find((message) => message.role === "assistant");
+            const summary = typeof lastAssistant?.id === "string" ? turnSummaries(turnMessages).get(lastAssistant.id) : undefined;
+            const startedAt = turnStartedAtRef.current[threadId];
+            if (summary?.bashKey && summary.bashCount > 0 && startedAt) {
+              const tasks = Object.values(taskMonitorStateRef.current.byThread[threadId] ?? {});
+              turnFilesStore.current.start({
+                threadId, bashKey: summary.bashKey, startedAt, bashCount: summary.bashCount,
+                project: projectForThreadId(threadId) || workingDirRef.current || undefined,
+                exclude: turnEditPaths(summary, agentLogFiles(tasks)),
+              });
+            }
+          }
           setMessagesMap((prev) => {
             // 收口：把任何未完成的 tool-call part 标记中断。正常结束时无半截卡
             // （changed=false，零影响）；中断 drain 时 R 可能漏发 on_tool_result，
@@ -4286,6 +4314,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
   }, []);
   const currentTaskMonitor = selectThreadTaskMonitor(taskMonitorState, currentThreadId);
+  // 0.5.8.9020: background agents' Edit/Write calls, for the end-of-turn card.
+  const turnAgentFiles = useMemo(
+    () => agentLogFiles(Object.values(taskMonitorState.byThread[currentThreadId] ?? {})),
+    [taskMonitorState, currentThreadId],
+  );
   const latestTaskActivityId = latestTaskActivityIds[currentThreadId];
   const latestTaskActivity = latestTaskActivityId
     ? currentTaskMonitor.recentTerminal.find((task) => task.taskId === latestTaskActivityId)
@@ -4342,6 +4375,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,
     projectTreeClient: projectTreeClient.current,
     filePreviewScope: { threadId: currentThreadId, project: projectForThreadId(currentThreadId) || workingDir || undefined },
+    turnFilesEnabled: config?.turn_files_protocol === 1,
+    turnFilesStore: turnFilesStore.current,
+    turnAgentFiles,
     runInConsole, consoleRunEnabled,
     invokeAction, permissionMode, thinking, model, mcp, contextView,
     blockingAction: blockingActions[currentThreadId],

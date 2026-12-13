@@ -1,6 +1,7 @@
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { TaskOutputClient } from "./task-output";
+import type { AgentLogFile, TurnFilesStore } from "./turn-files";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
 import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
@@ -90,6 +91,8 @@ export interface ShinyConfigCtx {
   onInvokeAction: (item: ShinyActionItem) => void;
   onOpenFile?: (path: string, line?: number) => void | Promise<boolean>;
   fileReferences?: FileReferenceView;
+  /** 0.5.8.9020: command-change checks and background agents' file edits per Agent call. */
+  turnFiles?: { store: TurnFilesStore; agentFiles: Record<string, AgentLogFile[]> };
   /** Current ExternalStore thread owner for thread-scoped UI registries. */
   currentThreadId?: string;
   /** Dispatch a validated A2UI action bound to its owning thread and marker. */

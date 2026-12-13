@@ -7,6 +7,7 @@ import type { FileReferenceRequest } from "./file-reference";
 import type { FilePreviewRequest } from "./file-preview";
 import type { ProjectTreeRequest } from "./project-tree";
 import type { TaskOutputRequest } from "./task-output";
+import type { TurnFilesRequest } from "./turn-files";
 import type { TaskLogWireEntry } from "./task-monitor";
 
 declare const Shiny: {
@@ -220,6 +221,9 @@ export interface ShinyBridge {
   /** LOCAL-018: ask R for the end of a background shell's output. */
   requestTaskOutput: (request: TaskOutputRequest) => void;
   onTaskOutput: (handler: (data: unknown) => void) => void;
+  /** 0.5.8.9020: ask R which files commands changed in a turn. */
+  requestTurnFiles: (request: TurnFilesRequest) => void;
+  onTurnFiles: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
   sendDeleteSession: (sessionId: string, project?: string) => void;
@@ -297,6 +301,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   let filePreviewHandler: ((data: unknown) => void) | null = null;
   let projectTreeHandler: ((data: unknown) => void) | null = null;
   let taskOutputHandler: ((data: unknown) => void) | null = null;
+  let turnFilesHandler: ((data: unknown) => void) | null = null;
   let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
   // 缓冲最后一条，onSessions() 注册时立即回放
@@ -341,6 +346,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   Shiny.addCustomMessageHandler(`${inputId}:file-preview`, (data) => filePreviewHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:project-tree`, (data) => projectTreeHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:task-output`, (data) => taskOutputHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:turn-files`, (data) => turnFilesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
     routeCallback(d.threadId)?.onChunk(d.text);
@@ -596,6 +602,12 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onTaskOutput(handler) {
       taskOutputHandler = handler;
+    },
+    requestTurnFiles(request) {
+      Shiny.setInputValue(`${inputId}_turn_files`, request, { priority: "event" });
+    },
+    onTurnFiles(handler) {
+      turnFilesHandler = handler;
     },
 
     sendRunInConsole(code, threadId, project) {

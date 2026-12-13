@@ -179,7 +179,7 @@ export function turnFileChanges(messages: readonly unknown[], messageId: string,
   return changes;
 }
 
-export type FileTile = { label: string; tone: "edit" | "read" | "other" };
+export type FileTile = { label: string; tone: "edit" | "read" | "other" | "agent" | "shell" };
 const TILE_LABELS: Record<string, string> = {
   r: "R", rmd: "R", qmd: "R", py: "PY", md: "MD", csv: "CSV", tsv: "CSV", json: "{}",
   yml: "YML", yaml: "YML", js: "JS", ts: "TS", tsx: "TS", jsx: "JS", html: "HTML", htm: "HTML",

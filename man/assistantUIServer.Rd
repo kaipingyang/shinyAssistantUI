@@ -73,7 +73,8 @@ assistantUIServer(
   file_reference_resolver = NULL,
   keep_runs_on_disconnect = FALSE,
   file_preview_reader = NULL,
-  project_tree_reader = NULL
+  project_tree_reader = NULL,
+  turn_files_checker = NULL
 )
 }
 \arguments{
@@ -482,6 +483,14 @@ project (\code{ok}, \code{root}, \code{entries} (each \code{name}, \code{path}, 
 files whose names match \code{query} (\code{entries}, \code{incomplete}, \code{truncated}). Used
 only together with \code{file_preview_reader} (the tab previews files through the
 Files tab). The Claude and Kiro addins list folders inside the project only.}
+
+\item{turn_files_checker}{Optional \verb{function(since, exclude = character(), thread_id = NULL, project = NULL, on_done)} that finds files commands changed
+in a turn. It must not block: it calls \code{on_done(result)} once, later, with
+\code{ok}, \code{status} (\code{"ok"}, \code{"timeout"}, \code{"not_git"}, \code{"error"}), \code{files} (each
+\code{path} relative to the project, \code{added}, \code{removed}, \code{created}, \code{binary}) and
+\code{elapsedMs}, and returns a function that cancels the check. The page asks once
+when a turn that used Bash ends (and again on "Check now"). The Claude addin
+runs \verb{git status} in a child process with a 3 s budget.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

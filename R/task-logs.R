@@ -68,6 +68,45 @@
   paste(parts[nzchar(parts)], collapse = "\n")
 }
 
+.edit_lines <- function(text) {
+  if (!is.character(text) || length(text) != 1L || is.na(text) || !nzchar(text)) return(character())
+  strsplit(sub("\n$", "", text), "\n", fixed = FALSE)[[1L]]
+}
+
+# Lines added / removed by replacing `old` with `new`: the parts outside the common
+# leading and trailing lines (no LCS; inputs above 1 MB are counted whole).
+.edit_line_counts <- function(old, new) {
+  a <- .edit_lines(old); b <- .edit_lines(new)
+  if (sum(nchar(a, type = "bytes")) + sum(nchar(b, type = "bytes")) > 1048576L) return(c(length(b), length(a)))
+  start <- 0L
+  while (start < length(a) && start < length(b) && identical(a[[start + 1L]], b[[start + 1L]])) start <- start + 1L
+  end <- 0L
+  while (end < length(a) - start && end < length(b) - start &&
+         identical(a[[length(a) - end]], b[[length(b) - end]])) end <- end + 1L
+  c(length(b) - start - end, length(a) - start - end)
+}
+
+# `path`, `added`, `removed` of an Edit / MultiEdit / Write / NotebookEdit call, or NULL.
+.claude_edit_counts <- function(name, input) {
+  if (!name %in% c("Edit", "MultiEdit", "Write", "NotebookEdit") || !is.list(input)) return(NULL)
+  path <- .task_log_scalar(input$file_path) %||% .task_log_scalar(input$notebook_path)
+  if (is.null(path) || nchar(path, type = "bytes") > 4096L) return(NULL)
+  counts <- c(0, 0)
+  text <- function(value) if (is.character(value) && length(value) == 1L && !is.na(value)) value else ""
+  if (identical(name, "Edit")) {
+    counts <- .edit_line_counts(text(input$old_string), text(input$new_string))
+  } else if (identical(name, "MultiEdit") && is.list(input$edits)) {
+    for (edit in input$edits) if (is.list(edit)) {
+      counts <- counts + .edit_line_counts(text(edit$old_string), text(edit$new_string))
+    }
+  } else if (identical(name, "Write")) {
+    counts <- c(length(.edit_lines(text(input$content))), 0)
+  } else if (identical(name, "NotebookEdit")) {
+    counts <- c(length(.edit_lines(text(input$new_source))), 0)
+  }
+  list(path = path, added = counts[[1L]], removed = counts[[2L]])
+}
+
 # The sub-agent's tool calls (AssistantMessage) and their results (UserMessage)
 # as one `log` task event keyed by the Agent call, or NULL.
 .claude_task_log_event <- function(message) {
@@ -83,14 +122,19 @@
       id <- .task_log_scalar(block$id)
       name <- .task_log_scalar(block$name)
       if (is.null(id) || is.null(name)) next
-      entries[[length(entries) + 1L]] <- list(
-        id = id, type = "tool", name = name, detail = .claude_tool_brief(name, block$input)
-      )
+      entry <- list(id = id, type = "tool", name = name, detail = .claude_tool_brief(name, block$input))
+      # 0.5.8.9020: file edits of a background agent go into the end-of-turn card
+      # (path and +/- line counts from the call's own input; no file is read).
+      if (!is.null(edit <- .claude_edit_counts(name, block$input))) entry <- c(entry, edit)
+      entries[[length(entries) + 1L]] <- entry
     } else if (inherits(block, "ToolResultBlock")) {
       id <- .task_log_scalar(block$tool_use_id)
       if (is.null(id)) next
       failed <- isTRUE(block$is_error)
       entry <- list(id = id, type = "result", ok = !failed)
+      if (!failed && grepl("^File created successfully", trimws(.claude_tool_result_text(block$content)))) {
+        entry$created <- TRUE
+      }
       if (failed) {
         text <- .claude_tool_result_text(block$content)
         first <- strsplit(text, "\n", fixed = TRUE)[[1L]]

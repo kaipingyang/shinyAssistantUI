@@ -1042,6 +1042,12 @@
         }
         .project_tree_list(target, path, cursor = cursor, show_hidden = show_hidden)
       },
+      # 0.5.8.9020: files commands (Bash) changed in a turn, from git in child processes.
+      turn_files_checker = function(since, exclude = character(), thread_id = NULL,
+                                    project = NULL, on_done) {
+        .turn_files_check(project_for(thread_id, project), since = since,
+                          exclude = exclude, on_done = on_done)
+      },
       on_run_in_console =if (requireNamespace("rstudioapi", quietly = TRUE) &&
                               isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),
                                               error = function(e) FALSE))) {

@@ -157,6 +157,9 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const openFilePreview = filePreview.open;
   const resetFilePreview = filePreview.reset;
   const pendingFilesTab = useRef(false);
+  const turnFilesView = useMemo(() => rt.turnFilesEnabled
+    ? { store: rt.turnFilesStore, agentFiles: rt.turnAgentFiles } : undefined,
+  [rt.turnFilesEnabled, rt.turnFilesStore, rt.turnAgentFiles]);
   const filePreviewApi = useMemo(() => ({
     enabled: rt.filePreviewEnabled,
     project: rt.filePreviewScope.project,
@@ -236,6 +239,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     onInvokeAction: rt.invokeAction,
     onOpenFile: rt.fileOpeningEnabled ? rt.openFile : undefined,
     fileReferences: rt.fileReferences,
+    turnFiles: turnFilesView,
     onRunInConsole: rt.consoleRunEnabled ? rt.runInConsole : undefined,
     blockingAction: rt.blockingAction,
     permissionMode: rt.permissionMode,

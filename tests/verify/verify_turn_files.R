@@ -1,0 +1,258 @@
+# 0.5.8.9020 gate: files touched in a turn. Real installed package + ClaudeAgentSDK +
+# headless Chromium against a local fake Claude CLI (tests/verify/fixtures/claude_turn_files.py)
+# in a temporary HOME with a synthetic git project; no provider, no real tool runs,
+# nothing opened in an IDE (rstudioapi::navigateToFile is replaced by a recorder).
+#   Rscript tests/verify/verify_turn_files.R
+#   AUI_SHOTS=/tmp/aui-9020-shots Rscript tests/verify/verify_turn_files.R
+# A fake `git` on PATH logs every call and forwards to the real git; while the file
+# $HOME/slow-git exists it sleeps 5 s first.
+# Checks: after a turn with Edit/Write + Bash the card lists the Edit/Write files and the
+# file the command changed (git once: status + diff), counts from git, Edit/Write files
+# not listed twice; 2-3 files use one row each with "Changed by commands"; the background
+# agent's Write joins the card under its name, which then folds (top 3 + "Show 1 more",
+# tags); inline references: changed-dot, eye opens the Files preview, hover card says
+# "not changed this turn", unconfirmed text stays grey, "Mentioned, not changed" chips;
+# a turn without Bash runs no git; slow git: "not checked" + Check now within the 3 s
+# budget, then Check now finds the change; narrow layout; 0 page exceptions.
+source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
+suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
+`%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x
+shots <- Sys.getenv("AUI_SHOTS", "")
+if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
+repo <- normalizePath(".")
+real_git <- unname(Sys.which("git"))
+stopifnot(nzchar(real_git))
+root <- normalizePath(tempfile("turn-files-"), mustWork = FALSE); dir.create(root, mode = "0700")
+root <- normalizePath(root)
+project <- file.path(root, "projects", "demo_app")
+dir.create(file.path(project, "R"), recursive = TRUE)
+writeLines(c("library(shiny)", "threshold <- 0.5", "server <- function(input, output) NULL"), file.path(project, "R", "app.R"))
+writeLines(c("a <- 1", "b <- 2", "c <- 3"), file.path(project, "R", "utils.R"))
+writeLines(c("settings <- list(n = 1)"), file.path(project, "R", "old.R"))
+g <- function(...) stopifnot(system2(real_git, c("-C", shQuote(project), ...), stdout = FALSE, stderr = FALSE) == 0L)
+g("init", "-q"); g("config", "user.email", "gate@example.com"); g("config", "user.name", "gate")
+g("add", "."); g("commit", "-q", "-m", "init")
+Sys.setFileTime(list.files(project, recursive = TRUE, full.names = TRUE), Sys.time() - 3600)
+git_log <- file.path(root, "git-calls.log")
+slow_flag <- file.path(root, "slow-git")
+port <- httpuv::randomPort()
+stderr <- file.path(root, "app.err")
+app <- callr::r_bg(function(repo, root, project, port, real_git, git_log, slow_flag) {
+  `%||%` <- function(x, y) if (is.null(x) || !length(x) || (length(x) == 1L && is.na(x))) y else x
+  fixture_project <- project
+  config <- file.path(root, "claude-config")
+  Sys.setenv(HOME = root, CLAUDE_CONFIG_DIR = config, AUI_TF_PROJECT = project,
+             CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
+             SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"))
+  options(shinyAssistantUI.claude_idle_start_delay = 0)
+  bin <- file.path(root, "bin"); dir.create(bin)
+  stopifnot(file.copy(file.path(repo, "tests/verify/fixtures/claude_turn_files.py"), file.path(bin, "claude")))
+  writeLines(c("#!/bin/sh", sprintf("printf '%%s\\n' \"$*\" >> '%s'", git_log),
+               sprintf("if [ -e '%s' ]; then sleep 5; fi", slow_flag),
+               sprintf("exec '%s' \"$@\"", real_git)), file.path(bin, "git"))
+  Sys.chmod(file.path(bin, c("claude", "git")), "0755")
+  Sys.setenv(PATH = paste(bin, Sys.getenv("PATH"), sep = .Platform$path.sep))
+  suppressPackageStartupMessages({ library(shiny); library(shinyAssistantUI); library(ClaudeAgentSDK) })
+  message("INSTALL=", normalizePath(find.package("shinyAssistantUI")), " VERSION=", packageVersion("shinyAssistantUI"))
+  opened <- list()
+  testthat::local_mocked_bindings(
+    navigateToFile = function(file, line = -1L, ...) { opened[[length(opened) + 1L]] <<- list(path = file, line = line); invisible(NULL) },
+    getSourceEditorContext = function(...) list(path = ""),
+    .package = "rstudioapi"
+  )
+  handler <- make_claude_handler(
+    options = ClaudeAgentOptions(cwd = project, include_partial_messages = TRUE,
+                                 permission_mode = "bypassPermissions"),
+    session_map_path = file.path(root, "session-map.rds"),
+    cwd_provider = function(...) project
+  )
+  onStop(attr(handler, "cleanup"))
+  ui <- bslib::page_fluid(tags$head(tags$link(rel = "icon", href = "data:,")),
+                          assistantUIOutput("chat", height = "94vh"),
+                          div(style = "display:none", textOutput("probe")))
+  server <- function(input, output, session) {
+    tick <- reactiveVal(0L)
+    output$probe <- renderText({ tick(); as.character(jsonlite::toJSON(list(opened = opened), auto_unbox = TRUE, null = "null")) })
+    outputOptions(output, "probe", suspendWhenHidden = FALSE)
+    # The same callbacks the addin passes (R/addin.R), with the IDE call recorded.
+    assistantUIServer(
+      "chat", handler, persistence = "server", show_thread_list = TRUE, working_dir = project,
+      on_open_file = function(path, line = NULL, ...) {
+        result <- shinyAssistantUI:::.addin_open_file(path, line, project)
+        tick(isolate(tick()) + 1L)
+        result
+      },
+      file_reference_resolver = function(path, thread_id = NULL, project = NULL) {
+        shinyAssistantUI:::.addin_resolve_file_path(path, project %||% fixture_project)
+      },
+      file_preview_reader = function(path, thread_id = NULL, project = NULL) {
+        shinyAssistantUI:::.file_preview_read(path, project %||% fixture_project)
+      },
+      turn_files_checker = function(since, exclude = character(), thread_id = NULL, project = NULL, on_done) {
+        started <- Sys.time()
+        shinyAssistantUI:::.turn_files_check(project %||% fixture_project, since = since, exclude = exclude,
+          on_done = function(result) {
+            message(sprintf("TURN_FILES_CHECK status=%s files=%d elapsed_ms=%s wall_ms=%.0f",
+                            result$status, length(result$files), result$elapsedMs %||% NA,
+                            1000 * as.numeric(difftime(Sys.time(), started, units = "secs"))))
+            on_done(result)
+          })
+      }
+    )
+  }
+  runApp(shinyApp(ui, server), host = "127.0.0.1", port = port, launch.browser = FALSE)
+}, args = list(repo = repo, root = root, project = project, port = port, real_git = real_git,
+               git_log = git_log, slow_flag = slow_flag),
+supervise = TRUE, stderr = stderr, stdout = file.path(root, "app.out"))
+b <- NULL
+cleanup <- make_verification_cleanup(function() b, function() app)
+on.exit({ cleanup(); unlink(root, recursive = TRUE) }, add = TRUE)
+
+fail <- character()
+chk <- function(name, ok, detail = "") {
+  ok <- isTRUE(ok); cat(sprintf("[%s] %-70s %s\n", if (ok) "PASS" else "FAIL", name, detail))
+  if (!ok) fail <<- c(fail, name)
+}
+for (i in 1:300) {
+  if (!app$is_alive() || (file.exists(stderr) && any(grepl("Listening on", readLines(stderr, warn = FALSE), fixed = TRUE)))) break
+  Sys.sleep(0.1)
+}
+cat(grep("INSTALL=", readLines(stderr, warn = FALSE), value = TRUE), sep = "\n")
+chromote::set_chrome_args(unique(c(chromote::default_chrome_args(), "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu")))
+b <- ChromoteSession$new(width = 1440, height = 960)
+errs <- character()
+b$Runtime$enable()
+b$Runtime$exceptionThrown(callback_ = function(m) errs <<- c(errs, m$exceptionDetails$text %||% "exception"))
+ev <- function(js) tryCatch(b$Runtime$evaluate(js, returnByValue = TRUE)$result$value, error = function(e) NULL)
+waitf <- function(js, secs = 20) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(ev(js))) return(TRUE); Sys.sleep(0.2) }; FALSE }
+q <- function(x) as.character(toJSON(x, auto_unbox = TRUE))
+has <- function(text) sprintf("document.querySelector('[data-slot=aui_thread-viewport]')?.innerText.includes(%s)", q(text))
+shot <- function(name) if (nzchar(shots)) writeBin(base64_dec(b$Page$captureScreenshot(format = "png")$data), file.path(shots, paste0(name, ".png")))
+click_sel <- function(sel) isTRUE(ev(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true})()", q(sel))))
+send <- function(text) {
+  ev("document.querySelector('[contenteditable=true]').focus(); true"); Sys.sleep(0.2)
+  b$Input$insertText(text = text); Sys.sleep(0.2)
+  b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
+  b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
+}
+idle <- function(secs = 30) waitf("!document.querySelector('.aui-composer-cancel:not([disabled])')", secs)
+git_calls <- function() if (file.exists(git_log)) readLines(git_log, warn = FALSE) else character()
+checks <- function() grep("TURN_FILES_CHECK", readLines(stderr, warn = FALSE), value = TRUE)
+card <- "document.querySelector('[data-slot=aui_turn_files]')"
+rows <- function() ev(sprintf("[...(%s?.querySelectorAll('[data-slot=aui_turn_file]')??[])].map(r=>r.dataset.source+':'+r.dataset.path.replace(%s,''))", card, q(paste0(project, "/"))))
+row_text <- function(rel) ev(sprintf("document.querySelector('[data-slot=aui_turn_file][data-path=%s]')?.innerText", q(file.path(project, rel)))) %||% ""
+
+b$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); b$Page$loadEventFired()
+chk("page opens", waitf("!!document.querySelector('[contenteditable=true]')", 40))
+
+# ── Turn 1: Edit + Write + Bash (command change) + background agent ──────────
+send("TURN_FILES")
+chk("the reply finishes", waitf(has("TURN_FILES_DONE"), 60) && idle())
+chk("the card appears", waitf(sprintf("!!%s", card), 10))
+chk("command check finished", waitf(sprintf("%s?.querySelector('[data-slot=aui_turn_files_foot]')?.dataset.check==='ok'", card), 10),
+    paste(checks(), collapse = " | "))
+r1 <- unlist(rows())
+chk("3 files: own Edit/Write, then the command change",
+    identical(r1, c("edit:R/app.R", "edit:R/new.R", "command:R/utils.R")), paste(r1, collapse = ","))
+chk("2-3 files: one row each (layout rows)", isTRUE(ev(sprintf("%s.dataset.layout==='rows'", card))))
+chk("section header Changed by commands",
+    isTRUE(ev(sprintf("%s.querySelector('[data-slot=aui_turn_files_group][data-kind=command]')?.innerText.trim().toLowerCase()==='changed by commands'", card))))
+chk("utils.R counts from git: +1 -2", grepl("+1", row_text("R/utils.R"), fixed = TRUE) && grepl("−2", row_text("R/utils.R"), fixed = TRUE),
+    gsub("\n", " | ", row_text("R/utils.R")))
+chk("new.R from Write is listed once, as new", sum(grepl("R/new.R", r1, fixed = TRUE)) == 1L && grepl("new", row_text("R/new.R")))
+foot <- ev(sprintf("%s.querySelector('[data-slot=aui_turn_files_foot]').innerText", card)) %||% ""
+chk("footer names git status and its time", grepl("git status at the end of the turn \\([0-9.]+ s\\)", foot), foot)
+calls <- git_calls()
+chk("git ran once: status, then diff --numstat",
+    length(calls) == 2L && grepl("status --porcelain=v1 -z", calls[[1]]) && grepl("diff --numstat -z --no-renames HEAD -- R/utils.R$", calls[[2]]),
+    paste(calls, collapse = " | "))
+shot("01-turn-rows")
+
+# Inline references.
+ref <- function(path) sprintf("[data-slot=aui_file_ref]:has(code[data-file-ref=%s])", q(path))
+chk("R/app.R reference is confirmed and marked changed",
+    waitf(sprintf("document.querySelector(%s)?.dataset.turnChanged==='true'&&!!document.querySelector(%s+' code.aui-file-ref-changed')", q(ref("R/app.R")), q(ref("R/app.R"))), 10))
+chk("R/old.R reference is confirmed, not marked", waitf(sprintf("!!document.querySelector(%s)&&!document.querySelector(%s)?.dataset.turnChanged", q(ref("R/old.R")), q(ref("R/old.R"))), 10))
+chk("nope/missing.R stays grey code", isTRUE(ev("!!document.querySelector('code[data-file-ref-candidate=\"nope/missing.R\"]')")))
+eye_old <- sprintf("%s [data-slot=aui_file_ref_eye]", ref("R/old.R"))
+chk("the eye is hidden until hover", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s)).opacity==='0'", q(eye_old)))))
+ev(sprintf("document.querySelector(%s+' code').scrollIntoView({block:'center'});true", q(ref("R/old.R"))))
+Sys.sleep(1)  # the viewport scrolls smoothly; measure after it settles
+pos_js <- sprintf("(()=>{const e=document.querySelector(%s+' code');const r=e.getBoundingClientRect();const x=r.left+Math.min(8,r.width/2),y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);return {x:x,y:y,hit:!!hit&&e.contains(hit)}})()", q(ref("R/old.R")))
+pos <- ev(pos_js)
+b$Input$dispatchMouseEvent(type = "mouseMoved", x = pos$x - 30, y = pos$y)
+b$Input$dispatchMouseEvent(type = "mouseMoved", x = pos$x, y = pos$y)
+chk("hover shows the eye", waitf(sprintf("getComputedStyle(document.querySelector(%s)).opacity==='1'", q(eye_old)), 5),
+    as.character(toJSON(pos, auto_unbox = TRUE)))
+chk("hover card: path and not changed this turn",
+    waitf("(()=>{const c=document.querySelector('[data-slot=aui_file_ref_card]');return !!c&&c.innerText.includes('old.R')&&c.innerText.includes('not changed this turn')&&c.innerText.includes('Open in RStudio')})()", 5))
+shot("02-hover-card")
+chk("hover card Open in RStudio goes through on_open_file", click_sel("[data-slot=aui_file_ref_card_open]") &&
+      waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.some(o=>o.path===%s)", q(file.path(project, "R", "old.R"))), 10))
+pos <- ev(pos_js)
+b$Input$dispatchMouseEvent(type = "mouseMoved", x = pos$x - 30, y = pos$y)
+b$Input$dispatchMouseEvent(type = "mouseMoved", x = pos$x, y = pos$y)
+waitf(sprintf("getComputedStyle(document.querySelector(%s)).opacity==='1'", q(eye_old)), 5)
+chk("the eye opens the Files preview", click_sel(eye_old) &&
+      waitf("document.querySelector('[data-slot=aui_inspector]')?.dataset.tab==='files'&&document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('settings <- list')", 10))
+chk("clicking the name still opens in RStudio (not the preview)",
+    click_sel(sprintf("%s code", ref("R/app.R"))) &&
+      waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.some(o=>o.path===%s)", q(file.path(project, "R", "app.R"))), 10))
+chk("Mentioned, not changed: old.R chip only",
+    identical(unlist(ev("[...document.querySelectorAll('[data-slot=aui_turn_mention]')].map(e=>e.innerText)")), "old.R"))
+
+# The background agent's Write joins the card after the turn, then the card folds.
+chk("agent file joins the card", waitf(sprintf("!!%s?.querySelector('[data-slot=aui_turn_file][data-source=agent]')", card), 40))
+idle()
+chk("4 files fold: top 3 + Show 1 more", waitf(sprintf("%s?.dataset.layout==='folded'&&%s.querySelectorAll('[data-slot=aui_turn_file]').length===3&&%s.innerText.includes('Show 1 more')", card, card, card), 5),
+    paste(unlist(rows()), collapse = ","))
+chk("folded: header totals name the agent and command shares",
+    isTRUE(ev(sprintf("%s.innerText.includes('4 files changed')&&%s.innerText.includes('1 by agent')&&%s.innerText.includes('1 by commands')", card, card, card))))
+click_sel("[data-slot=aui_turn_files_more]")
+chk("expanded: 4 rows, agent tagged test-writer", waitf(sprintf("%s.querySelectorAll('[data-slot=aui_turn_file]').length===4", card), 5) &&
+      isTRUE(ev(sprintf("%s.querySelector('[data-slot=aui_turn_file][data-source=agent] [data-slot=aui_turn_file_tag]')?.innerText==='test-writer'", card))))
+chk("agent row: tests/test-new.R new +3", grepl("new", row_text("tests/test-new.R")) && grepl("+3", row_text("tests/test-new.R"), fixed = TRUE),
+    gsub("\n", " | ", row_text("tests/test-new.R")))
+chk("no git for the agent's follow-up (no new Bash)", length(git_calls()) == 2L, paste(git_calls(), collapse = " | "))
+shot("03-turn-folded")
+
+# ── Turn 2: slow git → not checked + Check now ──────────────────────────────
+writeLines("1", slow_flag)
+t_end <- NULL
+send("TURN_SLOW")
+chk("slow turn finishes", waitf(has("TURN_SLOW_DONE"), 60) && idle())
+t_end <- Sys.time()
+last_card <- "[...document.querySelectorAll('[data-slot=aui_turn_files]')].at(-1)"
+chk("slow git: footer says not checked (within the budget)",
+    waitf(sprintf("%s?.querySelector('[data-slot=aui_turn_files_foot]')?.dataset.check==='timeout'", last_card), 8),
+    sprintf("%.1f s after the turn", as.numeric(difftime(Sys.time(), t_end, units = "secs"))))
+slow_foot <- ev(sprintf("%s.querySelector('[data-slot=aui_turn_files_foot]').innerText", last_card)) %||% ""
+chk("slow git: wording and Check now", grepl("Bash ran 1 command. Changes made by commands were not checked", slow_foot, fixed = TRUE) &&
+      grepl("Check now", slow_foot, fixed = TRUE), slow_foot)
+chk("slow git: the Edit file is still listed", isTRUE(ev(sprintf("!!%s.querySelector('[data-slot=aui_turn_file][data-source=edit]')", last_card))))
+shot("04-slow-git")
+unlink(slow_flag)
+chk("Check now finds the command change", click_sel("[data-slot=aui_turn_files_check_now]") &&
+      waitf(sprintf("%s?.querySelector('[data-slot=aui_turn_files_foot]')?.dataset.check==='ok'&&!!%s.querySelector('[data-slot=aui_turn_file][data-source=command]')", last_card, last_card), 10))
+cat("checks:\n"); cat(checks(), sep = "\n")
+timeout_line <- grep("status=timeout", checks(), value = TRUE)
+chk("timed-out check stopped near 3 s", length(timeout_line) == 1L &&
+      as.numeric(sub(".*wall_ms=([0-9.]+).*", "\\1", timeout_line)) < 3600, timeout_line)
+
+# Narrow layout.
+b$Emulation$setDeviceMetricsOverride(width = 480L, height = 900L, deviceScaleFactor = 1, mobile = FALSE)
+Sys.sleep(1)
+narrow <- ev(sprintf("(()=>{const c=%s;c.scrollIntoView({block:'center'});const d=c.querySelector('.aui-turn-dir');return {overflow:document.documentElement.scrollWidth>innerWidth+1,dir:d?getComputedStyle(d).display:'none'}})()", last_card))
+chk("narrow: no page overflow, path column hidden", !isTRUE(narrow$overflow) && identical(narrow$dir, "none"), as.character(toJSON(narrow, auto_unbox = TRUE)))
+shot("05-narrow")
+b$Emulation$clearDeviceMetricsOverride()
+
+chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
+if (length(fail)) {
+  cat("DOM tail:", ev("document.querySelector('[data-slot=aui_thread-viewport]')?.innerText.slice(-2500)"), "\n")
+  peer_log <- file.path(root, "peer-error.log")
+  if (file.exists(peer_log)) cat("peer errors:", readLines(peer_log, warn = FALSE), sep = "\n")
+  cat(tail(readLines(stderr, warn = FALSE), 40), sep = "\n")
+  stop("FAILED: ", paste(fail, collapse = ", "))
+}
+cat("TURN_FILES_DONE_GATE\n")

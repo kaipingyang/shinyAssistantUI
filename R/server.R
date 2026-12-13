@@ -222,6 +222,14 @@
 #'   files whose names match `query` (`entries`, `incomplete`, `truncated`). Used
 #'   only together with `file_preview_reader` (the tab previews files through the
 #'   Files tab). The Claude and Kiro addins list folders inside the project only.
+#' @param turn_files_checker Optional `function(since, exclude = character(),
+#'   thread_id = NULL, project = NULL, on_done)` that finds files commands changed
+#'   in a turn. It must not block: it calls `on_done(result)` once, later, with
+#'   `ok`, `status` (`"ok"`, `"timeout"`, `"not_git"`, `"error"`), `files` (each
+#'   `path` relative to the project, `added`, `removed`, `created`, `binary`) and
+#'   `elapsedMs`, and returns a function that cancels the check. The page asks once
+#'   when a turn that used Bash ends (and again on "Check now"). The Claude addin
+#'   runs `git status` in a child process with a 3 s budget.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -422,7 +430,8 @@ assistantUIServer <- function(id, handler,
                               file_reference_resolver = NULL,
                               keep_runs_on_disconnect = FALSE,
                               file_preview_reader = NULL,
-                              project_tree_reader = NULL) {
+                              project_tree_reader = NULL,
+                              turn_files_checker = NULL) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -452,6 +461,10 @@ assistantUIServer <- function(id, handler,
   force(project_tree_reader)
   if (!is.null(project_tree_reader) && !is.function(project_tree_reader)) {
     stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
+  }
+  force(turn_files_checker)
+  if (!is.null(turn_files_checker) && !is.function(turn_files_checker)) {
+    stop("`turn_files_checker` must be a function or NULL.", call. = FALSE)
   }
   if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
     stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
@@ -737,6 +750,8 @@ assistantUIServer <- function(id, handler,
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
   config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
+  # 0.5.8.9020: files changed by commands (Bash) in a turn, checked with git once.
+  config$turn_files_protocol <- .turn_files_config(turn_files_checker)
   if (is.function(handler_task_output)) config$task_output_protocol <- 1L
   if (diagnostics_active) {
     config$diagnostics <- list(
@@ -1691,6 +1706,56 @@ assistantUIServer <- function(id, handler,
       ))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
+  # 0.5.8.9020: when a turn that used Bash ends (or on "Check now") the page asks
+  # which files commands changed. The checker answers later (child processes);
+  # one check per thread at a time, all cancelled when the session ends.
+  turn_files_cancels <- new.env(parent = emptyenv())
+  if (is.function(turn_files_checker)) {
+    turn_string <- function(value, max = 4096L) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_turn_files")]], {
+      msg <- session$input[[paste0(input_id, "_turn_files")]]
+      exclude <- if (is.list(msg) && !is.null(msg$exclude)) msg$exclude else list()
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !turn_string(msg$requestId, 256L) || !turn_string(msg$threadId, 256L) ||
+          !(is.numeric(msg$elapsedMs) && length(msg$elapsedMs) == 1L &&
+            is.finite(msg$elapsedMs) && msg$elapsedMs >= 0 && msg$elapsedMs <= 7 * 86400000) ||
+          !(is.list(exclude) || is.character(exclude)) || length(exclude) > 200L ||
+          !all(vapply(exclude, turn_string, logical(1))) ||
+          (!is.null(msg$project) && !turn_string(msg$project))) {
+        warning("Invalid turn-files request.", call. = FALSE)
+        return()
+      }
+      thread_id <- msg$threadId
+      request_id <- msg$requestId
+      previous <- turn_files_cancels[[thread_id]]
+      if (is.function(previous)) tryCatch(previous(), error = function(e) NULL)
+      since <- as.numeric(Sys.time()) - msg$elapsedMs / 1000
+      send <- function(result) {
+        if (identical(turn_files_cancels[[thread_id]], cancel)) rm(list = thread_id, envir = turn_files_cancels)
+        if (session_finalized) return(invisible(NULL))
+        if (!is.list(result)) result <- list(ok = FALSE, status = "error", detail = "Invalid checker result.")
+        session$sendCustomMessage(paste0(input_id, ":turn-files"), c(
+          list(version = 1L, requestId = request_id, threadId = thread_id),
+          result[setdiff(names(result), c("version", "requestId", "threadId"))]
+        ))
+        invisible(NULL)
+      }
+      cancel <- NULL
+      cancel <- tryCatch(
+        turn_files_checker(since = since, exclude = as.character(unlist(exclude)),
+                           thread_id = thread_id, project = msg$project %||% working_dir,
+                           on_done = send),
+        error = function(e) {
+          send(list(ok = FALSE, status = "error", detail = conditionMessage(e)))
+          NULL
+        }
+      )
+      if (is.function(cancel)) turn_files_cancels[[thread_id]] <- cancel
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
   # LOCAL-018: while a background shell row is open the page asks for the end of
   # its output (about every 1.5 s, page-driven). The handler reads only the file
   # the CLI named for that task; the page never sends a path.
@@ -2385,6 +2450,10 @@ assistantUIServer <- function(id, handler,
   handler_cleanup <- attr(handler, "cleanup")
   session_finalized <- FALSE
   teardown_session <- function() {
+    for (name in ls(turn_files_cancels)) {
+      cancel <- turn_files_cancels[[name]]
+      if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
+    }
     if (session_finalized) return(invisible(FALSE))
     session_finalized <<- TRUE
     diagnostics_closing <<- TRUE

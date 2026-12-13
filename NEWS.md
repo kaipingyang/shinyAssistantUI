@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9020
+
+- **一轮回复改过的文件看得更全**（按确认过的原型 `.claude/artifacts/turn-files-prototype.html`，长列表只显示前 3 个）。
+  - **回复末尾的文件卡片**：1 个文件是一行（“Changed app.R +6 −1 Preview ↗”）；2–3 个文件每个一行，子代理改的放在 “Agent <名字>” 小标题下（Agent 紫色），命令改的放在 “Changed by commands” 下；4 个及以上时标题栏写总数和 +/−（以及“N by agent(s) · N by commands”），按改动行数只显示前 3 个，其余在 “Show N more” 后面，子代理和命令的文件改用标签（如 `test-writer`、`command`）。窄于 520 px 时隐藏目录列。
+  - **后台子代理的 Edit / Write / MultiEdit**：来自 LOCAL-018 已经收到的带 `parent_tool_use_id` 的调用，R 从调用参数里算出路径和 +/− 行数（不读文件），随任务日志发给页面；主回合结束后子代理才写的文件也会出现在这一轮的卡片里。前台子代理的调用按父 Agent 调用归组。
+  - **命令（Bash）改的文件**：只在这一轮用过 Bash、且项目文件夹是 git 工作树根目录时，回合结束检查一次：子进程跑 `git status --porcelain=v1 -z`（`GIT_OPTIONAL_LOCKS=0`），用 `stat`（不跟随符号链接）只留 mtime 不早于本轮开始（1 s 容差）的文件，去掉 Edit/Write 已列出的，再并行跑 `git diff --numstat HEAD`（相对上次提交的行数）和 `wc -l`（新文件）。全部步骤共用 3 s 时限，由子进程的输出管道唤醒（`later::later_fd`），不阻塞 Shiny、不轮询、不监视文件；只接受项目内的相对路径。超时显示 “Bash ran N commands. Changes made by commands were not checked: git status took longer than 3 s in this project.” 和 “Check now”（同样的有界检查）。找到时卡片底部写 “Command changes found with git status at the end of the turn (0.27 s). Counts are against the last commit.”
+  - **回复里的行内文件引用**：点击仍在 RStudio 打开；已确认的引用在悬停或键盘聚焦时显示眼睛按钮，打开右侧 Files 预览（与 0.5.8.9007 相同的规则，可能存有密钥的文件不预览）；指向本轮改过的文件的引用后面有一个小圆点；悬停卡片显示文件名、路径、本轮的 +/− 或 “not changed this turn”、Preview ↗ 与 Open in RStudio。未确认的仍是灰色代码。卡片下方用描边胶囊列出 “Mentioned, not changed” 的文件。
+- 新参数 `assistantUIServer(turn_files_checker=)`（插件传 `.turn_files_check`），新输入 `<id>_turn_files`、新消息 `<id>:turn-files`，已写入 `inst/protocol/manifest.json`。
+- 新门禁 `tests/verify/verify_turn_files.R`（假 CLI `fixtures/claude_turn_files.py` 在临时 git 项目里自己改文件；PATH 上的假 `git` 记录调用，慢速时睡 5 s）。`verify_file_preview.R` 改为检查前 3 个文件和 “Show 3 more”。
+
 # shinyAssistantUI 0.5.8.9019
 
 - **模型选择器显示 Claude CLI 自己的模型列表**：以前输入框的模型选择器是写死的 Default / Haiku / Sonnet / Opus，描述是 “Switch to <m>”，看不到也选不了 CLI 实际提供的模型。CLI 的 `initialize` 应答本来就带 `models`（`value`、`displayName`、`description`），ClaudeAgentSDK 连接后缓存在 `get_server_info()$models`；现在线程的客户端连上（预热完成或首次发送）时，R 读这份缓存（不额外调用 CLI），整理后随现有消息 `<id>:server-commands` 的新字段 `models` 发给页面，选择器换成 CLI 的列表：标题是 `displayName`，第二行是 `description`，过长截断、悬停看全文；CLI 的 `default` 排第一（CLI 没给 `default` 时保留内置的 Default）。

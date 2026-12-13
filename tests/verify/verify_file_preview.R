@@ -7,7 +7,7 @@
 #   Rscript tests/verify/verify_file_preview.R
 #   AUI_SHOTS=/tmp/aui-9003-shots Rscript tests/verify/verify_file_preview.R
 # Checks: the card is hidden while the reply runs and lists the turn's files after
-# it (fold beyond 5); the eye on a tool card opens the Files tab with numbered,
+# it (top 3 by lines changed, the rest behind "Show N more" since 0.5.8.9020); the eye on a tool card opens the Files tab with numbered,
 # highlighted lines; "Preview ↗" shows the red/green diff; the file name still goes
 # through on_open_file; an outside-project file gets an eye and is previewed (0.5.8.9007), a
 # credentials file (.Renviron) is never read, and the read is
@@ -179,7 +179,7 @@ chk("no end-of-turn card while the reply runs",
 chk("the reply finishes", waitf("document.querySelector('[data-slot=aui_thread-viewport]')?.innerText.includes('FILE_TURN_DONE')", 30) &&
       waitf("!document.querySelector('.aui-composer-cancel:not([disabled])')", 15))
 
-# End-of-turn card: 6 files, 5 shown, fold row, counts.
+# End-of-turn card: 6 files, the top 3 by lines changed shown (0.5.8.9020), fold row, counts.
 chk("end-of-turn card appears", waitf("!!document.querySelector('[data-slot=aui_turn_files]')", 10))
 if (length(fail)) {
   cat("LIVE DOM:", ev("document.querySelector('[data-slot=aui_thread-viewport]')?.innerText.slice(-3000)"), "\n")
@@ -187,14 +187,15 @@ if (length(fail)) {
   shot("00-live-failure")
 }
 rows <- function() ev("[...document.querySelectorAll('[data-slot=aui_turn_file]')].map(r=>r.dataset.path)")
-chk("5 files shown before the fold", length(rows()) == 5L, paste(basename(as.character(unlist(rows()))), collapse = ","))
-chk("fold row says 1 more file", isTRUE(ev(has("1 more file"))))
+chk("3 files shown before the fold", length(rows()) == 3L, paste(basename(as.character(unlist(rows()))), collapse = ","))
+chk("the 3 largest come first", identical(basename(as.character(unlist(rows()))), c("index.html", "app.R", "helpers.R")))
+chk("fold row says Show 3 more", isTRUE(ev(has("Show 3 more"))))
 app_row <- ev(sprintf("document.querySelector('[data-slot=aui_turn_file][data-path=%s]')?.innerText", q(app_r)))
 chk("app.R row shows +2 −1", grepl("+2", app_row %||% "", fixed = TRUE) && grepl("−1", app_row %||% "", fixed = TRUE), gsub("\n", " | ", app_row %||% ""))
 helpers_row <- ev(sprintf("document.querySelector('[data-slot=aui_turn_file][data-path=%s]')?.innerText", q(file.path(project, "R", "helpers.R"))))
 chk("helpers.R row shows new +3", grepl("new", helpers_row %||% "") && grepl("+3", helpers_row %||% "", fixed = TRUE), gsub("\n", " | ", helpers_row %||% ""))
 chk("no outside file in the card", !any(grepl("notes.txt", unlist(rows()), fixed = TRUE)))
-ev("[...document.querySelectorAll('[data-slot=aui_turn_files] button')].find(x=>x.innerText.includes('more file'))?.click(); true")
+ev("document.querySelector('[data-slot=aui_turn_files_more]')?.click(); true")
 chk("fold opens to all 6 files", waitf("document.querySelectorAll('[data-slot=aui_turn_file]').length===6", 5))
 shot("01-wide-turn-card")
 
@@ -277,7 +278,7 @@ b$Emulation$clearDeviceMetricsOverride(); Sys.sleep(0.5)
 # History reopen: the card shows for a finished conversation loaded from disk.
 chk("History conversation opens", select("History") && waitf(has("FILE_TURN_DONE"), 20))
 chk("history: end-of-turn card shows", waitf("!!document.querySelector('[data-slot=aui_turn_files]')", 15))
-chk("history: the card lists 6 files", waitf("(()=>{const c=document.querySelector('[data-slot=aui_turn_files]');return !!c&&c.querySelectorAll('[data-slot=aui_turn_file]').length===5&&c.innerText.includes('1 more file')})()", 5))
+chk("history: the card lists 6 files", waitf("(()=>{const c=document.querySelector('[data-slot=aui_turn_files]');return !!c&&c.querySelectorAll('[data-slot=aui_turn_file]').length===3&&c.innerText.includes('Show 3 more')})()", 5))
 shot("06-wide-history-card")
 
 # 0.5.8.9008: a highlighted Markdown line is one line (tokens must not become grid cells).

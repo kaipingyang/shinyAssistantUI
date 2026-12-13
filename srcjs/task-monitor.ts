@@ -18,6 +18,11 @@ export type TaskLogEntry = {
   error?: string;
   text?: string;
   at: number;
+  /** 0.5.8.9020: Edit/Write/MultiEdit entries — the file and +/- line counts. */
+  filePath?: string;
+  added?: number;
+  removed?: number;
+  created?: boolean;
 };
 
 /** What R sends per entry of a `log` event. */
@@ -27,6 +32,10 @@ export type TaskLogWireEntry = {
   name?: string;
   detail?: string;
   ok?: boolean;
+  path?: string;
+  added?: number;
+  removed?: number;
+  created?: boolean;
 };
 
 export type TaskMonitorEvent = {
@@ -186,6 +195,8 @@ const boundLog = (log: TaskLogEntry[]) =>
 const shortText = (value: unknown, max = 160) =>
   typeof value === "string" ? (value.length > max ? `${value.slice(0, max - 1)}…` : value) : undefined;
 
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
+
 // LOCAL-018: the sub-agent's tool calls (and their results) go to the task its
 // Agent call started. A result marks its call ok / failed.
 function reduceLog(state: TaskMonitorState, event: TaskMonitorEvent, now: number): TaskMonitorState {
@@ -200,10 +211,17 @@ function reduceLog(state: TaskMonitorState, event: TaskMonitorEvent, now: number
     const index = log.findIndex((item) => item.type === "tool" && item.id === entry.id);
     if (entry.type === "tool" && typeof entry.name === "string" && entry.name) {
       if (index >= 0) continue;
-      log.push({ id: entry.id, type: "tool", name: shortText(entry.name, 80), detail: shortText(entry.detail), at: now });
+      const item: TaskLogEntry = { id: entry.id, type: "tool", name: shortText(entry.name, 80), detail: shortText(entry.detail), at: now };
+      if (typeof entry.path === "string" && entry.path && entry.path.length <= 4096) {
+        item.filePath = entry.path;
+        item.added = count(entry.added);
+        item.removed = count(entry.removed);
+      }
+      log.push(item);
       changed = true;
     } else if (entry.type === "result" && index >= 0) {
-      log[index] = { ...log[index], ok: entry.ok !== false, error: entry.ok === false ? shortText(entry.detail) : undefined };
+      log[index] = { ...log[index], ok: entry.ok !== false, error: entry.ok === false ? shortText(entry.detail) : undefined,
+        ...(entry.created === true ? { created: true } : {}) };
       changed = true;
     }
   }

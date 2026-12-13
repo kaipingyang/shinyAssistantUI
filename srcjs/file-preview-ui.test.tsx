@@ -3,11 +3,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
-  FilesTab, FilePreviewContext, PreviewFileButton, TurnFilesCard, useFilePreviewStore,
+  FilesTab, FilePreviewContext, InlineFileRef, PreviewFileButton, TurnFilesCard, TurnRefsContext, useFilePreviewStore,
   type FilePreviewApi, type FilePreviewState,
 } from "./components/assistant-ui/file-preview-ui";
 import { ShinyConfigContext } from "./shiny-config-context";
-import { fileChangesFromParts, type FilePreviewResult } from "./file-preview";
+import { fileChangesFromParts, type FileChange, type FilePreviewResult } from "./file-preview";
+import { buildTurnRows, createTurnFilesStore, type TurnSummary } from "./turn-files";
 import { renderHook } from "@testing-library/react";
 
 afterEach(() => cleanup());
@@ -33,15 +34,21 @@ const change = fileChangesFromParts([
   { type: "tool-call", toolName: "Edit", args: { file_path: "app.R", old_string: "a <- 1", new_string: "a <- 2\nb <- 3" }, result: "ok" },
 ])[0];
 
+const summaryOf = (changes: FileChange[], extra: Partial<TurnSummary> = {}): TurnSummary => ({
+  endId: "a1", changes, agents: [], toolCallIds: new Set(), bashCount: 0, bashKey: null, mentions: [], ...extra,
+});
+
 describe("TurnFilesCard", () => {
-  const many = Array.from({ length: 7 }, (_, i) => ({ ...change, path: `R/f${i}.R` }));
-  it("lists changed files, opens a name in RStudio and previews the diff", () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({ ...change, path: `R/f${i}.R`, added: i + 1 }));
+  it("lists 2–3 changed files one per row, opens a name in RStudio and previews the diff", () => {
     const onOpenFile = vi.fn();
     const open = vi.fn();
-    const view = render(withConfig(<TurnFilesCard changes={[change, { ...change, path: "tests/new.R", created: true, added: 5, removed: 0 }]} />,
+    const view = render(withConfig(<TurnFilesCard summary={summaryOf([change, { ...change, path: "tests/new.R", created: true, added: 5, removed: 0 }])} />,
       { onOpenFile }, { open }));
     const rows = view.container.querySelectorAll("[data-slot=aui_turn_file]");
     expect(rows).toHaveLength(2);
+    expect(view.container.querySelector("[data-slot=aui_turn_files]")?.getAttribute("data-layout")).toBe("rows");
+    expect(view.container.textContent).toContain("2 files changed");
     expect(rows[0].textContent).toContain("+2");
     expect(rows[0].textContent).toContain("−1");
     expect(rows[1].textContent).toContain("new");
@@ -50,15 +57,86 @@ describe("TurnFilesCard", () => {
     fireEvent.click(view.getAllByRole("button", { name: /^Preview changes in app.R/ })[0]);
     expect(open).toHaveBeenCalledWith("app.R", expect.objectContaining({ view: "diff" }));
   });
-  it("folds files beyond five", () => {
-    const view = render(withConfig(<TurnFilesCard changes={many} />, {}, {}));
-    expect(view.container.querySelectorAll("[data-slot=aui_turn_file]")).toHaveLength(5);
-    fireEvent.click(view.getByRole("button", { name: "2 more files" }));
-    expect(view.container.querySelectorAll("[data-slot=aui_turn_file]")).toHaveLength(7);
+  it("shows one file as a single line", () => {
+    const view = render(withConfig(<TurnFilesCard summary={summaryOf([change])} />, {}, {}));
+    expect(view.container.querySelector("[data-slot=aui_turn_file]")?.getAttribute("data-layout")).toBe("single");
+    expect(view.container.textContent).toContain("Changed");
+  });
+  it("folds 4+ files to the top 3 by lines changed", () => {
+    const view = render(withConfig(<TurnFilesCard summary={summaryOf(many)} />, {}, {}));
+    const paths = () => [...view.container.querySelectorAll("[data-slot=aui_turn_file]")].map((row) => row.getAttribute("data-path"));
+    expect(paths()).toEqual(["R/f6.R", "R/f5.R", "R/f4.R"]);
+    fireEvent.click(view.getByRole("button", { name: "Show 4 more" }));
+    expect(paths()).toHaveLength(7);
+  });
+  it("groups agent files under the agent while short and tags them when folded", () => {
+    const agentChange = { ...change, path: "tests/t.R", agentId: "ag1" };
+    const agents = [{ id: "ag1", label: "test-writer" }];
+    const short = render(withConfig(<TurnFilesCard summary={summaryOf([change, agentChange], { agents })} />, {}, {}));
+    const group = short.container.querySelector("[data-slot=aui_turn_files_group][data-kind=agent]");
+    expect(group?.textContent).toBe("Agent test-writer");
+    cleanup();
+    const long = render(withConfig(<TurnFilesCard summary={summaryOf([...many.slice(0, 3), { ...agentChange, added: 99 }], { agents })} />, {}, {}));
+    expect(long.container.querySelector("[data-slot=aui_turn_files_group]")).toBeNull();
+    expect(long.container.querySelector("[data-slot=aui_turn_file_tag]")?.textContent).toBe("test-writer");
+    expect(long.container.textContent).toContain("1 by agent");
+  });
+  it("says when command changes were not checked and offers Check now", () => {
+    const sent: unknown[] = [];
+    const store = createTurnFilesStore((request) => sent.push(request));
+    store.start({ threadId: "t1", bashKey: "b1", startedAt: Date.now(), exclude: [], bashCount: 3 });
+    store.accept({ requestId: (sent[0] as { requestId: string }).requestId, ok: false, status: "timeout" });
+    const view = render(withConfig(<TurnFilesCard summary={summaryOf([change], { bashKey: "b1", bashCount: 3 })} />,
+      { currentThreadId: "t1", turnFiles: { store, agentFiles: {} } }, { project: "/p" }));
+    expect(view.container.textContent).toContain("Bash ran 3 commands. Changes made by commands were not checked");
+    fireEvent.click(view.getByRole("button", { name: "Check now" }));
+    expect(sent).toHaveLength(2);
+    act(() => store.accept({ requestId: (sent[1] as { requestId: string }).requestId, ok: true, elapsedMs: 270,
+      files: [{ path: "R/utils.R", added: 3, removed: 5 }] }));
+    const command = view.container.querySelector("[data-slot=aui_turn_file][data-source=command]");
+    expect(command?.getAttribute("data-path")).toBe("/p/R/utils.R");
+    expect(view.container.textContent).toContain("(0.27 s)");
+    expect(view.container.querySelector("[data-slot=aui_turn_files_group][data-kind=command]")?.textContent).toBe("Changed by commands");
+    store.clear();
   });
   it("renders nothing without changes or without the preview feature", () => {
-    expect(render(withConfig(<TurnFilesCard changes={[]} />, {}, {})).container.textContent).toBe("");
-    expect(render(withConfig(<TurnFilesCard changes={[change]} />)).container.textContent).toBe("");
+    expect(render(withConfig(<TurnFilesCard summary={summaryOf([])} />, {}, {})).container.textContent).toBe("");
+    expect(render(withConfig(<TurnFilesCard summary={summaryOf([change])} />)).container.textContent).toBe("");
+  });
+});
+
+describe("InlineFileRef", () => {
+  const rows = buildTurnRows(summaryOf([{ ...change, path: "/p/R/summary.R" }]), {}, [], "/p");
+  const refView = (resolved: string, refs: boolean) => render(
+    <div className="aui-root">
+      {withConfig(
+        <TurnRefsContext.Provider value={refs ? { rows, project: "/p" } : null}>
+          <InlineFileRef path="R/summary.R" resolved={resolved}
+            render={(changed) => <code data-testid="ref" data-changed={changed ? "yes" : "no"}>R/summary.R</code>} />
+        </TurnRefsContext.Provider>,
+        { onOpenFile: () => {} }, { open: openSpy, project: "/p" },
+      )}
+    </div>);
+  const openSpy = vi.fn();
+  it("marks a reference to a changed file and previews it with its diff", () => {
+    const view = refView("/p/R/summary.R", true);
+    expect(view.getByTestId("ref").getAttribute("data-changed")).toBe("yes");
+    fireEvent.click(view.getByRole("button", { name: "Preview /p/R/summary.R" }));
+    expect(openSpy).toHaveBeenCalledWith("/p/R/summary.R", expect.objectContaining({ view: "diff" }));
+  });
+  it("shows a hover card on keyboard focus", () => {
+    vi.useFakeTimers();
+    const view = refView("/p/data/spec.csv", true);
+    fireEvent.focus(view.getByTestId("ref"));
+    act(() => { vi.advanceTimersByTime(10); });
+    const card = document.querySelector("[data-slot=aui_file_ref_card]");
+    expect(card?.textContent).toContain("not changed this turn");
+    expect(card?.textContent).toContain("Open in RStudio");
+    vi.useRealTimers();
+  });
+  it("never offers a preview of a credentials file", () => {
+    const view = refView("/p/.Renviron", true);
+    expect(view.queryByRole("button", { name: /^Preview/ })).toBeNull();
   });
 });
 

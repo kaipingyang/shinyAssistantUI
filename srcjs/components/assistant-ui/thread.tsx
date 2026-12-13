@@ -35,8 +35,8 @@ import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/t
 import { renderDataPart } from "@/generative/data-ui";
 import { A2uiRuntimeView } from "@/a2ui/render";
 import { useFooterHeightVar } from "@/footer-height-var";
-import { turnFileChanges } from "@/file-preview";
-import { TurnFilesCard } from "./file-preview-ui";
+import { turnSummaryFor } from "@/turn-files";
+import { TurnFilesCard, TurnRefsContext, useTurnFiles } from "./file-preview-ui";
 import {
   classifyCanonicalPart,
   normalizeCanonicalA2uiPart,
@@ -1340,11 +1340,18 @@ const AssistantMessage: FC = () => {
   ));
   const runInfo = useMemo(() => (runKey ? JSON.parse(runKey) as RunInfo : null), [runKey]);
   const runOpen = useRunOpen(runInfo?.run);
-  // 0.5.8.9003: the turn's last row lists the files its successful Edit/Write calls changed.
-  const turnChanges = useAuiState((s) => turnFileChanges(
+  // 0.5.8.9003 / 0.5.8.9020: the turn's last row lists the files the turn changed
+  // (its Edit/Write calls, its agents' and, after a git check, its commands').
+  const turnSummary = useAuiState((s) => turnSummaryFor(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     s.thread.messages as any, s.message.id, s.thread.isRunning,
   ));
+  const isTurnEnd = useAuiState((s) => turnSummary?.endId === s.message.id);
+  const turnFiles = useTurnFiles(turnSummary);
+  const turnRefs = useMemo(
+    () => (turnSummary ? { rows: turnFiles.rows, project: turnFiles.project } : null),
+    [turnSummary, turnFiles.rows, turnFiles.project],
+  );
   const {
     assistantTextSize = "medium",
     currentThreadId,
@@ -1432,6 +1439,7 @@ const AssistantMessage: FC = () => {
             depth={runInfo.depth}
           />
         )}
+        <TurnRefsContext.Provider value={turnRefs}>
         <MessagePrimitive.GroupedParts groupBy={toolRunGroupBy}>
           {({ part, children }) => {
             if (typeof part.type === "string" && part.type.startsWith("group-run:")) {
@@ -1529,8 +1537,9 @@ const AssistantMessage: FC = () => {
             }
           }}
         </MessagePrimitive.GroupedParts>
+        </TurnRefsContext.Provider>
         <MessageError />
-        <TurnFilesCard changes={turnChanges} />
+        {isTurnEnd && <TurnFilesCard summary={turnSummary} />}
       </div>
 
       {showFooter && (

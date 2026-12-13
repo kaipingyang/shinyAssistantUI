@@ -203,3 +203,26 @@ test_that("task events through a forwarding wrapper keep every field in place", 
   .claude_call_task(function(id, what) legacy <<- c(id, what), list(task_id = "a1", kind = "progress"))
   expect_equal(legacy, c("a1", "progress"))
 })
+
+test_that("a sub-agent's file edits carry the path and line counts (0.5.8.9020)", {
+  event <- .claude_task_log_event(parented("AssistantMessage", list(
+    block("ToolUseBlock", id = "toolu_w1", name = "Write",
+          input = list(file_path = "/p/tests/test-a.R", content = "a\nb\nc\n")),
+    block("ToolUseBlock", id = "toolu_e1", name = "Edit",
+          input = list(file_path = "/p/R/a.R", old_string = "x <- 1\ny <- 2\nz <- 3",
+                       new_string = "x <- 1\ny <- 20\ny2 <- 21\nz <- 3")),
+    block("ToolUseBlock", id = "toolu_m1", name = "MultiEdit",
+          input = list(file_path = "/p/R/b.R", edits = list(
+            list(old_string = "a", new_string = "b"), list(old_string = "c\nd", new_string = "")))),
+    block("ToolUseBlock", id = "toolu_r1", name = "Read", input = list(file_path = "/p/a.R"))
+  )))
+  entries <- event$entries
+  expect_equal(entries[[1]][c("path", "added", "removed")], list(path = "/p/tests/test-a.R", added = 3, removed = 0))
+  expect_equal(entries[[2]][c("added", "removed")], list(added = 2, removed = 1))
+  expect_equal(entries[[3]][c("added", "removed")], list(added = 1, removed = 3))
+  expect_null(entries[[4]]$path)
+  result <- .claude_task_log_event(parented("UserMessage", list(
+    block("ToolResultBlock", tool_use_id = "toolu_w1", is_error = FALSE,
+          content = "File created successfully at: /p/tests/test-a.R"))))
+  expect_true(result$entries[[1]]$created)
+})
