@@ -111,6 +111,8 @@ def file_turn(live):
         tool("Write", {"file_path": str(target), "content": target.read_text(encoding="utf-8")},
              f"File created successfully at: {target}", live)
     tool("Read", {"file_path": str(OUTSIDE)}, numbered(OUTSIDE), live)
+    readme = PROJECT / "README.md"
+    tool("Read", {"file_path": str(readme)}, numbered(readme), live)
     if live:
         time.sleep(PAUSE)
     final = "Changed six files. FILE_TURN_DONE"

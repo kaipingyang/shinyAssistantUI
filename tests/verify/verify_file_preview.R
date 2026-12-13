@@ -35,6 +35,10 @@ writeLines(c("<!doctype html>", "<html><body>", "<h1 id=\"title\">Demo app</h1>"
              "</body></html>"), file.path(project, "www", "index.html"))
 for (m in c("a", "b", "c")) writeLines(sprintf("mod_%s <- function() \"%s\"", m, m),
                                        file.path(project, "R", sprintf("mod_%s.R", m)))
+writeLines(c("# CLAUDE.md", "", "## CRITICAL: 无头浏览器测试 `teal.transform` 的正确方法", "",
+             "**问题**：`data_extract_spec` 等用 **selectize**，表格不渲染。",
+             "- 拦截 `inputMessage`，提取 `choices` 里的值，用 `Shiny.setInputValue` 直接注入"),
+           file.path(project, "README.md"))
 writeLines(c("outside the project", "PRIVATE_NOTE"), outside)
 writeLines("TOKEN=not-a-real-token", file.path(dirname(outside), ".Renviron"))
 sessions <- c(Live = "51111111-1111-4111-8111-111111111111",
@@ -271,6 +275,18 @@ chk("History conversation opens", select("History") && waitf(has("FILE_TURN_DONE
 chk("history: end-of-turn card shows", waitf("!!document.querySelector('[data-slot=aui_turn_files]')", 15))
 chk("history: the card lists 6 files", waitf("(()=>{const c=document.querySelector('[data-slot=aui_turn_files]');return !!c&&c.querySelectorAll('[data-slot=aui_turn_file]').length===5&&c.innerText.includes('1 more file')})()", 5))
 shot("06-wide-history-card")
+
+# 0.5.8.9008: a highlighted Markdown line is one line (tokens must not become grid cells).
+readme <- file.path(project, "README.md")
+ev(sprintf("(()=>{const b=document.querySelector(%s);if(b){b.scrollIntoView({block:'center'});b.click()}return !!b})()", q(eye(readme))))
+chk("README.md preview opens", waitf("document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('README.md')&&document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]').length>=6", 15))
+md <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]')];const lh=parseFloat(getComputedStyle(rows[0]).lineHeight)||20;return rows.map(r=>{const t=r.getBoundingClientRect();const num=r.querySelector('.linenumber,.react-syntax-highlighter-line-number');const n=num?num.getBoundingClientRect():null;return {line:Number(r.dataset.line),h:t.height,lh:lh,numTop:n?Math.round(n.top-t.top):null,numLeft:n?Math.round(n.left-t.left):null,text:r.innerText.slice(0,40)}})})()")
+heights <- vapply(md, function(r) r$h / r$lh, numeric(1))
+chk("README.md: short lines are one line high", all(heights[c(1, 2, 4)] < 1.6), paste(round(heights, 2), collapse = ","))
+chk("README.md: line numbers sit at the top-left of their line",
+    all(vapply(md, function(r) isTRUE(r$numTop <= 2) && isTRUE(r$numLeft <= 4), logical(1))),
+    as.character(toJSON(lapply(md[1:3], function(r) r[c("line", "numTop", "numLeft")]), auto_unbox = TRUE)))
+shot("07-readme-markdown")
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) {

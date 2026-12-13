@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.8.9008
+
+- **修复：右侧 Files 预览里文字挤在一起**。带语法高亮时（尤其是 Markdown），一行被拆成很多高亮片段，每段各占一个网格格子，行号、粗体、行内代码互相错位、乱换行。现在行号固定在左侧，一行内容连续排版，过长时整行折行。门禁 `verify_file_preview.R` 新增一个中英混排的 Markdown 文件检查。
+
 # shinyAssistantUI 0.5.8.9007
 
 - **Workspace 里其他项目的文件也能预览**：一个对话常会改别的项目的文件（例如在 shinyAssistantUI 的对话里改 ClaudeAgentSDK 的 `cran-comments.md`），以前“Preview ↗”和眼睛按钮会说“在项目目录之外，不能预览”，而“Open in RStudio”却能打开。现在只要文件引用已确认就能预览。可能存有密钥的文件（`.Renviron`、`.bashrc`、`.env*`、`id_*`、`*.pem`/`*.key`、`.git-credentials`、`credentials*.json`、`~/.ssh` 等目录下的文件）一律不读，提示改在 RStudio 打开。

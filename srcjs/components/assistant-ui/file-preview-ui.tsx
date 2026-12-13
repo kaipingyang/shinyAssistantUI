@@ -197,6 +197,9 @@ const CodeLines: FC<{ path: string; content: string; changed: Set<number>; line?
     changed.has(n) && "bg-blue-50 shadow-[inset_3px_0_0_var(--aui-link-color)]",
     line === n && "bg-amber-50");
   const gutter = "text-muted-foreground/70 select-none pe-2 text-end";
+  const highlightedRowClass = (n: number) => cn("relative block ps-[38px] pe-2.5 whitespace-pre-wrap break-all",
+    changed.has(n) && "bg-blue-50 shadow-[inset_3px_0_0_var(--aui-link-color)]",
+    line === n && "bg-amber-50");
   if (lines.length > HIGHLIGHT_MAX_LINES) {
     return (
       <div ref={rootRef} className="font-mono text-[12.5px] leading-[1.6]">
@@ -217,13 +220,17 @@ const CodeLines: FC<{ path: string; content: string; changed: Set<number>; line?
         CodeTag="div"
         wrapLines
         customStyle={{ margin: 0, padding: 0, background: "transparent", fontSize: "12.5px" }}
+        // 0.5.8.9008: a highlighted line holds many token spans, so it must not be a
+        // two-column grid (each token became a grid cell and the text broke apart).
+        // The number is positioned in the left gutter; the tokens flow as one line.
         lineProps={(n: number) => ({
           "data-slot": "aui_file_line", "data-line": n,
           ...(changed.has(n) ? { "data-changed": "true" } : {}),
-          className: rowClass(n),
+          className: highlightedRowClass(n),
         }) as never}
         showLineNumbers
-        lineNumberStyle={{ minWidth: "30px", paddingRight: "8px", color: "#98a0b1", userSelect: "none", textAlign: "right" }}
+        lineNumberStyle={{ position: "absolute", left: 0, width: "30px", paddingRight: 0, minWidth: 0,
+          color: "#98a0b1", userSelect: "none", textAlign: "right" }}
       >
         {lines.join("\n")}
       </PrismLight>
