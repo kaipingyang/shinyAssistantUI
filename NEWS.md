@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9017
+
+- **后台活动浮层恢复紧凑**：以前浮层里每个后台 shell 把整条命令（长单行命令、`python3 - <<'EOF' … EOF` 这样的多行 heredoc）当标题，“Recently finished”也逐条列出完整的多行命令，浮层成了一大块。
+  - **任务标题只占一行**：优先用任务的描述；shell 的描述往往就是命令，只取第一个非空行（反斜杠续行合并），合并空白，超过 120 字用省略号截断，后面还有内容时也以“…”结尾。完整命令放在悬停提示里，以及抽屉里展开的任务行中。
+  - **子代理下的 shell**：每个一行（标题、状态和用时、展开与停止图标同在一行；停止按钮改为方块图标，读屏文字仍是 Stop / Stopping… / Retry Stop）；浮层里每个子代理最多列 3 个，其余显示“+N more”，点击打开抽屉 Activity 标签并定位到该子代理。主会话直接启动的 shell 在浮层里同样是一行。
+  - **Recently finished**：浮层里默认折成一行“N finished · Show”；展开后最多 5 行（最新在前），每行只有一行标题和状态，摘要进悬停提示，下面有“Open in panel →”。已展开日志的任务结束后移到这里时，这一节自动展开，日志保持打开。
+  - **子代理行**：标题一行；第一行副标题仍是“agent · running · 10m 20s”（或“waiting on N shells”），“latest: …”一行，引用的命令按同样规则缩短。
+  - **抽屉 Activity 标签**保留全部细节：子 shell 全部列出；展开标题被缩短过的任务行，先显示完整命令（等宽代码块，超过 6 行时折叠，点“Show all”看全文），再是 0.5.8.9013 的日志或输出。
+- 新增 `shortTitle()` / `firstItems()`（`srcjs/task-log-view.ts`）与 `srcjs/activity-compact.test.tsx`（heredoc 取首行、空白合并、省略号、子 shell 上限、Recently finished 折叠、抽屉完整命令）。门禁 `verify_bg_task_logs.R` 的假 CLI 增加子代理启动的 5 个 shell（含多行 heredoc）与 7 个已结束任务，检查 430 px 浮层每行一行高（子代理行 2–3 行）、浮层高度不超过窗口 60%、抽屉显示完整命令；`verify_background_activity.R` 按折叠后的 Recently finished 更新。
+
 # shinyAssistantUI 0.5.8.9015
 
 - **性能视图的 Warning 改为琥珀色**（原为沉稳的蓝色，看起来不像警告）。标记色 `#d99100`（三角图标、小卡片左侧色条、折线末端点、条形填充），胶囊底色 `#fdf0d5`、文字用更深的琥珀 `#8a5300`（对胶囊底色 5.6:1），三角里的感叹号改为深色。琥珀比 Critical 红 `#c62f2f` 亮得多，所以正常视觉（ΔE 22）和红绿色弱模拟（deutan ΔE 17）下都能分开；深一些的橙色在红绿色弱下几乎与红色重合（ΔE 约 2），因此没有采用。三角形图标和文字照旧，不只靠颜色区分。深色调色板（当前暂停使用）同步改为 `#f2b13a`。原型 `.claude/artifacts/performance-prototype.html` C 节同步更新；新增 `srcjs/performance-palette.test.ts` 检查色值、与红色的亮度差和文字对比度。

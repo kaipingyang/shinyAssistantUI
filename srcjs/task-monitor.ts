@@ -329,6 +329,8 @@ export type BackgroundActivity = {
   agents: AgentGroup[];
   shells: MonitoredTask[];
   recent: MonitoredTask[];
+  /** 0.5.8.9017: finished tasks kept, before `recent` is cut to the newest 5. */
+  recentTotal?: number;
   counts: { agents: number; shells: number; finished: number; failed: number };
   visible: boolean;
 };
@@ -390,6 +392,7 @@ export function selectBackgroundActivity(
     agents,
     shells,
     recent: recent.slice(0, RECENT_LIMIT),
+    recentTotal: recent.length,
     counts: { agents: agents.length, shells: shellCount, finished, failed },
     visible: agents.length + shellCount + finished > 0,
   };

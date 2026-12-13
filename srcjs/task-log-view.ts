@@ -10,7 +10,43 @@ export const POPOVER_LOG_ENTRIES = 5;
 /** Shell output lines shown in the popover. */
 export const POPOVER_SHELL_LINES = 8;
 
+/** Child shells shown under an agent in the popover (0.5.8.9017). */
+export const POPOVER_CHILDREN = 3;
+/** Rows of "Recently finished" shown in the popover once it is opened. */
+export const POPOVER_RECENT = 5;
+/** Longest one-line task title before it is cut with an ellipsis. */
+export const TITLE_MAX_CHARS = 120;
+
 export type Tail<T> = { items: T[]; hidden: number };
+
+/** The first `max` items and how many later ones are hidden. */
+export function firstItems<T>(items: readonly T[] | undefined, max: number): Tail<T> {
+  const all = items ?? [];
+  const keep = Math.max(0, Math.floor(max));
+  return { items: all.slice(0, keep), hidden: Math.max(0, all.length - keep) };
+}
+
+/**
+ * 0.5.8.9017: a task title on one line. A shell's description is often its whole
+ * command (long one-liners, `python3 - <<'EOF' … EOF` heredocs): keep the first
+ * non-empty line (backslash continuations joined), collapse whitespace and cut
+ * at `max` characters. An ellipsis marks anything left out, including later lines.
+ */
+export function shortTitle(text: string | undefined, max = TITLE_MAX_CHARS): string {
+  const lines = (text ?? "").replace(/\r\n?/g, "\n").replace(/\\\n\s*/g, " ").split("\n");
+  const index = lines.findIndex((line) => line.trim() !== "");
+  if (index < 0) return "";
+  const first = lines[index].replace(/\s+/g, " ").trim();
+  const more = lines.slice(index + 1).some((line) => line.trim() !== "");
+  const limit = Math.max(2, Math.floor(max));
+  if (first.length > limit) return `${first.slice(0, limit - 1).trimEnd()}…`;
+  return more ? `${first} …` : first;
+}
+
+/** Whether a title had to be shortened (the full text is worth showing elsewhere). */
+export function isShortened(text: string | undefined, max = TITLE_MAX_CHARS): boolean {
+  return shortTitle(text, max) !== (text ?? "").trim();
+}
 
 /** The newest `max` log entries, oldest first, and how many earlier ones are hidden. */
 export function latestLogEntries(log: readonly TaskLogEntry[] | undefined, max = POPOVER_LOG_ENTRIES): Tail<TaskLogEntry> {
@@ -65,6 +101,7 @@ export function taskSubtitle(
   const status = `${parts.agent ? "agent" : "shell"} · ${parts.status} · ${parts.elapsed}`;
   const latest: string[] = [];
   if (parts.agent && task.toolName && task.toolName !== task.taskType) latest.push(`latest: ${task.toolName}`);
-  if (task.activity && task.activity !== parts.label) latest.push(task.activity);
+  // 0.5.8.9017: the step may quote a whole command; one line of it is enough.
+  if (task.activity && task.activity !== parts.label) latest.push(shortTitle(task.activity));
   return latest.length ? { status, latest: latest.join(" · ") } : { status };
 }

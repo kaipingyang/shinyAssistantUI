@@ -10,7 +10,10 @@
 # Checks: a shell row shows its output and it grows while open; ANSI codes are
 # stripped; closing the row stops the requests; an agent row shows its tool
 # calls with ok / failed and its text; the drawer shows the same; the finished
-# shell shows its final line; forged requests (agent transcript symlink,
+# shell shows its final line; 0.5.8.9017: one-line popover rows (a multi-line
+# heredoc command shows its first line), at most 3 shells per agent and
+# "+N more", Recently finished folded and capped at 5, the popover under 60 % of
+# the window, the drawer shows the full command; forged requests (agent transcript symlink,
 # unknown task, a page-supplied path) read nothing; 0 page exceptions.
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
@@ -98,9 +101,54 @@ chk("activity bar shows both tasks", waitf("(document.querySelector('[data-slot=
 ev("document.querySelector('[data-slot=aui_background_activity]').click()")
 chk("popover opens", waitf(sprintf("!!%s", panel), 5))
 chk("the agent row is labelled agent, the shell row shell",
-    waitf(sprintf("(()=>{const a=%s?.querySelector('[data-slot=aui_task_card][data-task-id=a576ed8760ccfbe22]')?.innerText||'';const s=%s?.querySelector('[data-slot=aui_task_card][data-task-id=bsvjfvwcn]')?.innerText||'';return /\\bagent · running/.test(a)&&/\\bshell · running/.test(s)})()", panel, panel), 5),
+    waitf(sprintf("(()=>{const a=%s?.querySelector('[data-slot=aui_task_card][data-task-id=a576ed8760ccfbe22]')?.innerText||'';const s=%s?.querySelector('[data-slot=aui_task_card][data-task-id=bsvjfvwcn]');return /\\bagent · running/.test(a)&&!!s&&s.dataset.taskCompact==='true'&&!!s.querySelector('[data-slot=aui_task_title]')&&/^running · \\d/.test(s.querySelector('[data-slot=aui_task_status]')?.innerText||'')})()", panel, panel), 5),
     ev(sprintf("[...(%s?.querySelectorAll('[data-slot=aui_task_card]')||[])].map(e=>e.innerText.replace(/\\n/g,' / ')).join(' ## ')", panel)) %||% "")
 chk("no requests before a row is opened", identical(requests(), 0L), as.character(requests()))
+
+# ── compact popover (0.5.8.9017) ─────────────────────────────────────────────
+# Lines of each closed popover row: compact rows must be 1, the agent row 2–3.
+row_lines_js <- sprintf(paste0("[...(%s?.querySelectorAll('[data-slot=aui_task_card],[data-slot=aui_task_recent],[data-slot=aui_task_children_more_row],[data-slot=aui_task_recent_toggle]')||[])]",
+  ".filter(r=>r.dataset.taskOpen!=='true').map(r=>{const parts=r.dataset.taskCompact==='true'?[r.querySelector('[data-slot=aui_task_line]')]:",
+  "r.dataset.slot==='aui_task_card'?[...r.querySelectorAll('[data-slot=aui_task_title],[data-slot=aui_task_status],[data-slot=aui_task_latest]')]:[r];",
+  "let n=0;for(const p of parts){if(!p)continue;const t=p.querySelector('[data-slot=aui_task_title]')||p;const lh=parseFloat(getComputedStyle(t).lineHeight)||16;",
+  "const cs=getComputedStyle(p);n+=Math.max(1,Math.round((p.getBoundingClientRect().height-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom))/lh))}",
+  "return {id:r.dataset.taskId||r.dataset.slot,slot:r.dataset.slot,compact:r.dataset.taskCompact==='true',lines:n}})"), panel)
+rows_ok <- function(rl) length(rl) > 0 && all(vapply(rl, function(x) {
+  if (identical(x$slot, "aui_task_card") && !isTRUE(x$compact)) x$lines >= 2 && x$lines <= 3 else x$lines == 1
+}, logical(1)))
+rows_detail <- function(rl) paste(vapply(rl, function(x) sprintf("%s=%d", x$id, as.integer(x$lines)), ""), collapse = ",")
+height_ok <- function() ev(sprintf("(()=>{const p=%s;return !!p&&p.getBoundingClientRect().height<=innerHeight*0.6})()", panel))
+child_sel <- "[data-slot=aui_task_card][data-task-depth='1']"
+chk("agent lists 3 of its 5 shells and +2 more",
+    waitf(sprintf("(%s?.querySelectorAll(%s).length===3)&&(%s?.querySelector('[data-slot=aui_task_children_more]')?.textContent==='+2 more')", panel, q(child_sel), panel), 10),
+    ev(sprintf("%s?.querySelectorAll(%s).length", panel, q(child_sel))) %||% "")
+heredoc_title <- ev(sprintf("(()=>{const t=%s?.querySelector('[data-task-id=bchild1] [data-slot=aui_task_title]');return t?[t.textContent,t.getAttribute('title')]:null})()", panel))
+chk("a heredoc shell shows its first line, the whole command in its tooltip",
+    identical(heredoc_title[[1]], "python3 - <<'EOF' \u2026") && grepl("print(json.dumps", heredoc_title[[2]] %||% "", fixed = TRUE),
+    paste(unlist(heredoc_title), collapse = " | "))
+chk("child rows carry status, time and a Stop icon on one line",
+    isTRUE(ev(sprintf("[...%s.querySelectorAll(%s)].every(r=>{const l=r.querySelector('[data-slot=aui_task_line]');return l&&l.querySelector('[data-slot=aui_task_status]')&&l.querySelector('[data-slot=aui_task_stop] svg')})", panel, q(child_sel)))))
+pw0 <- 0
+fit_popover0 <- function(target = 430) {
+  w <- 520
+  for (i in 1:4) {
+    b$Emulation$setDeviceMetricsOverride(width = w, height = 900, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.6)
+    pw <- ev(sprintf("Math.round(%s?.getBoundingClientRect().width||0)", panel)) %||% 0
+    if (!pw || abs(pw - target) <= 12) break
+    w <- max(380, w + (target - pw))
+  }
+  ev(sprintf("Math.round(%s?.getBoundingClientRect().width||0)", panel)) %||% 0
+}
+pw0 <- fit_popover0()
+rl <- ev(row_lines_js)
+chk("430 px popover: every row is one line, the agent row 2-3", rows_ok(rl), sprintf("%d px; %s", pw0, rows_detail(rl)))
+chk("430 px popover stays under 60 % of the window", isTRUE(height_ok()),
+    sprintf("%s / %s px", ev(sprintf("Math.round(%s.getBoundingClientRect().height)", panel)), ev("innerHeight")))
+chk("no command text past its first line in the popover",
+    isTRUE(ev(sprintf("!(%s.innerText.includes('import json')||%s.innerText.includes('print(json'))", panel, panel))))
+shot("00-popover-compact-430")
+b$Emulation$setDeviceMetricsOverride(width = 1440, height = 960, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.6)
+chk("no requests from the compact rows", identical(requests(), 0L), as.character(requests()))
 
 # ── shell ────────────────────────────────────────────────────────────────────
 chk("shell row has an expand button", waitf(sprintf("!!%s", in_panel("[data-slot=aui_task_expand][data-task-id=bsvjfvwcn]")), 5))
@@ -170,14 +218,16 @@ chk("popover entries wrap within 2 lines",
       any(vapply(el, function(x) x$lines == 2, logical(1))),
     paste(vapply(el, function(x) sprintf("%d%s", x$lines, if (isTRUE(x$clip)) "c" else ""), ""), collapse = ","))
 title_lines <- ev(sprintf("(()=>{const t=%s.querySelector('[data-task-id=a576ed8760ccfbe22] [data-slot=aui_task_title]');const lh=parseFloat(getComputedStyle(t).lineHeight)||20;return [Math.round(t.getBoundingClientRect().height/lh), t.getAttribute('title').includes('message spacing checks')]})()", panel))
-chk("row title wraps to 2 lines with the full title in its tooltip",
-    identical(as.integer(title_lines[[1]]), 2L) && isTRUE(title_lines[[2]]), paste(unlist(title_lines), collapse = ","))
+chk("row title stays on one line with the full title in its tooltip (0.5.8.9017)",
+    identical(as.integer(title_lines[[1]]), 1L) && isTRUE(title_lines[[2]]), paste(unlist(title_lines), collapse = ","))
 heights <- integer()
 for (i in 1:4) { heights <- c(heights, ev(sprintf("Math.round(%s.getBoundingClientRect().height)", panel)) %||% 0L); Sys.sleep(1.1) }
 chk("popover height stays put while the clock ticks", diff(range(heights)) <= 2, paste(heights, collapse = ","))
 shot("02b-popover-430")
 
-# Shell tail in the popover: last 8 lines, no scroll, link.
+# Shell tail in the popover: last 8 lines, no scroll, link. The shell may have
+# finished already: unfold Recently finished (0.5.8.9017) so its row is there.
+ev(sprintf("(()=>{const t=%s?.querySelector('[data-slot=aui_task_recent_toggle]');if(t&&t.getAttribute('aria-expanded')==='false')t.click();return true})()", panel)); Sys.sleep(0.3)
 shell_toggle <- in_panel("[data-slot=aui_task_expand][data-task-id=bsvjfvwcn]")
 ev(sprintf("%s.click()", shell_toggle))
 chk("popover shell tail reaches line 10",
@@ -257,6 +307,39 @@ chk("another thread's id reads nothing", identical(got[["forged-thread"]]$error,
 chk("the same thread still reads the shell", isTRUE(got[["forged-other-thread"]]$ok))
 chk("no transcript content reached the page", !grepl("TRANSCRIPT_SECRET_MARKER", forged, fixed = TRUE) &&
       isTRUE(ev("!document.body.innerText.includes('TRANSCRIPT_SECRET_MARKER')")))
+
+# ── everything finished (0.5.8.9017) ─────────────────────────────────────────
+chk("all 7 tasks finish", waitf("document.querySelector('[data-slot=aui_background_activity]')?.dataset.running==='false'", 40),
+    ev("document.querySelector('[data-slot=aui_background_activity]')?.innerText") %||% "")
+ev(sprintf("(()=>{const x=%s?.querySelector('[data-slot=aui_inspector_close],[aria-label=\"Close inspector\"]');if(x)x.click();return true})()", drawer)); Sys.sleep(0.4)
+b$Emulation$setDeviceMetricsOverride(width = 1440, height = 960, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.4)
+ev("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(b.getAttribute('aria-expanded')==='false')b.click();return true})()")
+chk("popover reopens", waitf(sprintf("!!%s", panel), 5))
+pw1 <- fit_popover0()
+recent_toggle_text <- ev(sprintf("%s?.querySelector('[data-slot=aui_task_recent_toggle]')?.innerText", panel)) %||% ""
+chk("Recently finished is one folded line", grepl("^7 finished · Show$", trimws(recent_toggle_text)) &&
+      isTRUE(ev(sprintf("!%s.querySelector('[data-slot=aui_task_recent]')", panel))), recent_toggle_text)
+shot("04a-popover-finished-folded-430")
+ev(sprintf("%s.querySelector('[data-slot=aui_task_recent_toggle]').click()", panel)); Sys.sleep(0.4)
+n_recent <- ev(sprintf("%s.querySelectorAll('[data-slot=aui_task_recent]').length", panel)) %||% -1
+chk("unfolded: at most 5 rows and Open in panel", identical(as.integer(n_recent), 5L) &&
+      isTRUE(ev(sprintf("!!%s.querySelector('[data-slot=aui_task_recent_open_panel]')", panel))), as.character(n_recent))
+rl <- ev(row_lines_js)
+chk("unfolded rows are one line each", rows_ok(rl), rows_detail(rl))
+chk("finished popover stays under 60 % of the window", isTRUE(height_ok()))
+chk("no multi-line command text in the finished popover",
+    isTRUE(ev(sprintf("!%s.innerText.includes('import json')", panel))))
+shot("04b-popover-finished-open-430")
+b$Emulation$setDeviceMetricsOverride(width = 1440, height = 960, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.4)
+ev(sprintf("%s.querySelector('[data-slot=aui_task_recent_open_panel]').click()", panel))
+chk("Open in panel from Recently finished opens the drawer", waitf(sprintf("!!%s?.querySelector('[data-slot=aui_activity_tab]')", drawer), 10))
+hd_row <- sprintf("%s?.querySelector('[data-slot=aui_task_recent][data-task-id=bchild1]')", drawer)
+chk("the drawer lists the finished heredoc shell", waitf(sprintf("!!%s", hd_row), 5),
+    ev(sprintf("[...(%s?.querySelectorAll('[data-slot=aui_task_recent]')||[])].map(e=>e.dataset.taskId).join(',')", drawer)) %||% "")
+ev(sprintf("(()=>{const r=%s;if(r&&r.dataset.taskOpen!=='true')r.querySelector('[data-slot=aui_task_expand]')?.click();return true})()", hd_row))
+chk("the drawer shows the whole heredoc in a code block",
+    waitf(sprintf("(()=>{const c=%s?.querySelector('[data-slot=aui_task_command]');return !!c&&c.textContent.includes('import json, time')&&c.textContent.includes('print(json.dumps')&&/\\nEOF$/.test(c.textContent)})()", hd_row), 5))
+shot("04c-drawer-full-command")
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) {

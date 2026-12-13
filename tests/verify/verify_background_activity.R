@@ -56,6 +56,11 @@ open_panel <- function() {
   ev("(()=>{const b=document.querySelector('[data-slot=aui_background_activity]');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return true})()")
   waitf(paste0("!!", panel), 3)
 }
+# 0.5.8.9017: Recently finished is folded into one line until "Show".
+show_recent <- function() {
+  ev(paste0("(()=>{const t=", panel, "?.querySelector('[data-slot=aui_task_recent_toggle]');if(t&&t.getAttribute('aria-expanded')==='false')t.click();return true})()"))
+  waitf(paste0("!!", panel, "?.querySelector('[data-slot=aui_task_recent]')"), 3)
+}
 close_panel <- function() {
   b$Input$dispatchKeyEvent(type = "keyDown", key = "Escape", code = "Escape", windowsVirtualKeyCode = 27L)
   b$Input$dispatchKeyEvent(type = "keyUp", key = "Escape", code = "Escape", windowsVirtualKeyCode = 27L)
@@ -119,7 +124,7 @@ chk("an outside click closes the panel", waitf(paste0("!", panel), 3))
 # Turn 3: the CLI snapshot drops the main shell (no notification came).
 send("snapshot")
 waitf("document.body.innerText.includes('Snapshot updated.')")
-open_panel()
+open_panel(); show_recent()
 chk("a task missing from the next snapshot ends",
     !("sh-main:0" %in% unlist(rows())) &&
       isTRUE(ev(paste0("!!", panel, ".querySelector('[data-slot=aui_task_recent][data-task-id=sh-main][data-task-status=ended]')"))),
@@ -143,8 +148,11 @@ waitf("document.body.innerText.includes('All background work finished.')")
 chk("bar reports finished work when nothing runs",
     waitf(paste0(bar_text, ".includes('just finished')&&!", bar_text, ".includes('running')"), 5), ev(bar_text) %||% "")
 open_panel()
-chk("recently finished lists summaries",
-    isTRUE(ev(paste0(panel, ".textContent.includes('Prototype A: 4x faster filter panel')"))))
+chk("recently finished is folded into one line",
+    grepl("^\\d+ finished · Show$", trimws(ev(paste0(panel, ".querySelector('[data-slot=aui_task_recent_toggle]')?.innerText")) %||% "")))
+show_recent()
+chk("recently finished keeps summaries in the row tooltip",
+    isTRUE(ev(paste0("[...", panel, ".querySelectorAll('[data-slot=aui_task_recent] [data-slot=aui_task_title]')].some(t=>(t.getAttribute('title')||'').includes('Prototype A: 4x faster filter panel'))"))))
 shot("05-finished")
 close_panel()
 # ── Plan 202: tones and the popover header ─────────────────────────────────────

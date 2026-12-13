@@ -118,6 +118,35 @@ AGENT_TASK = {"task_id": AGENT_ID, "run_id": "r2", "task_type": "local_agent",
               "subagent_type": "general-purpose", "description": AGENT_TITLE, "start_time": 2}
 
 
+# 0.5.8.9017: shells the sub-agent starts, described by their whole command (as
+# the CLI does when the Bash call has no description): a multi-line heredoc and
+# long one-liners. Five of them, so the popover lists 3 and "+2 more".
+HEREDOC = "python3 - <<'EOF'\nimport json, time\nfor i in range(3):\n    print(json.dumps({'step': i}))\n    time.sleep(1)\nEOF"
+CHILD_COMMANDS = [
+    HEREDOC,
+    "timeout 3500 bash -c 'until [ -f /home/probe/pwb_runs/activity-compact/done.flag ]; do sleep 20; done; cat /home/probe/pwb_runs/activity-compact/summary.txt'",
+    "cd /tmp && for f in a b c d e f g; do echo checking $f; sleep 2; done && echo all checks finished for the compact popover",
+    "Rscript -e 'devtools::test(filter = \"task-output\")' 2>&1 | tail -40",
+    "npx vitest run srcjs/components/assistant-ui srcjs/task-log-view.test.tsx --reporter=dot",
+]
+CHILD_IDS = [f"bchild{i}" for i in range(1, len(CHILD_COMMANDS) + 1)]
+
+
+def start_children():
+    for task_id, command in zip(CHILD_IDS, CHILD_COMMANDS):
+        system("task_started", task_id=task_id, run_id=f"rc-{task_id}", tool_use_id=f"toolu_{task_id}",
+               description=command, is_backgrounded=True, task_type="local_bash",
+               parent_task_id=AGENT_ID, owned_by_subagent=True)
+
+
+def end_children():
+    # Newest last: the heredoc shell ends last, so it is among the 5 kept.
+    for task_id in reversed(CHILD_IDS):
+        system("task_notification", task_id=task_id, run_id=f"rc-{task_id}", tool_use_id=f"toolu_{task_id}",
+               status="completed", summary=f"Background command {task_id} completed (exit code 0)")
+        time.sleep(0.05)
+
+
 def shell_writer(path):
     lines = int(os.environ.get("AUI_TL_LINES", "12"))
     with path.open("a", encoding="utf-8") as out:
@@ -129,6 +158,8 @@ def shell_writer(path):
             out.flush()
             time.sleep(STEP)
         out.write("\n[exited with code 0]\n")
+    # The sub-agent's shells end once the main shell is done (7 finished tasks).
+    end_children()
     SHELL_DONE.set()
     system("task_updated", task_id=SHELL_ID, run_id="r1", patch={"status": "completed", "end_time": 3})
     system("task_notification", task_id=SHELL_ID, run_id="r1", tool_use_id=SHELL_CALL, status="completed",
@@ -150,6 +181,7 @@ def agent_run(output_link):
     first = f"toolu_{uuid.uuid4().hex[:20]}"
     second = f"toolu_{uuid.uuid4().hex[:20]}"
     time.sleep(STEP)
+    start_children()
     tool_use(first, "Bash", {"command": "echo agent-probe", "description": "Print probe text"}, parent, agent)
     system("task_progress", task_id=agent, run_id="r2", tool_use_id=parent, description="Running Print probe text",
            subagent_type="general-purpose", usage={"total_tokens": 1, "tool_uses": 1, "duration_ms": 1},
@@ -175,6 +207,10 @@ def agent_run(output_link):
         time.sleep(STEP / 2)
         tool_result(call, "ok", parent, agent)
         time.sleep(STEP / 2)
+    # 0.5.8.9017: the latest step quotes a whole multi-line command.
+    system("task_progress", task_id=agent, run_id="r2", tool_use_id=parent, description=f"Running {HEREDOC}",
+           subagent_type="general-purpose", usage={"total_tokens": 3, "tool_uses": 7, "duration_ms": 3},
+           last_tool_name="Bash")
     assistant([], parent, agent)
     text("SUBAGENT_DONE probe **finished**", parent, agent)
     system("task_updated", task_id=agent, run_id="r2", patch={"status": "completed", "end_time": 4})
