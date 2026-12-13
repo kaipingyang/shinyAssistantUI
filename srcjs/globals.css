@@ -241,6 +241,24 @@
   --aui-tool-code-line-height: 14px;
 }
 
+/* 0.5.8.9012: user bubbles follow the same text-size setting. Default ("medium")
+   keeps the bubble's inherited size; Medium/Small use the assistant tokens. */
+[data-slot="aui_user-message-content"][data-assistant-text-size="compact"] {
+  font-size: 14px;
+  line-height: 21px;
+}
+[data-slot="aui_user-message-content"][data-assistant-text-size="small"] {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* 0.5.8.9012: collapsed long user bubble and long tool text fields fade out. */
+.aui-user-message-clip,
+.aui-field-text-collapsed {
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] {
   font-size: var(--aui-assistant-font-size);
   line-height: var(--aui-assistant-line-height);

@@ -22,6 +22,12 @@ export type QuestionSummary = {
   answer?: string | string[];
 };
 
+/** One field of the generic view: a short scalar, a long string (Markdown) or nested JSON. */
+export type FieldEntry =
+  | { key: string; type: "scalar"; value: string }
+  | { key: string; type: "text"; value: string }
+  | { key: string; type: "json"; value: string; size: string };
+
 export type ToolView =
   | { kind: "diff"; oldContent: string; newContent: string; fileName?: string; startLine?: number }
   | { kind: "code"; code: string; lang: string; fileName?: string }
@@ -46,6 +52,13 @@ export type ToolView =
   | { kind: "todos"; items: TodoItem[] }
   | { kind: "query"; fields: QueryField[] }
   | { kind: "questions"; title?: string; items: QuestionSummary[] }
+  // 0.5.8.9012: tools without a dedicated view show their object args as fields;
+  // `raw` is the pretty JSON behind the Raw toggle.
+  | { kind: "fields"; entries: FieldEntry[]; raw: string }
+  // SendMessage: recipient, the message as Markdown, the summary as subtitle.
+  | { kind: "message"; to?: string; text?: string; subtitle?: string; entries: FieldEntry[]; raw: string }
+  // TaskStop / TaskOutput / BashOutput / KillShell / Monitor: the target task.
+  | { kind: "task"; taskId?: string; description?: string; command?: string; entries: FieldEntry[]; raw: string }
   // json 兜底保留原 raw/json 双态:object/array → 缩进 JSON;标量/非 JSON → 原样 pre。
   | { kind: "json"; text: string; raw: boolean };
 

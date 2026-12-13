@@ -8,9 +8,9 @@ import { PREVIEW_TOOLS, fileChangesFromParts } from "@/file-preview";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
 import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
-import { ShinyToolResult } from "@/shiny-tool-result";
+import { SendMessageResult, ShinyToolResult } from "@/shiny-tool-result";
 import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary } from "@/helpers";
-import { resolveToolView } from "@/tool-views/resolve";
+import { hasDedicatedToolView, resolveToolView } from "@/tool-views/resolve";
 import { ToolArgsView } from "@/tool-views/ToolArgsView";
 import { useShinyConfig } from "@/shiny-config-context";
 import { resolveApprovalHandler } from "@/approval-registry";
@@ -310,6 +310,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     toolName, viewArgs, fullArgs ? lazyArgs.text ?? argsText : argsText, ann,
   );
   const argsPending = !!lazyArgsDescriptor && !fullArgs;
+  const objectFields = !hasDedicatedToolView(toolName, ann);
   const pointerRegionRef = useRef<string | null>(null);
   const upwardIntentRegionsRef = useRef(new Set<string>());
   const regionTarget = (target: EventTarget | null): HTMLElement | null =>
@@ -533,6 +534,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
               view={argsView}
               isRunning={ann?.argsStreaming === true}
               progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
+              result={result}
             />
           )}
 
@@ -553,6 +555,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         resultLang={resultLang}
                         isError={isError}
                         annotations={ann}
+                        objectFields={objectFields}
                       />
                     ) : fullResult.error ? (
                       <p role="alert" className="text-destructive text-xs">{fullResult.error}</p>
@@ -590,14 +593,20 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         resultLang={resultLang}
                         isError={isError}
                         annotations={ann}
+                        objectFields={objectFields}
                       />
                     )}
                     {lazyResult.snapshot.loading && (
                       <p data-lazy-result-loading className="text-muted-foreground text-xs">Loading…</p>
                     )}
                   </div>
+                ) : toolName === "SendMessage" && !isError ? (
+                  <SendMessageResult result={result}>
+                    <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} />
+                  </SendMessageResult>
                 ) : (
-                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} />
+                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann}
+                    objectFields={objectFields} />
                 )}
               </div>
             </div>

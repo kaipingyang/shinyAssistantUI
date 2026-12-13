@@ -1,6 +1,9 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
+import {
+  USER_BUBBLE_PREVIEW_LINES, useUserBubbleExpanded, userBubbleCollapsible, userMessageText,
+} from "@/user-bubble";
 import { ClaudeKiroNotice, openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ShinyKiroCliNotice } from "./kiro-cli-notice";
 import type { CopilotServiceState } from "@/copilot-service-addon";
@@ -1625,7 +1628,38 @@ const AssistantActionBar: FC<{
   );
 };
 
+// 0.5.8.9012: a long prompt shows its first lines with a fade and Show more.
+// Decided from the text (never measured), so the row height is stable until a click.
+const UserMessageBody: FC = () => {
+  const messageId = useAuiState((s) => s.message.id);
+  const collapsible = useAuiState((s) => userBubbleCollapsible(userMessageText(s.message.content)));
+  const [expanded, setExpanded] = useUserBubbleExpanded(messageId);
+  if (!collapsible) return <MessagePrimitive.Parts />;
+  const collapsed = !expanded;
+  return (
+    <div data-slot="aui_user-message-collapsible" data-collapsed={collapsed ? "true" : "false"}>
+      <div
+        data-slot="aui_user-message-clip"
+        className={collapsed ? "aui-user-message-clip overflow-hidden" : undefined}
+        style={collapsed ? { maxHeight: `${USER_BUBBLE_PREVIEW_LINES}lh` } : undefined}
+      >
+        <MessagePrimitive.Parts />
+      </div>
+      <button
+        type="button"
+        data-slot="aui_user-message-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="text-muted-foreground hover:text-foreground mt-1 rounded text-xs font-medium"
+      >
+        {expanded ? "Show less" : "Show more"}
+      </button>
+    </div>
+  );
+};
+
 const UserMessage: FC = () => {
+  const { assistantTextSize = "medium" } = useShinyConfig();
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -1635,11 +1669,15 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden">
+        <div
+          data-slot="aui_user-message-content"
+          data-assistant-text-size={assistantTextSize}
+          className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden"
+        >
           <MessagePrimitive.Quote>
             {(quote) => <QuoteBlock {...quote} />}
           </MessagePrimitive.Quote>
-          <MessagePrimitive.Parts />
+          <UserMessageBody />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
           <UserActionBar />

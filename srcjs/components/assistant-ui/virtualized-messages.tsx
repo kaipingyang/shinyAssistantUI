@@ -54,6 +54,7 @@ import {
   findJumpTarget,
   useMessageJumpRequest,
 } from "@/message-jump";
+import { UserBubbleContext, createUserBubbleStore } from "@/user-bubble";
 import { useShinyConfig } from "@/shiny-config-context";
 
 export const MESSAGE_GAP = COMFORTABLE_MESSAGE_SPACING.turn;
@@ -216,6 +217,8 @@ const MessageWindow = memo(({
   // OPT-008 jump target: pinned, scrolled into view, its turn footer opened and
   // highlighted for JUMP_HIGHLIGHT_MS.
   const [jumpedId, setJumpedId] = useState<string | null>(null);
+  // 0.5.8.9012: expanded long user bubbles, per conversation (this window is keyed by thread).
+  const [bubbleStore] = useState(createUserBubbleStore);
   const [jumpNotice, setJumpNotice] = useState(false);
   const jumpStore = useContext(MessageJumpContext);
   const jumpRequest = useMessageJumpRequest(threadId);
@@ -473,6 +476,8 @@ const MessageWindow = memo(({
       jumpStore.settle(threadId, token);
       followingRef.current = false;
       setJumpNotice(false);
+      // A collapsed long prompt opens so the match is visible.
+      bubbleStore.setExpanded(jumpTargetId, true);
       setJumpedId(jumpTargetId);
       return;
     }
@@ -488,7 +493,7 @@ const MessageWindow = memo(({
     jumpStore.settle(threadId, token);
     setJumpNotice(true);
   }, [jumpRequest, jumpStore, jumpTargetId, layout, ids.length, historyHasMore, loadingOlder,
-    loadOlderHistory, threadId, followingRef]);
+    loadOlderHistory, threadId, followingRef, bubbleStore]);
   // A page that never arrives must not strand the request.
   useEffect(() => {
     if (!jumpRequest || !jumpStore) return;
@@ -613,6 +618,7 @@ const MessageWindow = memo(({
   }, [viewportRef, updateViewport, correctScroll, measureRows]);
 
   return (
+    <UserBubbleContext.Provider value={bubbleStore}>
     <MessageContext.Provider value={context}>
       <div
         ref={listRef}
@@ -668,6 +674,7 @@ const MessageWindow = memo(({
         ))}
       </div>
     </MessageContext.Provider>
+    </UserBubbleContext.Provider>
   );
 });
 MessageWindow.displayName = "MessageWindow";

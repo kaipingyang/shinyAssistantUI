@@ -195,8 +195,8 @@ main <- function() {
     value("Array.from(document.querySelectorAll('[data-arg-lang=\"r\"]')).map(e=>(e.textContent||'').slice(0,40)).join('|')")
   )
 
-  # unknown -> json fallback
-  chk("unknown tool falls back to JSON view", isTRUE(value("!!document.querySelector('[data-arg-view=\"json\"]')")))
+  # unknown -> generic field view (0.5.8.9012; was JSON)
+  chk("unknown tool renders the field view", isTRUE(value("!!document.querySelector('[data-arg-view=\"fields\"] [data-field-key=\"foo\"]')")))
   chk(
     "code views count == 4 (bash + Python Write + R Write + run_r)",
     isTRUE(value("document.querySelectorAll('[data-arg-view=\"code\"]').length===4")),

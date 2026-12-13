@@ -18,6 +18,7 @@ import {
   type MessageJumpStore,
 } from "@/message-jump";
 import { ShinyConfigContext } from "@/shiny-config-context";
+import { useUserBubbleExpanded } from "@/user-bubble";
 
 let runtime: AssistantRuntime;
 class TestResizeObserver implements ResizeObserver {
@@ -35,7 +36,8 @@ const turns = (count: number, prefix = ""): ThreadMessageLike[] => Array.from({ 
 function Message() {
   const id = useAuiState((s) => s.message.id);
   const footer = useMessageFooterState();
-  return <div data-testid={id} data-footer-state={footer ?? ""}>{id}</div>;
+  const [expanded] = useUserBubbleExpanded(id);
+  return <div data-testid={id} data-footer-state={footer ?? ""} data-bubble-expanded={String(expanded)}>{id}</div>;
 }
 
 type HarnessProps = {
@@ -129,6 +131,19 @@ describe("OPT-008 jump to a history message", () => {
     act(() => { store.request(threadId(), "NEEDLE"); });
     await waitFor(() => expect(row(view, "m2")?.dataset.jumpHighlight).toBe("true"));
     expect(view.getByTestId("m3").dataset.footerState).toBe("open");
+  });
+
+  it("expands a collapsed user prompt it jumps to (0.5.8.9012)", async () => {
+    const store = createMessageJumpStore();
+    const items = turns(10);
+    items[4] = { id: "m4", role: "user", content: [{ type: "text", text: `${"line\n".repeat(30)}long needle` }] };
+    const view = render(<Harness store={store} items={items} />);
+    await waitFor(() => expect(row(view, "m9")).not.toBeNull());
+    expect(view.getByTestId("m4").dataset.bubbleExpanded).toBe("false");
+    act(() => { store.request(threadId(), "long needle"); });
+    await waitFor(() => expect(row(view, "m4")?.dataset.jumpHighlight).toBe("true"));
+    expect(view.getByTestId("m4").dataset.bubbleExpanded).toBe("true");
+    expect(view.getByTestId("m2").dataset.bubbleExpanded).toBe("false");
   });
 
   it("loads older pages (bounded) and then reports a miss honestly", async () => {

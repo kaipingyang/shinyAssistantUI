@@ -1,6 +1,8 @@
 home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 .libPaths(c(
   home_library,
+  # A temporary AUI_VERIFY_LIB holds only this package; dependencies stay in Home.
+  "~/R/x86_64-pc-linux-gnu-library/4.4",
   "/posit_share/site_library_u/4.4.3",
   .Library.site,
   .Library
@@ -22,6 +24,8 @@ unlink(c(stdout_path, stderr_path))
 app <- callr::r_bg(function(project_root, home_library, port) {
   .libPaths(c(
   home_library,
+  # A temporary AUI_VERIFY_LIB holds only this package; dependencies stay in Home.
+  "~/R/x86_64-pc-linux-gnu-library/4.4",
   "/posit_share/site_library_u/4.4.3",
   .Library.site,
   .Library
@@ -227,10 +231,10 @@ for (field in c("body", "heading", "assistantCode", "toolTrigger", "toolPreview"
     sprintf("%.1f < %.1f < %.1f", small_sizes[[field]], medium_sizes[[field]], default_sizes[[field]])
   )
 }
-check(
-  "user message typography is outside the assistant scope",
-  abs(small_sizes$user - baseline_user_size) < 0.2
-)
+# 0.5.8.9012: user bubbles follow the setting (Default keeps the inherited size).
+check("Default user bubble is 16px", abs(baseline_user_size - 16) < 0.2, sprintf("(%s px)", baseline_user_size))
+check("Medium user bubble is 14px", abs(medium_sizes$user - 14) < 0.2, sprintf("(%s px)", medium_sizes$user))
+check("Small user bubble is 12px", abs(small_sizes$user - 12) < 0.2, sprintf("(%s px)", small_sizes$user))
 check(
   "composer typography is outside the assistant scope",
   abs(small_sizes$composer - baseline_composer_size) < 0.2

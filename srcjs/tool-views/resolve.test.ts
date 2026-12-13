@@ -244,11 +244,10 @@ describe("resolveToolView", () => {
     expect(v).toMatchObject({ kind: "query" });
   });
 
-  it("unknown tool -> json", () => {
+  it("unknown tool -> fields (0.5.8.9012)", () => {
     const args = { foo: 1, bar: [2, 3] };
     const v = resolveToolView("SomethingElse", args, at(args));
-    expect(v.kind).toBe("json");
-    if (v.kind === "json") expect(v.raw).toBe(false);
+    expect(v.kind).toBe("fields");
   });
 
   it("falls back to json when the expected field is missing/non-string", () => {

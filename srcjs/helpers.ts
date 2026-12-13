@@ -698,13 +698,18 @@ function clipSummary(s: string): string {
   return t.length > 50 ? t.slice(0, 50) + "\u2026" : t;
 }
 export function toolCallSummary(
-  _toolName: string | undefined,
+  toolName: string | undefined,
   args: unknown,
 ): string | undefined {
   if (args == null || typeof args !== "object") return undefined;
   const a = args as Record<string, unknown>;
   const str = (v: unknown): string | undefined =>
     typeof v === "string" && v.trim() ? v : undefined;
+  // 0.5.8.9012: SendMessage names its recipient, not the message text.
+  if (toolName === "SendMessage") {
+    const to = str(a.to) ?? str(a.recipient);
+    if (to) return clipSummary(`→ ${to}`);
+  }
   const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
   const file = str(a.file_path) ?? str(a.path);

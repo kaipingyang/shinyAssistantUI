@@ -5,6 +5,8 @@ import { memo, useMemo, useRef, useState, type FC, type ReactNode } from "react"
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import type { ToolView } from "./types";
 import { splitMultiSelectAnswer } from "./ask-user-question-args";
+import { FieldsView, MessageView } from "./FieldsView";
+import { TaskRefView } from "./TaskRefView";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -374,7 +376,19 @@ export const ToolArgsView: FC<{
   isRunning?: boolean;
   /** Plan 178: progressive rendering of large Write/Edit bodies (card key + eligibility). */
   progressive?: ProgressiveOptions;
-}> = ({ view, isRunning = false, progressive }) => {
+  /** The call's result, for views that read ids from it (Monitor). */
+  result?: unknown;
+}> = ({ view, isRunning = false, progressive, result }) => {
+  if (view.kind === "fields") return <FieldsView entries={view.entries} raw={view.raw} />;
+  if (view.kind === "message") {
+    return <MessageView to={view.to} text={view.text} subtitle={view.subtitle} entries={view.entries} raw={view.raw} />;
+  }
+  if (view.kind === "task") {
+    return (
+      <TaskRefView taskId={view.taskId} description={view.description} command={view.command}
+        entries={view.entries} raw={view.raw} result={result} />
+    );
+  }
   if (view.kind === "markdown") {
     return <MarkdownToolView view={view} isRunning={isRunning} progressive={progressive} />;
   }

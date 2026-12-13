@@ -1,6 +1,7 @@
 // Plan 205: the tool card header in the Claude Code CLI style — `Tool(args)` with a
 // line icon by tool kind, a short result summary, and runs of the same tool merged.
 // Pure helpers; the components live in tool-fallback.tsx and tool-run.tsx.
+import { sendMessageResultSummary } from "../tool-views/fields";
 
 export type ToolKind =
   | "terminal" | "file" | "edit" | "search" | "web" | "code-search"
@@ -184,6 +185,11 @@ export function toolResultSummary(
       if (!links) return null;
       const label = `${links.count} ${links.count === 1 ? "result" : "results"}`;
       return { text: links.domains.length ? `${label} · ${links.domains.join(", ")}` : label, tone: "default" };
+    }
+    case "SendMessage": {
+      if (isError) return null;
+      const line = sendMessageResultSummary(result);
+      return line ? { text: line, tone: "default" } : null;
     }
     case "WebFetch": {
       const host = urlHost(a.url);

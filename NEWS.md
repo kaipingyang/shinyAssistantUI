@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.8.9012
+
+- **没有专门视图的工具不再整段显示 JSON**（MCP 工具、Agent、Read 等）：参数按字段显示。短的值（≤ 120 字符且不换行）放在两列的键/值表里；长文本按 Markdown 渲染，超过 6 行或 480 字符时先折叠（渐隐 + Show more）；嵌套对象/数组显示为折叠的 JSON（标出键数/项数），点开才展开。结果能解析为 JSON 对象时同样按字段显示，纯文本结果不变。右上角的 Raw 切换回原始 JSON。已有专门视图的工具（Bash、Edit/Write/MultiEdit、AskUserQuestion、ExitPlanMode、TodoWrite、Grep/Glob、WebSearch/WebFetch、run_r，以及声明了 `argsView` 的工具）保持原样，参数异常时仍回落 JSON；ToolSearch 与 ListAgents 按要求保留 JSON。
+- **几个工具有了小视图**：
+  - SendMessage：标题显示 “→ 收件人”，正文按 Markdown 显示消息，`summary` 作副标题，重复的回显字段（content、recipient、recipient_kind、type）不再显示；结果缩成一行（delivered / resumed agent），Raw 可看完整结果，标题摘要同样显示这一行。
+  - TaskStop / TaskOutput / BashOutput / KillShell / Monitor：显示目标任务 id、说明（Monitor 还有命令）；任务在后台活动里时显示状态，并有 “Show in Activity” 链接打开抽屉的 Activity 标签并滚到该任务行。
+  - Skill 显示技能名和参数；CronCreate/CronDelete/CronList 先显示 schedule、id，再显示 prompt；PushNotification 显示 title 与 body。
+- **长的用户消息气泡默认折叠**：超过 10 行或 800 字符时只显示前 6 行（渐隐）和 “Show more” / “Show less”。是否折叠只按文字判断，不测量，所以挂载后与悬停时高度都不变，只有点击才会改变（不会再引入 0.5.8.9006 修过的滚轮回跳）。展开状态按消息记在内存里，切换对话后重置。复制、编辑、重发仍用完整文本；历史搜索跳到一条折叠的消息时会自动展开。
+- **用户气泡的字号跟随 Assistant text size 设置**：Small 12 px、Medium 14 px，Default 保持原来的 16 px。输入框仍固定 16 px（输入区不随回复字号缩放）。
+- 新门禁 `tests/verify/verify_tool_fields_bubbles.R`（SendMessage 卡、带嵌套参数的 MCP 类工具、长消息折叠/展开、悬停高度不变、200 行历史滚轮上滚内容回跳为 0）；`verify_assistant_text_settings.R` 改为检查用户气泡跟随字号，`verify_tool_views.R` 的未知工具改查字段视图。
+
 # shinyAssistantUI 0.5.8.9011
 
 - **右侧抽屉新增 Project 标签**（在 Files 前面）：显示当前对话项目文件夹的文件树。Workspace 用该对话的项目，Chat 用当前工作目录；对话没有项目时只显示一句说明。

@@ -5,6 +5,8 @@ import {
   JsonHighlighter,
   SyntaxHighlighter,
 } from "./components/assistant-ui/syntax-highlighter";
+import { FieldList } from "./tool-views/FieldsView";
+import { fieldsFromObject, prettyJson, resultObject, sendMessageResultSummary } from "./tool-views/fields";
 
 // inline markdown: **bold** *italic* `code` [link](url)（safeUrl 过滤 scheme）
 function parseInline(text: string): ReactNode[] {
@@ -112,6 +114,45 @@ function JsonResult({ code }: { code: string }) {
   );
 }
 
+// 0.5.8.9012: an object result of a tool without a dedicated view, as fields + Raw.
+function FieldsResult({ value }: { value: Record<string, unknown> }) {
+  const [raw, setRaw] = useState(false);
+  return (
+    <div data-result-view="fields" data-raw-open={raw ? "true" : "false"}
+      className="aui-tool-result-fields bg-muted/50 relative rounded-md p-2.5 text-xs">
+      <button type="button" data-slot="aui_fields_raw_toggle" aria-pressed={raw}
+        title={raw ? "Show formatted view" : "Show raw JSON"}
+        className="text-muted-foreground hover:text-foreground absolute end-1.5 top-1.5 rounded px-1 text-[11px] font-medium"
+        onClick={() => setRaw((v) => !v)}>
+        {raw ? "Formatted" : "Raw"}
+      </button>
+      <div className="overflow-x-auto pe-12">
+        {raw ? <JsonHighlighter code={prettyJson(value)} /> : <FieldList entries={fieldsFromObject(value)} />}
+      </div>
+    </div>
+  );
+}
+
+// 0.5.8.9012: SendMessage result in one line; the full result behind Raw.
+export function SendMessageResult({ result, children }: { result: unknown; children: ReactNode }) {
+  const [raw, setRaw] = useState(false);
+  const summary = sendMessageResultSummary(result);
+  if (summary === null) return <>{children}</>;
+  return (
+    <div data-result-view="send-message" data-raw-open={raw ? "true" : "false"} className="flex flex-col gap-1">
+      <div className="flex items-center gap-2 text-xs">
+        <span data-slot="aui_send_message_summary" className="text-foreground/90">{summary}</span>
+        <button type="button" data-slot="aui_fields_raw_toggle" aria-pressed={raw}
+          className="text-muted-foreground hover:text-foreground rounded px-1 text-[11px] font-medium"
+          onClick={() => setRaw((v) => !v)}>
+          {raw ? "Hide raw" : "Raw"}
+        </button>
+      </div>
+      {raw && children}
+    </div>
+  );
+}
+
 // Plan 180 (OPT-006): a sandboxed HTML result mounts its iframe only while the slot
 // is within 600px of the viewport; off-screen it keeps an equal-height placeholder,
 // so the virtualized list and inner scroll regions never jump. The sandbox forbids
@@ -153,15 +194,19 @@ function SandboxedHtmlFrame({ html, height }: { html: string; height: string }) 
 }
 
 export function ShinyToolResult({
-  result, resultType, resultLang, isError, annotations,
+  result, resultType, resultLang, isError, annotations, objectFields = false,
 }: {
   result: unknown; resultType: string; resultLang: string; isError: boolean;
   annotations?: Record<string, unknown>;
+  /** 0.5.8.9012: show a JSON object result as fields (tools without a dedicated view). */
+  objectFields?: boolean;
 }) {
   const display = typeof result === "string" ? result : JSON.stringify(result, null, 2);
   if (isError) return <pre data-result-view="console" className="text-destructive bg-destructive/5 rounded-md p-2 font-mono text-xs whitespace-pre-wrap">{display}</pre>;
   switch (resultType) {
     case "auto": {
+      const obj = objectFields ? resultObject(result) : null;
+      if (obj && Object.keys(obj).length > 0) return <FieldsResult value={obj} />;
       const jsonText = autoJsonText(result);
       if (jsonText !== undefined) return <JsonResult code={jsonText} />;
       return <pre data-result-view="console" className="bg-muted/50 rounded-md p-2 font-mono text-xs whitespace-pre-wrap">{display}</pre>;
