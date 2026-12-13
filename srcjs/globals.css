@@ -611,3 +611,26 @@
 .aui-root [data-slot="aui_message-slot"]:has([data-tool-run-role="member"][data-tool-run-open="false"]):not(:has([data-tool-attention="true"])) {
   display: none !important;
 }
+
+/* 0.5.8.9009: Prism token class names collide with utility classes: Tailwind's
+   `.table { display: table }` (also `.block`, `.hidden`, `.filter`) and Bootstrap's `.table`
+   (width, and padding/background on its grandchildren). A Markdown table row is a
+   `token table` span, so every cell became a block box on its own line. Tokens are inline
+   text in every highlighter; their colours come from inline styles, which still win. */
+.aui-root .token {
+  display: inline; width: auto; margin: 0; padding: 0; border: 0; box-shadow: none;
+  vertical-align: baseline; background-color: transparent; color: inherit; filter: none;
+}
+
+/* 0.5.8.9009: panel resize handles. The 7 px hit area is invisible; a 1 px line in the
+   link colour shows on hover, focus and while dragging. */
+.aui-root .aui-panel-resizer::after {
+  content: ""; position: absolute; inset-block: 0; width: 2px; background: transparent;
+  transition: background-color 120ms;
+}
+.aui-root .aui-panel-resizer[data-slot="aui_sidebar_resizer"]::after { right: 0; }
+.aui-root .aui-panel-resizer[data-slot="aui_inspector_resizer"]::after { left: 0; }
+.aui-root .aui-panel-resizer:hover::after,
+.aui-root .aui-panel-resizer:focus-visible::after,
+.aui-root .aui-panel-resizer[data-active="true"]::after { background: var(--aui-link-color); }
+.aui-root .aui-panel-resizer:focus-visible { outline: none; }

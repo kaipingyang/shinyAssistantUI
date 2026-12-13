@@ -37,7 +37,11 @@ for (m in c("a", "b", "c")) writeLines(sprintf("mod_%s <- function() \"%s\"", m,
                                        file.path(project, "R", sprintf("mod_%s.R", m)))
 writeLines(c("# CLAUDE.md", "", "## CRITICAL: 无头浏览器测试 `teal.transform` 的正确方法", "",
              "**问题**：`data_extract_spec` 等用 **selectize**，表格不渲染。",
-             "- 拦截 `inputMessage`，提取 `choices` 里的值，用 `Shiny.setInputValue` 直接注入"),
+             "- 拦截 `inputMessage`，提取 `choices` 里的值，用 `Shiny.setInputValue` 直接注入",
+             # 0.5.8.9009: a Markdown table (Prism `token table` spans) and a long line.
+             "", "| # | 修复 | 错误模式 | 正确模式 |", "|---|------|----------|----------|",
+             "| 1 | 选择 | 不渲染 | `注入` |", "| 2 | 等待 | `sleep` | 轮询 |", "",
+             paste(rep("A long line that must wrap inside the drawer instead of scrolling sideways.", 8), collapse = " ")),
            file.path(project, "README.md"))
 writeLines(c("outside the project", "PRIVATE_NOTE"), outside)
 writeLines("TOKEN=not-a-real-token", file.path(dirname(outside), ".Renviron"))
@@ -279,13 +283,25 @@ shot("06-wide-history-card")
 # 0.5.8.9008: a highlighted Markdown line is one line (tokens must not become grid cells).
 readme <- file.path(project, "README.md")
 ev(sprintf("(()=>{const b=document.querySelector(%s);if(b){b.scrollIntoView({block:'center'});b.click()}return !!b})()", q(eye(readme))))
-chk("README.md preview opens", waitf("document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('README.md')&&document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]').length>=6", 15))
+chk("README.md preview opens", waitf("document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('README.md')&&document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]').length>=13", 15))
 md <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]')];const lh=parseFloat(getComputedStyle(rows[0]).lineHeight)||20;return rows.map(r=>{const t=r.getBoundingClientRect();const num=r.querySelector('.linenumber,.react-syntax-highlighter-line-number');const n=num?num.getBoundingClientRect():null;return {line:Number(r.dataset.line),h:t.height,lh:lh,numTop:n?Math.round(n.top-t.top):null,numLeft:n?Math.round(n.left-t.left):null,text:r.innerText.slice(0,40)}})})()")
 heights <- vapply(md, function(r) r$h / r$lh, numeric(1))
 chk("README.md: short lines are one line high", all(heights[c(1, 2, 4)] < 1.6), paste(round(heights, 2), collapse = ","))
 chk("README.md: line numbers sit at the top-left of their line",
     all(vapply(md, function(r) isTRUE(r$numTop <= 2) && isTRUE(r$numLeft <= 4), logical(1))),
     as.character(toJSON(lapply(md[1:3], function(r) r[c("line", "numTop", "numLeft")]), auto_unbox = TRUE)))
+# 0.5.8.9009: table rows are `token table` spans; utility classes named `table` must not
+# turn them into table boxes (each cell on its own line). Long lines wrap, never scroll.
+chk("README.md: the table rows are highlighted as Prism table tokens",
+    isTRUE(ev("document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line] .token.table').length>=4")))
+chk("README.md: every highlighted token is inline",
+    isTRUE(ev("[...document.querySelectorAll('[data-slot=aui_files_tab] .token')].every(t=>getComputedStyle(t).display==='inline')")),
+    paste(unique(unlist(ev("[...document.querySelectorAll('[data-slot=aui_files_tab] .token')].map(t=>getComputedStyle(t).display)"))), collapse = ","))
+chk("README.md: each short table row is one line high", length(heights) >= 13 && all(heights[8:11] < 1.6),
+    paste(round(heights, 2), collapse = ","))
+chk("README.md: the long line wraps onto several lines", length(heights) >= 13 && heights[13] >= 2,
+    if (length(heights) >= 13) round(heights[13], 2) else "missing")
+chk("README.md: no sideways scrolling", isTRUE(ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]')];return rows.length>0&&rows.every(r=>r.scrollWidth<=r.clientWidth+1)})()")))
 shot("07-readme-markdown")
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))

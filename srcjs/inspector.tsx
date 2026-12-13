@@ -10,6 +10,7 @@ import {
 } from "react";
 import { PanelRightOpen, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CHAT_MIN_WIDTH, PanelResizer, rowShare, usePanelWidth, usePublishedWidth } from "@/panel-resize";
 
 export type InspectorTab = "activity" | "artifacts" | "context" | "files" | "mcp" | "performance";
 export type InspectorMode = "push" | "overlay" | "full";
@@ -17,6 +18,8 @@ export type InspectorMode = "push" | "overlay" | "full";
 export const INSPECTOR_WIDTH = 360;
 // Plan 200: artifacts (documents, HTML) need more room than a status list.
 export const ARTIFACTS_WIDTH = "clamp(360px, 45%, 720px)";
+export const DRAWER_MIN_WIDTH = 320;
+export { CHAT_MIN_WIDTH };
 export const PUSH_MIN_WIDTH = 840;   // chat keeps >= ~480 px next to the drawer
 export const FULL_MAX_WIDTH = 520;   // below this the drawer covers the whole widget
 
@@ -134,6 +137,16 @@ export const InspectorDrawer: FC<{
   render: (tab: InspectorTab) => ReactNode;
 }> = ({ api, mode, render }) => {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Wide tabs (Artifacts, Files) and status tabs remember their own width.
+  const [dragWidth, setDragWidth] = usePanelWidth(WIDE_TABS.has(api.tab) ? "inspector-wide" : "inspector");
+  const wide = WIDE_TABS.has(api.tab);
+  const baseWidth = wide ? ARTIFACTS_WIDTH : `${INSPECTOR_WIDTH}px`;
+  // The sidebar's width formula reads this to keep the chat >= CHAT_MIN_WIDTH.
+  usePublishedWidth(panelRef, "--aui-drawer-width",
+    api.open && mode === "push" ? (dragWidth !== null ? `${dragWidth}px` : baseWidth) : null);
+  // Dragging re-renders the drawer frame only; the tab body is reused while the inputs
+  // (the parent's render function and the tab) stay the same.
+  const body = useMemo(() => (api.open ? render(api.tab) : null), [render, api.open, api.tab]);
   useEffect(() => {
     if (!api.open) return undefined;
     const onKey = (event: KeyboardEvent) => {
@@ -143,6 +156,19 @@ export const InspectorDrawer: FC<{
     return () => document.removeEventListener("keydown", onKey);
   }, [api]);
   if (!api.open) return null;
+  // 0.5.8.9009: in push mode the user can drag the drawer's left edge; the width never
+  // leaves the chat less than CHAT_MIN_WIDTH and never exceeds 60% of the row.
+  const drawerStyle = mode === "full" ? undefined
+    : mode === "push" && dragWidth !== null
+      ? { width: `max(${DRAWER_MIN_WIDTH}px, min(${dragWidth}px, 60%, calc(100% - ${CHAT_MIN_WIDTH}px - var(--aui-sidebar-width, 0px))))` }
+      : { width: baseWidth };
+  const drawerRange = () => {
+    const rowElement = panelRef.current?.parentElement;
+    const row = rowElement?.getBoundingClientRect().width ?? 0;
+    const sidebar = rowShare(rowElement?.querySelector(":scope > [data-slot=aui_thread_sidebar]"));
+    const max = row > 0 ? Math.min(row * 0.6, row - sidebar - CHAT_MIN_WIDTH) : 720;
+    return { min: DRAWER_MIN_WIDTH, max: Math.max(DRAWER_MIN_WIDTH, max) };
+  };
   return (
     <aside
       ref={panelRef}
@@ -158,8 +184,14 @@ export const InspectorDrawer: FC<{
         mode === "overlay" && "absolute inset-y-0 end-0 z-40 shadow-2xl",
         mode === "full" && "absolute inset-0 z-40",
       )}
-      style={mode === "full" ? undefined : { width: WIDE_TABS.has(api.tab) ? ARTIFACTS_WIDTH : INSPECTOR_WIDTH }}
+      data-resized={mode === "push" && dragWidth !== null ? "true" : undefined}
+      style={drawerStyle}
     >
+      {mode === "push" && (
+        <PanelResizer edge="start" label="Resize panel" slot="aui_inspector_resizer"
+          current={() => panelRef.current?.getBoundingClientRect().width ?? DRAWER_MIN_WIDTH}
+          range={drawerRange} onResize={setDragWidth} value={dragWidth} />
+      )}
       <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Inspector tabs">
         {api.available.map((tab) => (
           <button
@@ -190,7 +222,7 @@ export const InspectorDrawer: FC<{
       </div>
       <div className={cn("min-h-0 flex-1", WIDE_TABS.has(api.tab) ? "overflow-hidden" : "overflow-y-auto p-2")}
         role="tabpanel" data-slot="aui_inspector_body">
-        {render(api.tab)}
+        {body}
       </div>
     </aside>
   );
