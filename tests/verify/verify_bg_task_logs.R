@@ -133,26 +133,103 @@ chk("agent log lists echo agent-probe as ok", ok,
 if (!ok) cat("AGENT ROWS:", ev(sprintf("[...(%s?.querySelectorAll('[data-task-id=a576ed8760ccfbe22]')||[])].map(e=>e.dataset.slot+'|'+e.dataset.taskOpen+'|'+e.innerText.replace(/\\n/g,' / ')).join(' ## ')", panel)) %||% "", "\n")
 chk("agent log marks the failed ls with its error",
     waitf(sprintf("%s.some(e=>e.dataset.entryStatus==='failed'&&e.textContent.includes('ls /nonexistent_dir_x')&&e.textContent.includes('No such file'))", entries_js), 20))
-chk("agent log shows the sub-agent's text", waitf(sprintf("%s.some(e=>e.dataset.entryType==='text'&&e.textContent.includes('SUBAGENT_DONE'))", entries_js), 20))
 # The popover sits inside the thread viewport; only the messages count.
 chk("sub-agent tool calls never enter the chat",
     isTRUE(ev("![...document.querySelectorAll('[data-slot=aui_thread-viewport] *')].some(x=>x.children.length===0&&x.textContent.includes('echo agent-probe')&&!x.closest('[data-slot=aui_background_panel],[data-slot=aui_inspector]'))")))
 shot("02-agent-log")
 
+# ── popover layout (LOCAL-019) ──────────────────────────────────────────────
+# Resize so the popover is about as wide as in the report (~430 px).
+fit_popover <- function(target = 430) {
+  w <- 520
+  for (i in 1:4) {
+    b$Emulation$setDeviceMetricsOverride(width = w, height = 900, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.6)
+    pw <- ev(sprintf("Math.round(%s?.getBoundingClientRect().width||0)", panel)) %||% 0
+    if (!pw || abs(pw - target) <= 12) break
+    w <- max(380, w + (target - pw))
+  }
+  ev(sprintf("Math.round(%s?.getBoundingClientRect().width||0)", panel)) %||% 0
+}
+chk("agent log shows the sub-agent's text after more than 5 calls",
+    waitf(sprintf("%s.some(e=>e.dataset.entryType==='text'&&e.textContent.includes('SUBAGENT_DONE'))", entries_js), 40))
+pw <- fit_popover()
+chk("popover is about 430 px wide", abs(pw - 430) <= 40, sprintf("%d px", pw))
+agent_scope <- sprintf("(%s?.querySelector('[data-slot=aui_task_log][data-task-id=a576ed8760ccfbe22]'))", panel)
+chk("popover has no inner scroll container (only its list scrolls)",
+    isTRUE(ev(sprintf("(()=>{const list=%s.querySelector('[data-slot=aui_background_panel_list]');return [...list.querySelectorAll('*')].every(e=>{const o=getComputedStyle(e).overflowY;return !(o==='auto'||o==='scroll')})})()", panel))))
+n_pop <- ev(sprintf("%s?.querySelectorAll('[data-slot=aui_task_log_entry]').length ?? -1", agent_scope)) %||% -1
+chk("popover shows at most 5 log entries", n_pop >= 1 && n_pop <= 5, sprintf("%d entries", n_pop))
+chk("the newest entry is last", isTRUE(ev(sprintf("(()=>{const e=[...%s.querySelectorAll('[data-slot=aui_task_log_entry]')];return e[e.length-1].textContent.includes('SUBAGENT_DONE')&&e[e.length-2].textContent.includes('long probe command')})()", agent_scope))))
+chk("popover offers Open in panel under the log",
+    isTRUE(ev(sprintf("!!%s?.querySelector('[data-slot=aui_task_open_panel][data-task-id=a576ed8760ccfbe22]')", panel))))
+# Each entry: no single-line ellipsis, at most 2 lines; the long ones wrap.
+entry_lines <- function(scope) ev(sprintf("[...%s.querySelectorAll('[data-slot=aui_task_log_entry][data-entry-type=tool]')].map(e=>{const t=e.querySelector('.aui-task-log-entry')||e;const lh=parseFloat(getComputedStyle(t).lineHeight)||20;return {lines:Math.round(t.getBoundingClientRect().height/lh),ws:getComputedStyle(t).whiteSpace,clip:t.scrollHeight>t.clientHeight+1,expanded:e.dataset.entryExpanded||''}})", scope))
+el <- entry_lines(agent_scope)
+chk("popover entries wrap within 2 lines",
+    length(el) > 0 && all(vapply(el, function(x) x$lines <= 2 && x$ws != "nowrap", logical(1))) &&
+      any(vapply(el, function(x) x$lines == 2, logical(1))),
+    paste(vapply(el, function(x) sprintf("%d%s", x$lines, if (isTRUE(x$clip)) "c" else ""), ""), collapse = ","))
+title_lines <- ev(sprintf("(()=>{const t=%s.querySelector('[data-task-id=a576ed8760ccfbe22] [data-slot=aui_task_title]');const lh=parseFloat(getComputedStyle(t).lineHeight)||20;return [Math.round(t.getBoundingClientRect().height/lh), t.getAttribute('title').includes('message spacing checks')]})()", panel))
+chk("row title wraps to 2 lines with the full title in its tooltip",
+    identical(as.integer(title_lines[[1]]), 2L) && isTRUE(title_lines[[2]]), paste(unlist(title_lines), collapse = ","))
+heights <- integer()
+for (i in 1:4) { heights <- c(heights, ev(sprintf("Math.round(%s.getBoundingClientRect().height)", panel)) %||% 0L); Sys.sleep(1.1) }
+chk("popover height stays put while the clock ticks", diff(range(heights)) <= 2, paste(heights, collapse = ","))
+shot("02b-popover-430")
+
+# Shell tail in the popover: last 8 lines, no scroll, link.
+shell_toggle <- in_panel("[data-slot=aui_task_expand][data-task-id=bsvjfvwcn]")
+ev(sprintf("%s.click()", shell_toggle))
+chk("popover shell tail reaches line 10",
+    waitf(sprintf("(%s?.textContent||'').includes('shell-line-1')&&/shell-line-(9|1[0-9])/.test(%s?.textContent||'')", in_panel("[data-slot=aui_task_shell_output]"), in_panel("[data-slot=aui_task_shell_output]")), 1) ||
+      waitf(sprintf("/shell-line-1[0-9]/.test(%s?.textContent||'')", in_panel("[data-slot=aui_task_shell_output]")), 20), shell_text())
+st <- shell_text()
+nl <- length(strsplit(sub("\n+$", "", st), "
+")[[1]])
+chk("popover shell shows at most 8 lines", nl >= 1 && nl <= 8 && !grepl("shell-line-1
+", st, fixed = TRUE), sprintf("%d lines", nl))
+chk("popover shell has no scroll box and links to the panel",
+    isTRUE(ev(sprintf("(()=>{const p=%s;const o=getComputedStyle(p).overflowY;return o!=='auto'&&o!=='scroll'})()", in_panel("[data-slot=aui_task_shell_output]")))) &&
+      isTRUE(ev(sprintf("!!%s", in_panel("[data-slot=aui_task_open_panel][data-task-id=bsvjfvwcn]")))))
+shot("02c-popover-shell")
+ev(sprintf("%s.click()", shell_toggle))
+
 # ── drawer ───────────────────────────────────────────────────────────────────
-ev("document.querySelector('[data-slot=aui_background_open_panel]')?.click()")
-chk("drawer opens the Activity tab", waitf(sprintf("!!%s?.querySelector('[data-slot=aui_activity_tab]')", drawer), 10))
-drawer_toggle <- sprintf("%s?.querySelector('[data-slot=aui_task_expand][data-task-id=a576ed8760ccfbe22]')", drawer)
-if (isTRUE(ev(sprintf("!!%s", drawer_toggle)))) ev(sprintf("%s.click()", drawer_toggle))
+b$Emulation$setDeviceMetricsOverride(width = 1440, height = 960, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(0.6)
+ev(sprintf("%s.click()", in_panel("[data-slot=aui_task_open_panel][data-task-id=a576ed8760ccfbe22]")))
+chk("Open in panel opens the drawer's Activity tab", waitf(sprintf("!!%s?.querySelector('[data-slot=aui_activity_tab]')", drawer), 10))
+chk("the popover closes", waitf(sprintf("!%s", panel), 5))
+chk("the task is expanded in the drawer",
+    waitf(sprintf("[...(%s?.querySelectorAll('[data-task-id=a576ed8760ccfbe22]')||[])].some(e=>(e.dataset.slot==='aui_task_card'||e.dataset.slot==='aui_task_recent')&&e.dataset.taskOpen==='true')", drawer), 5))
+drawer_log <- sprintf("(%s?.querySelector('[data-slot=aui_task_log][data-task-id=a576ed8760ccfbe22]'))", drawer)
 chk("drawer shows the agent log too",
     waitf(sprintf("[...(%s?.querySelectorAll('[data-slot=aui_task_log_entry]')||[])].some(e=>e.textContent.includes('echo agent-probe'))", drawer), 10))
+n_full <- ev(sprintf("%s?.querySelectorAll('[data-slot=aui_task_log_entry]').length ?? -1", drawer_log)) %||% -1
+chk("drawer shows the full log", n_full >= 7, sprintf("%d entries", n_full))
+chk("drawer entries carry the tool kind tile",
+    isTRUE(ev(sprintf("[...%s.querySelectorAll('[data-entry-type=tool]')].every(e=>e.querySelector('[data-slot=aui_tool_tile][data-tool-kind=terminal]'))", drawer_log))))
+chk("drawer failed entry in the error colour",
+    isTRUE(ev(sprintf("(()=>{const l=%s;const f=l.querySelector('[data-entry-status=failed]');const e=f&&f.querySelector('[data-slot=aui_task_log_error]');const o=l.querySelector('[data-entry-status=ok]');if(!f||!e||!o)return false;const c=getComputedStyle(f).color;return c===getComputedStyle(e).color&&c!==getComputedStyle(o).color})()", drawer_log))))
+chk("drawer text entry is rendered as Markdown",
+    waitf(sprintf("(()=>{const t=%s?.querySelector('[data-entry-type=text]');return !!t&&t.textContent.includes('SUBAGENT_DONE')&&!!t.querySelector('strong')&&!t.textContent.includes('**')})()", drawer_log), 10))
+dl <- entry_lines(drawer_log)
+chk("drawer entries wrap within 2 lines", length(dl) > 0 && all(vapply(dl, function(x) x$lines <= 2 && x$ws != "nowrap", logical(1))),
+    paste(vapply(dl, function(x) sprintf("%d%s", x$lines, if (isTRUE(x$clip)) "c" else ""), ""), collapse = ","))
+long_sel <- sprintf("[...%s.querySelectorAll('[data-entry-type=tool]')].find(e=>e.textContent.includes('LONG_PROBE_END'))", drawer_log)
+h0 <- ev(sprintf("%s.getBoundingClientRect().height", long_sel)) %||% 0
+ev(sprintf("%s.click()", long_sel)); Sys.sleep(0.4)
+h1 <- ev(sprintf("%s.getBoundingClientRect().height", long_sel)) %||% 0
+chk("clicking an entry shows it in full",
+    isTRUE(ev(sprintf("%s.dataset.entryExpanded==='true'&&!%s.querySelector('.aui-task-log-entry').className.includes('line-clamp')", long_sel, long_sel))) && h1 >= h0,
+    sprintf("%.0f -> %.0f px", h0, h1))
+shot("02d-drawer-wide")
 
 # ── finished shell ───────────────────────────────────────────────────────────
 chk("shell finishes", waitf(sprintf("!!%s?.querySelector('[data-slot=aui_task_recent][data-task-id=bsvjfvwcn]')", drawer), 30))
 recent_toggle <- sprintf("%s?.querySelector('[data-slot=aui_task_recent][data-task-id=bsvjfvwcn] [data-slot=aui_task_expand]')", drawer)
 ev(sprintf("%s.click()", recent_toggle))
 chk("finished shell shows its full output and exit line",
-    waitf(sprintf("(()=>{const t=%s?.querySelector('[data-slot=aui_task_recent][data-task-id=bsvjfvwcn] [data-slot=aui_task_shell_output]')?.textContent||'';return t.includes('shell-line-8')&&t.includes('[exited with code 0]')})()", drawer), 10))
+    waitf(sprintf("(()=>{const t=%s?.querySelector('[data-slot=aui_task_recent][data-task-id=bsvjfvwcn] [data-slot=aui_task_shell_output]')?.textContent||'';return t.includes('shell-line-1\\n')&&t.includes('shell-line-12')&&t.includes('[exited with code 0]')})()", drawer), 10))
 n_done <- requests(); Sys.sleep(4)
 chk("a finished shell is read once", requests() - n_done <= 0L, sprintf("%d more", requests() - n_done))
 shot("03-finished")

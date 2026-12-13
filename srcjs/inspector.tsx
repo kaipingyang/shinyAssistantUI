@@ -37,6 +37,10 @@ export type InspectorApi = {
   close: () => void;
   /** Plan 202: open on the last tab (Activity the first time) or close. */
   toggle?: () => void;
+  /** LOCAL-019: open the Activity tab with one task's log expanded. */
+  openActivityTask?: (taskId: string) => void;
+  /** LOCAL-019: the task asked for last (`seq` changes on every request). */
+  activityFocus?: { taskId: string; seq: number } | null;
 };
 
 const InspectorContext = createContext<InspectorApi | null>(null);
@@ -51,8 +55,16 @@ export function useInspectorState(available: InspectorTab[]): InspectorApi {
   const openTab = useCallback((tab: InspectorTab) => setState({ open: true, tab }), []);
   const close = useCallback(() => setState((previous) => ({ ...previous, open: false })), []);
   const toggle = useCallback(() => setState((previous) => ({ ...previous, open: !previous.open })), []);
+  const [activityFocus, setActivityFocus] = useState<{ taskId: string; seq: number } | null>(null);
+  const openActivityTask = useCallback((taskId: string) => {
+    setActivityFocus((previous) => ({ taskId, seq: (previous?.seq ?? 0) + 1 }));
+    setState({ open: true, tab: "activity" });
+  }, []);
   const tab = availableList.includes(state.tab) ? state.tab : (availableList[0] ?? "activity");
-  return { open: state.open && availableList.length > 0, tab, available: availableList, openTab, close, toggle };
+  return {
+    open: state.open && availableList.length > 0, tab, available: availableList, openTab, close, toggle,
+    openActivityTask, activityFocus,
+  };
 }
 
 export function useInspectorMode(rootRef: RefObject<HTMLElement | null>): InspectorMode {

@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9013
+
+- **后台活动的日志更好读**（LOCAL-019，接 0.5.8.9010 的 LOCAL-018）：以前浮层里展开的子代理日志是一个带自己滚动条的灰框，每条命令被截成一行约 25 个字，看不清内容。
+  - **浮层**：日志不再有自己的滚动框，只显示最新 5 条（最新的在最后），每条最多折成 2 行；下面写着“N earlier entries”，并有“Open in panel →”（与弹出框标题栏同样的胶囊），点开右侧抽屉的 Activity 标签并自动展开、滚到这个任务。后台 shell 的输出在浮层里只显示最后 8 行，同样有“Open in panel →”。
+  - **抽屉 Activity 标签**：显示完整日志（每个任务最多 80 条），每条前面是与工具卡相同的工具类型小图标，每条最多 2 行，点一下显示全文；失败的调用整行用错误色；子代理自己的文字按简短 Markdown 显示。shell 输出仍在抽屉里保留自己的滚动框（最高 320 px），跟随末尾。
+  - **任务行标题**：标题最多折成 2 行，鼠标悬停看全文；副标题拆成两行，第一行固定是“agent · running · 1m 30s”，“latest: …”另起一行（太长时截断），状态和用时不再被挤掉。
+  - 运行中保持稳定：每条日志按条目缓存，新日志只渲染新增或变化的那一条；浮层高度只随新增行变化，每秒的计时刷新不改变高度。
+- 门禁 `tests/verify/verify_bg_task_logs.R` 增加约 430 px 宽浮层检查（没有内层滚动框、≤ 5 条且最新在最后、每条 ≤ 2 行且长命令折行、标题 2 行、计时刷新时高度不变、shell 只显示最后 8 行）和抽屉检查（“Open in panel →”打开抽屉并展开该任务、完整日志、类型图标、失败错误色、Markdown 文字、点开显示全文）；假 CLI `fixtures/claude_bg_task_logs.py` 增加 4 条长命令、长标题与 12 行 shell 输出。
+
 # shinyAssistantUI 0.5.8.9012
 
 - **没有专门视图的工具不再整段显示 JSON**（MCP 工具、Agent、Read 等）：参数按字段显示。短的值（≤ 120 字符且不换行）放在两列的键/值表里；长文本按 Markdown 渲染，超过 6 行或 480 字符时先折叠（渐隐 + Show more）；嵌套对象/数组显示为折叠的 JSON（标出键数/项数），点开才展开。结果能解析为 JSON 对象时同样按字段显示，纯文本结果不变。右上角的 Raw 切换回原始 JSON。已有专门视图的工具（Bash、Edit/Write/MultiEdit、AskUserQuestion、ExitPlanMode、TodoWrite、Grep/Glob、WebSearch/WebFetch、run_r，以及声明了 `argsView` 的工具）保持原样，参数异常时仍回落 JSON；ToolSearch 与 ListAgents 按要求保留 JSON。

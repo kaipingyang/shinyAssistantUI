@@ -33,6 +33,9 @@ if CONFIG.parent != ROOT:
     raise ValueError("The task logs peer requires an isolated fixture HOME")
 
 LOCK = threading.RLock()
+SHELL_DONE = threading.Event()
+# LOCAL-019: long enough to need two lines in a ~430 px popover.
+AGENT_TITLE = "tiny probe: tool card views, long bubble folding, bubble font size and message spacing checks"
 SESSION = str(uuid.uuid4())
 STEP = float(os.environ.get("AUI_TL_STEP", "1"))
 TASKS = ROOT / "tmp" / "claude-1" / "-projects-demo" / SESSION / "tasks"
@@ -112,11 +115,11 @@ AGENT_CALL = f"toolu_{uuid.uuid4().hex[:20]}"
 SHELL_TASK = {"task_id": SHELL_ID, "run_id": "r1", "task_type": "local_bash",
               "description": "Print numbered lines", "start_time": 1}
 AGENT_TASK = {"task_id": AGENT_ID, "run_id": "r2", "task_type": "local_agent",
-              "subagent_type": "general-purpose", "description": "tiny probe", "start_time": 2}
+              "subagent_type": "general-purpose", "description": AGENT_TITLE, "start_time": 2}
 
 
 def shell_writer(path):
-    lines = int(os.environ.get("AUI_TL_LINES", "8"))
+    lines = int(os.environ.get("AUI_TL_LINES", "12"))
     with path.open("a", encoding="utf-8") as out:
         for i in range(1, lines + 1):
             if i == 1:
@@ -126,11 +129,20 @@ def shell_writer(path):
             out.flush()
             time.sleep(STEP)
         out.write("\n[exited with code 0]\n")
+    SHELL_DONE.set()
     system("task_updated", task_id=SHELL_ID, run_id="r1", patch={"status": "completed", "end_time": 3})
     system("task_notification", task_id=SHELL_ID, run_id="r1", tool_use_id=SHELL_CALL, status="completed",
            output_file=str(path), summary='Background command "Print numbered lines" completed (exit code 0)',
            duration_ms=12026)
     system("background_tasks_changed", tasks=[])
+
+
+LONG_COMMANDS = [
+    "git fetch origin dev && git log --oneline -20 origin/dev -- srcjs/components/assistant-ui/background-activity.tsx",
+    "cat srcjs/components/assistant-ui/background-activity.tsx srcjs/task-monitor.ts srcjs/task-output.ts | wc -l",
+    "grep -rn 'aui_task_log_entry' srcjs tests/verify --include=*.tsx --include=*.ts --include=*.R | head -40 && echo LONG_PROBE_END",
+    "Rscript -e 'testthat::test_file(\"tests/testthat/test-task-output.R\")' 2>&1 | tail -20; echo done with the long probe command",
+]
 
 
 def agent_run(output_link):
@@ -154,12 +166,22 @@ def agent_run(output_link):
     tool_result(second, "Exit code 2\n/usr/bin/ls: cannot access '/nonexistent_dir_x': No such file or directory",
                 parent, agent, error=True,
                 structured="Error: Exit code 2\n/usr/bin/ls: cannot access '/nonexistent_dir_x': No such file or directory")
+    # LOCAL-019: more calls with long commands, so the popover cuts the log to the
+    # newest entries and the long lines have to wrap (and clamp) instead of truncating.
+    time.sleep(STEP * 5)
+    for command in LONG_COMMANDS:
+        call = f"toolu_{uuid.uuid4().hex[:20]}"
+        tool_use(call, "Bash", {"command": command, "description": "Long probe"}, parent, agent)
+        time.sleep(STEP / 2)
+        tool_result(call, "ok", parent, agent)
+        time.sleep(STEP / 2)
     assistant([], parent, agent)
-    text("SUBAGENT_DONE probe finished", parent, agent)
+    text("SUBAGENT_DONE probe **finished**", parent, agent)
     system("task_updated", task_id=agent, run_id="r2", patch={"status": "completed", "end_time": 4})
     system("task_notification", task_id=agent, run_id="r2", tool_use_id=parent, status="completed",
            output_file=str(output_link), summary="SUBAGENT_DONE probe finished")
-    system("background_tasks_changed", tasks=[SHELL_TASK])
+    # The snapshot lists what still runs; the shell may have finished first.
+    system("background_tasks_changed", tasks=[] if SHELL_DONE.is_set() else [SHELL_TASK])
     init()
     text("AGENT_REPORTED")
     result("AGENT_REPORTED")
@@ -187,16 +209,16 @@ def background_turn():
                             "noOutputExpected": False, "backgroundTaskId": SHELL_ID,
                             "backgroundOutputPath": str(shell_path)})
     threading.Thread(target=shell_writer, args=(shell_path,), daemon=True).start()
-    tool_use(AGENT_CALL, "Agent", {"description": "tiny probe", "subagent_type": "general-purpose",
+    tool_use(AGENT_CALL, "Agent", {"description": AGENT_TITLE, "subagent_type": "general-purpose",
                                    "prompt": "Run the two probe commands.",
                                    "run_in_background": True})
     system("background_tasks_changed", tasks=[SHELL_TASK, AGENT_TASK])
-    system("task_started", task_id=AGENT_ID, run_id="r2", tool_use_id=AGENT_CALL, description="tiny probe",
+    system("task_started", task_id=AGENT_ID, run_id="r2", tool_use_id=AGENT_CALL, description=AGENT_TITLE,
            subagent_type="general-purpose", is_backgrounded=True, spawn_depth=1, task_type="local_agent",
            prompt="Run the two probe commands.")
     tool_result(AGENT_CALL, [{"type": "text", "text": "Async agent launched successfully."}],
                 structured={"isAsync": True, "status": "async_launched", "agentId": AGENT_ID,
-                            "description": "tiny probe", "outputFile": str(agent_link),
+                            "description": AGENT_TITLE, "outputFile": str(agent_link),
                             "canReadOutputFile": True})
     text("LAUNCHED")
     result("LAUNCHED")
