@@ -40,6 +40,9 @@ import {
   type InspectorTab,
 } from "./inspector";
 import { FilePreviewContext, FilesTab, useFilePreviewStore, type FilePreviewOpenOptions } from "./components/assistant-ui/file-preview-ui";
+import { ProjectTab } from "./components/assistant-ui/project-tab";
+import { createProjectTreeStore, dirsToRefresh } from "./project-tree";
+import { turnFileChanges } from "./file-preview";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
 import { PerformanceTab } from "./performance-orb";
 import { ShinyMcpTab } from "./components/assistant-ui/mcp-status";
@@ -116,7 +119,33 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   if (rt.performanceOrbController) inspectorTabs.push("performance");
   // 0.5.8.9003 (LOCAL-016): Files tab, shown once a file has been previewed.
   const filePreview = useFilePreviewStore(rt.filePreviewEnabled ? rt.filePreviewClient : undefined, rt.filePreviewScope);
+  // 0.5.8.9011: Project tab (file tree), just before Files.
+  if (rt.projectTreeEnabled) inspectorTabs.push("project");
   if (rt.filePreviewEnabled && filePreview.state.current) inspectorTabs.push("files");
+  const [projectTree] = useState(() => createProjectTreeStore(rt.projectTreeClient));
+  const projectScope = rt.filePreviewScope;
+  const projectScopeRef = useRef(projectScope);
+  projectScopeRef.current = projectScope;
+  // When a turn ends, reload only the loaded folders of the files it changed (no polling).
+  useEffect(() => {
+    if (!rt.projectTreeEnabled) return undefined;
+    const thread = rt.runtime.thread;
+    let running = thread.getState().isRunning;
+    return thread.subscribe(() => {
+      const state = thread.getState();
+      const was = running;
+      running = state.isRunning;
+      if (!was || running) return;
+      const messages = state.messages;
+      const last = [...messages].reverse().find((message) => message.role === "assistant");
+      if (!last) return;
+      const changes = turnFileChanges(messages, last.id, false);
+      if (!changes?.length) return;
+      const scope = projectScopeRef.current;
+      const dirs = dirsToRefresh(changes.map((change) => change.path), projectTree.get(scope.project), scope.project);
+      if (dirs.length) projectTree.refresh(scope, dirs);
+    });
+  }, [rt.projectTreeEnabled, rt.runtime, projectTree]);
   const inspector = useInspectorState(inspectorTabs);
   const inspectorMode = useInspectorMode(rootRef);
   // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
@@ -420,6 +449,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
           <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
             ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
             : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
+            : tab === "project" ? <ProjectTab store={projectTree} scope={projectScope}
+                onPreview={(path) => filePreviewApi.open(path, { view: "full" })} />
             : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
                 openRecent={(path) => filePreview.open(path)} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}

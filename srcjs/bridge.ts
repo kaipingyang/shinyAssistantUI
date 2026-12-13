@@ -5,6 +5,7 @@ import type { LazyToolResultChunk, LazyToolResultRequest } from "./lazy-tool-res
 import type { DiagnosticsBatch } from "./diagnostics";
 import type { FileReferenceRequest } from "./file-reference";
 import type { FilePreviewRequest } from "./file-preview";
+import type { ProjectTreeRequest } from "./project-tree";
 import type { TaskOutputRequest } from "./task-output";
 import type { TaskLogWireEntry } from "./task-monitor";
 
@@ -213,6 +214,8 @@ export interface ShinyBridge {
   onFileReferences: (handler: (data: unknown) => void) => void;
   /** 0.5.8.9003: ask R for a file's content for the Files tab. */
   requestFilePreview: (request: FilePreviewRequest) => void;
+  requestProjectTree: (request: ProjectTreeRequest) => void;
+  onProjectTree: (handler: (data: unknown) => void) => void;
   onFilePreview: (handler: (data: unknown) => void) => void;
   /** LOCAL-018: ask R for the end of a background shell's output. */
   requestTaskOutput: (request: TaskOutputRequest) => void;
@@ -292,6 +295,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   let toolResultChunkHandler: ((data: LazyToolResultChunk) => void) | null = null;
   let fileReferencesHandler: ((data: unknown) => void) | null = null;
   let filePreviewHandler: ((data: unknown) => void) | null = null;
+  let projectTreeHandler: ((data: unknown) => void) | null = null;
   let taskOutputHandler: ((data: unknown) => void) | null = null;
   let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
@@ -335,6 +339,7 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   Shiny.addCustomMessageHandler(`${inputId}:file-references`, (data) => fileReferencesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-open-result`, (data) => fileOpenResultHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-preview`, (data) => filePreviewHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:project-tree`, (data) => projectTreeHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:task-output`, (data) => taskOutputHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
@@ -579,6 +584,12 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onFilePreview(handler) {
       filePreviewHandler = handler;
+    },
+    requestProjectTree(request) {
+      Shiny.setInputValue(`${inputId}_project_tree`, request, { priority: "event" });
+    },
+    onProjectTree(handler) {
+      projectTreeHandler = handler;
     },
     requestTaskOutput(request) {
       Shiny.setInputValue(`${inputId}_task_output`, request, { priority: "event" });

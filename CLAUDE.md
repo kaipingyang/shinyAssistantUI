@@ -153,6 +153,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   **点文件名的打开行为不动**；眼睛按钮要求文件引用已确认**且**确认路径在当前项目内（`insideProject`；文件引用确认对项目外绝对路径也会返回已确认）。
   本轮改动卡片挂在 `AssistantMessage`，运行中的最后一轮返回 null。门禁 `verify_file_preview.R`（假 CLI `fixtures/claude_file_preview.py`，只在 Pod 上跑）。
 
+- **抽屉 Project 标签（0.5.8.9011，`R/project-tree.R`、`srcjs/project-tree.ts`、`components/assistant-ui/project-tab.tsx`）**：`assistantUIServer(project_tree_reader=)`
+  （需同时有 `file_preview_reader`，config `project_tree_protocol = 1`），输入 `<id>_project_tree`（op list/search）→ 消息 `<id>:project-tree`。R 每次只列一层
+  （`.project_tree_list`，2000 项分页 cursor，隐藏 `.WORKSPACE_BLOCK_DIRS` / 点开头项 / `git check-ignore`），筛选用 `@` 索引（`.project_tree_search`；索引的 `incomplete` 属性）。
+  前端 store 按项目存在 AssistantUI（切标签不丢），窗口化渲染；不轮询，只在 Refresh 或回合结束（`dirsToRefresh`）时重读已展开目录。门禁 `verify_project_tab.R`。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

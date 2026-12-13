@@ -12,7 +12,7 @@ import { PanelRightOpen, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CHAT_MIN_WIDTH, PanelResizer, rowShare, usePanelWidth, usePublishedWidth } from "@/panel-resize";
 
-export type InspectorTab = "activity" | "artifacts" | "context" | "files" | "mcp" | "performance";
+export type InspectorTab = "activity" | "artifacts" | "context" | "files" | "mcp" | "performance" | "project";
 export type InspectorMode = "push" | "overlay" | "full";
 
 export const INSPECTOR_WIDTH = 360;
@@ -127,9 +127,10 @@ export function useReadingAnchorOnResize(rootRef: RefObject<HTMLElement | null>,
   }, [layoutKey, rootRef]);
 }
 
-const LABELS: Record<InspectorTab, string> = { activity: "Activity", artifacts: "Artifacts", context: "Context", files: "Files", mcp: "MCP", performance: "Performance" };
+const LABELS: Record<InspectorTab, string> = { activity: "Activity", artifacts: "Artifacts", context: "Context", files: "Files", mcp: "MCP", performance: "Performance", project: "Project" };
 // Plan 200 / 0.5.8.9003: documents and file previews need more room than a status list.
-const WIDE_TABS = new Set<InspectorTab>(["artifacts", "files"]);
+// 0.5.8.9011: the Project tree shares that width, so moving between it and Files keeps the panel still.
+const WIDE_TABS = new Set<InspectorTab>(["artifacts", "files", "project"]);
 
 export const InspectorDrawer: FC<{
   api: InspectorApi;

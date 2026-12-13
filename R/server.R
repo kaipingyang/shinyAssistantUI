@@ -214,6 +214,14 @@
 #'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
 #'   `truncated`, `dataUri`, or `error`). When supplied, tool cards show a preview
 #'   button next to confirmed file paths. The Claude addin reads project files only.
+#' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
+#'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
+#'   inspector's Project tab. `op = "list"` returns one directory level of the
+#'   project (`ok`, `root`, `entries` (each `name`, `path`, `type`, and flags such as
+#'   `sensitive`), `total`, `nextCursor`, `hiddenCount`); `op = "search"` returns
+#'   files whose names match `query` (`entries`, `incomplete`, `truncated`). Used
+#'   only together with `file_preview_reader` (the tab previews files through the
+#'   Files tab). The Claude and Kiro addins list folders inside the project only.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -413,7 +421,8 @@ assistantUIServer <- function(id, handler,
                               diagnostics       = NULL,
                               file_reference_resolver = NULL,
                               keep_runs_on_disconnect = FALSE,
-                              file_preview_reader = NULL) {
+                              file_preview_reader = NULL,
+                              project_tree_reader = NULL) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -439,6 +448,10 @@ assistantUIServer <- function(id, handler,
   force(file_preview_reader)
   if (!is.null(file_preview_reader) && !is.function(file_preview_reader)) {
     stop("`file_preview_reader` must be a function or NULL.", call. = FALSE)
+  }
+  force(project_tree_reader)
+  if (!is.null(project_tree_reader) && !is.function(project_tree_reader)) {
+    stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
   }
   if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
     stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
@@ -722,6 +735,8 @@ assistantUIServer <- function(id, handler,
   }
   # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
+  # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
+  config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
   if (is.function(handler_task_output)) config$task_output_protocol <- 1L
   if (diagnostics_active) {
     config$diagnostics <- list(
@@ -1632,6 +1647,44 @@ assistantUIServer <- function(id, handler,
       session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
         list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
         result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+      ))
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # 0.5.8.9011: the Project tab asks for one directory level ("list") or a filename
+  # filter ("search"). One reply per requestId; a lister error is sent back as
+  # `list_failed`, never swallowed.
+  if (is.function(project_tree_reader) && is.function(file_preview_reader)) {
+    tree_string <- function(value, max = 4096L, empty = FALSE) {
+      is.character(value) && length(value) == 1L && !is.na(value) && (empty || nzchar(value)) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_project_tree")]], {
+      msg <- session$input[[paste0(input_id, "_project_tree")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !tree_string(msg$requestId, 256L) || !tree_string(msg$threadId, 256L) ||
+          !(identical(msg$op, "list") || identical(msg$op, "search")) ||
+          (!is.null(msg$path) && !tree_string(msg$path, empty = TRUE)) ||
+          (!is.null(msg$query) && !tree_string(msg$query, 200L, empty = TRUE)) ||
+          (!is.null(msg$cursor) && !(is.numeric(msg$cursor) && length(msg$cursor) == 1L &&
+                                     is.finite(msg$cursor) && msg$cursor >= 0)) ||
+          (!is.null(msg$showHidden) && !(is.logical(msg$showHidden) && length(msg$showHidden) == 1L)) ||
+          (!is.null(msg$project) && !tree_string(msg$project))) {
+        warning("Invalid project-tree request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        .call_compatible_callback(project_tree_reader, list(
+          op = msg$op, path = msg$path %||% "", cursor = msg$cursor,
+          show_hidden = isTRUE(msg$showHidden), query = msg$query,
+          thread_id = msg$threadId, project = msg$project %||% working_dir
+        )),
+        error = function(e) list(ok = FALSE, error = "list_failed", detail = conditionMessage(e))
+      )
+      if (!is.list(result)) result <- list(ok = FALSE, error = "list_failed", detail = "Invalid lister result.")
+      if (session_finalized) return()
+      session$sendCustomMessage(paste0(input_id, ":project-tree"), c(
+        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, op = msg$op),
+        result[setdiff(names(result), c("version", "requestId", "threadId", "op"))]
       ))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }

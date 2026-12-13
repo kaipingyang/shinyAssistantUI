@@ -1024,7 +1024,25 @@
           .addin_resolve_file_path(path, project, peek)
         })
       },
-      on_run_in_console = if (requireNamespace("rstudioapi", quietly = TRUE) &&
+      # 0.5.8.9011: the inspector's Project tab lists the conversation's project
+      # folder one level at a time; its filter reuses the `@` mention index.
+      project_tree_reader = function(op, path = "", cursor = NULL, show_hidden = FALSE,
+                                     query = NULL, thread_id = NULL, project = NULL) {
+        target <- project_for(thread_id, project)
+        if (identical(op, "search")) {
+          if (isTRUE(workspace)) {
+            searcher <- searcher_for(target)
+            search <- if (is.null(searcher)) NULL else function(...) searcher(...)
+            peek <- function() workspace_index_peek(target)
+          } else {
+            search <- function(...) workspace_search(...)
+            peek <- workspace_index_peek
+          }
+          return(.project_tree_search(target, query %||% "", search, peek, show_hidden = show_hidden))
+        }
+        .project_tree_list(target, path, cursor = cursor, show_hidden = show_hidden)
+      },
+      on_run_in_console =if (requireNamespace("rstudioapi", quietly = TRUE) &&
                               isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),
                                               error = function(e) FALSE))) {
         if (!is.null(console_url))

@@ -240,6 +240,13 @@
       ],
       "note": ""
     },
+    "project-tree": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Reply to <id>_project_tree, matched by requestId; list: ok + root + entries (name/path/type + flags) + total/nextCursor/hiddenCount; search: entries (name/path/dir) + incomplete/truncated; or error code."
+    },
     "projects": {
       "direction": "r_to_js",
       "js": [
@@ -633,6 +640,13 @@
         "bridge.ts"
       ],
       "note": ""
+    },
+    "project_tree": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Project tab request {version, requestId, threadId, project, op (list/search), path, cursor, showHidden, query}; only when config project_tree_protocol is 1 (project_tree_reader and file_preview_reader set)."
     },
     "remove_project": {
       "direction": "js_to_r",

@@ -54,7 +54,10 @@
     sd <- entries[isdir]
     if (length(sd)) queue <- c(queue, sd)  # 入队次数 = 目录数(远少于文件),可接受
   }
-  utils::head(unlist(collected, use.names = FALSE), max(0L, as.integer(max_files)))
+  out <- utils::head(unlist(collected, use.names = FALSE), max(0L, as.integer(max_files)))
+  # 0.5.8.9011: the Project tab's filter says "results incomplete" when the walk stopped early.
+  if (qi <= length(queue) || n_files >= max_files) attr(out, "incomplete") <- TRUE
+  out
 }
 
 .addin_workspace_index <- function(project, max_files = 10000L) {
@@ -91,10 +94,12 @@
   }
   # 无 git / 非 git 仓库 / ls-files 失败 → 剪枝遍历回退（普通文件夹也能 @ 搜）。
   if (is.null(files)) files <- .addin_fs_walk(project, block_re, max_files)
+  incomplete <- isTRUE(attr(files, "incomplete"))
 
   files <- gsub("\\\\", "/", files)
   files <- files[nzchar(files) & !grepl("^(?:/|[A-Za-z]:|\\.\\.(?:/|$))", files)]
   files <- files[!grepl(block_re, files)]
+  if (length(unique(files)) > max_files) incomplete <- TRUE
   files <- utils::head(sort(unique(files)), max(0L, as.integer(max_files)))
 
   # 文件夹推导：先收集到 list（避免循环内 c() 的 O(n^2) 累加），最后一次 unique。
@@ -110,10 +115,12 @@
     acc
   })
   folders <- sort(unique(unlist(folder_lists, use.names = FALSE)))
-  c(
+  index <- c(
     lapply(folders, function(path) list(kind = "folder", path = path)),
     lapply(files, function(path) list(kind = "file", path = path))
   )
+  if (incomplete) attr(index, "incomplete") <- TRUE
+  index
 }
 
 # git HEAD 指纹（用于 workspace 索引缓存失效）。非 git/detached/空仓返回 NULL → 不缓存。

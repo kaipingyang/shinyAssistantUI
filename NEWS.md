@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.8.9011
+
+- **右侧抽屉新增 Project 标签**（在 Files 前面）：显示当前对话项目文件夹的文件树。Workspace 用该对话的项目，Chat 用当前工作目录；对话没有项目时只显示一句说明。
+  - 点文件在 Files 标签里预览（沿用 0.5.8.9003 的文件预览）；每行右侧的按钮在 RStudio 打开。可能存有密钥的文件（与预览相同的规则：`.Renviron`、`.env*`、`id_*`、`*.pem` 等）照常列出，带锁形标记，不能预览。
+  - 按层读取：展开一个文件夹才请求这一层，R 只列名字和类型、大小（不读内容）；文件夹在前，名字不区分大小写排序；一层超过 2000 项时底部显示“Show more”分页续取。路径必须在项目内（规范化后检查前缀），指向项目外的符号链接列出但不跟进。
+  - 默认隐藏：`@` 提及索引跳过的那些依赖/缓存目录（`.git`、`node_modules`、`renv/library`、`renv/staging`、`packrat/lib`、`.Rproj.user`、`.venv`、`venv`、`__pycache__`、`.quarto`、`_freeze` 等；`_freeze` 虽常被提交，但内容是 Quarto 生成的大量 JSON，与索引保持一致）、以点开头的项（`.gitignore`、`.Rbuildignore`、`.Rprofile`、`.Renviron`、`.github` 等项目文件除外），以及 git 仓库里被 `.gitignore` 忽略的项（每层一次 `git check-ignore --stdin`，2 秒超时，出错就不过滤）。每层末尾显示被隐藏的数量；标题栏的 “Show hidden & ignored” 全部显示，被忽略的项变淡。
+  - 文件名筛选框复用 `@` 提及的项目文件索引（git 仓库用 `git ls-files`，按 HEAD 缓存），结果为平铺列表并附所在目录，最多 100 条；索引到达上限（1 万个文件）或非 git 目录的遍历超时时提示 “Results incomplete”。
+  - 只渲染可见的行（固定行高的窗口化），3000 项的文件夹也只有几十个 DOM 行；展开状态按项目保存在内存里，切换标签后保留。不轮询：标题栏有 Refresh；一轮回复结束时，只重新读取本轮改动的文件所在的、已经展开的文件夹（新文件夹显示在最近的已展开上级里）。
+  - Project 与 Files、Artifacts 一样是宽标签，共用同一个可拖动宽度。Kiro 后端同样可用。新参数 `assistantUIServer(project_tree_reader=)`（需同时提供 `file_preview_reader`），新输入 `<id>_project_tree`、新消息 `<id>:project-tree`，已写入 `inst/protocol/manifest.json`。
+- 新门禁 `tests/verify/verify_project_tab.R`（合成 git 项目：5000 多个文件、一个 3000 项的文件夹、`node_modules`、被忽略的日志、密钥文件、指向项目外的链接；复用 `fixtures/claude_file_preview.py`）。
+
 # shinyAssistantUI 0.5.8.9010
 
 - **后台活动里能看实时日志**（LOCAL-018）：输入框下方的后台活动浮层和右侧抽屉的 Activity 标签里，每个后台任务行右侧多了一个展开箭头。

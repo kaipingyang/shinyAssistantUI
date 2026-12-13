@@ -72,7 +72,8 @@ assistantUIServer(
   diagnostics = NULL,
   file_reference_resolver = NULL,
   keep_runs_on_disconnect = FALSE,
-  file_preview_reader = NULL
+  file_preview_reader = NULL,
+  project_tree_reader = NULL
 )
 }
 \arguments{
@@ -473,6 +474,14 @@ returning a list describing a file for the inspector's Files tab (\code{ok}, \co
 (\code{"text"}, \code{"image"}, \code{"binary"}, \code{"too_large"}), \code{content}, \code{lines},
 \code{truncated}, \code{dataUri}, or \code{error}). When supplied, tool cards show a preview
 button next to confirmed file paths. The Claude addin reads project files only.}
+
+\item{project_tree_reader}{Optional \verb{function(op, path = "", cursor = NULL, show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)} for the
+inspector's Project tab. \code{op = "list"} returns one directory level of the
+project (\code{ok}, \code{root}, \code{entries} (each \code{name}, \code{path}, \code{type}, and flags such as
+\code{sensitive}), \code{total}, \code{nextCursor}, \code{hiddenCount}); \code{op = "search"} returns
+files whose names match \code{query} (\code{entries}, \code{incomplete}, \code{truncated}). Used
+only together with \code{file_preview_reader} (the tab previews files through the
+Files tab). The Claude and Kiro addins list folders inside the project only.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

@@ -108,6 +108,7 @@ import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-to
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
+import { createProjectTreeClient, type ProjectTreeClient } from "./project-tree";
 import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
 import { createFileOpenClient } from "./file-open";
 import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
@@ -418,6 +419,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onFilePreview((data) => filePreviewClient.current.accept(data));
   }
   useEffect(() => () => filePreviewClient.current.clear(), []);
+  // 0.5.8.9011: directory listings for the inspector's Project tab.
+  const projectTreeClient = useRef<ProjectTreeClient>(null!);
+  if (!projectTreeClient.current) {
+    projectTreeClient.current = createProjectTreeClient((request) => bridge.current.requestProjectTree(request));
+    bridge.current.onProjectTree((data) => projectTreeClient.current.accept(data));
+  }
+  useEffect(() => () => projectTreeClient.current.clear(), []);
   // LOCAL-018: output tails of background shells for the activity rows.
   const taskOutputClient = useRef<TaskOutputClient>(null!);
   if (!taskOutputClient.current) {
@@ -4308,6 +4316,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     fileOpeningEnabled, fileReferences,
     filePreviewEnabled: config?.file_preview_protocol === 1,
     filePreviewClient: filePreviewClient.current,
+    projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,
+    projectTreeClient: projectTreeClient.current,
     filePreviewScope: { threadId: currentThreadId, project: projectForThreadId(currentThreadId) || workingDir || undefined },
     runInConsole, consoleRunEnabled,
     invokeAction, permissionMode, thinking, model, mcp, contextView,
