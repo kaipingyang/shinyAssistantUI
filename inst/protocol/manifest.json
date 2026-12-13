@@ -280,7 +280,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "CLI slash commands and output styles for a thread, sent when its client is prewarmed or first sends. Optional models[] ({value, label, description}) is the CLI's own model list (initialize models, 0.5.8.9019); when present it replaces the built-in model picker options (srcjs/model-options.ts). Omitted when the caller passed models= or the CLI sent none."
     },
     "sessions": {
       "direction": "r_to_js",

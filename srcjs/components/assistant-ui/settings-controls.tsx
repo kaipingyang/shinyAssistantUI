@@ -136,6 +136,7 @@ export function ModelPickerDialog() {
         searchable={models.length > 8}
         variant="ghost"
         size="sm"
+        className="max-w-[16rem]"
       />
       {model.pending && (
         <span data-slot="aui_model_pending" role="status" className="text-muted-foreground text-[11px]">

@@ -1857,6 +1857,53 @@ describe("useShinyRuntime — model acknowledgement correlation", () => {
     expect(result.current.model?.value).toBe("opus");
   });
 });
+describe("useShinyRuntime — CLI model list (0.5.8.9019)", () => {
+  const modelConfig = {
+    ui_capabilities: {
+      model: {
+        value: "default",
+        options: [
+          { value: "default", label: "Default" },
+          { value: "haiku", label: "Haiku" },
+          { value: "sonnet", label: "Sonnet" },
+        ],
+      },
+    },
+  };
+  it("replaces the built-in options when R sends models and sends CLI values unchanged", async () => {
+    const { result } = setup(modelConfig);
+    const thread = currentThreadId(result);
+    expect(result.current.model?.options.map((o) => o.value)).toEqual(["default", "haiku", "sonnet"]);
+    // A server-commands frame without models keeps the built-in list.
+    await fireR("server-commands", { threadId: thread, commands: [] });
+    expect(result.current.model?.options.map((o) => o.value)).toEqual(["default", "haiku", "sonnet"]);
+    await fireR("server-commands", {
+      threadId: thread, commands: [],
+      models: [
+        { value: "default", label: "Default (recommended)", description: "Use the default model" },
+        { value: "claude-opus-5.5[1m]", label: "Opus 1M" },
+        { value: "fable", label: "Fable" },
+      ],
+    });
+    expect(result.current.model?.options.map((o) => o.label))
+      .toEqual(["Default (recommended)", "Opus 1M", "Fable"]);
+    await act(async () => { result.current.model?.setValue("claude-opus-5.5[1m]"); });
+    const sent = inputs.find((item) => item.id === "test_action")!.value;
+    expect(sent).toMatchObject({ id: "model:claude-opus-5.5[1m]" });
+  });
+  it("keeps a selection the CLI does not offer, marked as not offered", async () => {
+    const { result } = setup({ ui_capabilities: { model: { ...modelConfig.ui_capabilities.model, value: "haiku" } } });
+    const thread = currentThreadId(result);
+    await fireR("server-commands", {
+      threadId: thread, commands: [], models: [{ value: "default", label: "Default" }, { value: "fable", label: "Fable" }],
+    });
+    expect(result.current.model?.value).toBe("haiku");
+    const last = result.current.model?.options.at(-1);
+    expect(last).toMatchObject({ value: "haiku", label: "Haiku (not offered by the CLI)" });
+    await act(async () => { result.current.model?.setValue("haiku"); });
+    expect(inputs.filter((item) => item.id === "test_action")).toHaveLength(0);
+  });
+});
 describe("useShinyRuntime — ordinary action correlation", () => {
   it("keeps user/ack bubbles and updates concurrent actions by requestId", async () => {
     const { result } = setup();

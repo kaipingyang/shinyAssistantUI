@@ -1216,10 +1216,13 @@ assistantUIServer <- function(id, handler,
                                   list(status = status, text = text, threadId = thread_id))
       },
       # #5 命令自动发现:get_server_info() 拉到的 CLI slash 命令 + output styles。
-      on_commands = function(commands = list(), output_styles = list()) {
-        session$sendCustomMessage(paste0(input_id, ":server-commands"),
-                                  list(commands = commands, outputStyles = output_styles,
-                                       threadId = thread_id))
+      # 0.5.8.9019: `models` (optional) = the CLI's model list as picker options
+      # (value/label/description); omitted when the backend has none to offer.
+      on_commands = function(commands = list(), output_styles = list(), models = NULL) {
+        payload <- list(commands = commands, outputStyles = output_styles,
+                        threadId = thread_id)
+        if (length(models)) payload$models <- models
+        session$sendCustomMessage(paste0(input_id, ":server-commands"), payload)
       },
       # 每线程冷启动指示:client 首次连接(spawn CLI 子进程)期间 active=TRUE。
       on_warming = function(active, resuming = FALSE) {
@@ -2074,7 +2077,8 @@ assistantUIServer <- function(id, handler,
         {
           .call_compatible_callback(.warmup_fn, list(
             thread_id = thread_id,
-            project = project
+            project = project,
+            on_commands = cbs$on_commands
           ))
           TRUE
         },

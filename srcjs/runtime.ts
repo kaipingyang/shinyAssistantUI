@@ -82,6 +82,7 @@ import {
 } from "./task-monitor";
 import { detectInterruptedTurn, isContinueText, type InterruptedTurn } from "./interrupted-turn";
 import { parseConnectionRecoveryAddon, takeConnectionGap } from "./connection-recovery";
+import { effectiveModelOptions, parseServerModelOptions, type ModelOption } from "./model-options";
 import {
   normalizeAssistantTextSize,
   type AssistantTextSize,
@@ -1614,6 +1615,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const [modelPending, setModelPending] = useState<Record<string, ModelPending>>({});
   const [modelErrors, setModelErrors] = useState<Record<string, string | null>>({});
   const [modelPickerOpen, setModelPickerOpen] = useState(false);                       // /model 弹选择器
+  // 0.5.8.9019: the CLI's model list (latest connected client); null = built-in list.
+  const [cliModelOptions, setCliModelOptions] = useState<ModelOption[] | null>(null);
   const permissionPendingRef = useRef<Record<string, PermissionPending>>({});
   const permissionRequestsRef = useRef(new Map<string, { threadId: string; requested: string }>());
   const modelPendingRef = useRef<Record<string, ModelPending>>({});
@@ -2137,6 +2140,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         description: (c.description ?? c.summary) as string | undefined,
       })).filter((c) => c.name);
       setServerCommandsByThread((previous) => ({ ...previous, [tid]: mapped }));
+      const models = parseServerModelOptions((d as { models?: unknown }).models);
+      if (models) setCliModelOptions(models);
     });
     bridge.current.onIdeContext((data) => {
       if (!data.requestId || data.requestId !== latestIdeRequest.current) return;
@@ -4169,9 +4174,21 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       }
     : undefined;
 
+  const currentModelValue = modelCapability
+    ? modelValues[currentThreadId] ?? modelCapability.value
+    : undefined;
+  const modelOptions = useMemo(
+    () => modelCapability
+      ? effectiveModelOptions(modelCapability.options, cliModelOptions, currentModelValue)
+      : [],
+    [modelCapability, cliModelOptions, currentModelValue],
+  );
+  const selectableModelsRef = useRef<ModelOption[]>([]);
+  selectableModelsRef.current = modelOptions;
   const setModel = useCallback((nextValue: string) => {
     if (!modelCapability) return;
-    if (!modelCapability.options.some((o) => o.value === nextValue)) return;
+    const target = selectableModelsRef.current.find((o) => o.value === nextValue);
+    if (!target || target.notOffered) return;
     const threadId = currentThreadIdRef.current;
     if (modelPendingRef.current[threadId]) return;
     const requestId = makeActionRequestId();
@@ -4190,8 +4207,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const currentModelPending = modelPending[currentThreadId];
   const model = modelCapability
     ? {
-        value: modelValues[currentThreadId] ?? modelCapability.value,
-        options: modelCapability.options,
+        value: currentModelValue ?? modelCapability.value,
+        options: modelOptions,
         pending: Boolean(currentModelPending),
         requested: currentModelPending?.requested ?? null,
         error: modelErrors[currentThreadId] ?? null,

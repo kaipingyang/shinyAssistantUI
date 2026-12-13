@@ -3327,6 +3327,46 @@ make_ellmer_session_loader <- function(store) {
   })
 }
 
+# 0.5.8.9019: turn the CLI's initialize `models` (list of {value, displayName,
+# description}) into picker options. Values are kept verbatim because they go
+# back to set_model unchanged. Malformed entries are dropped; NULL means "no
+# usable list" so callers keep the built-in fallback. The CLI's "default" goes
+# first; when the CLI has none, the built-in Default (the "no override"
+# sentinel) is prepended.
+.claude_cli_model_options <- function(models, max_items = 100L) {
+  if (is.data.frame(models)) {
+    models <- lapply(seq_len(nrow(models)), function(i) as.list(models[i, , drop = FALSE]))
+  }
+  if (!is.list(models) || !length(models)) return(NULL)
+  text <- function(x, max_chars) {
+    if (is.list(x) && length(x) == 1L) x <- x[[1L]]
+    if (!is.character(x) || length(x) != 1L || is.na(x) || !nzchar(trimws(x))) return(NULL)
+    if (nchar(x, type = "chars") > max_chars) return(NULL)
+    x
+  }
+  out <- list()
+  seen <- character()
+  for (entry in models) {
+    if (length(out) >= max_items) break
+    if (!is.list(entry)) next
+    value <- text(entry$value, 200L)
+    if (is.null(value) || value %in% seen) next
+    label <- text(entry$displayName, 200L) %||% text(entry$display_name, 200L) %||% value
+    option <- list(value = value, label = trimws(label))
+    description <- text(entry$description, 1000L)
+    if (!is.null(description)) option$description <- trimws(description)
+    out[[length(out) + 1L]] <- option
+    seen <- c(seen, value)
+  }
+  if (!length(out)) return(NULL)
+  first <- seen == "default"
+  if (!any(first)) {
+    return(c(list(list(value = "default", label = "Default",
+                       description = "Use the backend's default model")), out))
+  }
+  c(out[first], out[!first])
+}
+
 # Reconnect exactly one thread after a successful /reload-skills turn. A new
 # CLI initialization result is the only authoritative command registry; the
 # current SDK client's get_server_info() is only a cache.
@@ -3348,10 +3388,11 @@ make_ellmer_session_loader <- function(store) {
   replacement <- resume_client(thread_id, sid)
   set_client(thread_id, replacement)
   info <- replacement$get_server_info() %||% list()
-  publish_commands(
-    info$commands %||% list(),
-    info$output_styles %||% info$outputStyles %||% list()
-  )
+  .call_compatible_callback(publish_commands, list(
+    commands = info$commands %||% list(),
+    output_styles = info$output_styles %||% info$outputStyles %||% list(),
+    models = info$models
+  ))
   invisible(replacement)
 }
 
@@ -3716,7 +3757,12 @@ make_ellmer_session_loader <- function(store) {
 #' @param thinking_provider Optional zero-argument function returning the current
 #'   thinking level to apply on connect.
 #' @param models Optional character vector of model ids to offer in the model
-#'   selector (a "Default" option is always prepended).
+#'   selector (a "Default" option is always prepended). When `NULL` (default),
+#'   the selector starts with the built-in tiers and switches to the Claude
+#'   CLI's own model list (its `initialize` response, read through
+#'   `get_server_info()`) once a client is connected; the CLI's values are
+#'   passed to `set_model` unchanged. An explicit `models` list always wins and
+#'   the CLI list is not used.
 #' @param memory_guard_config Optional internal memory-pressure guard configuration.
 #'   `NULL` keeps the guard disabled for generic handlers.
 #' @param on_memory_observation Optional callback receiving the guard's exact
@@ -3836,6 +3882,34 @@ make_claude_handler <- function(options       = NULL,
                                         description = paste("Switch to", m)))
   )
   model_values <- vapply(model_options, `[[`, character(1), "value")
+  # 0.5.8.9019: the CLI's own model list (initialize -> get_server_info()$models)
+  # replaces the built-in tiers in the picker once a client is connected. An
+  # explicit `models=` from the caller always wins, so it is never published.
+  cli_models <- new.env(parent = emptyenv())
+  cli_models$options <- NULL
+  known_model_values <- function() {
+    unique(c(model_values, vapply(cli_models$options %||% list(), `[[`, character(1), "value")))
+  }
+  # Read the connected client's cached initialize result (no extra CLI call)
+  # and publish its commands, output styles and (when usable) models.
+  publish_server_info <- function(client, on_commands) {
+    if (is.null(on_commands)) return(invisible(FALSE))
+    publish_info(client$get_server_info() %||% list(), on_commands)
+  }
+  publish_info <- function(info, on_commands) {
+    if (is.null(on_commands)) return(invisible(FALSE))
+    published <- NULL
+    if (!length(models)) {
+      published <- .claude_cli_model_options(info$models)
+      if (!is.null(published)) cli_models$options <- published
+    }
+    .call_compatible_callback(on_commands, list(
+      commands = info$commands %||% list(),
+      output_styles = info$output_styles %||% info$outputStyles %||% list(),
+      models = published
+    ))
+    invisible(TRUE)
+  }
   initial_model <- options$model %||% "default"
   if (!initial_model %in% model_values) initial_model <- "default"
   model_states <- new.env(parent = emptyenv())
@@ -5327,7 +5401,7 @@ make_claude_handler <- function(options       = NULL,
     tryCatch({
       if (grepl("^model:", id)) {
         model <- sub("^model:", "", id)
-        if (!model %in% model_values) {
+        if (!model %in% known_model_values()) {
           err(paste0("Unknown model: ", model)); return(invisible(NULL))
         }
         if (!is.null(pending_model_switch(thread_id))) {
@@ -6052,12 +6126,7 @@ make_claude_handler <- function(options       = NULL,
       # Commands belong to this client; discover them only on its first send.
       if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
         commands_discovered[[thread_id]] <<- TRUE
-        tryCatch({
-          info <- client$get_server_info()
-          cmds <- info$commands %||% list()
-          styles <- info$output_styles %||% info$outputStyles %||% list()
-          on_commands(cmds, styles)
-        }, error = function(e) NULL)
+        tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
       }
       if (finish_cancelled_before_send()) return(FALSE)
 
@@ -6779,8 +6848,9 @@ make_claude_handler <- function(options       = NULL,
               strict_resume_sids[[id]] <<- NULL
               resumed
             },
-            publish_commands = function(commands, output_styles) {
-              if (!is.null(on_commands)) on_commands(commands, output_styles)
+            publish_commands = function(commands, output_styles, models = NULL) {
+              publish_info(list(commands = commands, output_styles = output_styles,
+                                models = models), on_commands)
             }
           )
           record <<- coordinator_for(thread_id, client, reload_project)
@@ -7309,11 +7379,17 @@ make_claude_handler <- function(options       = NULL,
     context_view = list(version = 1L)
   )
   # 预热:提前 get_client(连接 CLI 子进程并缓存),使该线程首条消息不再冷启动。
-  attr(handler_fn, "warmup") <- function(thread_id, project = NULL) {
+  attr(handler_fn, "warmup") <- function(thread_id, project = NULL, on_commands = NULL) {
     if (!memory_guard_admits("warmup")) {
       stop(memory_guard_block_message("warmup"), call. = FALSE)
     }
     client <- get_client(thread_id, project)
+    # 0.5.8.9019: a prewarmed client is connected, so the picker can show the
+    # CLI's models before the first message.
+    if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
+      commands_discovered[[thread_id]] <<- TRUE
+      tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
+    }
     coordinator_for(thread_id, client, project)$coordinator$start_idle(
       .claude_idle_start_delay_seconds()
     )

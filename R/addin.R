@@ -2338,8 +2338,10 @@
 #'   completes. Set `FALSE` to defer connecting until the first message.
 #' @param models Optional character vector of model names/aliases to offer in the Settings
 #'   "Model" selector (e.g. `c("sonnet", "opus")`). A "Default" option is always prepended.
-#'   Omit to use the built-in tiers (Default/Haiku/Sonnet/Opus). Switching is a live
-#'   `set_model` (no reconnect).
+#'   Omit to offer the models the Claude CLI reports once it is connected (the built-in
+#'   tiers Default/Haiku/Sonnet/Opus are shown until then, or if the CLI reports none);
+#'   a list given here always wins over the CLI's. Switching is a live `set_model`
+#'   (no reconnect).
 #' @param options Optional [ClaudeAgentSDK::ClaudeAgentOptions] to fully override all defaults.
 #' @param background Logical (default `TRUE`). Run the chat as an RStudio/Positron
 #'   **background job** (via [rstudioapi::jobRunScript()]) shown in the Viewer, so the R console

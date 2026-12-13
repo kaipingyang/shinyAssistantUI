@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9019
+
+- **模型选择器显示 Claude CLI 自己的模型列表**：以前输入框的模型选择器是写死的 Default / Haiku / Sonnet / Opus，描述是 “Switch to <m>”，看不到也选不了 CLI 实际提供的模型。CLI 的 `initialize` 应答本来就带 `models`（`value`、`displayName`、`description`），ClaudeAgentSDK 连接后缓存在 `get_server_info()$models`；现在线程的客户端连上（预热完成或首次发送）时，R 读这份缓存（不额外调用 CLI），整理后随现有消息 `<id>:server-commands` 的新字段 `models` 发给页面，选择器换成 CLI 的列表：标题是 `displayName`，第二行是 `description`，过长截断、悬停看全文；CLI 的 `default` 排第一（CLI 没给 `default` 时保留内置的 Default）。
+  - 选中的值原样传给 `set_model`（CLI 认自己的值，例如 `fable`）；R 端接受内置值和 CLI 给出的值。
+  - 连接前、或 CLI 没给列表 / 列表格式不对（缺 `value`、非字符串、重复、过长）时，仍用内置列表。
+  - 调用方显式传了 `models=`（`make_claude_handler()` / `claude_addin()`）时以调用方为准，不发 CLI 列表。
+  - 当前选中的模型不在 CLI 列表里时不悄悄换掉：仍选中它，并标注 “(not offered by the CLI)”。
+  - Kiro 后端没有模型列表机制，不变。
+- 新增 `srcjs/model-options.ts`（解析与合并）、`tests/testthat/test-claude-cli-models.R`、vitest `srcjs/model-options.test.tsx` 与 runtime 用例；门禁 `tests/verify/verify_cli_models.R`（假 CLI `fixtures/claude_cli_models.py`，initialize 延迟 4 s 带 `models`：连接前后的选项、选择后发出的 `set_model` 值、“not offered” 情形）。协议清单 `server-commands` 补写说明。
+
 # shinyAssistantUI 0.5.8.9017
 
 - **后台活动浮层恢复紧凑**：以前浮层里每个后台 shell 把整条命令（长单行命令、`python3 - <<'EOF' … EOF` 这样的多行 heredoc）当标题，“Recently finished”也逐条列出完整的多行命令，浮层成了一大块。
