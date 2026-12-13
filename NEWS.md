@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9007
+
+- **Workspace 里其他项目的文件也能预览**：一个对话常会改别的项目的文件（例如在 shinyAssistantUI 的对话里改 ClaudeAgentSDK 的 `cran-comments.md`），以前“Preview ↗”和眼睛按钮会说“在项目目录之外，不能预览”，而“Open in RStudio”却能打开。现在只要文件引用已确认就能预览。可能存有密钥的文件（`.Renviron`、`.bashrc`、`.env*`、`id_*`、`*.pem`/`*.key`、`.git-credentials`、`credentials*.json`、`~/.ssh` 等目录下的文件）一律不读，提示改在 RStudio 打开。
+- **文件预览的界面文字统一为英文**（Files changed in this turn、Preview ↗、Full file / Changes / Rendered、Open in RStudio、错误提示等），与插件其他部分一致。
+
 # shinyAssistantUI 0.5.8.9006
 
 - **滚轮滚动不再回缩**：鼠标停在消息上滚动时，经过的较早回复会显示或收起下方的复制 / 重新生成按钮栏，以前这会让那一行高度变化 30 px，内容逆着滚轮跳一下。现在较早回复的按钮栏浮在与下一条消息之间的空隙里，空隙固定预留 30 px（原来 24 px，紧凑模式原来 8 px），悬停时高度不变。最新一条回复的按钮栏不变。Pod 上 200 / 1000 条历史的滚轮测量：内容逆向跳动从 2 次（60 px）降到 0。

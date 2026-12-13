@@ -2,7 +2,7 @@
 
 // 0.5.8.9003 (LOCAL-016): preview a file in the inspector's Files tab.
 // Clicking a file NAME still opens it in RStudio (unchanged); the eye button on a
-// tool card and "预览 ↗" on the end-of-turn card open this tab instead.
+// tool card and "Preview ↗" on the end-of-turn card open this tab instead.
 import {
   createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type FC,
 } from "react";
@@ -15,7 +15,7 @@ import { useShinyConfig } from "@/shiny-config-context";
 import { useResolvedFileReference } from "@/file-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import {
-  changedLineNumbers, fileBaseName, insideProject, fileDirName, fileTile, isHtmlPath, previewLanguage,
+  changedLineNumbers, fileBaseName, fileDirName, fileTile, isHtmlPath, previewLanguage,
   type FileChange, type FilePreviewResult, type FilePreviewScope,
 } from "@/file-preview";
 
@@ -94,21 +94,21 @@ const OpenInRStudio: FC<{ path: string; line?: number; label?: string; className
   const { opening, failed, open } = useOpeningFile(onOpenFile);
   if (!onOpenFile) return null;
   return (
-    <button type="button" data-slot="aui_file_open_rstudio" aria-label={`在 RStudio 打开 ${path}`}
+    <button type="button" data-slot="aui_file_open_rstudio" aria-label={`Open ${path} in RStudio`}
       onClick={() => open(path, line)}
       className={cn("text-[12.5px] font-medium aui-web-link-color hover:underline inline-flex items-center gap-1", failed && "text-destructive", className)}>
       {opening ? <LoaderCircleIcon className="size-3 animate-spin" aria-hidden="true" /> : null}
-      {label ?? "在 RStudio 打开"} <ExternalLinkIcon className="size-3" aria-hidden="true" />
+      {label ?? "Open in RStudio"} <ExternalLinkIcon className="size-3" aria-hidden="true" />
     </button>
   );
 };
 
-/** Eye button beside a tool card's file path; only for files the backend confirmed inside the project. */
+/** Eye button beside a tool card's file path; only for file references the backend confirmed. */
 export const PreviewFileButton: FC<{ path: string; change?: FileChange }> = ({ path, change }) => {
   const api = useFilePreview();
   const { onOpenFile, fileReferences } = useShinyConfig();
   const confirmed = useResolvedFileReference(api?.enabled && onOpenFile ? fileReferences : undefined, path);
-  if (!api?.enabled || !insideProject(confirmed, api.project)) return null;
+  if (!api?.enabled || !confirmed || !api.project) return null;
   return (
     <button type="button" data-slot="aui_file_preview_button" aria-label={`Preview ${path}`} title={`Preview ${path}`}
       onClick={() => api.open(path, { view: "full", change })}
@@ -130,8 +130,8 @@ export const TurnFilesCard: FC<{ changes: FileChange[] | null | undefined }> = (
   const shown = expanded ? changes : changes.slice(0, VISIBLE_FILES);
   const hidden = changes.length - shown.length;
   return (
-    <section data-slot="aui_turn_files" aria-label="本轮改动的文件" className="my-3">
-      <h4 className="text-muted-foreground mb-1.5 text-[12.5px] font-semibold">本轮改动的文件</h4>
+    <section data-slot="aui_turn_files" aria-label="Files changed in this turn" className="my-3">
+      <h4 className="text-muted-foreground mb-1.5 text-[12.5px] font-semibold">Files changed in this turn</h4>
       <div className="border-border bg-background overflow-hidden rounded-xl border">
         {shown.map((change) => {
           const dir = fileDirName(change.path);
@@ -150,13 +150,13 @@ export const TurnFilesCard: FC<{ changes: FileChange[] | null | undefined }> = (
                 {dir && <span className="text-muted-foreground block truncate font-mono text-xs">{dir}</span>}
               </span>
               <span className="text-xs whitespace-nowrap">
-                {change.created ? <>新建 <span className="text-green-700">+{change.added}</span></>
+                {change.created ? <>new <span className="text-green-700">+{change.added}</span></>
                   : <><span className="text-green-700">+{change.added}</span> <span className="text-red-700">−{change.removed}</span></>}
               </span>
               <button type="button" data-slot="aui_turn_file_preview" aria-label={`Preview changes in ${change.path}`}
                 onClick={() => api.open(change.path, { view: "diff", change })}
                 className="aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold whitespace-nowrap">
-                预览 ↗
+                Preview ↗
               </button>
             </div>
           );
@@ -164,7 +164,7 @@ export const TurnFilesCard: FC<{ changes: FileChange[] | null | undefined }> = (
         {hidden > 0 && (
           <button type="button" onClick={() => setExpanded(true)}
             className="text-muted-foreground hover:bg-muted/60 border-border w-full border-t px-3 py-2 text-start text-xs">
-            还有 {hidden} 个文件
+            {hidden} more {hidden === 1 ? "file" : "files"}
           </button>
         )}
       </div>
@@ -174,13 +174,14 @@ export const TurnFilesCard: FC<{ changes: FileChange[] | null | undefined }> = (
 
 // ── Files tab ───────────────────────────────────────────────────────────────
 const ERROR_TEXT: Record<string, string> = {
-  outside_project: "这个文件在项目目录之外，不能预览。",
-  not_found: "找不到这个文件，可能已被移动或删除。",
-  not_readable: "没有权限读取这个文件。",
-  no_project: "当前对话没有项目目录，不能预览。",
-  invalid_path: "文件路径无效。",
-  timeout: "读取超时，请稍后重试。",
-  unavailable: "预览不可用。",
+  outside_project: "This file is outside the project and cannot be previewed.",
+  sensitive: "This file may hold credentials, so it is not previewed. Open it in RStudio instead.",
+  not_found: "File not found. It may have been moved or deleted.",
+  not_readable: "No permission to read this file.",
+  no_project: "This conversation has no project folder, so files cannot be previewed.",
+  invalid_path: "Invalid file path.",
+  timeout: "Reading the file timed out. Try again.",
+  unavailable: "Preview unavailable.",
 };
 
 const HIGHLIGHT_MAX_LINES = 1500;
@@ -255,14 +256,14 @@ export const FilesTab: FC<{
 }> = ({ state, setView, openRecent }) => {
   const current = state.current;
   if (!current) {
-    return <p className="text-muted-foreground p-3 text-sm">点工具卡上的眼睛图标，或回复末尾的“预览 ↗”，在这里查看文件。</p>;
+    return <p className="text-muted-foreground p-3 text-sm">Click the eye icon on a tool card, or "Preview ↗" under a reply, to view a file here.</p>;
   }
   const result = current.result;
   const ok = result && result !== "loading" && result.ok ? result : null;
   const html = isHtmlPath(current.path) && ok?.kind === "text";
-  const views: Array<[FilePreviewView, string]> = [["full", "完整内容"]];
-  if (current.change) views.push(["diff", "本轮改动"]);
-  if (html) views.push(["render", "渲染"]);
+  const views: Array<[FilePreviewView, string]> = [["full", "Full file"]];
+  if (current.change) views.push(["diff", "Changes"]);
+  if (html) views.push(["render", "Rendered"]);
   const view = views.some(([v]) => v === current.view) ? current.view : "full";
   const changed = ok?.kind === "text" && current.change
     ? changedLineNumbers(ok.content ?? "", current.change.writtenLines) : new Set<number>();
@@ -277,7 +278,7 @@ export const FilesTab: FC<{
           {ok?.resolvedPath ?? current.path}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="视图" className="border-border inline-flex overflow-hidden rounded-lg border">
+          <div role="group" aria-label="View" className="border-border inline-flex overflow-hidden rounded-lg border">
             {views.map(([v, label]) => (
               <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
                 className={cn("px-2.5 py-0.5 text-[12.5px]", view === v ? "bg-[var(--aui-tile-read-bg)] text-[var(--aui-tile-read-fg)] font-semibold" : "text-muted-foreground")}>
@@ -285,14 +286,14 @@ export const FilesTab: FC<{
               </button>
             ))}
           </div>
-          <OpenInRStudio path={current.path} line={current.line} label="在 RStudio 打开" className="ms-auto" />
+          <OpenInRStudio path={current.path} line={current.line} label="Open in RStudio" className="ms-auto" />
         </div>
       </div>
       <div data-slot="aui_files_body" className="min-h-0 flex-1 overflow-auto py-1.5">
         {result === "loading" || result === undefined ? (
-          <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />正在读取…</p>
+          <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>
         ) : !result.ok ? (
-          <p role="alert" className="text-destructive p-3 text-sm">{ERROR_TEXT[result.error] ?? `读取失败：${result.detail ?? result.error}`}</p>
+          <p role="alert" className="text-destructive p-3 text-sm">{ERROR_TEXT[result.error] ?? `Could not read the file: ${result.detail ?? result.error}`}</p>
         ) : view === "diff" && current.change ? (
           <DiffLines change={current.change} />
         ) : view === "render" && html ? (
@@ -305,20 +306,20 @@ export const FilesTab: FC<{
             <CodeLines path={current.path} content={result.content ?? ""} changed={changed} line={current.line} />
             {result.truncated && (
               <p className="text-muted-foreground border-border mx-3 mt-2 border-t pt-2 text-xs">
-                文件较大，只显示前 {result.lines} 行{result.totalLines ? `（共 ${result.totalLines} 行）` : ""}。完整内容请在 RStudio 打开。
+                Large file: showing the first {result.lines} lines{result.totalLines ? ` of ${result.totalLines}` : ""}. Open it in RStudio for the rest.
               </p>
             )}
           </>
         ) : (
           <div className="text-muted-foreground grid gap-2 p-3 text-sm">
-            <p>{result.kind === "too_large" ? "文件太大，不能预览。" : "这是二进制文件，不能预览。"}</p>
+            <p>{result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed."}</p>
             <OpenInRStudio path={current.path} />
           </div>
         )}
       </div>
       {state.recent.length > 0 && (
         <div className="border-border text-muted-foreground flex flex-wrap items-center gap-2 border-t px-3 py-2 text-[12.5px]">
-          最近查看：
+          Recent:
           {state.recent.map((path) => (
             <button key={path} type="button" data-slot="aui_file_recent" onClick={() => openRecent(path)} title={path}
               aria-current={path === current.path ? "true" : undefined}

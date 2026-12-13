@@ -44,7 +44,7 @@ describe("TurnFilesCard", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("+2");
     expect(rows[0].textContent).toContain("−1");
-    expect(rows[1].textContent).toContain("新建");
+    expect(rows[1].textContent).toContain("new");
     fireEvent.click(view.getByRole("button", { name: "Open app.R in RStudio" }));
     expect(onOpenFile.mock.calls[0][0]).toBe("app.R");
     fireEvent.click(view.getAllByRole("button", { name: /^Preview changes in app.R/ })[0]);
@@ -53,7 +53,7 @@ describe("TurnFilesCard", () => {
   it("folds files beyond five", () => {
     const view = render(withConfig(<TurnFilesCard changes={many} />, {}, {}));
     expect(view.container.querySelectorAll("[data-slot=aui_turn_file]")).toHaveLength(5);
-    fireEvent.click(view.getByRole("button", { name: "还有 2 个文件" }));
+    fireEvent.click(view.getByRole("button", { name: "2 more files" }));
     expect(view.container.querySelectorAll("[data-slot=aui_turn_file]")).toHaveLength(7);
   });
   it("renders nothing without changes or without the preview feature", () => {
@@ -79,12 +79,12 @@ describe("PreviewFileButton", () => {
     const none = render(withConfig(<PreviewFileButton path="secret.R" />, confirmed(null), { open, project: "/p" }));
     expect(none.queryByRole("button")).toBeNull();
   });
-  it("hides the eye for a confirmed file outside the project", () => {
+  it("shows the eye for a confirmed file outside the project (Workspace, 0.5.8.9007)", () => {
     const outside = render(withConfig(<PreviewFileButton path="/home/u/notes.txt" />, confirmed("/home/u/notes.txt"), { open: vi.fn(), project: "/home/u/projects/demo_app" }));
-    expect(outside.queryByRole("button")).toBeNull();
+    expect(outside.getByRole("button", { name: "Preview /home/u/notes.txt" })).toBeTruthy();
     cleanup();
     const prefix = render(withConfig(<PreviewFileButton path="/p2/x.R" />, confirmed("/p2/x.R"), { open: vi.fn(), project: "/p" }));
-    expect(prefix.queryByRole("button")).toBeNull();
+    expect(prefix.getByRole("button")).toBeTruthy();
     cleanup();
     const noProject = render(withConfig(<PreviewFileButton path="x.R" />, confirmed("/p/x.R"), { open: vi.fn() }));
     expect(noProject.queryByRole("button")).toBeNull();
@@ -106,7 +106,7 @@ describe("FilesTab", () => {
     expect(lines).toHaveLength(3);
     expect(lines[0].getAttribute("data-changed")).toBe("true");
     expect(lines[2].getAttribute("data-changed")).toBeNull();
-    fireEvent.click(view.getByRole("button", { name: "本轮改动" }));
+    fireEvent.click(view.getByRole("button", { name: "Changes" }));
     expect(setView).toHaveBeenCalledWith("diff");
     cleanup();
     const diff = render(withConfig(<FilesTab state={state({ current: { path: "app.R", view: "diff", change, result: textResult } })}
@@ -130,8 +130,8 @@ describe("FilesTab", () => {
     const bin = render(withConfig(<FilesTab state={state({ current: { path: "d.bin", view: "full",
       result: { ok: true, path: "d.bin", resolvedPath: "/p/d.bin", kind: "binary" } } })}
       setView={() => {}} openRecent={() => {}} />, { onOpenFile: () => {} }));
-    expect(bin.container.textContent).toContain("不能预览");
-    expect(bin.getAllByRole("button", { name: /在 RStudio 打开/ }).length).toBeGreaterThan(0);
+    expect(bin.container.textContent).toContain("cannot be previewed");
+    expect(bin.getAllByRole("button", { name: /Open .* in RStudio/ }).length).toBeGreaterThan(0);
   });
   it("lists recent files and reports read errors", () => {
     const openRecent = vi.fn();
@@ -139,7 +139,7 @@ describe("FilesTab", () => {
       current: { path: "x.R", view: "full", result: { ok: false, path: "x.R", error: "outside_project" } },
       recent: ["x.R", "R/app.R"],
     })} setView={() => {}} openRecent={openRecent} />));
-    expect(view.getByRole("alert").textContent).toContain("项目目录之外");
+    expect(view.getByRole("alert").textContent).toContain("outside the project");
     fireEvent.click(view.getByRole("button", { name: "app.R" }));
     expect(openRecent).toHaveBeenCalledWith("R/app.R");
   });

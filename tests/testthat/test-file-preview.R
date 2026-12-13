@@ -17,27 +17,42 @@ test_that("a text file inside the project is read with its line count", {
   expect_identical(out$resolvedPath, file.path(project, "app.R"))
 })
 
-test_that("files outside the project are refused, absolute or ~/", {
+test_that("files outside the project are previewed (Workspace edits other projects)", {
   project <- local_project()
   outside <- withr::local_tempfile(fileext = ".R")
-  writeLines("secret", outside)
+  writeLines("x <- 1", outside)
   out <- shinyAssistantUI:::.file_preview_read(outside, project)
-  expect_false(out$ok)
-  expect_identical(out$error, "outside_project")
-  out2 <- shinyAssistantUI:::.file_preview_read("../x.R", project)
+  expect_true(out$ok)
+  expect_identical(out$content, "x <- 1\n")
+  out2 <- shinyAssistantUI:::.file_preview_read("../does-not-exist.R", project)
   expect_false(out2$ok)
   expect_identical(out2$error, "not_found")
 })
 
-test_that("a symlink inside the project that points outside is refused", {
+test_that("files that commonly hold credentials are never read", {
+  project <- local_project()
+  dir.create(file.path(project, ".ssh"))
+  for (name in c(".Renviron", ".bashrc", ".env", ".env.local", "id_ed25519", "server.pem",
+                 ".git-credentials", "credentials.json", file.path(".ssh", "config"))) {
+    writeLines("TOKEN=secret", file.path(project, name))
+    out <- shinyAssistantUI:::.file_preview_read(name, project)
+    expect_false(out$ok, info = name)
+    expect_identical(out$error, "sensitive", info = name)
+    expect_null(out$content)
+  }
+  writeLines("ok", file.path(project, "environment.R"))
+  expect_true(shinyAssistantUI:::.file_preview_read("environment.R", project)$ok)
+})
+
+test_that("a symlink to a credentials file is refused", {
   skip_on_os("windows")
   project <- local_project()
-  outside <- withr::local_tempfile(fileext = ".txt")
-  writeLines("secret", outside)
-  file.symlink(outside, file.path(project, "link.txt"))
+  target <- file.path(withr::local_tempdir(), ".Renviron")
+  writeLines("TOKEN=secret", target)
+  file.symlink(target, file.path(project, "link.txt"))
   out <- shinyAssistantUI:::.file_preview_read("link.txt", project)
   expect_false(out$ok)
-  expect_true(out$error %in% c("outside_project", "not_found"))
+  expect_true(out$error %in% c("sensitive", "not_found"))
   expect_null(out$content)
 })
 

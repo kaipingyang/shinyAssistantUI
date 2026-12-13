@@ -1,5 +1,5 @@
 # 0.5.8.9003 gate (LOCAL-016): the inspector's Files tab and the end-of-turn
-# "本轮改动的文件" card. Real installed package + ClaudeAgentSDK + headless Chromium
+# "Files changed in this turn" card. Real installed package + ClaudeAgentSDK + headless Chromium
 # against a local fake Claude CLI (tests/verify/fixtures/claude_file_preview.py)
 # that replays Read / Edit / Write calls; temporary HOME, synthetic project
 # ~/projects/demo_app, no provider, nothing executed, nothing opened in an IDE
@@ -8,8 +8,9 @@
 #   AUI_SHOTS=/tmp/aui-9003-shots Rscript tests/verify/verify_file_preview.R
 # Checks: the card is hidden while the reply runs and lists the turn's files after
 # it (fold beyond 5); the eye on a tool card opens the Files tab with numbered,
-# highlighted lines; "预览 ↗" shows the red/green diff; the file name still goes
-# through on_open_file; an outside-project file gets no eye and its read is
+# highlighted lines; "Preview ↗" shows the red/green diff; the file name still goes
+# through on_open_file; an outside-project file gets an eye and is previewed (0.5.8.9007), a
+# credentials file (.Renviron) is never read, and the read is
 # refused; the HTML render view runs no script; recent chips; the card shows
 # again when the conversation is reopened from history; wide and narrow layouts.
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
@@ -35,6 +36,7 @@ writeLines(c("<!doctype html>", "<html><body>", "<h1 id=\"title\">Demo app</h1>"
 for (m in c("a", "b", "c")) writeLines(sprintf("mod_%s <- function() \"%s\"", m, m),
                                        file.path(project, "R", sprintf("mod_%s.R", m)))
 writeLines(c("outside the project", "PRIVATE_NOTE"), outside)
+writeLines("TOKEN=not-a-real-token", file.path(dirname(outside), ".Renviron"))
 sessions <- c(Live = "51111111-1111-4111-8111-111111111111",
               History = "52222222-2222-4222-8222-222222222222")
 port <- httpuv::randomPort()
@@ -178,20 +180,20 @@ if (length(fail)) {
 }
 rows <- function() ev("[...document.querySelectorAll('[data-slot=aui_turn_file]')].map(r=>r.dataset.path)")
 chk("5 files shown before the fold", length(rows()) == 5L, paste(basename(as.character(unlist(rows()))), collapse = ","))
-chk("fold row says 还有 1 个文件", isTRUE(ev(has("还有 1 个文件"))))
+chk("fold row says 1 more file", isTRUE(ev(has("1 more file"))))
 app_row <- ev(sprintf("document.querySelector('[data-slot=aui_turn_file][data-path=%s]')?.innerText", q(app_r)))
 chk("app.R row shows +2 −1", grepl("+2", app_row %||% "", fixed = TRUE) && grepl("−1", app_row %||% "", fixed = TRUE), gsub("\n", " | ", app_row %||% ""))
 helpers_row <- ev(sprintf("document.querySelector('[data-slot=aui_turn_file][data-path=%s]')?.innerText", q(file.path(project, "R", "helpers.R"))))
-chk("helpers.R row shows 新建 +3", grepl("新建", helpers_row %||% "") && grepl("+3", helpers_row %||% "", fixed = TRUE), gsub("\n", " | ", helpers_row %||% ""))
+chk("helpers.R row shows new +3", grepl("new", helpers_row %||% "") && grepl("+3", helpers_row %||% "", fixed = TRUE), gsub("\n", " | ", helpers_row %||% ""))
 chk("no outside file in the card", !any(grepl("notes.txt", unlist(rows()), fixed = TRUE)))
-ev("[...document.querySelectorAll('[data-slot=aui_turn_files] button')].find(x=>x.innerText.includes('还有'))?.click(); true")
+ev("[...document.querySelectorAll('[data-slot=aui_turn_files] button')].find(x=>x.innerText.includes('more file'))?.click(); true")
 chk("fold opens to all 6 files", waitf("document.querySelectorAll('[data-slot=aui_turn_file]').length===6", 5))
 shot("01-wide-turn-card")
 
 # Eye on the Read card opens the Files tab with numbered lines and highlighted edits.
 expand_tools(); Sys.sleep(0.5); expand_tools(); Sys.sleep(0.5)
 chk("the eye shows for app.R", waitf(sprintf("!!document.querySelector(%s)", q(eye(app_r))), 15))
-chk("no eye for the outside-project file", isTRUE(ev(sprintf("!document.querySelector(%s)", q(eye(outside))))))
+chk("eye for the outside-project file (Workspace)", isTRUE(ev(sprintf("!!document.querySelector(%s)", q(eye(outside))))))
 chk("click the eye", click_sel(eye(app_r)))
 chk("Files tab opens", waitf(files_tab_on, 10))
 chk("full content with line numbers", waitf("document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]').length===8", 10))
@@ -203,38 +205,38 @@ reads <- probe()$reads
 chk("R read app.R inside the project", any(vapply(reads, function(r) identical(r$path, app_r) && isTRUE(r$ok), logical(1))))
 shot("02-wide-files-full")
 
-# "预览 ↗" opens the diff view.
-chk("click 预览 ↗ for app.R", click_sel(sprintf("[data-slot=aui_turn_file][data-path=%s] [data-slot=aui_turn_file_preview]", q(app_r))))
-chk("diff view shows", waitf("document.querySelector('[data-slot=aui_files_tab] button[aria-pressed=true]')?.innerText==='本轮改动'", 10))
+# "Preview ↗" opens the diff view.
+chk("click Preview ↗ for app.R", click_sel(sprintf("[data-slot=aui_turn_file][data-path=%s] [data-slot=aui_turn_file_preview]", q(app_r))))
+chk("diff view shows", waitf("document.querySelector('[data-slot=aui_files_tab] button[aria-pressed=true]')?.innerText==='Changes'", 10))
 waitf("document.querySelectorAll('[data-slot=aui_files_tab] [data-diff]').length>0", 10)
 diff <- ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [data-diff]')].map(e=>e.dataset.diff+':'+(e.lastElementChild?.textContent||'').trim())")
 chk("diff removes threshold <- 0.5", "del:threshold <- 0.5" %in% unlist(diff), paste(unlist(diff), collapse = " ; "))
 chk("diff adds threshold <- 0.7 and min_n <- 30", all(c("add:threshold <- 0.7", "add:min_n <- 30") %in% unlist(diff)))
 chk("diff lists the removed line first", identical(head(unlist(diff), 1L), "del:threshold <- 0.5"))
 shot("03-wide-files-diff")
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='完整内容').click();true")
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Full file').click();true")
 waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10)
 changed_lines <- unlist(ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [data-changed=true]')].map(e=>+e.dataset.line)"))
-chk("full content after 预览: edited lines 3-4 highlighted", identical(as.integer(changed_lines), c(3L, 4L)), paste(changed_lines, collapse = ","))
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='本轮改动').click();true")
+chk("full content after Preview: edited lines 3-4 highlighted", identical(as.integer(changed_lines), c(3L, 4L)), paste(changed_lines, collapse = ","))
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Changes').click();true")
 waitf("document.querySelectorAll('[data-slot=aui_files_tab] [data-diff]').length>0", 10)
 
 # The file name still opens in RStudio (on_open_file -> navigateToFile recorder).
 before <- length(probe()$opened)
 chk("click the app.R file name", click_sel(sprintf("[data-slot=aui_turn_file][data-path=%s] [data-open-file]", q(app_r))))
 chk("file name went through on_open_file", waitf(sprintf("(()=>{const p=JSON.parse(document.getElementById('probe').textContent);return p.opened.length>%d&&p.opened.at(-1).path===%s})()", before, q(app_r)), 10))
-chk("file name did not change the Files view", isTRUE(ev("document.querySelector('[data-slot=aui_files_tab] button[aria-pressed=true]')?.innerText==='本轮改动'")))
-chk("在 RStudio 打开 ↗ also goes through on_open_file", click_sel("[data-slot=aui_files_tab] [data-slot=aui_file_open_rstudio]") &&
+chk("file name did not change the Files view", isTRUE(ev("document.querySelector('[data-slot=aui_files_tab] button[aria-pressed=true]')?.innerText==='Changes'")))
+chk("Open in RStudio ↗ also goes through on_open_file", click_sel("[data-slot=aui_files_tab] [data-slot=aui_file_open_rstudio]") &&
       waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.length>%d", before + 1L), 10))
 
 # HTML: source by default, render view sandboxed without scripts.
 ev("window.__auiSandboxMsgs=[];window.addEventListener('message',e=>window.__auiSandboxMsgs.push(String(e.data)));true")
 html <- file.path(project, "www", "index.html")
 chk("open index.html preview", click_sel(sprintf("[data-slot=aui_turn_file][data-path=%s] [data-slot=aui_turn_file_preview]", q(html))))
-chk("index.html offers 渲染", waitf("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].some(x=>x.innerText==='渲染')", 10))
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='完整内容').click();true")
-chk("source view is shown first for 完整内容", waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10))
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='渲染').click();true")
+chk("index.html offers Rendered", waitf("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].some(x=>x.innerText==='Rendered')", 10))
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Full file').click();true")
+chk("source view is shown first for Full file", waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10))
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Rendered').click();true")
 chk("render view is a sandboxed iframe", waitf("(()=>{const f=document.querySelector('[data-slot=aui_files_tab] iframe');return !!f&&f.getAttribute('sandbox')===''})()", 10))
 Sys.sleep(1.5)
 chk("the HTML script did not run", identical(length(unlist(ev("window.__auiSandboxMsgs"))), 0L))
@@ -250,7 +252,9 @@ chk("a recent chip switches the file", isTRUE(ev("(()=>{const c=[...document.que
 
 # Outside-project read is refused by R.
 ev(sprintf("Shiny.setInputValue('chat_input_file_preview',{version:1,requestId:'gate-outside',threadId:'gate',path:%s,project:%s},{priority:'event'});true", q(outside), q(project)))
-chk("outside-project read refused", waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).reads.some(r=>r.path===%s&&r.ok===false&&r.error==='outside_project')", q(outside)), 10))
+chk("outside-project file is read (Workspace)", waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).reads.some(r=>r.path===%s&&r.ok===true)", q(outside)), 10))
+ev(sprintf("Shiny.setInputValue('chat_input_file_preview',{version:1,requestId:'gate-renviron',threadId:'gate',path:%s,project:%s},{priority:'event'});true", q(file.path(dirname(outside), ".Renviron")), q(project)))
+chk(".Renviron is refused as sensitive", waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).reads.some(r=>r.path===%s&&r.ok===false&&r.error==='sensitive')", q(file.path(dirname(outside), ".Renviron"))), 10))
 
 # Narrow layout (< 520 px: the drawer covers the conversation).
 b$Emulation$setDeviceMetricsOverride(width = 480L, height = 900L, deviceScaleFactor = 1, mobile = FALSE)
@@ -265,7 +269,7 @@ b$Emulation$clearDeviceMetricsOverride(); Sys.sleep(0.5)
 # History reopen: the card shows for a finished conversation loaded from disk.
 chk("History conversation opens", select("History") && waitf(has("FILE_TURN_DONE"), 20))
 chk("history: end-of-turn card shows", waitf("!!document.querySelector('[data-slot=aui_turn_files]')", 15))
-chk("history: the card lists 6 files", waitf("(()=>{const c=document.querySelector('[data-slot=aui_turn_files]');return !!c&&c.querySelectorAll('[data-slot=aui_turn_file]').length===5&&c.innerText.includes('还有 1 个文件')})()", 5))
+chk("history: the card lists 6 files", waitf("(()=>{const c=document.querySelector('[data-slot=aui_turn_files]');return !!c&&c.querySelectorAll('[data-slot=aui_turn_file]').length===5&&c.innerText.includes('1 more file')})()", 5))
 shot("06-wide-history-card")
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))

@@ -18,6 +18,19 @@
   list(ok = FALSE, error = error, path = path, detail = detail)
 }
 
+# Files that commonly hold credentials or keys; the preview never reads them.
+.file_preview_sensitive <- function(path) {
+  name <- tolower(basename(path))
+  if (name %in% c(".renviron", ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile",
+                  ".netrc", ".git-credentials", ".pgpass", ".npmrc", ".pypirc", "credentials",
+                  "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+                  "authorized_keys", "known_hosts")) return(TRUE)
+  if (grepl("^\\.env($|\\.)", name)) return(TRUE)
+  if (grepl("^id_(rsa|dsa|ecdsa|ed25519)", name)) return(TRUE)
+  if (grepl("\\.(pem|key|p12|pfx|keystore|jks)$", name)) return(TRUE)
+  grepl("/\\.(ssh|gnupg|aws|kube|docker)/", path)
+}
+
 .file_preview_read <- function(path, project,
                                resolve = function(path, project) .addin_resolve_file_path(path, project),
                                max_bytes = 512L * 1024L, max_lines = 5000L,
@@ -37,9 +50,11 @@
     return(.file_preview_fail("not_found", path))
   }
   real <- tryCatch(normalizePath(resolved, winslash = "/", mustWork = TRUE), error = function(e) NULL)
-  prefix <- paste0(sub("/+$", "", project_real), "/")
   if (is.null(real)) return(.file_preview_fail("not_found", path))
-  if (!startsWith(real, prefix)) return(.file_preview_fail("outside_project", path))
+  # 0.5.8.9007: a Workspace conversation edits files in other projects too, and
+  # "Open in RStudio" opens them, so files outside the project are previewed as
+  # well. Files that commonly hold credentials are never read into the page.
+  if (.file_preview_sensitive(real)) return(.file_preview_fail("sensitive", path))
   if (!isTRUE(file_test("-f", real)) || file.access(real, 4L) != 0L) {
     return(.file_preview_fail("not_readable", path))
   }
