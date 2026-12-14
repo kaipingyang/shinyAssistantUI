@@ -40,6 +40,23 @@ counting_api <- function() {
 
 ids <- function(sessions) vapply(sessions, function(s) s$session_id, character(1))
 
+test_that("a file's stamp does not depend on the other files stamped with it", {
+  dir <- tempfile("stamps-")
+  dir.create(dir)
+  small <- file.path(dir, "small.json")
+  big <- file.path(dir, "big.json")
+  writeLines("x", small)
+  writeLines(strrep("x", 5000), big)
+  # Different sub-second digits and sizes of different widths: format() on the
+  # whole vector used to pad and round every element to a common width.
+  Sys.setFileTime(small, as.POSIXct(1797240852.0956590, origin = "1970-01-01"))
+  Sys.setFileTime(big, as.POSIXct(1797240852.1056592, origin = "1970-01-01"))
+  alone <- shinyAssistantUI:::.session_file_stamps(small)
+  together <- shinyAssistantUI:::.session_file_stamps(c(small, big))
+  expect_identical(together[[1L]], alone)
+  expect_identical(together[[2L]], shinyAssistantUI:::.session_file_stamps(big))
+})
+
 test_that("cached Claude listing equals ClaudeAgentSDK::list_sessions and rereads only changes", {
   skip_if_not_installed("ClaudeAgentSDK")
   skip_if(is.null(shinyAssistantUI:::.claude_session_list_api()), "SDK helpers changed")

@@ -23,8 +23,9 @@
 .session_file_stamps <- function(paths) {
   if (!length(paths)) return(character())
   info <- suppressWarnings(file.info(paths, extra_cols = FALSE))
-  paste(format(as.numeric(info$size), scientific = FALSE),
-        format(as.numeric(info$mtime), digits = 17, scientific = FALSE))
+  # sprintf() formats each element on its own; format() on the vector padded and
+  # rounded all elements to a common width, so a new file changed every stamp.
+  sprintf("%.0f %.17g", as.numeric(info$size), as.numeric(info$mtime))
 }
 
 # ---- Claude ---------------------------------------------------------------

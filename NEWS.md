@@ -1,5 +1,6 @@
 # shinyAssistantUI 0.5.8.9031
 
+- **会话列表缓存的文件戳不再随其他文件变化**。`.session_file_stamps()` 原来对整组 size/mtime 调 `format()`，各元素按共同宽度补位、取同样位数，新增一个文件就会让其他文件的戳变样、全部重新解析（`test-session-list-cache.R` 的 Kiro 用例因此偶发失败）。改为 `sprintf()` 逐个格式化。
 - **后台任务通知后的历史预览不再空等**。CLI 在 task-notification 之后自己跑的那一轮，第一条 assistant 行只有 thinking；旧代码也为它启动 idle preview，因为没有可见内容可观察（`.claude_history_message_id()` 为 NULL），只能等快照变化，而之后的 thinking / 元数据行都不改变转换结果，于是一直重读到被下一次 preview 取消（stale，9–22 s、17–30 次读）。现在只有带文本或工具调用的 assistant 行才启动 preview，并以它的 id 作为观察目标；回放真实转录 07:46–07:47 一段：reconcile 7 → 4 次，stale 22.9 s → 无，读与指纹耗时 8.7 s → 4.2 s。
 - idle turn 结束时的 reconcile 以本轮最后一条可见 assistant 的 id 为观察目标；本轮没有可见行、也没有后台审批续写时不再要求快照变化。失败的 idle turn 不要求变化。
 - 前台：正常结束且已有后台发布的轮次以本轮最后一条可见 assistant 的 id 为观察目标；被中断或报错的轮次不要求快照变化（之前会重读到截止时间）。
