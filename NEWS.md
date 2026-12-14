@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9024
+
+- **长历史下流式输出不再因“本轮改过的文件”重算而卡顿**。回复末尾的文件卡片（`turnSummaries`）和 Files 标签/项目树刷新用的本轮改动（`turnFileChanges`）以前按 messages 数组缓存；但每个流式 chunk 都会生成新数组和新的消息对象，于是每个 chunk 都对已加载的全部消息重算：每个 Edit 跑一遍 LCS 行对比，正文再跑文件名正则，每行的 `turnSummaryFor` 还要倒序扫一遍全部消息。现在：
+  - 新模块 `srcjs/turn-segments.ts` 把消息切成轮次，按轮次内容（行 id、各 part 的 text / toolName / toolCallId / args / result / isError / artifact 引用）判定是否不变，不变的轮次返回同一个对象；两处结果都按这个轮次对象缓存（WeakMap），只有变了的轮次（流式时通常是最后一轮）重算。轮次记录最多保留 4096 个。
+  - 行对比按工具调用的 args 对象缓存（WeakMap），文件卡片、Files 标签和工具卡共用同一份结果。
+  - 每个数组只找一次最后一条助手消息，`turnSummaryFor` 不再每行扫全部消息。
+  - 合成数据（1000 条消息、800 个 Edit）：一个 chunk 之后的重算（`turnSummaries` + 每行 `turnSummaryFor` + 最后一轮 `turnFileChanges`）从约 1280 ms 降到约 2.4 ms；首次加载历史的计算量不变。不新增轮询，不改协议。
+- 新测试 `srcjs/turn-files-cache.test.ts`：与 0.5.8.9021 的实现（`srcjs/test-support/turn-files-reference.ts`）逐项比对，计数行对比调用次数，覆盖历史替换、向前加载更早一页、编辑后截断，以及 1000 条消息下 < 20 ms 的性能门禁。
+
 # shinyAssistantUI 0.5.8.9023
 
 - **修复：ClaudeAgentSDK 0.3.x 下历史同步每次都全量解析转录**。增量历史索引（Plan 173）的启用检查有版本上限 `< 0.3.0`，SDK 0.3.1 下索引被停用，每次回合结束的同步与历史分页都重新解析整个转录（94 MB 的会话约 20 s，阻塞 Job 主线程）。检查改为以私有 `.find_session_file(session_id, directory)` 的签名为准（前两个参数名必须一致，其余参数须有默认值），去掉上限，保留 0.2.5 下限；结果按 SDK 版本缓存，同步时不再重复反射。0.3.1 下同一会话第二次起每次同步约 0.015 s。
