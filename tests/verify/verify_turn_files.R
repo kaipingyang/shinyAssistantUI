@@ -13,7 +13,10 @@
 # tags); inline references: changed-dot, eye opens the Files preview, hover card says
 # "not changed this turn", unconfirmed text stays grey, "Mentioned, not changed" chips;
 # a turn without Bash runs no git; slow git: "not checked" + Check now within the 3 s
-# budget, then Check now finds the change; narrow layout; 0 page exceptions.
+# budget, then Check now finds the change; narrow layout; 0.5.8.9033: a file outside
+# the project with a long absolute path keeps +N −N and Preview ↗ inside the card and
+# on the file name's line, with the drawer open (chat ~700 px) and closed, the path
+# shortened in the middle (file name kept, full path on hover); 0 page exceptions.
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -38,15 +41,20 @@ g <- function(...) stopifnot(system2(real_git, c("-C", shQuote(project), ...), s
 g("init", "-q"); g("config", "user.email", "gate@example.com"); g("config", "user.name", "gate")
 g("add", "."); g("commit", "-q", "-m", "init")
 Sys.setFileTime(list.files(project, recursive = TRUE, full.names = TRUE), Sys.time() - 3600)
+# 0.5.8.9033: a file outside the project, deep under the fixture HOME (long path).
+long_file <- file.path(root, ".claude", "projects", "<claude-project-dir>",
+                       "memory", "local-r-no-ide-ipc.md")
+dir.create(dirname(long_file), recursive = TRUE)
+writeLines(c("# note", "old line"), long_file)
 git_log <- file.path(root, "git-calls.log")
 slow_flag <- file.path(root, "slow-git")
 port <- httpuv::randomPort()
 stderr <- file.path(root, "app.err")
-app <- callr::r_bg(function(repo, root, project, port, real_git, git_log, slow_flag) {
+app <- callr::r_bg(function(repo, root, project, port, real_git, git_log, slow_flag, long_file) {
   `%||%` <- function(x, y) if (is.null(x) || !length(x) || (length(x) == 1L && is.na(x))) y else x
   fixture_project <- project
   config <- file.path(root, "claude-config")
-  Sys.setenv(HOME = root, CLAUDE_CONFIG_DIR = config, AUI_TF_PROJECT = project,
+  Sys.setenv(HOME = root, CLAUDE_CONFIG_DIR = config, AUI_TF_PROJECT = project, AUI_TF_LONG_FILE = long_file,
              CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
              SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"))
   options(shinyAssistantUI.claude_idle_start_delay = 0)
@@ -107,7 +115,7 @@ app <- callr::r_bg(function(repo, root, project, port, real_git, git_log, slow_f
   }
   runApp(shinyApp(ui, server), host = "127.0.0.1", port = port, launch.browser = FALSE)
 }, args = list(repo = repo, root = root, project = project, port = port, real_git = real_git,
-               git_log = git_log, slow_flag = slow_flag),
+               git_log = git_log, slow_flag = slow_flag, long_file = long_file),
 supervise = TRUE, stderr = stderr, stdout = file.path(root, "app.out"))
 b <- NULL
 cleanup <- make_verification_cleanup(function() b, function() app)
@@ -250,6 +258,61 @@ Sys.sleep(1)
 narrow <- ev(sprintf("(()=>{const c=%s;c.scrollIntoView({block:'center'});const d=c.querySelector('.aui-turn-dir');return {overflow:document.documentElement.scrollWidth>innerWidth+1,dir:d?getComputedStyle(d).display:'none'}})()", last_card))
 chk("narrow: no page overflow, path column hidden", !isTRUE(narrow$overflow) && identical(narrow$dir, "none"), as.character(toJSON(narrow, auto_unbox = TRUE)))
 shot("05-narrow")
+b$Emulation$clearDeviceMetricsOverride()
+
+# ── Turn 3 (0.5.8.9033): one file outside the project, long absolute path ────
+send("TURN_LONG")
+chk("long-path turn finishes", waitf(has("TURN_LONG_DONE"), 60) && idle())
+long_row <- sprintf("[...document.querySelectorAll('[data-slot=aui_turn_files]')].at(-1)?.querySelector('[data-slot=aui_turn_file][data-path=%s]')", q(long_file))
+chk("long path: single-line card for the outside file", waitf(sprintf("%s?.dataset.layout==='single'", long_row), 10))
+# Card, name, counts and Preview ↗ rectangles; the name's shown text and hover title.
+long_geom <- function() ev(sprintf("(()=>{const r=%s;if(!r)return null;r.scrollIntoView({block:'center'});
+  const box=e=>{if(!e)return null;const b=e.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom}};
+  const name=r.querySelector('[data-open-file]'),p=r.querySelector('[data-slot=aui_turn_file_preview]'),d=r.querySelector('[data-slot=aui_turn_file_delta]');
+  const v=document.querySelector('[data-slot=aui_thread-viewport]');
+  return {chat:v?v.clientWidth:null,card:box(r),name:box(name),preview:box(p),delta:box(d),
+    shown:r.querySelector('[data-slot=aui_turn_file_name]')?.textContent,title:name?.title,delta_text:d?.innerText}})()", long_row))
+inside <- function(x, card) !is.null(x) && !is.null(card) && x$l >= card$l - 0.5 && x$r <= card$r + 0.5 && x$t >= card$t - 0.5 && x$b <= card$b + 0.5
+same_line <- function(x, y) !is.null(x) && !is.null(y) && abs((x$t + x$b) / 2 - (y$t + y$b) / 2) < (y$b - y$t) / 2
+check_long <- function(label) {
+  Sys.sleep(0.8)
+  g <- long_geom()
+  detail <- sprintf("chat=%s shown=%s", g$chat %||% NA, g$shown %||% NA)
+  chk(sprintf("%s: Preview ↗ inside the card", label), inside(g$preview, g$card), detail)
+  chk(sprintf("%s: +1 −1 inside the card", label), inside(g$delta, g$card) && grepl("+1", g$delta_text %||% "", fixed = TRUE) &&
+        grepl("−1", g$delta_text %||% "", fixed = TRUE), g$delta_text %||% "")
+  chk(sprintf("%s: Preview ↗ and the counts on the file name's line", label), same_line(g$preview, g$name) && same_line(g$delta, g$name))
+  chk(sprintf("%s: name keeps the file name, full path on hover", label),
+      endsWith(g$shown %||% "", "/local-r-no-ide-ipc.md") && identical(g$title, long_file) &&
+        (identical(g$shown, long_file) || grepl("…", g$shown %||% "", fixed = TRUE)), detail)
+  g
+}
+# clearDeviceMetricsOverride() returns to chromote's default window, not 1440 px: set it.
+set_width <- function(w) { b$Emulation$setDeviceMetricsOverride(width = as.integer(w), height = 960L, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(1) }
+set_width(1440)
+ev("document.querySelector('[data-slot=aui_inspector_close]')?.click(); true")
+chk("drawer closed at 1440 px", waitf("!document.querySelector('[data-slot=aui_inspector]')", 5))
+closed <- check_long("drawer closed")
+chk("drawer closed: the long path is shortened in the middle", grepl("…", closed$shown %||% "", fixed = TRUE), closed$shown %||% "")
+shot("06-long-path-closed")
+chk("long path: Preview ↗ opens the drawer", click_sel(sprintf("[data-path=%s] [data-slot=aui_turn_file_preview]", q(long_file))) &&
+      waitf("document.querySelector('[data-slot=aui_inspector]')?.dataset.tab==='files'", 10))
+Sys.sleep(0.8)
+# Size the page so the chat column next to the open drawer is about 700 px.
+page_w <- 1440
+for (i in 1:3) {
+  chat_w <- ev("document.querySelector('[data-slot=aui_thread-viewport]').clientWidth")
+  if (!is.numeric(chat_w) || abs(chat_w - 700) <= 20) break
+  page_w <- page_w + 700 - chat_w
+  set_width(page_w)
+}
+opened_g <- check_long("drawer open")
+chk("drawer open: drawer shown next to the chat", isTRUE(ev("document.querySelector('[data-slot=aui_inspector]')?.dataset.mode==='push'")),
+    ev("document.querySelector('[data-slot=aui_inspector]')?.dataset.mode") %||% "")
+chk("drawer open: chat column about 700 px", is.numeric(opened_g$chat) && abs(opened_g$chat - 700) <= 40,
+    sprintf("chat=%s page=%s", opened_g$chat %||% NA, page_w))
+chk("drawer open: no page overflow", !isTRUE(ev("document.documentElement.scrollWidth>innerWidth+1")))
+shot("07-long-path-drawer")
 b$Emulation$clearDeviceMetricsOverride()
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))

@@ -13,6 +13,8 @@ provider):
   notification, and a follow-up text + Result, in the frame order of CLI 2.1.346.
 * TURN_SLOW: Edit R/app.R and a Bash call that rewrites R/utils.R again (the
   gate makes git slow for this one).
+* TURN_LONG (0.5.8.9033): Edit one file outside the project with a long absolute
+  path under the fixture HOME (AUI_TF_LONG_FILE, created by the gate); no Bash.
 """
 
 import json
@@ -184,6 +186,21 @@ def turn_files():
     agent_run()
 
 
+def turn_long():
+    target = Path(os.environ["AUI_TF_LONG_FILE"]).resolve()
+    if ROOT not in target.parents or PROJECT in target.parents:
+        raise ValueError("The long-path file must be under the fixture HOME, outside the project")
+    content = target.read_text(encoding="utf-8")
+    target.write_text(content.replace("old line", "new line", 1), encoding="utf-8")
+    init()
+    tid = call_id()
+    tool_use(tid, "Edit", {"file_path": str(target), "old_string": "old line", "new_string": "new line"})
+    time.sleep(STEP)
+    tool_result(tid, f"The file {target} has been updated successfully.")
+    text("Updated the memory note. TURN_LONG_DONE")
+    result("TURN_LONG_DONE")
+
+
 def turn_slow():
     init()
     edit("R/app.R", "min_n <- 30", "min_n <- 40")
@@ -201,6 +218,8 @@ def user(request):
         target = turn_files
     elif content.startswith("TURN_SLOW"):
         target = turn_slow
+    elif content.startswith("TURN_LONG"):
+        target = turn_long
     else:
         raise ValueError(f"Unexpected synthetic prompt: {content[:80]!r}")
 

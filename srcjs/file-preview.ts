@@ -313,24 +313,35 @@ export const htmlSandbox = (allowScripts: boolean): string => (allowScripts ? "a
  * Shorten a path in the middle to fit `maxWidth` (as measured by `measure`): keep the
  * root (first two folders of an absolute path, first folder of a relative one) and
  * the file name, then add back the last folders that still fit.
+ * 0.5.8.9033: when the two-folder root leaves no folder before the file name, an
+ * absolute path tries a one-folder root instead (`/home/…/memory/notes.md`).
  */
 export function middleEllipsis(path: string, maxWidth: number, measure: (text: string) => number): string {
   if (measure(path) <= maxWidth) return path;
   const parts = path.split("/");
   const file = parts[parts.length - 1];
   if (parts.length < 2) return path;
-  const headEnd = (parts[0] === "" ? 1 : 0) + (parts[0] === "" ? 2 : 1);
+  const lead = parts[0] === "" ? 1 : 0;
   const fallback = `…/${file}`;
-  if (parts.length - 1 <= headEnd) return fallback;
-  const head = parts.slice(0, headEnd).join("/");
-  let tail = file;
-  for (let i = parts.length - 2; i >= headEnd; i--) {
-    const next = `${parts[i]}/${tail}`;
-    if (measure(`${head}/…/${next}`) > maxWidth) break;
-    tail = next;
-  }
-  const out = `${head}/…/${tail}`;
-  return measure(out) <= maxWidth ? out : fallback;
+  const fit = (headEnd: number): { out: string; folders: number } | null => {
+    if (parts.length - 1 <= headEnd) return null;
+    const head = parts.slice(0, headEnd).join("/");
+    let tail = file;
+    let folders = 0;
+    for (let i = parts.length - 2; i >= headEnd; i--) {
+      const next = `${parts[i]}/${tail}`;
+      if (measure(`${head}/…/${next}`) > maxWidth) break;
+      tail = next;
+      folders++;
+    }
+    const out = `${head}/…/${tail}`;
+    return measure(out) <= maxWidth ? { out, folders } : null;
+  };
+  const wide = fit(lead + (lead ? 2 : 1));
+  if (wide && wide.folders > 0) return wide.out;
+  const narrow = lead ? fit(lead + 1) : null;
+  if (narrow && (!wide || narrow.folders > 0)) return narrow.out;
+  return wide ? wide.out : fallback;
 }
 
 export function formatBytes(bytes: number): string {

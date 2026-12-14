@@ -5,7 +5,7 @@
 // tool card and "Preview ↗" on the end-of-turn card open this tab instead.
 import {
   createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type FC, type ReactNode,
+  type FC, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
@@ -174,7 +174,7 @@ export function useTurnFiles(summary: TurnSummary | null | undefined) {
 }
 
 const Delta: FC<{ row: TurnFileRow }> = ({ row }) => (
-  <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap tabular-nums">
+  <span data-slot="aui_turn_file_delta" className="inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums">
     {row.created && <span className="aui-turn-tag">new</span>}
     {row.binary && <span className="aui-turn-tag">binary</span>}
     {row.added != null && (row.added > 0 || row.created) && <span className="text-green-700">+{row.added}</span>}
@@ -193,36 +193,45 @@ const RowPreview: FC<{ row: TurnFileRow; className?: string }> = ({ row, classNa
   return (
     <button type="button" data-slot="aui_turn_file_preview" aria-label={`Preview changes in ${row.display}`}
       onClick={() => api.open(row.path, row.change ? { view: "changes", change: row.change } : {})}
-      className={cn("aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold whitespace-nowrap", className)}>
+      className={cn("aui-open-panel-chip shrink-0 rounded-full px-3 py-0.5 text-[12.5px] font-semibold whitespace-nowrap", className)}>
       Preview ↗
     </button>
   );
 };
 
+// 0.5.8.9033: the name fills the rest of its line (flex-1, min-w-0) and a long path is
+// shortened in the middle to the measured width, keeping the file name; hover shows
+// the full path. Counts and Preview ↗ next to it never shrink or wrap.
 const RowName: FC<{ row: TurnFileRow; className?: string }> = ({ row, className }) => {
   const { onOpenFile } = useShinyConfig();
   const { open: openFile } = useOpeningFile(onOpenFile);
-  const label = cn("text-foreground block max-w-full truncate text-start font-mono text-[13px] font-semibold", className);
+  const { boxRef, textRef, shown } = useMiddleEllipsis<HTMLElement, HTMLSpanElement>(row.display);
+  const label = cn("text-foreground block min-w-0 flex-1 overflow-hidden text-start font-mono text-[13px] font-semibold", className);
+  const text = <span ref={textRef} data-slot="aui_turn_file_name" className="block truncate whitespace-nowrap">{shown}</span>;
   return onOpenFile ? (
-    <button type="button" aria-label={`Open ${row.display} in RStudio`} data-open-file={row.path} title={row.path}
+    <button type="button" ref={boxRef as RefObject<HTMLButtonElement>} aria-label={`Open ${row.display} in RStudio`}
+      data-open-file={row.path} title={row.path}
       onClick={() => openFile(row.path)} className={cn(label, "hover:text-[var(--aui-link-color)] hover:underline")}>
-      {row.display}
+      {text}
     </button>
-  ) : <span className={label} title={row.path}>{row.display}</span>;
+  ) : <span ref={boxRef as RefObject<HTMLSpanElement>} className={label} title={row.path}>{text}</span>;
 };
 
 const TurnFileLine: FC<{ row: TurnFileRow; tagged: boolean }> = ({ row, tagged }) => {
   const dir = fileDirName(row.display);
+  // A path outside the project is shown whole in the name; repeating its folder here
+  // would only take the space the name needs.
+  const outside = /^(\/|~|[A-Za-z]:\/)/.test(row.display);
   return (
     <div data-slot="aui_turn_file" data-path={row.path} data-source={row.source}
       className="aui-turn-file border-border grid grid-cols-[30px_minmax(0,1fr)_auto_auto] items-center gap-2.5 px-3 py-2 [&+&]:border-t">
       <RowTile row={row} />
       <span className="flex min-w-0 items-center gap-2">
-        <RowName row={row} className="min-w-0 shrink" />
+        <RowName row={row} />
         {tagged && row.source !== "edit" && (
           <span data-slot="aui_turn_file_tag" className="aui-turn-tag shrink-0">{row.source === "agent" ? row.agent ?? "agent" : "command"}</span>
         )}
-        {!tagged && <span className="aui-turn-dir text-muted-foreground min-w-0 truncate font-mono text-xs">{dir ? `${dir}/` : "./"}</span>}
+        {!tagged && !outside && <span className="aui-turn-dir text-muted-foreground min-w-0 max-w-[40%] truncate font-mono text-xs">{dir ? `${dir}/` : "./"}</span>}
       </span>
       <Delta row={row} />
       <RowPreview row={row} />
@@ -274,7 +283,7 @@ const MentionChip: FC<{ path: string; rows: TurnFileRow[]; project?: string }> =
   return (
     <button type="button" data-slot="aui_turn_mention" data-path={confirmed} title={`Open ${confirmed} in RStudio`}
       onClick={() => open(confirmed)}
-      className="border-border hover:border-[var(--aui-link-color)] rounded-full border px-2 font-mono text-xs">
+      className="border-border hover:border-[var(--aui-link-color)] max-w-full min-w-0 truncate rounded-full border px-2 font-mono text-xs whitespace-nowrap">
       {fileBaseName(path)}
     </button>
   );
@@ -308,15 +317,17 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
     const row = layout.row;
     body = (
       <div data-slot="aui_turn_file" data-path={row.path} data-source={row.source} data-layout="single"
-        className="border-border bg-background flex flex-wrap items-center gap-2.5 rounded-xl border px-3 py-2">
-        <RowTile row={row} />
-        <span className="text-muted-foreground text-[13px]">Changed</span>
-        <RowName row={row} className="inline-block w-auto min-w-0" />
-        {row.source !== "edit" && <span className="aui-turn-tag">{row.source === "agent" ? row.agent ?? "agent" : "command"}</span>}
-        <Delta row={row} />
-        <RowPreview row={row} className="ms-auto" />
+        className="border-border bg-background grid gap-1 rounded-xl border px-3 py-2">
+        <div data-slot="aui_turn_file_line" className="flex min-w-0 flex-nowrap items-center gap-2.5">
+          <RowTile row={row} />
+          <span className="text-muted-foreground shrink-0 text-[13px]">Changed</span>
+          <RowName row={row} />
+          {row.source !== "edit" && <span className="aui-turn-tag shrink-0">{row.source === "agent" ? row.agent ?? "agent" : "command"}</span>}
+          <Delta row={row} />
+          <RowPreview row={row} />
+        </div>
         {check?.status === "ok" && row.source === "command" && (
-          <span className="text-muted-foreground basis-full text-xs">Found with git status{secs(check.elapsedMs)}; counts are against the last commit.</span>
+          <span className="text-muted-foreground text-xs">Found with git status{secs(check.elapsedMs)}; counts are against the last commit.</span>
         )}
       </div>
     );
@@ -358,7 +369,7 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
       {body}
       {mentions.length > 0 && (
         <div data-slot="aui_turn_mentions" className="aui-turn-mentions text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
-          <span>Mentioned, not changed:</span>
+          <span className="shrink-0">Mentioned, not changed:</span>
           {mentions.map((path) => <MentionChip key={path} path={path} rows={rows} project={project} />)}
         </div>
       )}
@@ -803,17 +814,19 @@ function measurer(font: string): (text: string) => number {
   return (text) => { context.font = font; return context.measureText(text).width; };
 }
 
-/** Full path, shortened in the middle to the measured width; hover shows it whole; copy button. */
-const PathLine: FC<{ path: string }> = ({ path }) => {
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const textRef = useRef<HTMLSpanElement>(null);
+/**
+ * `path` shortened in the middle to the width of the box (`boxRef`), measured with
+ * the font of `textRef`. A ResizeObserver measures only when the width changes, never
+ * on each render. The box must get its width from its container (flex-1 / grid
+ * cell), not from the text, or each shortening would shrink it again.
+ */
+function useMiddleEllipsis<B extends HTMLElement, T extends HTMLElement>(path: string, enabled = true) {
+  const boxRef = useRef<B>(null);
+  const textRef = useRef<T>(null);
   const [fit, setFit] = useState<{ width: number; font: string } | null>(null);
-  const [copy, setCopy] = useState<"idle" | "copied" | "selected">("idle");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box || typeof ResizeObserver === "undefined") return undefined;
-    // Measure only when the width changes, never on each render.
     const observer = new ResizeObserver((entries) => {
       const width = Math.floor(entries[0]?.contentRect.width ?? box.clientWidth);
       const font = getComputedStyle(textRef.current ?? box).font;
@@ -822,6 +835,16 @@ const PathLine: FC<{ path: string }> = ({ path }) => {
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
+  const shown = useMemo(() => (enabled && fit && fit.width > 0
+    ? middleEllipsis(path, fit.width, measurer(fit.font)) : path), [path, fit, enabled]);
+  return { boxRef, textRef, shown };
+}
+
+/** Full path, shortened in the middle to the measured width; hover shows it whole; copy button. */
+const PathLine: FC<{ path: string }> = ({ path }) => {
+  const [copy, setCopy] = useState<"idle" | "copied" | "selected">("idle");
+  const { boxRef, textRef, shown } = useMiddleEllipsis<HTMLSpanElement, HTMLSpanElement>(path, copy !== "selected");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => { setCopy("idle"); }, [path]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useEffect(() => {
@@ -832,8 +855,6 @@ const PathLine: FC<{ path: string }> = ({ path }) => {
     selection?.removeAllRanges();
     selection?.addRange(range);
   }, [copy]);
-  const shown = useMemo(() => (fit && copy !== "selected" && fit.width > 0
-    ? middleEllipsis(path, fit.width, measurer(fit.font)) : path), [path, fit, copy]);
   const onCopy = () => {
     const done = () => {
       setCopy("copied");

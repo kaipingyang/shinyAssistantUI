@@ -55,10 +55,18 @@ describe("middleEllipsis", () => {
     expect(middleEllipsis(path, path.length * 10, measure)).toBe(path);
   });
   it("keeps the share root and the file name, adding back the last folders that fit", () => {
+    // 0.5.8.9033: a two-folder root with no folder left gives way to a one-folder root.
     const narrow = middleEllipsis(path, "<shared>/…/final.html".length * 10, measure);
-    expect(narrow).toBe("<shared>/…/final.html");
+    expect(narrow).toBe("/mnt/…/report/final.html");
     const wider = middleEllipsis(path, "<shared>/…/docs/report/final.html".length * 10, measure);
     expect(wider).toBe("<shared>/…/docs/report/final.html");
+  });
+  it("drops to a one-folder root rather than keep no folder before the file name (0.5.8.9033)", () => {
+    const long = "/home/user.name/.claude/projects/<claude-project-dir>/memory/local-r-no-ide-ipc.md";
+    expect(middleEllipsis(long, "/home/…/memory/local-r-no-ide-ipc.md".length * 10, measure)).toBe("/home/…/memory/local-r-no-ide-ipc.md");
+    expect(middleEllipsis(long, "/home/user.name/…/memory/local-r-no-ide-ipc.md".length * 10, measure))
+      .toBe("/home/user.name/…/memory/local-r-no-ide-ipc.md");
+    expect(middleEllipsis(long, "/home/…/local-r-no-ide-ipc.md".length * 10, measure)).toBe("/home/…/local-r-no-ide-ipc.md");
   });
   it("falls back to …/file when even the root does not fit", () => {
     expect(middleEllipsis(path, 120, measure)).toBe("…/final.html");

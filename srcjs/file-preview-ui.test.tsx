@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 0.5.8.9003 (LOCAL-016): Files tab, end-of-turn changed-files card, preview button.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
   FilesTab, FilePreviewContext, InlineFileRef, PreviewFileButton, TurnFilesCard, TurnRefsContext, useFilePreviewStore,
@@ -98,6 +98,81 @@ describe("TurnFilesCard", () => {
     expect(view.container.textContent).toContain("(0.27 s)");
     expect(view.container.querySelector("[data-slot=aui_turn_files_group][data-kind=command]")?.textContent).toBe("Changed by commands");
     store.clear();
+  });
+  // 0.5.8.9033: a file outside the project shows its absolute path; a long one is
+  // shortened in the middle to the measured width and never pushes the counts or
+  // Preview ↗ off the line.
+  describe("long paths outside the project", () => {
+    const outside = "/home/user.name/.claude/projects/<claude-project-dir>/memory/local-r-no-ide-ipc.md";
+    const longChange = { ...change, path: outside, added: 1, removed: 1 };
+    let width = 260;
+    const observed: Element[] = [];
+    beforeEach(() => {
+      observed.length = 0;
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observed.push(target);
+          this.callback([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+        }
+        disconnect() {}
+        unobserve() {}
+      });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+    const nameOf = (row: Element | null | undefined) => row?.querySelector("[data-slot=aui_turn_file_name]")?.textContent ?? "";
+    it("keeps the single line on one row with the counts and Preview at the end", () => {
+      width = 220;
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, { onOpenFile: () => {} }, { project: "<shared>/proj" }));
+      const row = view.container.querySelector("[data-slot=aui_turn_file][data-layout=single]");
+      const line = row?.querySelector("[data-slot=aui_turn_file_line]");
+      expect(line?.className).toContain("flex-nowrap");
+      expect(line?.className).not.toContain("flex-wrap ");
+      const name = line?.querySelector("[data-open-file]");
+      expect(name?.getAttribute("title")).toBe(outside);
+      expect(name?.className).toMatch(/\bflex-1\b/);
+      expect(name?.className).toMatch(/\bmin-w-0\b/);
+      expect(observed).toContain(name);
+      const shown = nameOf(row);
+      expect(shown).toBe("/home/…/local-r-no-ide-ipc.md");
+      expect(shown.length * 7).toBeLessThanOrEqual(220);
+      // Counts and Preview ↗ are children of the same line, after the name, and never shrink.
+      const children = [...(line?.children ?? [])];
+      const delta = line?.querySelector("[data-slot=aui_turn_file_delta]");
+      const preview = line?.querySelector("[data-slot=aui_turn_file_preview]");
+      expect(children.indexOf(delta as Element)).toBeGreaterThan(children.indexOf(name as Element));
+      expect(children.indexOf(preview as Element)).toBe(children.length - 1);
+      expect(delta?.className).toMatch(/\bshrink-0\b/);
+      expect(preview?.className).toMatch(/\bshrink-0\b/);
+      expect(delta?.textContent).toBe("+1−1");
+    });
+    it("shortens more when the column gets narrower and shows the whole path when it fits", () => {
+      width = 1200;
+      const wide = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "<shared>/proj" }));
+      expect(nameOf(wide.container.querySelector("[data-slot=aui_turn_file]"))).toBe(outside);
+      cleanup();
+      width = 252;
+      const narrow = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "<shared>/proj" }));
+      expect(nameOf(narrow.container.querySelector("[data-slot=aui_turn_file]"))).toBe("/home/…/memory/local-r-no-ide-ipc.md");
+    });
+    it("shortens rows and the rows behind Show N more the same way; project files stay relative", () => {
+      width = 252;
+      const inside = { ...change, path: "<shared>/proj/R/app.R" };
+      const rowsView = render(withConfig(<TurnFilesCard summary={summaryOf([inside, longChange])} />, {}, { project: "<shared>/proj" }));
+      const longRow = rowsView.container.querySelector(`[data-slot=aui_turn_file][data-path="${outside}"]`);
+      expect(nameOf(longRow)).toBe("/home/…/memory/local-r-no-ide-ipc.md");
+      expect(longRow?.querySelector(".aui-turn-dir")).toBeNull();
+      const insideRow = rowsView.container.querySelector('[data-slot=aui_turn_file][data-path="<shared>/proj/R/app.R"]');
+      expect(nameOf(insideRow)).toBe("R/app.R");
+      cleanup();
+      const filler = Array.from({ length: 4 }, (_, i) => ({ ...change, path: `R/f${i}.R`, added: 50 + i }));
+      const folded = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }));
+      expect(folded.container.querySelector(`[data-path="${outside}"]`)).toBeNull();
+      fireEvent.click(folded.getByRole("button", { name: "Show 2 more" }));
+      const shownRow = folded.container.querySelector(`[data-slot=aui_turn_file][data-path="${outside}"]`);
+      expect(nameOf(shownRow)).toBe("/home/…/memory/local-r-no-ide-ipc.md");
+      expect(shownRow?.querySelector("[data-slot=aui_turn_file_preview]")?.className).toMatch(/\bshrink-0\b/);
+    });
   });
   it("renders nothing without changes or without the preview feature", () => {
     expect(render(withConfig(<TurnFilesCard summary={summaryOf([])} />, {}, {})).container.textContent).toBe("");

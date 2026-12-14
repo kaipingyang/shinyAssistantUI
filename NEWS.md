@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.8.9033
+
+- **每轮 “Changed” 文件卡里的长路径不再把按钮挤出卡片**。项目外的文件显示绝对路径，原来单文件卡是可换行的 flex（9020 引入），路径过长时整行被截在右边，打开抽屉后 “+N −N” 和 “Preview ↗” 被挤出卡片，关掉抽屉时 Preview 掉到下一行。现在文件行是单行：文件名/路径占满剩余宽度（flex-1、min-w-0、不换行），计数和 Preview 不收缩、不换行。
+  - 长路径按实际宽度做中间省略（复用 9030 的 `middleEllipsis()`，ResizeObserver 只在宽度变化时测量），保留文件名，悬停显示完整路径；项目内文件仍显示相对路径。多行卡和 “Show N more” 展开的行同样处理；项目外文件不再在名字后重复显示目录。“Mentioned, not changed” 的文件名 chip 不超过行宽。
+  - `middleEllipsis()`：绝对路径保留两级根目录时若文件名前一个目录都放不下，改为只留一级根目录（如 `/home/…/memory/notes.md`）。
+- 测试：`srcjs/file-preview-ui.test.tsx`（长路径、窄宽度、Show N more）、`srcjs/file-preview-render.test.ts`；门禁 `verify_turn_files.R` 加了项目外长路径文件，在抽屉打开（聊天栏约 700 px）和关闭时检查 Preview 与计数在卡片内、与文件名同一行。
+
 # shinyAssistantUI 0.5.8.9032
 
 - **Files 标签的 CSV/TSV 分批读取**。首屏只读表头和前 100 行；往下滚动到离底部 10 行以内时才读下一批 100 行（不轮询，同一时间只有一个请求）。前端最多保留 5000 行，到上限后显示 “Open in RStudio for the full file”。
