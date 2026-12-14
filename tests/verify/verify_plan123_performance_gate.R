@@ -1,5 +1,9 @@
 #!/usr/bin/env Rscript
 
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 MEASURED_PAIRS <- 30L
 WARMUP_PAIRS <- 2L
 FIXED_SEED <- 1231501L
@@ -40,7 +44,7 @@ run_plan123_gate <- function() {
   })
 
   project <- normalizePath(getwd(), winslash = "/")
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   installed <- normalizePath(find.package("shinyAssistantUI"), winslash = "/")
   expected_installed <- file.path(home_library, "shinyAssistantUI")
   if (!identical(installed, expected_installed)) {

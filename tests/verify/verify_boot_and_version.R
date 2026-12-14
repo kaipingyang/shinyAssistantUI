@@ -17,6 +17,10 @@
 # Screenshots go to AUI_SHOTS (default /tmp/aui-9055-shots).
 # Temporary HOME and storage; the user's ~/.shinyassistantui is checked untouched.
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_boot_and_version.R
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

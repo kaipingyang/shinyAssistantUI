@@ -2,13 +2,17 @@
 # 定位"重启后加载历史 session + 点 Refresh + 打字就卡"的真正原因。
 # 隔离变量:用合成消息(不走真实 SDK)测「历史消息挂载量」对打字延迟的影响,
 # 对照组是同一个 app 在加载历史之前(0 条消息)的打字延迟。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 main <- function() {
 source("tests/verify/ide_isolation.R", local = TRUE)
 source("tests/verify/owned_process_cleanup.R", local = TRUE)
 source("tests/verify/window_error_capture.R", local = TRUE)
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 PORT <- as.integer(Sys.getenv("TYPING_LAG_PORT", as.character(httpuv::randomPort())))
 HIST_N <- Sys.getenv("SYNTH_HISTORY_N", "300")
 HIST_KIND <- Sys.getenv("SYNTH_HISTORY_KIND", "mixed")

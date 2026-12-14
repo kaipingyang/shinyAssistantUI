@@ -1,3 +1,7 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -16,7 +20,7 @@ log_paths <- c(tempfile("aui-slash-context-out-"), tempfile("aui-slash-context-e
 browser <- NULL
 installed <- normalizePath(find.package("shinyAssistantUI"))
 expected_version <- read.dcf("DESCRIPTION", fields = "Version")[1L, 1L]
-stopifnot(identical(installed, file.path(Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")))
+stopifnot(identical(installed, file.path(Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]), "shinyAssistantUI")))
 
 check <- function(name, condition, detail = "") {
   passed <- isTRUE(condition)

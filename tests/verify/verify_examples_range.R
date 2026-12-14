@@ -5,10 +5,14 @@
 #   端口用全局索引 8940+i,两个区间互不冲突。
 # 每个 app:callr 后台启动 -> chromote 验证 .aui-root 渲染 -> 立即 kill + 关闭会话(严格清理,防 OOM)。
 # Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
 
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 apps <- sort(list.files(file.path(PROJ, "examples"), pattern = "\\.R$"))
 nwidget <- c(dual_widget_approval.R = 2, strings.R = 2, theming.R = 3)
 

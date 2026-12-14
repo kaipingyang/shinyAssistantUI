@@ -1,9 +1,13 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 # Bug2/3 验证:tool 调用 + 流式时 viewport 自动滚到底(auto_200px containment 修复)。
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
-PROJ<-"<shared>/shinyAssistantUI"; PORT<-9801L
+PROJ<-aui_source_root(); PORT<-9801L
 p<-callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("tests/verify/toolscroll_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/ts.o",stderr="/tmp/ts.e")
 on.exit(try(p$kill(),silent=TRUE),add=TRUE);Sys.sleep(10)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/ts.e"),8),sep="\n");quit(status=1)}

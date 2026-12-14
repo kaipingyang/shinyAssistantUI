@@ -1,8 +1,12 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 MAP <- tempfile("plan67-real-map-", fileext = ".rds")
 INFO <- tempfile("plan67-real-info-", fileext = ".rds")
 LOG <- tempfile("plan67-real-", fileext = ".out")
@@ -140,5 +144,5 @@ click_thread(b2, "Real Beta")
 check("real B final restored from history", wait_until(b2, "[...document.querySelectorAll('[data-role=assistant]')].some(e=>e.innerText.includes('PLAN67_REAL_B_DONE'))", 60))
 check("real smoke zero console/runtime errors", length(errors) == 0L,
       if (length(errors)) paste(unique(errors), collapse = " | ") else "")
-check("real smoke used Home install", any(grepl("installed=~/R/", readLines(LOG, warn=FALSE), fixed=TRUE)))
+check("real smoke used Home install", any(grepl(paste0("installed=", Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])), readLines(LOG, warn=FALSE), fixed=TRUE)))
 cat("PLAN67_REAL_CLAUDE_DONE\n")

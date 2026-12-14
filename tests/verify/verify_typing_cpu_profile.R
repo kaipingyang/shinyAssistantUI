@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # 抓敲字期间的 CPU profile,定位 JS 时间到底花在哪个函数。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 PORT <- as.integer(Sys.getenv("PROFILE_PORT", "9380"))
 HIST_N <- Sys.getenv("SYNTH_HISTORY_N", "300")
 

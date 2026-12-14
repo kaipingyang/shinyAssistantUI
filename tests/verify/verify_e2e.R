@@ -1,4 +1,8 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(chromote)
   library(callr)
@@ -12,7 +16,7 @@ main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
   # The Home library by default, or the temporary library R_LIBS points at.
   lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
-  if (is.na(lib) || !nzchar(lib)) lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  if (is.na(lib) || !nzchar(lib)) lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   home <- normalizePath(file.path(lib, "shinyAssistantUI"))
   stopifnot(
     identical(normalizePath(find.package("shinyAssistantUI")), home),

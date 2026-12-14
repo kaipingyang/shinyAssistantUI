@@ -5,6 +5,10 @@
 # separate R process; no RStudio needed. Storage goes to a temporary home.
 #   Rscript tests/verify/verify_addin_quit.R
 #   AUI_SHOTS=/tmp/plan192-shots Rscript tests/verify/verify_addin_quit.R
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")

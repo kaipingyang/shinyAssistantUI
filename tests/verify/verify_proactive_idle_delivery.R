@@ -1,6 +1,10 @@
 #!/usr/bin/env Rscript
-site_library <- "/posit_share/site_library_u/4.4.3"
-if (dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+site_library <- Sys.getenv("AUI_SITE_LIB")
+if (nzchar(site_library) && dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -13,7 +17,7 @@ source("tests/verify/owned_process_cleanup.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   port <- httpuv::randomPort()
   log_file <- tempfile("plan91-proactive-", fileext = ".out")
   err_file <- tempfile("plan91-proactive-", fileext = ".err")

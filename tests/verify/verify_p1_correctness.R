@@ -1,3 +1,7 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -9,7 +13,7 @@ main <- function() {
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/")
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   expected_version <- read.dcf("DESCRIPTION", fields = "Version")[[1L]]
   stopifnot(as.character(packageVersion("shinyAssistantUI", lib.loc = home_library)) == expected_version)
   for (file in c("shinyAssistantUI.js", "style.css")) {

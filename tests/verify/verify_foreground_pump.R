@@ -1,4 +1,8 @@
 # AUI_FOREGROUND_MODE=slow|quiet|usage; use the bounded browser runner with --timeout 240.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 local({
   scope <- new.env(parent = globalenv())
   sys.source("tests/verify/compare_sdk_memory.R", envir = scope)
@@ -9,7 +13,7 @@ local({
     !identical(Sys.getenv("R_ENABLE_JIT"), "0"),
     identical(
       normalizePath(find.package("shinyAssistantUI")),
-      file.path(Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
+      file.path(Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]), "shinyAssistantUI")
     )
   )
   verify <- function(name, events = 32L, interval = 0.001, quiet = 0,

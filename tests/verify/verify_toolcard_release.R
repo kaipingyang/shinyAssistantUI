@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # 验证 v0.1.0 观感回归:toolName(参数摘要) 标题 + 子agent嵌套缩进 + 无 React 崩溃。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 p <- callr::r_bg(function(proj,port){setwd(proj);readRenviron(file.path(proj,".Renviron"));suppressMessages(library(shiny));shiny::runApp("tests/verify/task_progress_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},
   args=list(proj=PROJ,port=9176), stdout="/tmp/tc.o", stderr="/tmp/tc.e")
 on.exit(try(p$kill(),silent=TRUE),add=TRUE); Sys.sleep(12)

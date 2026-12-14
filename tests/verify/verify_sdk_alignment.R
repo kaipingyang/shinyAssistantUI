@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # 验证 shinyAssistantUI 新对齐能力(真实 claude,copilot-api :4141)。
 # #1 成本页脚 / #4 状态行 / #5 命令自动发现 / #6 fork 按钮存在。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 p <- callr::r_bg(function(proj, port) {
   setwd(proj); readRenviron(file.path(proj, ".Renviron")); suppressMessages(library(shiny))
   shiny::runApp("examples/11_tool_calling_claude_sdk.R", host = "127.0.0.1", port = port, launch.browser = FALSE)

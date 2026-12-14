@@ -6,6 +6,10 @@
 # Reconnect (connecting -> connected), no Enable/Disable, nothing secret on the page.
 #   Rscript tests/verify/verify_inspector_mcp_kiro.R
 #   AUI_SHOTS=/tmp/plan201-shots Rscript tests/verify/verify_inspector_mcp_kiro.R
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 repo <- normalizePath(".", mustWork = TRUE)
 peer <- file.path(repo, "tests", "testthat", "fixtures", "fake_kiro_peer.R")

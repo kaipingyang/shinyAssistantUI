@@ -1,8 +1,12 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 .libPaths(c(
-  Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"),
-  "/posit_share/site_library_u/4.4.3",
+  Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]),
+  .libPaths(),
   .Library
 ))
 suppressPackageStartupMessages({
@@ -12,8 +16,8 @@ suppressPackageStartupMessages({
 })
 
 project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
-site <- "/posit_share/site_library_u/4.4.3"
+home <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
+site <- .libPaths()
 port <- 9678L
 stdout_path <- "/tmp/aui-plan88.out"
 stderr_path <- "/tmp/aui-plan88.err"

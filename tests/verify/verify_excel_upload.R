@@ -1,10 +1,14 @@
 # Plan 56 e2e (headless): drop an .xlsx into the composer → FileAttachmentAdapter base64s it
 # → R .attachment_text_sections runs readxl → markdown table → echoed. Asserts the reply
 # contains the sheet's real cell data. No LLM (echo fixture) → deterministic.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr); library(writexl); library(base64enc)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9937L
+PROJ <- aui_source_root(); PORT <- 9937L
 
 # 造 xlsx(已知数据)+ base64
 tf <- tempfile(fileext=".xlsx")

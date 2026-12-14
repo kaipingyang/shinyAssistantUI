@@ -1,10 +1,14 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 # 复现/验证 React #31:历史会话含 file_path 工具时,加载渲染是否崩。
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 p <- callr::r_bg(function(proj, port){setwd(proj);readRenviron(file.path(proj,".Renviron"));suppressMessages(library(shiny));shiny::runApp("tests/verify/session_load_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},
   args=list(proj=PROJ,port=9177), stdout="/tmp/sl.o", stderr="/tmp/sl.e")
 on.exit(try(p$kill(),silent=TRUE),add=TRUE); Sys.sleep(12)

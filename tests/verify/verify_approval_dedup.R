@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # 验证审批工具卡不再重复:一次 tool call = 一张卡(合并流式+审批),无 Interrupted 幽灵卡。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 p <- callr::r_bg(function(proj,port){setwd(proj);readRenviron(file.path(proj,".Renviron"));suppressMessages(library(shiny));shiny::runApp("examples/11_tool_calling_claude_sdk.R",host="127.0.0.1",port=port,launch.browser=FALSE)},
   args=list(proj=PROJ,port=9175), stdout="/tmp/ap.o", stderr="/tmp/ap.e")
 on.exit(try(p$kill(),silent=TRUE),add=TRUE); Sys.sleep(12)

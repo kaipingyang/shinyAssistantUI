@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # 真实对话验证:后台进程 readRenviron 加载凭证,驱动 composer 发消息,轮询等真实回复。
 # Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 
 args <- commandArgs(trailingOnly = TRUE)
 app     <- if (length(args) >= 1) args[1] else "09_tool_calling.R"

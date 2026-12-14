@@ -1,7 +1,11 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
-site_library <- "/posit_share/site_library_u/4.4.3"
-if (dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
+site_library <- Sys.getenv("AUI_SITE_LIB")
+if (nzchar(site_library) && dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 # The source tree under test: the one this script lives in (tests/verify/..), not the main checkout.
 script_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
@@ -9,7 +13,7 @@ project <- if (length(script_file) == 1L) {
   normalizePath(file.path(dirname(script_file), "..", ".."), mustWork = TRUE)
 } else normalizePath(getwd(), mustWork = TRUE)
 stopifnot(file.exists(file.path(project, "DESCRIPTION")))
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 expected_version <- unname(read.dcf(file.path(project, "DESCRIPTION"), fields = "Version")[[1L]])
 port <- 9696L
 stdout_path <- "/tmp/aui-auto-chain.out"

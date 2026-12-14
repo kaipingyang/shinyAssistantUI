@@ -4,12 +4,16 @@
 # but NEVER ellmer/codeagent/curl.
 #   Round A (approve): a gated tool must fire (req_approval) AND the file appears.
 #   Round B (deny):    the gated tool fires but the file must NOT appear.
-HOME_LIB <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+HOME_LIB <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 .libPaths(c(HOME_LIB, .Library))
 suppressMessages({ library(shinyAssistantUI); library(promises); library(later) })
 `%||%` <- function(x,y) if(is.null(x))y else x
-NEWLIB <- "<shared>/Rlibs/codeagent/R-4.4"
-PROJ   <- "<shared>/shinyAssistantUI"
+NEWLIB <- Sys.getenv("AUI_CODEAGENT_LIB", .libPaths()[1])
+PROJ   <- aui_source_root()
 
 run_turn <- function(thread_id, approve, proof) {
   if (file.exists(proof)) file.remove(proof)

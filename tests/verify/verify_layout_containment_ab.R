@@ -1,10 +1,14 @@
 #!/usr/bin/env Rscript
 # 验证"打字卡是 CSS 布局耦合"而非 JS 读布局:
 # 同一页面内先测基线,再注入 CSS 切断 composer 与消息列表的布局耦合,再测。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 PORT <- as.integer(Sys.getenv("CONTAIN_PORT", "9350"))
 
 p <- callr::r_bg(function(proj, port) {

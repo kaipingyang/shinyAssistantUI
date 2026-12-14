@@ -1,8 +1,12 @@
 #!/usr/bin/env Rscript
 # Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
-site_library <- "/posit_share/site_library_u/4.4.3"
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
+site_library <- .libPaths()
 .libPaths(c(home_library, site_library, .libPaths()))
 suppressPackageStartupMessages({
   library(callr)

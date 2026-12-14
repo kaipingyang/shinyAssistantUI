@@ -13,6 +13,10 @@
 # misses a threshold is re-measured once and fails only if the retry also misses;
 # both attempts are printed. The first message of a brand-new empty thread must also
 # submit (coordinator regression report).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -35,7 +39,7 @@ main <- function() {
   source("tests/verify/window_error_capture.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  expected <- file.path(Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
+  expected <- file.path(Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]), "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI")), expected))
   port <- httpuv::randomPort()
   logs <- c(tempfile("aui-white-out-"), tempfile("aui-white-err-"))

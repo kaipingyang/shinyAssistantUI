@@ -2,10 +2,14 @@
 # reach the handler. server.R previously dropped every empty-text submit, so an
 # image-only first message was silently discarded (no cold-start, no reply). Uses
 # the echo fixture (handler replies GOT[<message>]) — no LLM needed.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9927L
+PROJ <- aui_source_root(); PORT <- 9927L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("tests/verify/attach_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/vio.o",stderr="/tmp/vio.e")
 on.exit({try(p$kill(),silent=TRUE);system("rm -f /tmp/vio.*")},add=TRUE); Sys.sleep(10)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/vio.e"),15),sep="\n");quit(status=1)}

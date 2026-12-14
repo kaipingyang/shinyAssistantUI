@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 PORT <- 9187L
 LOG <- "/tmp/plan67-browser.log"
 ERR <- "/tmp/plan67-browser.err"
@@ -115,5 +119,5 @@ check("reload has no stale active badge", isTRUE(ev("document.querySelectorAll('
 check("zero console/runtime errors", length(errors) == 0L,
       if (length(errors)) paste(unique(errors), collapse = " | ") else "")
 installed_line <- readLines(LOG, warn = FALSE)
-check("installed package under test used", any(grepl(paste0("installed=", Sys.getenv("AUI_VERIFY_LIB", "~/R/")), installed_line, fixed = TRUE)))
+check("installed package under test used", any(grepl(paste0("installed=", Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])), installed_line, fixed = TRUE)))
 cat("PLAN67_BROWSER_DONE\n")

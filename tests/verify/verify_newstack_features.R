@@ -1,8 +1,12 @@
 #!/usr/bin/env Rscript
 # Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({library(chromote);library(callr)})
-PROJ<-"<shared>/shinyAssistantUI"
+PROJ<-aui_source_root()
 run<-function(app,port,drive){
   p<-callr::r_bg(function(proj,app,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp(file.path("tests/verify",app),host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,app=app,port=port),stdout=paste0("/tmp/",app,".log"),stderr=paste0("/tmp/",app,".err"))
   on.exit(try(p$kill(),silent=TRUE),add=TRUE);Sys.sleep(9)

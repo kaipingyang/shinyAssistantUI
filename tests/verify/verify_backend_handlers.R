@@ -1,6 +1,10 @@
 # AUI_BACKEND=ellmer|codeagent|remote|shield; bounded browser runner, --timeout 180.
 # AUI_BACKEND_MODE=performance checks 200-fragment fast/slow streams and remote idle CPU.
 # ellmer-direct is a performance-only public-API baseline, not a handler acceptance.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 local({
   backend <- Sys.getenv("AUI_BACKEND", "codeagent")
   stopifnot(backend %in% c("ellmer", "ellmer-direct", "codeagent", "remote", "shield"))
@@ -9,7 +13,7 @@ local({
             mode == "protocol" || backend != "shield",
             backend != "ellmer-direct" || mode == "performance")
   project <- normalizePath(".")
-  home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   stopifnot(identical(
     normalizePath(find.package("shinyAssistantUI")),
     file.path(home, "shinyAssistantUI")

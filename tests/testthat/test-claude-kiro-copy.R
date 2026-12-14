@@ -41,8 +41,9 @@ test_that("the shipped claude-kiro copy matches its SOURCE.json", {
 
 test_that("the claude-kiro copy is up to date with the team folder", {
   skip_if(!nzchar(Sys.which("sha256sum")), "sha256sum not available")
-  source <- Sys.getenv("CLAUDE_KIRO_SOURCE", "$CLAUDE_KIRO_SOURCE")
-  skip_if(!dir.exists(source), "team folder not reachable")
+  # The team folder is internal; point CLAUDE_KIRO_SOURCE at it (tools/sync-claude-kiro.sh).
+  source <- Sys.getenv("CLAUDE_KIRO_SOURCE")
+  skip_if(!nzchar(source) || !dir.exists(source), "team folder not set (CLAUDE_KIRO_SOURCE) or not reachable")
   copy <- claude_kiro_hashes(claude_kiro_copy_dir())
   upstream <- claude_kiro_hashes(source)
   # Team-internal documents are not shipped (tools/sync-claude-kiro.sh `excluded`).

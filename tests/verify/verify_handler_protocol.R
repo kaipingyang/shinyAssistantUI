@@ -1,10 +1,14 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 run_handler_protocol_verification <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
   # The build under test: the Home library by default; a temporary library when
   # R_LIBS points at one (gates must not reinstall into Home while it is in use).
   expected_lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
-  if (is.na(expected_lib) || !nzchar(expected_lib)) expected_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  if (is.na(expected_lib) || !nzchar(expected_lib)) expected_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   stopifnot(identical(installed, normalizePath(file.path(expected_lib, "shinyAssistantUI"))))
   root <- tempfile("handler-protocol-")
   dir.create(root, mode = "0700")

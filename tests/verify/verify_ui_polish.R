@@ -17,6 +17,10 @@
 #   (c) 420 px with the sidebar open: composer toolbar controls do not overlap, stay inside
 #       the composer, and nothing scrolls horizontally (Claude and Kiro)
 #   0 console errors / exceptions / window errors on every page.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 
 repo <- normalizePath(".", mustWork = TRUE)

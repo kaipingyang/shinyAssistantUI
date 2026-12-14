@@ -2,14 +2,18 @@
 # Gate for OPT-004 (Plan 178): large Write/Edit cards stay expanded but render
 # progressively; true diff line numbers, inner scroll retention, full content
 # after scrolling, no console/window errors. No AI backend is contacted.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project <- "<shared>/shinyAssistantUI"
+project <- aui_source_root()
 setwd(project)
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 port <- 9743L
 out_path <- "/tmp/aui-progressive.out"; err_path <- "/tmp/aui-progressive.err"
 unlink(c(out_path, err_path))

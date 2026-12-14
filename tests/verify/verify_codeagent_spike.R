@@ -1,9 +1,13 @@
 # Plan 51 A make-or-break 验证:真实 codeagent_stream_async 在 assistantUIServer ExtendedTask 里,
 # 端到端流式 → assistant 气泡出现文本 + 0 console error + 回合完成(不卡死)。真 LLM。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
-PROJ<-"<shared>/shinyAssistantUI"; PORT<-9857L
+PROJ<-aui_source_root(); PORT<-9857L
 p<-callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("examples/codeagent-backend-spike.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/ca.o",stderr="/tmp/ca.e")
 on.exit(try(p$kill(),silent=TRUE),add=TRUE);Sys.sleep(12)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/ca.e"),15),sep="\n");quit(status=1)}
