@@ -42,7 +42,8 @@ run_addin_session_independence <- function() {
   app <- callr::r_bg(function(project, root, sessions, port, installed, sdk) {
     config <- file.path(root, "claude-config")
     Sys.setenv(
-      HOME = root, CLAUDE_CONFIG_DIR = config, AUI_LONG_TASK_ROOT = root,
+      HOME = root, SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"),
+      CLAUDE_CONFIG_DIR = config, AUI_LONG_TASK_ROOT = root,
       AUI_LONG_TASK_SECONDS = "5", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1"
     )
     options(shiny.deepstacktrace = TRUE)
@@ -349,7 +350,9 @@ run_addin_session_independence <- function() {
   print(report)
   saveRDS(report, file.path(output, "independence-report.rds"))
   if (length(errors)) saveRDS(errors, file.path(output, "browser-errors.rds"))
-  diagnostics_dir <- file.path(root, ".claude_addin", "diagnostics")
+  # The app's HOME is `root`; resolve the diagnostics folder through the same
+  # storage layout the addin uses (new ~/.shinyassistantui, not ~/.claude_addin).
+  diagnostics_dir <- shinyAssistantUI:::.aui_storage_path("diagnostics", home = root)
   diagnostics_files <- list.files(
     diagnostics_dir, pattern = "^diag-v1-.*\\.jsonl$", full.names = TRUE
   )

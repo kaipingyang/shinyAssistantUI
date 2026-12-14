@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9023
+
+- **修复：ClaudeAgentSDK 0.3.x 下历史同步每次都全量解析转录**。增量历史索引（Plan 173）的启用检查有版本上限 `< 0.3.0`，SDK 0.3.1 下索引被停用，每次回合结束的同步与历史分页都重新解析整个转录（94 MB 的会话约 20 s，阻塞 Job 主线程）。检查改为以私有 `.find_session_file(session_id, directory)` 的签名为准（前两个参数名必须一致，其余参数须有默认值），去掉上限，保留 0.2.5 下限；结果按 SDK 版本缓存，同步时不再重复反射。0.3.1 下同一会话第二次起每次同步约 0.015 s。
+- `tests/verify/verify_addin_session_independence.R` 读诊断文件改走新存储布局（`.aui_storage_path("diagnostics", home = root)`），不再找旧的 `.claude_addin/diagnostics`；子进程显式设置 `SHINYASSISTANTUI_HOME`，不受外部环境变量影响。
+
 # shinyAssistantUI 0.5.8.9022
 
 - **输入框下方的状态行在窄窗口不再重叠**：420 px 时项目文件夹名（如 “demo_app”）会压在右侧的 “MCP” 上。原因是文件夹名不允许收缩，超出了自己的按钮。现在先截断上级路径；文件夹名至少保留约 6rem，单独放不下时才用省略号截断（悬停仍显示完整路径）。MCP 不收缩，费用/token 文字放不下时用省略号截断。窗口窄于约 360 px 时，右侧条目换到第二行。

@@ -992,20 +992,57 @@
   ), class = c("shinyAssistantUI_history_page", "list"))
 }
 
-.claude_history_index_capability <- function() {
-  version <- tryCatch(utils::packageVersion("ClaudeAgentSDK"), error = function(error) NULL)
-  if (is.null(version) || version < "0.2.5" || version >= "0.3.0") {
+# Plan 173's sidecar index locates transcripts through the SDK's private
+# `.find_session_file(session_id, directory)`. The gate checks that signature
+# (the real contract) instead of an upper version bound: an upper bound turned
+# the index off on SDK 0.3.x, whose finder is unchanged, and every reconcile then
+# re-parsed the whole transcript on the Job's main thread. The result is cached
+# per SDK version, so a reconcile does not repeat the reflection.
+.claude_history_index_cache <- new.env(parent = emptyenv())
+
+.claude_history_index_check <- function(version, finder) {
+  if (is.null(version) || version < "0.2.5") {
     return(list(ok = FALSE, reason = "unsupported-sdk-version"))
   }
-  finder <- tryCatch(
-    utils::getFromNamespace(".find_session_file", "ClaudeAgentSDK"),
-    error = function(error) NULL
-  )
-  parameters <- if (is.function(finder)) names(formals(finder)) else character()
-  if (!is.function(finder) || !identical(parameters, c("session_id", "directory"))) {
+  if (!is.function(finder)) {
+    return(list(ok = FALSE, reason = "unsupported-private-path-api"))
+  }
+  parameters <- formals(finder)
+  arg_names <- names(parameters) %||% character()
+  extra <- parameters[-seq_len(min(2L, length(parameters)))]
+  extras_optional <- all(vapply(extra, function(value) {
+    !(is.symbol(value) && identical(as.character(value), ""))
+  }, logical(1)))
+  if (length(arg_names) < 2L || !identical(arg_names[1:2], c("session_id", "directory")) ||
+      !extras_optional) {
     return(list(ok = FALSE, reason = "unsupported-private-path-api"))
   }
   list(ok = TRUE, version = as.character(version), finder = finder)
+}
+
+.claude_history_index_sdk_version <- function() {
+  if (isNamespaceLoaded("ClaudeAgentSDK")) {
+    return(tryCatch(
+      package_version(getNamespaceVersion("ClaudeAgentSDK")),
+      error = function(error) NULL
+    ))
+  }
+  tryCatch(utils::packageVersion("ClaudeAgentSDK"), error = function(error) NULL)
+}
+
+.claude_history_index_capability <- function() {
+  version <- .claude_history_index_sdk_version()
+  key <- if (is.null(version)) "<none>" else as.character(version)
+  cached <- .claude_history_index_cache[[key]]
+  if (is.list(cached)) return(cached)
+  finder <- if (is.null(version)) NULL else tryCatch(
+    utils::getFromNamespace(".find_session_file", "ClaudeAgentSDK"),
+    error = function(error) NULL
+  )
+  result <- .claude_history_index_check(version, finder)
+  # Do not cache "no SDK": it may be installed later in the same process.
+  if (!is.null(version)) .claude_history_index_cache[[key]] <- result
+  result
 }
 
 .fallback_history_page <- function(messages, cursor = NULL, limit = 50L,
