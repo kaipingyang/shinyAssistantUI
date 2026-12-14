@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 验证 serverTool 徽章 + 审批 title/displayName/description(fixture 契约)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 PROJ <- "<shared>/shinyAssistantUI"
 p <- callr::r_bg(function(proj, port) {

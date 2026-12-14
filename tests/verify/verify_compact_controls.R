@@ -1,4 +1,5 @@
 # Plan 77 Chromium gate: compact = full-width input row + independent action row.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"

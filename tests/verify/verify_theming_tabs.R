@@ -1,4 +1,5 @@
 #!/usr/bin/env Rscript
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 PROJ <- "<shared>/shinyAssistantUI"
 PORT <- 8961

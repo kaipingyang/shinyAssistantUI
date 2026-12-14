@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.8.9028
+
+- **本机测试不再连到用户的 RStudio**。在 RStudio 终端里（或由那里启动的代理）跑测试、基准和门禁时，R 进程继承了会话的 IPC 变量，`rstudioapi::isAvailable(child_ok = TRUE)` 为 TRUE，测试里调到的 `navigateToFile()`、`filesPaneNavigate()` 就真的发到了用户 IDE，反复弹出 “Error navigating to /tmp/Rtmp…: No such file or directory”。
+  - 新的 `tests/testthat/setup-isolate-ide.R` 在全部单元测试期间清掉 rstudioapi 0.19.0 用来找 IDE 的变量：后台任务 IPC（`RSTUDIOAPI_IPC_REQUESTS_FILE` / `_RESPONSE_FILE` / `_SHARED_SECRET`）、`RSTUDIO_WORKBENCH_JOB`、Workbench RPC（`RS_SERVER_ADDRESS`、`RS_SESSION_RPC_COOKIE`、`PWB_SESSION_RUNTIME_DIR`），以及 `RSTUDIO`、`RS_RPOSTBACK_PATH`、`RSTUDIO_SESSION_STREAM`。`test-ide-isolation.R` 检查清掉后 `isAvailable(child_ok = TRUE)` 为 FALSE、子进程也看不到这些变量。
+  - `tests/verify/` 里会启动 R 子进程的脚本都先 source 新的 `ide_isolation.R`（同一组变量）；Workbench Pod 上本来没有这些变量，行为不变。
+  - `.addin_files_pane_navigate()` 对不存在的目录（或普通文件）直接返回 FALSE，不发请求；`.addin_open_file()` 调 `navigateToFile()` 前再确认文件仍存在，否则提示 “Unable to locate file”。
+
 # shinyAssistantUI 0.5.8.9027
 
 - **历史索引不再随 SDK 升级失效**。sidecar 的内容只取决于转录字节和本包自己的解析器（`.history_parse_index_line()` / `.history_content_metadata()` 用 jsonlite 直接解码原始 JSONL，不经 ClaudeAgentSDK；SDK 形状的消息只在读页时由 `.read_claude_index_entries()` 生成），所以有效性改为绑定新常量 `.history_index_parser_schema`（解析器输出变化时手动加一），不再要求 `sdk_version` 完全一致；修订号同样不含 SDK 版本。0.5.8.9027 之前写的 sidecar（修订号含 SDK 版本）在旧公式校验通过后就地改标，不重建。95 MB 转录：SDK 0.2.5 → 0.3.1 后第一次加载 7475 ms → 190 ms。

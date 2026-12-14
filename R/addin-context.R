@@ -98,6 +98,13 @@
       if (identical(current_norm, abs_path)) return(invisible(TRUE))
     }
   }
+  # The file can vanish between resolving and opening; never send RStudio a path it
+  # cannot open (it shows "Error navigating to ...: No such file or directory").
+  if (!isTRUE(file_test("-f", abs_path))) {
+    shiny::showNotification(paste0("Unable to locate file: ", path, ". Use an explicit existing path."),
+                            type = "warning")
+    return(invisible(FALSE))
+  }
   ok <- tryCatch({
     result <- rstudioapi::navigateToFile(abs_path, line = ln)
     if (identical(result, FALSE)) {

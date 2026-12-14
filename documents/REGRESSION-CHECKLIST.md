@@ -76,6 +76,7 @@
 - Tier 2（触及前端或 assistant-ui 升级）：#2 #3 #4 #8 + 间距门禁（`verify_message_spacing.R`，按 OPT-001 重写后）。
 - Tier 3（发布到 Dev Shared 前）：全量 R + JS + 浏览器门禁，真 RStudio 启动插件。
 - 新后端（Kiro）上线前：#1 #3 #5 #6 #10 #11 各有该后端的契约测试（fake peer）。
+- 本机测试不得连到真实 IDE：单元测试由 `tests/testthat/setup-isolate-ide.R` 清掉 RStudio IPC 变量（`test-ide-isolation.R` 守门），`tests/verify/` 脚本经 `ide_isolation.R` 清掉；在本机直接跑任何 R 命令也要先 `env -u` 同一组变量（清单见 `tests/verify/ide_isolation.R`）。需要 IDE 的测试一律 mock rstudioapi。
 
 ## 更新记录
 - 2026-11-30 建立清单（取代临时的 plan 171 草案）。
@@ -141,3 +142,4 @@
 - 2026-12-07 0.5.7.9056：#54 新增。审批根因：`release_run_ownership()` 在回复结束时删掉仍在等的审批 resolver 而不结算（卡片点了无效）；负载下前台回复晚于审批注册结束即触发，这就是 `test-cross-session-concurrency.R` 的偶发。空闲 CPU：shiny `serviceApp()` 把 `later::next_op_secs()`（秒）当毫秒，有 later 定时器排队时每轮只等 1–5 ms（同机同分钟：修正前约 7 s/分钟、修正后约 0.1–0.2 s；另去掉 run_r 审查服务 100 ms 轮询，原合计约 12 s/分钟）。
 - 2026-12-10 0.5.8.9002（LOCAL-017）：#40 首次等待改 4 s；#55 新增重试。门禁只在 Workbench Pod 上跑。
 - 2026-12-12 0.5.8.9003（LOCAL-016）：#56 新增。文件引用确认对项目外的绝对路径也返回已确认（点击打开照旧），所以眼睛按钮另外要求确认后的路径在当前项目内；R 读取器同样拒绝项目外。门禁 verify_file_preview 用假 Claude CLI 回放 Read/Edit/Write，只在 Workbench Pod 上跑。
+- 2026-12-14 0.5.8.9028：用户 RStudio 反复弹出 “Error navigating to /tmp/Rtmp…/file…: No such file or directory”。代理在本机跑测试/门禁时子进程继承了 RStudio IPC 变量，`rstudioapi::isAvailable(child_ok = TRUE)` 为 TRUE，测试里的 rstudioapi 调用真的发到了用户 IDE。新增 setup-isolate-ide.R、ide_isolation.R；`.addin_files_pane_navigate` 不再导航不存在的目录，`.addin_open_file` 打开前再确认文件存在。

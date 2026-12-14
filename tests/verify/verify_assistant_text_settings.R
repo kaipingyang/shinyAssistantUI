@@ -1,3 +1,4 @@
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 .libPaths(c(
   home_library,

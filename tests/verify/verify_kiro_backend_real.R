@@ -4,6 +4,7 @@
 # backend to copilot-api (banner + file follow) and back to Kiro. Uses the user's
 # Kiro subscription for one short prompt. Skips when claude-kiro is missing.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

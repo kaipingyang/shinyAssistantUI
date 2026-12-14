@@ -3,6 +3,7 @@
 # or discarded? Uses an installed widget with a long history; no Claude CLI.
 # Reports per scenario whether the chat is still visible, and screenshots.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

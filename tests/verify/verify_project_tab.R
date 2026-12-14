@@ -14,6 +14,7 @@
 # the outside link are never read; Open in RStudio; the name filter; Show hidden &
 # ignored; R refuses paths outside the project; no polling while idle; a finished
 # turn reloads only the folders of its changed files; Refresh; narrow layout.
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x

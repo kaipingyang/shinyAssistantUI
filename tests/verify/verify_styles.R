@@ -1,4 +1,6 @@
 #!/usr/bin/env Rscript
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
 devtools::load_all("<shared>/shinyAssistantUI", quiet = TRUE)
 PROJ <- "<shared>/shinyAssistantUI"

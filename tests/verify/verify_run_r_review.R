@@ -4,6 +4,7 @@
 # (main-session stand-in), review endpoint + session binding inside a Shiny app,
 # headless Chromium. Claude itself is replaced by this script speaking JSON-RPC.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 

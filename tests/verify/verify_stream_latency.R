@@ -7,6 +7,7 @@
 # PASS when, for "later", chunks arrive spread over the production window (first
 # chunk long before the last) and per-chunk lag stays small.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 run_mode <- function(mode) {

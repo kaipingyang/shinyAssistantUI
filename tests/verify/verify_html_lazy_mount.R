@@ -5,6 +5,7 @@ suppressPackageStartupMessages({ library(callr); library(chromote); library(json
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"
 setwd(project)
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")

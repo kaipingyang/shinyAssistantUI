@@ -1,5 +1,6 @@
 # Plan 51 A make-or-break 验证:真实 codeagent_stream_async 在 assistantUIServer ExtendedTask 里,
 # 端到端流式 → assistant 气泡出现文本 + 0 console error + 回合完成(不卡死)。真 LLM。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
 PROJ<-"<shared>/shinyAssistantUI"; PORT<-9857L

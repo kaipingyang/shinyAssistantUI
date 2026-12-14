@@ -5,6 +5,7 @@
 # by frame (the old keyframes animated from `auto` and jumped half-way).
 #   Rscript tests/verify/verify_tool_tile_collapse.R
 #   AUI_SHOTS=/tmp/aui-9050-shots R_LIBS=/tmp/aui-9050-lib Rscript tests/verify/verify_tool_tile_collapse.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 shots <- Sys.getenv("AUI_SHOTS", "")

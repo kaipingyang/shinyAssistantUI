@@ -3,6 +3,7 @@
 # does Claude open first for each prompt? Each prompt runs in a fresh thread of the
 # installed addin loaded from AUI_LIB (default: the Home library).
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 `%||%` <- function(x, y) if (is.null(x)) y else x
 

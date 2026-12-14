@@ -15,6 +15,7 @@ run_addin_session_independence <- function() {
   root <- tempfile("addin-independence-")
   dir.create(root, mode = "0700")
   browser <- app <- NULL
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   cleanup <- make_verification_cleanup(function() browser, function() app)
   on.exit({

@@ -10,6 +10,7 @@ verify_performance_observability <- function() {
   expected <- file.path(home_lib, "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib)),
                       expected))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   root <- tempfile("aui-performance-observability-")
   dir.create(root, mode = "0700")

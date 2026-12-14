@@ -3,6 +3,7 @@
 #  (1) gadget app 在浏览器渲染 + 端到端能出回复(证明 addin 的 handler/cwd/options 全接线)。
 #  (2) 直连 R SDK 证明 .addin_context_text 经 SystemPromptPreset(append=) 到达模型
 #      (UI 里让 tool-happy 的 agent 复述选区不稳定,故用直连断言机制本身)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"

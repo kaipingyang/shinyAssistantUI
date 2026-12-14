@@ -4,6 +4,7 @@
 # merge into "Tool ×N" that expands; cards needing the user stay visible.
 #   Rscript tests/verify/verify_tool_card_header.R
 #   AUI_SHOTS=/tmp/plan205-shots Rscript tests/verify/verify_tool_card_header.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 shots <- Sys.getenv("AUI_SHOTS", "")

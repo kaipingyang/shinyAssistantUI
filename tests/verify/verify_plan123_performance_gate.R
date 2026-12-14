@@ -46,6 +46,7 @@ run_plan123_gate <- function() {
   if (!identical(installed, expected_installed)) {
     stop("Plan123 gate must use the HOME-installed package")
   }
+  source(file.path(project, "tests", "verify", "ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests", "verify", "owned_process_cleanup.R"), local = TRUE)
   sidecar_path <- file.path(project, "tests", "verify", "plan123_performance_sidecar.js")
   sidecar_source <- paste(readLines(sidecar_path, warn = FALSE), collapse = "\n")

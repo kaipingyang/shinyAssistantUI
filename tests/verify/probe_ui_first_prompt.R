@@ -2,6 +2,7 @@
 # Plan 167 live check: does the UI-first guidance make the real Claude CLI ask via
 # AskUserQuestion / AskUserForm? The form endpoint cancels every request; tools are
 # never executed. Usage: Rscript tests/verify/probe_ui_first_prompt.R <outdir>
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(jsonlite) })
 devtools::load_all(".", quiet = TRUE)
 out_dir <- commandArgs(TRUE)[1]

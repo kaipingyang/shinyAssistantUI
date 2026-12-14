@@ -5,6 +5,8 @@
 # with a temporary HOME and storage folder. On 0.5.7.9052 the remote Job is swept
 # (2026-12-07: a release check did this to a running Job).
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_instance_remote_host.R
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressPackageStartupMessages({ library(callr); library(jsonlite) })
 work <- tempfile("instance-host-"); dir.create(file.path(work, "home"), recursive = TRUE)
 on.exit(unlink(work, recursive = TRUE), add = TRUE)

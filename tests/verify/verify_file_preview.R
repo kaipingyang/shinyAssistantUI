@@ -13,6 +13,7 @@
 # credentials file (.Renviron) is never read, and the read is
 # refused; the HTML render view runs no script; recent chips; the card shows
 # again when the conversation is reopened from history; wide and narrow layouts.
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x

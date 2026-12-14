@@ -1,4 +1,5 @@
 # 验证切目录重载 skills:send_commands 热更新 slash 菜单(alphacmd → betacmd)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
 PROJ<-"<shared>/shinyAssistantUI"; PORT<-9823L

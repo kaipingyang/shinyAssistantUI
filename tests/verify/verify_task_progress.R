@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 驱动 task_progress_app:诱导 Task 子agent,验证 #2 进度卡 + #7 Stop 按钮。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 PROJ <- "<shared>/shinyAssistantUI"
 p <- callr::r_bg(function(proj, port) {

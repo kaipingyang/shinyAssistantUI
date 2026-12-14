@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 5 轮综合测试:ellmer 全能力 + ClaudeAgentSDK 全能力 + slash 语义(含 /model)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 PROJ <- "<shared>/shinyAssistantUI"
 

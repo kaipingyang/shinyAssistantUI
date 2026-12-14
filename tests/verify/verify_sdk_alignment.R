@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # 验证 shinyAssistantUI 新对齐能力(真实 claude,copilot-api :4141)。
 # #1 成本页脚 / #4 状态行 / #5 命令自动发现 / #6 fork 按钮存在。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 PROJ <- "<shared>/shinyAssistantUI"
 p <- callr::r_bg(function(proj, port) {

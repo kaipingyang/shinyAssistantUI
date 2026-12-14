@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # 量化 computeActiveQuestion 的强制同步布局成本:
 # querySelectorAll('[data-role="user"]') + 对每条调 getBoundingClientRect()。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

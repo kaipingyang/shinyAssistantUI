@@ -3,6 +3,7 @@
 #   AUI_LIB  library root to load shinyAssistantUI/ClaudeAgentSDK from (e.g. Dev Shared)
 # Each scenario drives the real composer and answers the cards the model produces.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 `%||%` <- function(x, y) if (is.null(x)) y else x

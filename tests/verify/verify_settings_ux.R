@@ -3,6 +3,7 @@ suppressPackageStartupMessages({
   library(chromote)
   library(callr)
 })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 
 main <- function() {

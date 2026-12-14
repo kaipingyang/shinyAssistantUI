@@ -1,6 +1,8 @@
 #!/usr/bin/env Rscript
 # 批量验证 examples/ 下所有 Shiny app:能否启动 + widget(.aui-root/composer)渲染。
 # 需外部 AI 后端的 app 无凭证不发消息,只验证 boot + mount(handler 惰性,不阻塞启动)。
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
 
 PROJ <- "<shared>/shinyAssistantUI"

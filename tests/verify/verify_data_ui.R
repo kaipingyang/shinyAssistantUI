@@ -1,4 +1,5 @@
 # Plan 47 A0 无头验证:R 经 on_data_ui 下发 → 前端 DATA_UI_BY_NAME 渲染 table/stat/flow。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
 PROJ<-"<shared>/shinyAssistantUI"; PORT<-9843L

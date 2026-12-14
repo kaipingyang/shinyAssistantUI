@@ -21,6 +21,7 @@ suppressPackageStartupMessages({ library(callr); library(chromote); library(json
 repo <- normalizePath(".", mustWork = TRUE)
 peer <- file.path(repo, "tests", "testthat", "fixtures", "fake_kiro_peer.R")
 if (!file.exists(peer)) stop("Run from the repository root (fake_kiro_peer.R not found).")
+source(file.path(repo, "tests", "verify", "ide_isolation.R"))
 source(file.path(repo, "tests", "verify", "window_error_capture.R"))
 source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()

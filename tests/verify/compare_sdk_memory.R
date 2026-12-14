@@ -397,6 +397,7 @@ run_sdk_memory_comparison <- function(
     handler_factory = function_hash(shinyAssistantUI::make_claude_handler),
     foreground_pump = function_hash(shinyAssistantUI:::.claude_foreground_pump)
   ), file.path(output, "implementation-fingerprints.rds"))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   run_arm <- function(arm) {
     memory_check_headroom()

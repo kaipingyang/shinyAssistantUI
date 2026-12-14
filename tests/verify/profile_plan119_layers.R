@@ -5,6 +5,8 @@
 #   AUI_PROFILE_LAYER=transport AUI_PROFILE_PASS=pss Rscript tests/verify/profile_plan119_layers.R
 #   AUI_PROFILE_LAYER=browser-full AUI_PROFILE_ARM=true AUI_PROFILE_PASS=alloc Rscript tests/verify/profile_plan119_layers.R
 
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 `%||%` <- function(x, y) if (is.null(x) || !length(x)) y else x
 PROJECT <- "<shared>/shinyAssistantUI"
 OUT_DIR <- Sys.getenv("AUI_PROFILE_OUT_DIR", "/tmp/aui-plan119-profile")

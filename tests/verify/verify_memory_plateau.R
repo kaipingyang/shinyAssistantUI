@@ -7,6 +7,7 @@ suppressPackageStartupMessages({
 `%||%` <- function(x, y) if (is.null(x)) y else x
 project <- "<shared>/shinyAssistantUI"
 port <- httpuv::randomPort()
+source("tests/verify/ide_isolation.R", local = TRUE)
 source("tests/verify/owned_process_cleanup.R", local = TRUE)
 logs <- c("/tmp/aui-memory-plateau.out", "/tmp/aui-memory-plateau.err")
 unlink(logs)

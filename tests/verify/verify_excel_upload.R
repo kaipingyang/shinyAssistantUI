@@ -1,6 +1,7 @@
 # Plan 56 e2e (headless): drop an .xlsx into the composer → FileAttachmentAdapter base64s it
 # → R .attachment_text_sections runs readxl → markdown table → echoed. Asserts the reply
 # contains the sheet's real cell data. No LLM (echo fixture) → deterministic.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr); library(writexl); library(base64enc)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9937L

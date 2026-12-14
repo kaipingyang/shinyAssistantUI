@@ -1,4 +1,5 @@
 #!/usr/bin/env Rscript
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressMessages({ library(chromote); library(callr) })
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 8994

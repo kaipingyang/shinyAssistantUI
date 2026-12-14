@@ -5,6 +5,7 @@
 # separate R process; no RStudio needed. Storage goes to a temporary home.
 #   Rscript tests/verify/verify_addin_quit.R
 #   AUI_SHOTS=/tmp/plan192-shots Rscript tests/verify/verify_addin_quit.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

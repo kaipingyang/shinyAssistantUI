@@ -4,6 +4,7 @@
 # Measures first HTTP byte, widget mount and history rendering on load and on reload,
 # and whether the R process answers HTTP while the history is being opened.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

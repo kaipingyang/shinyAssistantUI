@@ -1,6 +1,7 @@
 # Plan 56 e2e (headless, REAL claude): drop a PDF into the composer → FileAttachmentAdapter
 # base64s it → make_claude_handler sends it as a native document block → Claude reads the PDF
 # and replies with the embedded token. Proves the full PDF-upload path end-to-end (no hang).
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr); library(base64enc)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9938L

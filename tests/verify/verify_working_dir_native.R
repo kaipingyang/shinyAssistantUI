@@ -3,6 +3,7 @@
 # picker must update the working-dir bar and the session list without any further input.
 # AUI_PICK_DEFER=1 runs the fixture with the deferred push.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

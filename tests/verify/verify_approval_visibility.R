@@ -7,6 +7,7 @@
 # For s1-s3 the Approve button must be inside the visible viewport (above the
 # sticky composer footer) within 1.5 s and stay there for 4 s.
 #   Rscript tests/verify/verify_approval_visibility.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

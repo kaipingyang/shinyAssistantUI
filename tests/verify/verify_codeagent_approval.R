@@ -3,6 +3,7 @@
 #       ③ 点 Approve → 工具执行(结果 42 + data-approval-result=approved);
 #       ④ 再次触发 → 点 Deny → data-approval-result=denied(deny 路径生效);
 #       ⑤ 全程 0 console error。真 LLM via :4141。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9865L

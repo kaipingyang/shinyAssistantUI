@@ -8,6 +8,7 @@ suppressPackageStartupMessages({
 })
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 
 main <- function() {

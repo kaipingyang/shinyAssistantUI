@@ -11,6 +11,7 @@
 # newer one in place. No real library is touched.
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_package_reinstall.R
 # AUI_SOURCE_LIB: library holding the build to copy (default: first entry of R_LIBS).
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
