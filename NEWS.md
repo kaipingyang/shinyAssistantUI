@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.8.9025
+
+- **`@` 文件索引：提交后不再同步全量重建**。以前 git HEAD 一变，第一次 `@` 就在主线程上重跑 `git ls-files` 全目录遍历（本仓约 4–9 s），缓存是一个存所有项目的 rds，每次整读整写。现在：
+  - 每个项目一个缓存文件 `cache/workspace-index/ws-<hash>.rds`（新存储键 `workspace_index`），只存排好序的文件列表；旧的 `workspace_cache.rds` 不再读写。
+  - HEAD 变化时先用 `git diff --name-status -z` 把两次提交之间的增删套到旧列表上（默认最多 5000 条，option `shinyAssistantUI.workspace_incremental_max`），立即可用；同时在后台 `Rscript` 子进程（processx）里全量重建（补上新的未跟踪/被忽略文件），之后的按键检查子进程是否结束再读结果，没有轮询。只有从没建过索引的项目第一次 `@` 仍同步建。
+  - 本仓实测（只读，缓存设在 HEAD~1）：HEAD 变化后第一次 `@` 1952 ms → 750 ms（其中 git diff 冷缓存约 200 ms），下一次按键 297 ms → 27 ms。
+- **`@` 搜索每键 < 20 ms（10000 条）**。按索引一次算好小写路径/文件名/深度等列，每键只做 `startsWith`、`grepl(fixed)` 和一个子序列正则（锚定、每步 `[^c]*+c` 不回溯，按 UTF-8 字节匹配），不再逐条用 R 循环做模糊匹配。排序规则不变，新测试用旧实现逐条比对结果。合成 10101 条：每键 466 ms → 7 ms（最慢 690 → 17 ms）。
+- 文件夹推导改为按层对去重后的父目录做 `dirname`，结果与原逐文件循环相同；列表形状的索引只在点击文件确认（`peek_index`）时才生成。
+- 后台 worker 启动前判断开发加载改为只看 pkgload 是否已加载：原来 `requireNamespace("pkgload")` 在主线程上约 0.8 s（历史索引 worker 同样受益）。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> workspace`（合成仓库；`BENCH_REAL_REPO` 只读跑真实仓库）。
+
 # shinyAssistantUI 0.5.8.9023
 
 - **修复：ClaudeAgentSDK 0.3.x 下历史同步每次都全量解析转录**。增量历史索引（Plan 173）的启用检查有版本上限 `< 0.3.0`，SDK 0.3.1 下索引被停用，每次回合结束的同步与历史分页都重新解析整个转录（94 MB 的会话约 20 s，阻塞 Job 主线程）。检查改为以私有 `.find_session_file(session_id, directory)` 的签名为准（前两个参数名必须一致，其余参数须有默认值），去掉上限，保留 0.2.5 下限；结果按 SDK 版本缓存，同步时不再重复反射。0.3.1 下同一会话第二次起每次同步约 0.015 s。

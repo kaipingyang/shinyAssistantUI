@@ -526,7 +526,9 @@
 }
 
 .history_worker_dev_path <- function() {
-  if (!requireNamespace("pkgload", quietly = TRUE)) return(NULL)
+  # 0.5.8.9025: a dev load means pkgload is already loaded. Loading it here
+  # just to ask cost ~0.8 s on the main thread before each worker start.
+  if (!isNamespaceLoaded("pkgload")) return(NULL)
   dev <- tryCatch(pkgload::is_dev_package("shinyAssistantUI"), error = function(error) FALSE)
   if (!isTRUE(dev)) return(NULL)
   path <- tryCatch(getNamespaceInfo("shinyAssistantUI", "path"), error = function(error) NULL)
