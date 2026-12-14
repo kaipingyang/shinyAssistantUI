@@ -1,9 +1,5 @@
 #!/usr/bin/env Rscript
 
-# Locate the source tree under test from this script's own path (see verify_root.R).
-source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
-  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
-setwd(aui_source_root())
 MEASURED_PAIRS <- 30L
 WARMUP_PAIRS <- 2L
 FIXED_SEED <- 1231501L
@@ -700,4 +696,11 @@ run_plan123_gate <- function() {
   invisible(artifact)
 }
 
-if (sys.nframe() == 0L) run_plan123_gate()
+if (sys.nframe() == 0L) {
+  # Only when run as a script: tests source this file for its helpers and must not change directory.
+  # Locate the source tree under test from this script's own path (see verify_root.R).
+  source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+    file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+  setwd(aui_source_root())
+  run_plan123_gate()
+}
