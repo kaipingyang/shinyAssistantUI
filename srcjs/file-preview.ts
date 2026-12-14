@@ -1,6 +1,7 @@
 // 0.5.8.9003 (LOCAL-016): file preview in the inspector's Files tab.
 // Pure helpers (diffs, per-turn file changes, file type tiles) plus the request
 // client that talks to R (`<id>_file_preview` → `<id>:file-preview`).
+import { turnSegments, type Turn } from "./turn-segments";
 
 export type FilePreviewScope = { threadId: string; project?: string };
 export type FilePreviewRequest = FilePreviewScope & { version: 1; requestId: string; path: string };
@@ -27,8 +28,12 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const splitLines = (text: string): string[] => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
 
+/** Calls of `lineDiff` so far (tests check that unchanged tool calls are not diffed again). */
+export const diffStats = { calls: 0 };
+
 /** Line diff (LCS); large inputs fall back to "all removed, all added" around a common prefix/suffix. */
 export function lineDiff(oldText: string, newText: string): DiffLine[] {
+  diffStats.calls++;
   const a = splitLines(oldText);
   const b = splitLines(newText);
   let start = 0;
@@ -95,6 +100,44 @@ export function toolSucceeded(part: ToolPart): boolean {
   return !/<tool_use_error>|^(Error|Interrupted|Session ended)\b/.test(text.trim());
 }
 
+type Hunk = { lines: DiffLine[]; added: number; removed: number; written: string[] };
+// 0.5.8.9024: the diffs of one tool call, keyed by its args object (kept as is from one
+// store update to the next), so Files tab, turn card and tool card share one diff.
+const hunkCache = new WeakMap<object, { tool: string; hunks: Hunk[] }>();
+
+function toolHunks(tool: string, args: Record<string, unknown>): Hunk[] {
+  const hit = hunkCache.get(args);
+  if (hit && hit.tool === tool) return hit.hunks;
+  const pairs: Array<[string, string]> = [];
+  if (tool === "Edit") {
+    const o = str(args.old_string); const n = str(args.new_string);
+    if (o !== null && n !== null) pairs.push([o, n]);
+  } else if (tool === "MultiEdit" && Array.isArray(args.edits)) {
+    for (const edit of args.edits) {
+      if (!record(edit)) continue;
+      const o = str(edit.old_string); const n = str(edit.new_string);
+      if (o !== null && n !== null) pairs.push([o, n]);
+    }
+  } else if (tool === "Write") {
+    const content = str(args.content);
+    if (content !== null) pairs.push(["", content]);
+  } else if (tool === "NotebookEdit") {
+    const source = str(args.new_source);
+    if (source !== null) pairs.push(["", source]);
+  }
+  const hunks = pairs.map(([o, n]): Hunk => {
+    const lines = lineDiff(o, n);
+    const hunk: Hunk = { lines, added: 0, removed: 0, written: [] };
+    for (const line of lines) {
+      if (line.kind === "add") { hunk.added++; hunk.written.push(line.text); }
+      else if (line.kind === "del") hunk.removed++;
+    }
+    return hunk;
+  });
+  hunkCache.set(args, { tool, hunks });
+  return hunks;
+}
+
 /** Aggregate the successful Edit/Write calls of one turn by file, in first-touch order. */
 export function fileChangesFromParts(parts: readonly ToolPart[]): FileChange[] {
   const byPath = new Map<string, FileChange>();
@@ -103,79 +146,41 @@ export function fileChangesFromParts(parts: readonly ToolPart[]): FileChange[] {
     if (part.type !== "tool-call" || !tool || !EDIT_TOOLS.has(tool) || !toolSucceeded(part)) continue;
     const path = toolFilePath(part.args);
     if (!path || !record(part.args)) continue;
-    const args = part.args;
     let change = byPath.get(path);
     if (!change) {
       change = { path, added: 0, removed: 0, created: false, hunks: [], writtenLines: [] };
       byPath.set(path, change);
     }
-    const pairs: Array<[string, string]> = [];
-    if (tool === "Edit") {
-      const o = str(args.old_string); const n = str(args.new_string);
-      if (o !== null && n !== null) pairs.push([o, n]);
-    } else if (tool === "MultiEdit" && Array.isArray(args.edits)) {
-      for (const edit of args.edits) {
-        if (!record(edit)) continue;
-        const o = str(edit.old_string); const n = str(edit.new_string);
-        if (o !== null && n !== null) pairs.push([o, n]);
-      }
-    } else if (tool === "Write") {
-      const content = str(args.content);
-      if (content !== null) pairs.push(["", content]);
-      if (/created/i.test(resultText(part.result)) && change.hunks.length === 0) change.created = true;
-    } else if (tool === "NotebookEdit") {
-      const source = str(args.new_source);
-      if (source !== null) pairs.push(["", source]);
-    }
-    for (const [o, n] of pairs) {
-      const hunk = lineDiff(o, n);
-      change.hunks.push(hunk);
-      for (const line of hunk) {
-        if (line.kind === "add") { change.added++; change.writtenLines.push(line.text); }
-        else if (line.kind === "del") change.removed++;
-      }
+    if (tool === "Write" && /created/i.test(resultText(part.result)) && change.hunks.length === 0) change.created = true;
+    for (const hunk of toolHunks(tool, part.args)) {
+      change.hunks.push(hunk.lines);
+      change.added += hunk.added;
+      change.removed += hunk.removed;
+      for (const line of hunk.written) change.writtenLines.push(line);
     }
   }
   return [...byPath.values()];
 }
 
-type MessageLike = { id?: unknown; role?: unknown; content?: unknown };
-const turnCache = new WeakMap<readonly unknown[], Map<string, FileChange[]>>();
+// 0.5.8.9024: cached per turn content (see turn-segments.ts), not per messages array.
+const turnChangesCache = new WeakMap<Turn, FileChange[]>();
 
 /**
  * Changes of the turn that ends at `messageId` (the last assistant row before the next
  * user message or the end). Null when that row does not end a turn, the turn is still
- * running, or nothing was changed. Cached per messages array.
+ * running, or nothing was changed.
  */
 export function turnFileChanges(messages: readonly unknown[], messageId: string, running: boolean): FileChange[] | null {
-  let ends = turnCache.get(messages);
-  if (!ends) {
-    ends = new Map();
-    let parts: ToolPart[] = [];
-    let lastAssistant: string | null = null;
-    const close = () => {
-      if (lastAssistant) {
-        const changes = fileChangesFromParts(parts);
-        if (changes.length) ends!.set(lastAssistant, changes);
-      }
-      parts = []; lastAssistant = null;
-    };
-    for (const item of messages) {
-      const message = item as MessageLike;
-      if (message?.role === "user") { close(); continue; }
-      if (message?.role !== "assistant" || typeof message.id !== "string") continue;
-      lastAssistant = message.id;
-      if (Array.isArray(message.content)) for (const part of message.content) if (record(part)) parts.push(part as ToolPart);
-    }
-    close();
-    turnCache.set(messages, ends);
+  const segments = turnSegments(messages);
+  const turn = segments.byId.get(messageId);
+  if (!turn || turn.endId !== messageId) return null;
+  let changes = turnChangesCache.get(turn);
+  if (!changes) {
+    changes = fileChangesFromParts(turn.parts);
+    turnChangesCache.set(turn, changes);
   }
-  const changes = ends.get(messageId);
-  if (!changes) return null;
-  if (running) {
-    const last = [...messages].reverse().find((m) => (m as MessageLike)?.role === "assistant") as MessageLike | undefined;
-    if (last?.id === messageId) return null;
-  }
+  if (!changes.length) return null;
+  if (running && segments.lastAssistantId === messageId) return null;
   return changes;
 }
 

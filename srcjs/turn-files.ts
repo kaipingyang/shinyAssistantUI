@@ -4,6 +4,7 @@
 // store for the command check (`<id>_turn_files` → `<id>:turn-files`).
 import { fileChangesFromParts, type FileChange } from "./file-preview";
 import { parseFileRef } from "./helpers";
+import { turnSegments, type Turn } from "./turn-segments";
 
 export type TurnFileSource = "edit" | "agent" | "command";
 export type TurnFileRow = {
@@ -43,7 +44,6 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const str = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 
 type Part = { type?: unknown; toolName?: unknown; toolCallId?: unknown; args?: unknown; artifact?: unknown; result?: unknown; isError?: unknown; text?: unknown };
-type MessageLike = { id?: unknown; role?: unknown; content?: unknown };
 
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
 const MENTIONS_MAX = 24;
@@ -126,47 +126,36 @@ function summarize(endId: string, parts: Part[], texts: string[]): TurnSummary {
   return { endId, changes, agents, toolCallIds, bashCount, bashKey, mentions };
 }
 
+// 0.5.8.9024: a summary per turn content (turn-segments.ts), so a new messages array
+// rebuilds only the turns that changed; the Map per array saves rebuilding it per row.
+const turnSummaryCache = new WeakMap<Turn, TurnSummary>();
 const summaryCache = new WeakMap<readonly unknown[], Map<string, TurnSummary>>();
 
-/** Every assistant row id → the summary of its turn. Cached per messages array. */
+/** Every assistant row id → the summary of its turn. */
 export function turnSummaries(messages: readonly unknown[]): Map<string, TurnSummary> {
   const cached = summaryCache.get(messages);
   if (cached) return cached;
   const byMessage = new Map<string, TurnSummary>();
-  let ids: string[] = [];
-  let parts: Part[] = [];
-  let texts: string[] = [];
-  const close = () => {
-    if (ids.length) {
-      const summary = summarize(ids[ids.length - 1], parts, texts);
-      for (const id of ids) byMessage.set(id, summary);
+  for (const turn of turnSegments(messages).turns) {
+    let summary = turnSummaryCache.get(turn);
+    if (!summary) {
+      summary = summarize(turn.endId, turn.parts, turn.texts);
+      turnSummaryCache.set(turn, summary);
     }
-    ids = []; parts = []; texts = [];
-  };
-  for (const item of messages) {
-    const message = item as MessageLike;
-    if (message?.role === "user") { close(); continue; }
-    if (message?.role !== "assistant" || typeof message.id !== "string") continue;
-    ids.push(message.id);
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (!record(part)) continue;
-      parts.push(part as Part);
-      if (part.type === "text" && typeof part.text === "string") texts.push(part.text);
-    }
+    for (const id of turn.ids) byMessage.set(id, summary);
   }
-  close();
   summaryCache.set(messages, byMessage);
   return byMessage;
 }
 
 /** The finished turn of `messageId`, or null while the thread's last turn runs. */
 export function turnSummaryFor(messages: readonly unknown[], messageId: string, running: boolean): TurnSummary | null {
-  const summary = turnSummaries(messages).get(messageId);
+  const summaries = turnSummaries(messages);
+  const summary = summaries.get(messageId);
   if (!summary) return null;
   if (running) {
-    const last = [...messages].reverse().find((m) => (m as MessageLike)?.role === "assistant") as MessageLike | undefined;
-    if (typeof last?.id === "string" && turnSummaries(messages).get(last.id) === summary) return null;
+    const last = turnSegments(messages).lastAssistantId;
+    if (typeof last === "string" && summaries.get(last) === summary) return null;
   }
   return summary;
 }
