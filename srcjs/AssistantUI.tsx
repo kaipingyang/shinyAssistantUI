@@ -264,6 +264,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     loadingOlder: rt.loadingOlder,
     loadOlderHistory: rt.loadOlderHistory,
     usage: rt.usage,
+    usageHistory: rt.usageHistory,
     agentState: rt.agentState,
     latex: config?.latex === true,
     showUsage: config?.show_usage === true,

@@ -3498,23 +3498,46 @@ make_ellmer_session_loader <- function(store) {
   NULL
 }
 
-.claude_usage_publisher <- function(on_usage, cost_usd, tokens, turns, duration_ms, model) {
+# 0.5.8.9021: `split` = list(input_tokens, cache_read_tokens, cache_write_tokens)
+# from the ResultMessage usage (each NULL when absent). They follow the established
+# fields, so callbacks with the old formals keep receiving the same values.
+.claude_usage_publisher <- function(on_usage, cost_usd, tokens, turns, duration_ms, model,
+                                    split = NULL) {
   force(on_usage)
   usage <- list(
     cost_usd = cost_usd, tokens = tokens, turns = turns,
     duration_ms = duration_ms, model = model
   )
+  split <- if (is.list(split)) split else list()
   function(context_tokens, context_window) {
+    args <- list(
+      cost_usd = usage$cost_usd, tokens = usage$tokens,
+      context_tokens = context_tokens, turns = usage$turns,
+      duration_ms = usage$duration_ms, model = usage$model,
+      context_window = context_window
+    )
+    extra <- Filter(Negate(is.null), split[c("input_tokens", "cache_read_tokens", "cache_write_tokens")])
+    if (length(extra)) args <- c(args, extra)
     tryCatch(
-      on_usage(
-        cost_usd = usage$cost_usd, tokens = usage$tokens,
-        context_tokens = context_tokens, turns = usage$turns,
-        duration_ms = usage$duration_ms, model = usage$model,
-        context_window = context_window
-      ),
+      if (length(extra)) .call_compatible_callback(on_usage, args) else do.call(on_usage, args),
       error = function(error) NULL
     )
   }
+}
+
+# Input / cache-read / cache-write token counts of one ResultMessage usage.
+.claude_usage_split <- function(u) {
+  part <- function(name) {
+    value <- tryCatch(u[[name]], error = function(e) NULL)
+    if (is.null(value) || length(value) != 1L || is.list(value)) return(NULL)
+    value <- suppressWarnings(as.numeric(value))
+    if (is.na(value) || !is.finite(value) || value < 0) NULL else value
+  }
+  list(
+    input_tokens = part("input_tokens"),
+    cache_read_tokens = part("cache_read_input_tokens"),
+    cache_write_tokens = part("cache_creation_input_tokens")
+  )
 }
 
 .new_claude_usage_probe_manager <- function(is_current, probe_timeout_secs = 30) {
@@ -6877,7 +6900,8 @@ make_claude_handler <- function(options       = NULL,
           # completion. Context occupancy is a distinct value; leave it
           # unknown unless the non-blocking async probe supplies it later.
           publish_usage <- .claude_usage_publisher(
-            on_usage, u_cost, tokens, u_turns, u_dur, model_name
+            on_usage, u_cost, tokens, u_turns, u_dur, model_name,
+            split = .claude_usage_split(u)
           )
           publish_usage(NULL, NULL)
           async_usage <- tryCatch(

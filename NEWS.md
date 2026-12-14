@@ -1,3 +1,16 @@
+# shinyAssistantUI 0.5.8.9021
+
+- **上下文用量只有一个入口：输入框里的圆环**（按确认过的原型 `.claude/artifacts/context-prototype.html`）。以前有两个圆环：输入框里的只有悬停提示（读 `usage` 事件），状态行里的才有浮层和抽屉链接（读 `context_view`），两者的阈值也不同（65/85 与 60/85）。现在去掉状态行里的圆环（状态行保留 MCP 与费用/token），输入框圆环点击打开快速浮层，“Open in panel →” 打开抽屉 Context 标签。
+  - **状态**：按“已用 ÷ 自动压缩阈值”（关闭自动压缩时按窗口大小）判断，低于 80% 为 Normal，80–95% 为 Warning（沿用性能视图的琥珀色），95% 及以上为 Critical（红色）；Warning / Critical 时圆环旁文字变成“27k left”并带状态图标，浮层里出现 Compact 按钮（走现有 /compact 动作）。一个共用的阈值函数 `contextStatusFor()` 取代原来的两套；没有结构化上下文的后端仍用原来的用量圆环，阈值也改为 80/95。
+  - 圆环取 `context_view` 与 `usage` 两者中较新的读数；某个对话第一次收到带上下文 token 的用量时自动读一次 `context_view`（拿到自动压缩阈值），/compact 完成后再读一次。
+  - **快速浮层**：状态、已用/窗口与百分比、距自动压缩还剩多少（标 derived）、模型、最大的 3 个类别、费用/轮数/用时。
+  - **抽屉 Context 标签**：概览（已用、距自动压缩、Messages、费用）；上下文窗口堆叠条（剩余空间、斜线自动压缩缓冲区、阈值虚线）；类别表；可折叠的 Messages / Memory files / MCP tools 列表；费用与 token 卡片和缓存胶囊（Cache read、Cache write、Uncached input、命中率 derived）；逐轮折线；Refresh 与 `/compact` 按钮。
+- **补齐原型需要的数据**：
+  - `context_view` 新字段 `mcpTools`：每个 MCP 工具的名称、服务器和 token（CLI 的 `get_context_usage` 本来就有，R 以前只留个数），按 token 从大到小，最多 200 行，名称截到 120 字；`mcpToolCount` 仍是总数。
+  - `<id>:usage` 新的可选字段 `inputTokens` / `cacheReadTokens` / `cacheWriteTokens`（原来只发三者之和 `tokens`，`tokens` 保留）；只有后端提供时才发。`on_usage` 回调的新参数排在原有参数之后，按原参数写的回调不受影响。
+  - 逐轮历史只在页面上保存：每个对话最多 60 个点，同一个结果发两次（上下文探测前后）时合并为一点；R 端不新增状态。
+- 协议清单 `usage` 与 `action-result` 补写说明。新门禁 `tests/verify/verify_context_view.R`（假 CLI `fixtures/claude_context_view.py`：三种用量、带每个 MCP 工具的类别、缓存 token、/compact）；`verify_inspector_context.R` 与 `verify_boot_and_version.R` 改为从输入框圆环进入。
+
 # shinyAssistantUI 0.5.8.9020
 
 - **一轮回复改过的文件看得更全**（按确认过的原型 `.claude/artifacts/turn-files-prototype.html`，长列表只显示前 3 个）。

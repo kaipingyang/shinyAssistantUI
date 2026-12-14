@@ -1,7 +1,7 @@
 // useShinyRuntime — ExternalStoreRuntime + 多线程 + localStorage 持久化
 
 import { useMcpStatus, type McpActionResult } from "./mcp-status";
-import { useContextView } from "./context-view";
+import { appendUsagePoint, useContextView, type UsagePoint } from "./context-view";
 import { useRef, useCallback, useState, useEffect, useMemo, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -1153,8 +1153,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const activeArtifactId = activeArtifactIds[currentThreadId] ?? null;
 
   // ── ClaudeAgentSDK 能力对齐状态 ────────────────────────────────────────────
-  type UsageInfo = { costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number };
+  type UsageInfo = {
+    costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;
+    inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; receivedAt?: number;
+  };
   const [usageMap, setUsageMap] = useState<Record<string, UsageInfo>>({});          // #1 每线程最新用量
+  // 0.5.8.9021: per-turn usage points as they arrive (≤ USAGE_HISTORY_MAX per thread).
+  const [usageHistoryMap, setUsageHistoryMap] = useState<Record<string, UsagePoint[]>>({});
   const [agentStateMap, setAgentStateMap] = useState<Record<string, unknown>>({});   // Plan 36 每线程 agent 状态
   const [taskMonitorState, setTaskMonitorState] = useState(createTaskMonitorState);
   const taskMonitorStateRef = useRef(taskMonitorState);
@@ -1917,11 +1922,20 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // ── #1 用量/成本 ─────────────────────────────────────────────────────────
     bridge.current.onUsage((d) => {
       const tid = d.threadId ?? currentThreadIdRef.current;
+      const receivedAt = Date.now();
+      const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
       setUsageMap((prev) => ({ ...prev, [tid]: {
         costUsd: d.costUsd, tokens: d.tokens, turns: d.turns, durationMs: d.durationMs, model: d.model,
         contextTokens: d.contextTokens,
         contextWindow: d.contextWindow,
+        inputTokens: finite(d.inputTokens), cacheReadTokens: finite(d.cacheReadTokens),
+        cacheWriteTokens: finite(d.cacheWriteTokens), receivedAt,
       } }));
+      setUsageHistoryMap((prev) => ({ ...prev, [tid]: appendUsagePoint(prev[tid], {
+        t: receivedAt, costUsd: finite(d.costUsd), tokens: finite(d.tokens), turns: finite(d.turns),
+        durationMs: finite(d.durationMs), contextTokens: finite(d.contextTokens), contextWindow: finite(d.contextWindow),
+        inputTokens: finite(d.inputTokens), cacheReadTokens: finite(d.cacheReadTokens), cacheWriteTokens: finite(d.cacheWriteTokens),
+      }) }));
     });
     // ── Plan 36 Agent 共享状态(per-thread 快照)───────────────────────────────
     bridge.current.onStateSnapshot((d) => {
@@ -3966,6 +3980,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setArtifactsMap((previous) => omitThread(previous));
     setActiveArtifactIds((previous) => omitThread(previous));
     setUsageMap((previous) => omitThread(previous));
+    setUsageHistoryMap((previous) => omitThread(previous));
     setAgentStateMap((previous) => omitThread(previous));
     setRateLimitMap((previous) => omitThread(previous));
     setStatusTextMap((previous) => omitThread(previous));
@@ -4520,6 +4535,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     })),
     // ── ClaudeAgentSDK 能力对齐(当前线程视图)────────────────────────────────
     usage: usageMap[currentThreadId],                                    // #1
+    usageHistory: usageHistoryMap[currentThreadId],                      // 0.5.8.9021
     agentState: agentStateMap[currentThreadId],                          // Plan 36
     tasks: currentTaskMonitor.active,                                    // #2
     recentTasks: isRunning && latestTaskActivity ? [latestTaskActivity] : [],

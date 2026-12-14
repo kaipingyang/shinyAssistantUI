@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { EMPTY_MCP_STATE, summarizeMcp, type McpApi } from "./mcp-status";
 import { McpStatusChip } from "./components/assistant-ui/mcp-status";
 import { EMPTY_CONTEXT_STATE, type ContextViewApi } from "./context-view";
-import { ContextStatusEntry } from "./components/assistant-ui/context-view";
+import { ContextEntry } from "./components/assistant-ui/context-view";
 import { BackgroundActivityBar } from "./components/assistant-ui/background-activity";
 import { createTaskMonitorState, reduceTaskMonitorEvent, selectBackgroundActivity } from "./task-monitor";
 import { createPerformanceOrbController, PerformanceOrb } from "./performance-orb";
@@ -73,12 +73,16 @@ describe("LOCAL-013 popover header", () => {
   });
 
   it("Context usage", () => {
+    // 0.5.8.9021 (approved prototype): title + status in the header, "Open in panel →" in the footer.
     const api: ContextViewApi = { state: EMPTY_CONTEXT_STATE, refresh: vi.fn() };
     const onOpen = vi.fn();
-    const { container } = render(<ContextStatusEntry api={api} percent={10} onOpenPanel={onOpen} />);
-    fireEvent.click(container.querySelector("[data-slot=aui_context_status]")!);
+    const { container } = render(<ContextEntry api={api} onOpenPanel={onOpen} />);
+    fireEvent.click(container.querySelector("[data-context-entry]")!);
     const panel = container.querySelector("[data-slot=aui_context_panel]")!;
-    fireEvent.click(expectHeaderChip(panel, "Context usage", "aui_context_open_panel"));
+    expect(panel.querySelector('[data-slot="aui_popover_header"]')!.textContent).toContain("Context");
+    const chip = panel.querySelector<HTMLElement>('[data-slot="aui_context_open_panel"]')!;
+    expect(chip.textContent).toBe("Open in panel →");
+    fireEvent.click(chip);
     expect(onOpen).toHaveBeenCalled();
   });
 

@@ -17,6 +17,27 @@
   if (is.null(value) || !grepl("^(#[0-9A-Fa-f]{3,8}|[A-Za-z_]{1,40})$", value)) NULL else value
 }
 
+.CONTEXT_MCP_ROWS_MAX <- 200L
+
+# Names are cut to 120 characters; rows without a name are dropped.
+.context_mcp_rows <- function(value, max_rows = .CONTEXT_MCP_ROWS_MAX) {
+  if (!is.list(value)) return(list())
+  rows <- lapply(.context_records(value), function(record) {
+    name <- .context_string(.context_record_field(record, c("name", "toolName", "tool_name")))
+    if (is.null(name)) return(NULL)
+    server <- .context_string(.context_record_field(record, c("serverName", "server_name", "server")))
+    tokens <- .context_number(.context_record_field(record, c("tokens", "tokenCount", "token_count")))
+    list(name = substr(name, 1L, 120L),
+         server = if (is.null(server)) NULL else substr(server, 1L, 120L),
+         tokens = tokens)
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) return(list())
+  tokens <- vapply(rows, function(row) row$tokens %||% -1, numeric(1))
+  rows <- rows[order(-tokens, seq_along(rows))]
+  rows[seq_len(min(length(rows), max_rows))]
+}
+
 #' Browser view of one CLI `get_context_usage` response (pure).
 #' @noRd
 .claude_context_view <- function(usage) {
@@ -48,6 +69,8 @@
     if (is.null(path)) return(NULL)
     list(name = basename(path), tokens = tokens)
   })
+  mcp_source <- field("mcpTools", "mcp_tools")
+  mcp_tools <- .context_mcp_rows(mcp_source)
   skills <- field("skills")
   view <- list(
     model = .context_string(field("model")),
@@ -61,7 +84,10 @@
     categories = categories,
     breakdown = breakdown,
     memoryFiles = Filter(Negate(is.null), memory),
-    mcpToolCount = if (is.list(field("mcpTools", "mcp_tools"))) length(field("mcpTools", "mcp_tools")) else NULL,
+    mcpToolCount = if (is.list(mcp_source)) length(mcp_source) else NULL,
+    # 0.5.8.9021: per-tool rows (name, server, tokens), largest first, at most
+    # .CONTEXT_MCP_ROWS_MAX; mcpToolCount stays the full count.
+    mcpTools = mcp_tools,
     skillCount = if (is.list(skills)) .context_number(skills$includedSkills %||% skills$totalSkills) else NULL
   )
   view

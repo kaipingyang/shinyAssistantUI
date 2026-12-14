@@ -124,7 +124,12 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 4. Tabs (only those available): Activity, Context, MCP, Artifacts, Performance (Plans 197–200; gates `verify_inspector_mcp.R`,
    `verify_inspector_activity_output.R`, `verify_inspector_context.R`, `verify_inspector_artifacts.R`).
 5. Status line under the composer, right side: "N artifacts" (opens the tab), "MCP connected/enabled" (amber when a server failed),
-   context ring with percent (from the turn's usage; the CLI figure once read). All use `.aui-status-entry` (12 px).
+   cost / tokens. All use `.aui-status-entry` (12 px). Context has no entry here (0.5.8.9021).
+5a. Context (0.5.8.9021, gate `verify_context_view.R`): the only entry is the ring in the composer action row. It shows the
+   percent of the window; in Warning / Critical it shows "Nk left" with the status icon. State = used ÷ auto-compact threshold
+   (the window when auto-compact is off): Normal < 80 %, Warning 80–95 %, Critical ≥ 95 %. Click opens the quick popover
+   (Compact button in Warning / Critical, "Open in panel →" in the footer); the drawer tab has the window bar, category table,
+   Messages / Memory files / MCP tools lists, cost and cache, and the per-turn history kept on the page (≤ 60).
 6. MCP: popover lists servers without actions; the tab has Reconnect / Enable / Disable and Refresh. Server `config` never reaches the browser.
    Kiro (Plan 201, gate `verify_inspector_mcp_kiro.R`): same entry and tab from `_kiro/mcp/status`; Reconnect only (capability `mcp.toggle = FALSE` hides Enable / Disable); error text is shortened with URLs and token-like strings removed.
 7. Activity tab shows a sub-agent's forwarded text (last line, expandable); the composer popover stays compact. Forwarded text never enters the chat.

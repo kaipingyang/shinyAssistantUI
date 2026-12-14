@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
+import { contextStatusFor } from "@/context-view";
 import {
   createContext,
   useContext,
@@ -44,10 +45,11 @@ const getUsagePercent = (
 
 type UsageSeverity = "normal" | "warning" | "critical";
 
+// 0.5.8.9021: the shared context thresholds (Normal < 80 %, Warning 80–95 %,
+// Critical ≥ 95 %). This ring has no auto-compact threshold, so the window is the basis.
 const getUsageSeverity = (percent: number): UsageSeverity => {
-  if (percent > 85) return "critical";
-  if (percent >= 65) return "warning";
-  return "normal";
+  const status = contextStatusFor(percent, 100);
+  return status === "unknown" ? "normal" : status;
 };
 
 const getStrokeColor = (percent: number): string => {

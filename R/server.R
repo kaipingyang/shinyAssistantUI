@@ -1200,14 +1200,22 @@ assistantUIServer <- function(id, handler,
         )
       },
       # #1 成本/用量:ResultMessage 的 total_cost_usd / tokens / turns / duration。
+      # 0.5.8.9021: optional input / cache-read / cache-write split of `tokens`
+      # (inputTokens, cacheReadTokens, cacheWriteTokens; omitted when unknown).
       on_usage = function(cost_usd = NULL, tokens = NULL, context_tokens = NULL, turns = NULL,
-                          duration_ms = NULL, model = NULL, context_window = NULL) {
-        session$sendCustomMessage(paste0(input_id, ":usage"),
-                                  list(costUsd = cost_usd, tokens = tokens,
-                                       contextTokens = context_tokens, turns = turns,
-                                       durationMs = duration_ms, model = model,
-                                       contextWindow = context_window,
-                                       threadId = thread_id))
+                          duration_ms = NULL, model = NULL, context_window = NULL,
+                          input_tokens = NULL, cache_read_tokens = NULL,
+                          cache_write_tokens = NULL) {
+        payload <- list(costUsd = cost_usd, tokens = tokens,
+                        contextTokens = context_tokens, turns = turns,
+                        durationMs = duration_ms, model = model,
+                        contextWindow = context_window,
+                        threadId = thread_id)
+        split <- list(inputTokens = input_tokens, cacheReadTokens = cache_read_tokens,
+                      cacheWriteTokens = cache_write_tokens)
+        split <- Filter(Negate(is.null), split)
+        if (length(split)) payload <- c(payload, split)
+        session$sendCustomMessage(paste0(input_id, ":usage"), payload)
       },
       # #2 子agent/Task 进度:kind = "started" | "progress" | "notification"。
       on_task = function(task_id, kind, description = NULL, status = NULL,

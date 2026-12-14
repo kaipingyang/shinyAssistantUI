@@ -155,6 +155,34 @@ test_that("usage snapshots keep the established callback field order", {
   ))
 })
 
+test_that("usage snapshots append the cache split after the established fields", {
+  received <- NULL
+  split <- .claude_usage_split(list(input_tokens = 1600L, cache_read_input_tokens = 58100L,
+                                    cache_creation_input_tokens = 4300L, output_tokens = 9L))
+  expect_identical(split, list(input_tokens = 1600, cache_read_tokens = 58100, cache_write_tokens = 4300))
+  publish <- .claude_usage_publisher(
+    function(...) received <<- list(...), 0.1, 64000, 1, 10, "fixture", split = split
+  )
+  publish(17, 200000L)
+  expect_identical(names(received), c("cost_usd", "tokens", "context_tokens", "turns", "duration_ms",
+                                      "model", "context_window", "input_tokens", "cache_read_tokens",
+                                      "cache_write_tokens"))
+  expect_identical(received$cache_read_tokens, 58100)
+  # Callbacks with the old formals still get the old values and no error.
+  legacy <- NULL
+  publish_legacy <- .claude_usage_publisher(
+    function(cost_usd, tokens, context_tokens, turns, duration_ms, model, context_window) {
+      legacy <<- list(cost_usd, tokens, context_tokens, context_window)
+    }, 0.1, 64000, 1, 10, "fixture", split = split
+  )
+  publish_legacy(17, 200000L)
+  expect_identical(legacy, list(0.1, 64000, 17, 200000L))
+  expect_identical(.claude_usage_split(list(cache_read_input_tokens = "x", input_tokens = -1)),
+                   list(input_tokens = NULL, cache_read_tokens = NULL, cache_write_tokens = NULL))
+  expect_identical(.claude_usage_split(NULL),
+                   list(input_tokens = NULL, cache_read_tokens = NULL, cache_write_tokens = NULL))
+})
+
 test_that("the pump keeps one timer, pauses for approval, and settles once", {
   timer <- foreground_pump_scheduler()
   statuses <- c("yield", "idle", "approval", "done")

@@ -8,7 +8,7 @@ import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
 import type { KiroCliView } from "./kiro-cli-addon";
 import type { RunRReviewBridge } from "./run-r-review-addon";
 import type { McpApi } from "./mcp-status";
-import type { ContextViewApi } from "./context-view";
+import type { ContextViewApi, UsagePoint } from "./context-view";
 import type {
   MemoryGuardState,
   MemoryMonitorFrame,
@@ -131,7 +131,13 @@ export interface ShinyConfigCtx {
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
   // ── ClaudeAgentSDK 能力对齐 ──
-  usage?: { costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number };
+  usage?: {
+    costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;
+    /** 0.5.8.9021: split of `tokens` (absent from older backends) and arrival time. */
+    inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; receivedAt?: number;
+  };
+  /** 0.5.8.9021: per-turn usage points of the current thread (newest last, bounded). */
+  usageHistory?: UsagePoint[];
   /** Plan 36: per-thread agent state pushed from R via on_state(). */
   agentState?: unknown;
   /** Plan 34: enable KaTeX math rendering (opt-in). */

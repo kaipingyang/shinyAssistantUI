@@ -35,7 +35,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Reply to an action (requestId, status ok/error/progress, message, value). Silent context_view: value {view, connected}; view has model, totalTokens, maxTokens, percentage, autoCompact, categories, breakdown, memoryFiles (base names), mcpToolCount, skillCount, and since 0.5.8.9021 mcpTools [{name, server, tokens}] (largest first, at most 200)."
     },
     "addin-quit-result": {
       "direction": "r_to_js",
@@ -385,7 +385,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Latest usage of a thread: costUsd, tokens (input + cache read + cache write), contextTokens, turns, durationMs, model, contextWindow, threadId. 0.5.8.9021: optional inputTokens / cacheReadTokens / cacheWriteTokens (the split of tokens; omitted when unknown). The page keeps up to 60 points per thread for the Context tab; a repeat of the same result merges."
     },
     "viewer-zoom-result": {
       "direction": "r_to_js",

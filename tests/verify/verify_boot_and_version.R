@@ -232,17 +232,26 @@ chip_check <- paste0(
 popovers <- list(
   list(name = "MCP servers", opener = "[data-slot=aui_mcp_status]", panel = "[data-slot=aui_mcp_panel]",
        chip = "[data-slot=aui_mcp_open_panel]", shot = "popover-mcp-chip-wide.png"),
-  list(name = "Context usage", opener = "[data-slot=aui_context_status]", panel = "[data-slot=aui_context_panel]",
-       chip = "[data-slot=aui_context_open_panel]", shot = "popover-context-chip-wide.png"),
+  # 0.5.8.9021: the composer ring opens it; like Performance, the chip is in the footer.
+  list(name = "Context usage", opener = "[data-context-entry]", panel = "[data-slot=aui_context_panel]",
+       chip = "[data-slot=aui_context_open_panel]", shot = "popover-context-chip-wide.png", footer = TRUE),
   list(name = "Performance", opener = "[aria-label='Performance diagnostics']", panel = "[data-slot=aui_performance_panel]",
-       chip = "[data-slot=aui_performance_open_panel]", shot = "popover-performance-chip-wide.png")
+       chip = "[data-slot=aui_performance_open_panel]", shot = "popover-performance-chip-wide.png", footer = TRUE)
 )
 for (p in popovers) {
   has <- isTRUE(ev(sprintf("!!document.querySelector(%s)", toJSON(p$opener, auto_unbox = TRUE))))
   if (!has) { cat(sprintf("  (%s: opener not on this page, skipped)\n", p$name)); next }
   ev(sprintf("document.querySelector(%s).click()", toJSON(p$opener, auto_unbox = TRUE))); Sys.sleep(0.6)
-  res <- ev(sprintf("%s(%s,%s)", chip_check, toJSON(p$panel, auto_unbox = TRUE), toJSON(p$chip, auto_unbox = TRUE)))
-  chk(sprintf("%s: Open in panel is a blue pill in the header above the body", p$name), identical(res, "ok"), res)
+  if (isTRUE(p$footer)) {
+    res <- ev(sprintf(paste0("((panelSel, chipSel)=>{const p=document.querySelector(panelSel);if(!p)return 'no panel';",
+      "if(!p.querySelector('[data-slot=aui_popover_header]'))return 'no header';const c=p.querySelector(chipSel);if(!c)return 'no chip';",
+      "const s=getComputedStyle(c);if(s.color!=='rgb(29, 78, 216)')return 'color '+s.color;return 'ok'})(%s,%s)"),
+      toJSON(p$panel, auto_unbox = TRUE), toJSON(p$chip, auto_unbox = TRUE)))
+    chk(sprintf("%s: header above the body, Open in panel is a blue pill", p$name), identical(res, "ok"), res)
+  } else {
+    res <- ev(sprintf("%s(%s,%s)", chip_check, toJSON(p$panel, auto_unbox = TRUE), toJSON(p$chip, auto_unbox = TRUE)))
+    chk(sprintf("%s: Open in panel is a blue pill in the header above the body", p$name), identical(res, "ok"), res)
+  }
   writeBin(jsonlite::base64_dec(b$Page$captureScreenshot()$data), file.path(shots, p$shot))
   ev(sprintf("document.querySelector(%s).click()", toJSON(p$chip, auto_unbox = TRUE))); Sys.sleep(0.5)
   chk(sprintf("%s: the chip opens the inspector drawer", p$name),

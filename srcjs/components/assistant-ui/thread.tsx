@@ -56,7 +56,7 @@ import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-pa
 import { cn } from "@/lib/utils";
 import { ShinyBackgroundActivity } from "./background-activity";
 import { ShinyMcpStatus } from "./mcp-status";
-import { ShinyContextStatus } from "./context-view";
+import { ShinyContextEntry } from "./context-view";
 import { ArtifactsStatusEntry } from "./artifacts-tab";
 import { useInspector } from "../../inspector";
 import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
@@ -1134,7 +1134,6 @@ const ShinyComposerMetaFooter: FC = () => {
       <div className="ms-auto flex shrink-0 items-center gap-2" data-slot="aui_composer_meta_status">
         <ShinyArtifactsStatus />
         <ShinyMcpStatus />
-        <ShinyContextStatus />
         <ShinyUsageFooter />
       </div>
     </div>
@@ -1268,6 +1267,13 @@ const ComposerSendGroup: FC = () => {
   );
 };
 
+// 0.5.8.9021: one context entry. Backends with the structured context view (Claude)
+// get the ring with the quick popover and drawer link; others keep the usage ring.
+const ShinyComposerContext: FC = () => {
+  const { contextView } = useShinyConfig();
+  return contextView ? <ShinyContextEntry /> : <ShinyContextDisplay />;
+};
+
 const ComposerAction: FC = () => {
   return (
     // OPT-020 (Plan 186): at narrow widths (RStudio Viewer ~420 px with the sidebar open)
@@ -1279,7 +1285,7 @@ const ComposerAction: FC = () => {
         <ComposerAddAttachment />
         <PermissionModeControl compact />
         <ModelPickerDialog />
-        <ShinyContextDisplay />
+        <ShinyComposerContext />
       </div>
       <div className="aui-composer-action-send ml-auto shrink-0">
         <ComposerSendGroup />
