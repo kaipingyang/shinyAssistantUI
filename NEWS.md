@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9023
+
+- **修复：ClaudeAgentSDK 0.3.x 下历史同步每次都全量解析转录**。增量历史索引（Plan 173）的启用检查有版本上限 `< 0.3.0`，SDK 0.3.1 下索引被停用，每次回合结束的同步与历史分页都重新解析整个转录（94 MB 的会话约 20 s，阻塞 Job 主线程）。检查改为以私有 `.find_session_file(session_id, directory)` 的签名为准（前两个参数名必须一致，其余参数须有默认值），去掉上限，保留 0.2.5 下限；结果按 SDK 版本缓存，同步时不再重复反射。0.3.1 下同一会话第二次起每次同步约 0.015 s。
+- `tests/verify/verify_addin_session_independence.R` 读诊断文件改走新存储布局（`.aui_storage_path("diagnostics", home = root)`），不再找旧的 `.claude_addin/diagnostics`；子进程显式设置 `SHINYASSISTANTUI_HOME`，不受外部环境变量影响。
+
 # shinyAssistantUI 0.5.8.9021
 
 - **上下文用量只有一个入口：输入框里的圆环**（按确认过的原型 `.claude/artifacts/context-prototype.html`）。以前有两个圆环：输入框里的只有悬停提示（读 `usage` 事件），状态行里的才有浮层和抽屉链接（读 `context_view`），两者的阈值也不同（65/85 与 60/85）。现在去掉状态行里的圆环（状态行保留 MCP 与费用/token），输入框圆环点击打开快速浮层，“Open in panel →” 打开抽屉 Context 标签。
