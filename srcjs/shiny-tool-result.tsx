@@ -7,6 +7,7 @@ import {
 } from "./components/assistant-ui/syntax-highlighter";
 import { FieldList } from "./tool-views/FieldsView";
 import { fieldsFromObject, prettyJson, resultObject, sendMessageResultSummary } from "./tool-views/fields";
+import { parseBashResult, type BashResultView } from "./tool-views/bash-result";
 
 // inline markdown: **bold** *italic* `code` [link](url)（safeUrl 过滤 scheme）
 function parseInline(text: string): ReactNode[] {
@@ -153,6 +154,50 @@ export function SendMessageResult({ result, children }: { result: unknown; child
   );
 }
 
+// 0.5.8.9034: Bash output as a terminal would show it — stdout, then stderr in a
+// lighter colour, exit code / interrupted as small tags, "(no output)" when empty.
+// Long output keeps the card's scroll region and R's truncation rules.
+// <div>, not <pre>: host Bootstrap styles `pre` outside any cascade layer, which
+// beats the layered Tailwind colour and margin utilities (stderr lost its colour).
+const BASH_PRE = "font-mono text-xs whitespace-pre-wrap break-words";
+
+function BashTag({ tag, tone, children }: { tag: string; tone: "error" | "muted"; children: ReactNode }) {
+  return (
+    <span data-slot="aui_bash_tag" data-tag={tag}
+      className={(tone === "error" ? "text-destructive border-destructive/40" : "text-muted-foreground border-border") +
+        " rounded border px-1 py-px font-mono text-[10px] leading-none"}>
+      {children}
+    </span>
+  );
+}
+
+function BashResult({ view, isError }: { view: BashResultView; isError: boolean }) {
+  const stdout = view.isImage ? "" : view.stdout;
+  const empty = stdout === "" && view.stderr === "";
+  const tags: ReactNode[] = [];
+  if (view.exitCode !== undefined) {
+    tags.push(<BashTag key="exit" tag="exit" tone={view.exitCode === 0 ? "muted" : "error"}>exit {view.exitCode}</BashTag>);
+  }
+  if (view.interrupted) tags.push(<BashTag key="int" tag="interrupted" tone="error">interrupted</BashTag>);
+  if (view.backgroundTaskId) tags.push(<BashTag key="bg" tag="background" tone="muted">background {view.backgroundTaskId}</BashTag>);
+  if (view.isImage) tags.push(<BashTag key="img" tag="image" tone="muted">image output</BashTag>);
+  return (
+    <div data-result-view="bash" data-error={isError ? "true" : "false"}
+      className={(isError ? "bg-destructive/5" : "bg-muted/50") + " flex flex-col gap-1 rounded-md p-2"}>
+      {tags.length > 0 && <div className="flex flex-wrap items-center gap-1">{tags}</div>}
+      {stdout !== "" && (
+        <div data-stream="stdout" className={BASH_PRE + (isError && view.stderr === "" ? " text-destructive" : "")}>{stdout}</div>
+      )}
+      {view.stderr !== "" && (
+        <div data-stream="stderr" aria-label="stderr" className={BASH_PRE + " text-muted-foreground"}>{view.stderr}</div>
+      )}
+      {empty && (
+        <span data-slot="aui_bash_no_output" className="text-muted-foreground font-mono text-xs italic">(no output)</span>
+      )}
+    </div>
+  );
+}
+
 // Plan 180 (OPT-006): a sandboxed HTML result mounts its iframe only while the slot
 // is within 600px of the viewport; off-screen it keeps an equal-height placeholder,
 // so the virtualized list and inner scroll regions never jump. The sandbox forbids
@@ -194,13 +239,21 @@ function SandboxedHtmlFrame({ html, height }: { html: string; height: string }) 
 }
 
 export function ShinyToolResult({
-  result, resultType, resultLang, isError, annotations, objectFields = false,
+  result, resultType, resultLang, isError, annotations, objectFields = false, toolName, failed = false,
 }: {
   result: unknown; resultType: string; resultLang: string; isError: boolean;
   annotations?: Record<string, unknown>;
+  /** 0.5.8.9034: Bash results render as command output. */
+  toolName?: string;
+  /** 0.5.8.9034: the call failed (live errors arrive on part.isError, not as isError here). */
+  failed?: boolean;
   /** 0.5.8.9012: show a JSON object result as fields (tools without a dedicated view). */
   objectFields?: boolean;
 }) {
+  if (toolName === "Bash" && resultType === "auto") {
+    const bash = parseBashResult(result, isError || failed);
+    if (bash) return <BashResult view={bash} isError={isError || failed} />;
+  }
   const display = typeof result === "string" ? result : JSON.stringify(result, null, 2);
   if (isError) return <pre data-result-view="console" className="text-destructive bg-destructive/5 rounded-md p-2 font-mono text-xs whitespace-pre-wrap">{display}</pre>;
   switch (resultType) {

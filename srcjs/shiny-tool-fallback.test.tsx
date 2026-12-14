@@ -266,3 +266,20 @@ describe("ShinyToolFallback running activity", () => {
       vi.useRealTimers();
     }
   });
+
+describe("ShinyToolFallback — Bash result (0.5.8.9034)", () => {
+  it("a live failure (part.isError) shows the exit code tag in the expanded card", () => {
+    _clearToolCardStateForTests();
+    const props = {
+      toolName: "Bash", toolCallId: "bash-live-fail", argsText: "{}", args: { command: "ls nope" },
+      result: "Error: Exit code 2\nls: nope", isError: true,
+      status: { type: "complete" }, artifact: {},
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any;
+    const { container } = render(<ShinyToolFallback {...props} />);
+    const trigger = container.querySelector("[aria-expanded=false]");
+    if (trigger) fireEvent.click(trigger);
+    expect(container.querySelector('[data-result-view="bash"]')).not.toBeNull();
+    expect(container.querySelector('[data-tag="exit"]')?.textContent).toBe("exit 2");
+  });
+});

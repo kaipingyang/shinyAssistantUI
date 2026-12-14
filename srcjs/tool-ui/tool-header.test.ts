@@ -134,3 +134,13 @@ describe("Plan 207: web search and fetch summaries", () => {
     expect(toolResultSummary("WebFetch", { url: "not a url" }, "x", false, false)).toBeNull();
   });
 });
+
+describe("toolResultSummary — structured Bash result (0.5.8.9034)", () => {
+  it("reads interrupted and background from the live object", () => {
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "a", stderr: "", interrupted: true }, false, false)).toBeNull();
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "", stderr: "", backgroundTaskId: "b1" }, false, false))
+      .toEqual({ text: "background", tone: "default" });
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "a", stderr: "" }, false, false))
+      .toEqual({ text: "exit 0", tone: "default" });
+  });
+});

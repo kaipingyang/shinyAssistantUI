@@ -3345,6 +3345,58 @@ make_ellmer_session_loader <- function(store) {
   invisible(gc(full = TRUE))
 }
 
+# 0.5.8.9034: what a tool card shows as the result.
+# The CLI's `tool_use_result` is preferred for structured consumers (TaskCreate
+# ids, Agent/SendMessage summaries), but for Bash and the display-only
+# built-in tools the card used to receive it raw and render it as JSON.
+# - Bash: keep only the output fields, and only while small enough to be shown
+#   inline; longer output uses the block text so the lazy/truncation rules apply.
+# - Read (text), Edit, Write, Grep, Glob, WebFetch, WebSearch: the block text
+#   (what the model saw and what history shows); the structured value is still
+#   returned separately for Edit diff recovery.
+.CLAUDE_BASH_RESULT_FIELDS <- c(
+  "stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
+  "returnCodeInterpretation", "backgroundTaskId"
+)
+
+.claude_bash_tool_result <- function(value) {
+  if (!is.list(value) || is.null(names(value))) return(NULL)
+  scalar_chr <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  if (!scalar_chr(value$stdout) || !scalar_chr(value$stderr)) return(NULL)
+  value[intersect(.CLAUDE_BASH_RESULT_FIELDS, names(value))]
+}
+
+.claude_text_backed_tool_result <- function(value) {
+  if (!is.list(value) || is.null(names(value))) return(FALSE)
+  chr <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  has <- function(key) !is.null(value[[key]])
+  type <- if (chr(value$type)) value$type else ""
+  (is.list(value$file) && type %in% c("text", "file_unchanged", "notebook", "pdf")) ||
+    (chr(value$filePath) && has("oldString") && has("structuredPatch")) ||
+    (type %in% c("create", "update") && chr(value$filePath) && has("content")) ||
+    (chr(value$mode) && has("numFiles")) ||
+    (has("filenames") && has("numFiles") && has("durationMs")) ||
+    (chr(value$url) && has("codeText")) ||
+    (chr(value$query) && has("results") && has("durationSeconds"))
+}
+
+.claude_display_tool_result <- function(structured, text) {
+  has_text <- is.character(text) && length(text) == 1L && !is.na(text)
+  if (is.null(structured)) return(text)
+  bash <- .claude_bash_tool_result(structured)
+  if (!is.null(bash)) {
+    limit <- suppressWarnings(as.numeric(getOption(
+      "shinyAssistantUI.lazy_tool_result_threshold_bytes", 64 * 1024
+    ))[[1L]])
+    if (!is.finite(limit) || limit < 1) limit <- 64 * 1024
+    output_bytes <- nchar(bash$stdout, type = "bytes") + nchar(bash$stderr, type = "bytes")
+    if (output_bytes <= limit || !has_text) return(bash)
+    return(text)
+  }
+  if (has_text && nzchar(text) && .claude_text_backed_tool_result(structured)) return(text)
+  structured
+}
+
 .claude_user_tool_results <- function(message) {
   if (!inherits(message, "UserMessage") || !is.list(message$content)) return(list())
   blocks <- Filter(function(block) inherits(block, "ToolResultBlock"), message$content)
@@ -3365,10 +3417,12 @@ make_ellmer_session_loader <- function(store) {
   structured <- message$tool_use_result
   lapply(seq_along(blocks), function(index) {
     block <- blocks[[index]]
+    text <- normalize_content(block$content)
+    own <- if (length(blocks) == 1L) structured else NULL
     list(
       tool_use_id = block$tool_use_id,
-      result = if (length(blocks) == 1L && !is.null(structured)) structured
-        else normalize_content(block$content),
+      result = .claude_display_tool_result(own, text),
+      structured = own,
       is_error = isTRUE(block$is_error)
     )
   })
@@ -6590,7 +6644,9 @@ make_claude_handler <- function(options       = NULL,
           pending_edit <- pending_edit_calls[[tuid]]
           if (!isTRUE(tool_result$is_error) && !is.null(pending_edit)) {
             recovery <- tryCatch(
-              .claude_edit_result_recovery(tool_result$result, pending_edit$args),
+              .claude_edit_result_recovery(
+                tool_result$structured %||% tool_result$result, pending_edit$args
+              ),
               error = function(error) NULL
             )
             if (!is.null(recovery)) {
@@ -8123,6 +8179,12 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   tool_results <- new.env(parent = emptyenv())
   for (m in msgs) {
     if (identical(m$type, "user") && is.list(m$message$content)) {
+      # 0.5.8.9034: the record's Bash `tool_use_result` (kept by the index reader)
+      # gives history the same stdout/stderr split as the live card.
+      n_results <- sum(vapply(m$message$content, function(b) {
+        is.list(b) && identical(b[["type"]], "tool_result")
+      }, logical(1)))
+      bash_structured <- if (n_results == 1L) .claude_bash_tool_result(m$tool_use_result) else NULL
       for (b in m$message$content) {
         if (identical(b[["type"]], "tool_result")) {
           tuid <- b[["tool_use_id"]]
@@ -8135,7 +8197,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
                      character(1)), collapse = "\n")
                  else ""
           assign(tuid, list(
-            text = .claude_ui_tool_result(txt),
+            text = .claude_ui_tool_result(.claude_display_tool_result(bash_structured, txt)),
             is_error = isTRUE(b[["is_error"]])
           ), envir = tool_results)
         }
@@ -8191,7 +8253,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
             tuid_h <- blk[["id"]]
             tr <- if (is.character(tuid_h) && length(tuid_h) == 1L && nzchar(tuid_h))
               get0(tuid_h, envir = tool_results, inherits = FALSE, ifnotfound = NULL) else NULL
-            res_txt <- if (!is.null(tr) && nzchar(tr$text)) tr$text else "Session ended"
+            res_txt <- if (!is.null(tr) && (is.list(tr$text) || nzchar(tr$text))) tr$text else "Session ended"
             is_err  <- if (!is.null(tr)) isTRUE(tr$is_error) else FALSE
             # 历史审批状态回填:用户当时的允许/拒绝(decisions 按 tool_use id)→ artifact.approvalResult,
             # 使工具卡重开后仍显示 "✓ Approved / ✕ Denied";isError 也放进 artifact 让前端渲染错误态。

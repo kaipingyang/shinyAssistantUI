@@ -856,13 +856,18 @@
     bytes <- readBin(connection, what = "raw", n = item$end - item$start)
     while (length(bytes) && tail(bytes, 1L) %in% as.raw(c(10L, 13L))) bytes <- head(bytes, -1L)
     entry <- jsonlite::fromJSON(rawToChar(bytes), simplifyVector = FALSE)
-    list(
+    out <- list(
       type = entry[["type"]], uuid = entry[["uuid"]] %||% "",
       session_id = entry[["sessionId"]] %||% "",
       message = entry[["message"]],
       is_compact_summary = entry[["isCompactSummary"]],
       is_visible_in_transcript_only = entry[["isVisibleInTranscriptOnly"]]
     )
+    # 0.5.8.9034: only a Bash result's output fields; other tool_use_result
+    # values (file contents, patches) stay out of memory.
+    bash <- .claude_bash_tool_result(entry[["toolUseResult"]])
+    if (!is.null(bash)) out$tool_use_result <- bash
+    out
   })
 }
 

@@ -1,7 +1,8 @@
 // Plan 205: the tool card header in the Claude Code CLI style — `Tool(args)` with a
 // line icon by tool kind, a short result summary, and runs of the same tool merged.
 // Pure helpers; the components live in tool-fallback.tsx and tool-run.tsx.
-import { sendMessageResultSummary } from "../tool-views/fields";
+import { isPlainObject, sendMessageResultSummary } from "../tool-views/fields";
+import { parseBashResult } from "../tool-views/bash-result";
 
 export type ToolKind =
   | "terminal" | "file" | "edit" | "search" | "web" | "code-search"
@@ -142,6 +143,17 @@ export function toolResultSummary(
   const text = resultText(result);
   switch (name) {
     case "Bash": {
+      // 0.5.8.9034: the live structured result ({stdout, stderr, interrupted, ...}).
+      if (text === null && isPlainObject(result)) {
+        const bash = parseBashResult(result, isError);
+        if (bash) {
+          if (bash.interrupted) return null;
+          if (bash.backgroundTaskId) return { text: "background", tone: "default" };
+          if (bash.exitCode !== undefined) {
+            return { text: `exit ${bash.exitCode}`, tone: bash.exitCode === 0 ? "default" : "error" };
+          }
+        }
+      }
       if (text !== null) {
         const code = /^Exit code (\d+)/m.exec(text);
         if (code) return { text: `exit ${code[1]}`, tone: code[1] === "0" ? "default" : "error" };

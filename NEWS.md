@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9034
+
+- **Bash 工具卡的结果显示为命令输出，不再是 JSON**。实时回复里 CLI 随 `UserMessage` 发来结构化的 `tool_use_result`（`stdout`、`stderr`、`interrupted`、`isImage`、`bashEditDiff` 等），8 月起 `.claude_user_tool_results()` 优先用它，前端 Bash 卡没有对应视图，于是按 JSON 显示；历史里只有转录的文本，所以只有实时回复是 JSON。与 ClaudeAgentSDK 0.3.1 无关（0.2.5.9002 与 0.3.1 解析 `tool_use_result` 的代码相同）。
+  - 前端：Bash 结果用等宽字体显示，stdout 与 stderr 分开，stderr 用浅色；退出码（`Exit code N`）、interrupted、后台任务、图片输出显示成小标签；没有输出显示 “(no output)”。接受字符串、text 块数组和结构化对象三种形状（`srcjs/tool-views/bash-result.ts`）。标题行摘要也认结构化结果。
+  - R：Bash 的结构化结果只保留输出字段（`.claude_bash_tool_result()`），stdout + stderr 超过懒加载阈值（`shinyAssistantUI.lazy_tool_result_threshold_bytes`，默认 64 KB）时改用文本，沿用原来的懒加载与截断规则（原来超过 1 MB 时整块被换成 “UI preview omitted”）。Read（文本）、Edit、Write、Grep、Glob、WebFetch、WebSearch 的结构化结果原来也按 JSON 显示（Edit/Write 还带着整份 `originalFile`），现在改用工具结果文本，和历史一致；Edit 行号恢复仍用结构化结果。TaskCreate、Agent、SendMessage 等依赖结构化结果的工具不变。
+  - 历史：索引读取转录时只留下 Bash 的 `toolUseResult` 输出字段，重开对话后同样分开显示 stdout 与 stderr；转录里没有该字段时显示文本。
+- 测试：`srcjs/tool-views/bash-result.test.ts`、`srcjs/shiny-tool-result.bash.test.tsx`、`srcjs/runtime.test.tsx`、`srcjs/tool-ui/tool-header.test.ts`、`tests/testthat/test-bash-result-view.R`；门禁 `verify_bash_result.R`（假 CLI `fixtures/claude_bash_result.py`，实时一轮 + 从转录重开）。
+
 # shinyAssistantUI 0.5.8.9033
 
 - **每轮 “Changed” 文件卡里的长路径不再把按钮挤出卡片**。项目外的文件显示绝对路径，原来单文件卡是可换行的 flex（9020 引入），路径过长时整行被截在右边，打开抽屉后 “+N −N” 和 “Preview ↗” 被挤出卡片，关掉抽屉时 Preview 掉到下一行。现在文件行是单行：文件名/路径占满剩余宽度（flex-1、min-w-0、不换行），计数和 Preview 不收缩、不换行。

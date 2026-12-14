@@ -556,6 +556,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         isError={isError}
                         annotations={ann}
                         objectFields={objectFields}
+                        toolName={toolName} failed={cardFailed}
                       />
                     ) : fullResult.error ? (
                       <p role="alert" className="text-destructive text-xs">{fullResult.error}</p>
@@ -594,6 +595,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         isError={isError}
                         annotations={ann}
                         objectFields={objectFields}
+                        toolName={toolName} failed={cardFailed}
                       />
                     )}
                     {lazyResult.snapshot.loading && (
@@ -602,10 +604,10 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                   </div>
                 ) : toolName === "SendMessage" && !isError ? (
                   <SendMessageResult result={result}>
-                    <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} />
+                    <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} toolName={toolName} failed={cardFailed} />
                   </SendMessageResult>
                 ) : (
-                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann}
+                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} toolName={toolName} failed={cardFailed}
                     objectFields={objectFields} />
                 )}
               </div>

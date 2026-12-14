@@ -5465,3 +5465,44 @@ describe("Plan 209: a blank new chat is reused, not stacked", () => {
     expect(blankRows(result)).toHaveLength(1);
   });
 });
+
+describe("useShinyRuntime — Bash result shapes (0.5.8.9034)", () => {
+  const bash = { stdout: "out", stderr: "err", interrupted: false, isImage: false };
+
+  it("live tool-result keeps the structured Bash result as an object", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("run it");
+      await result.current.runtime.thread.composer.send();
+    });
+    const tid = currentThreadId(result);
+    await fireR("tool-call", { toolCallId: "live-bash", toolName: "Bash", args: { command: "x" },
+      argsText: "{\"command\":\"x\"}", threadId: tid });
+    await fireR("tool-result", { toolCallId: "live-bash", result: bash, isError: false, threadId: tid });
+    const tc = messages(result).flatMap((m) => (m.content as any[]) ?? [])
+      .find((p) => p.type === "tool-call" && p.toolCallId === "live-bash");
+    expect(tc.result).toEqual(bash);
+  });
+
+  it("history load keeps string, text-block and structured Bash results unchanged", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "bash-history", title: "Bash history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("bash-history"));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    const shapes: Record<string, unknown> = {
+      "h-str": "plain output", "h-arr": [{ type: "text", text: "block" }], "h-obj": bash,
+    };
+    await fireR("load-thread", {
+      threadId: "bash-history", requestId: request.requestId,
+      messages: Object.entries(shapes).map(([id, value]) => ({
+        id: `m-${id}`, role: "assistant",
+        content: [{ type: "tool-call", toolCallId: id, toolName: "Bash", args: { command: "x" }, result: value }],
+      })),
+    });
+    const parts = messages(result).flatMap((m) => (m.content as any[]) ?? [])
+      .filter((p) => p.type === "tool-call");
+    for (const [id, value] of Object.entries(shapes)) {
+      expect(parts.find((p) => p.toolCallId === id)?.result).toEqual(value);
+    }
+  });
+});
