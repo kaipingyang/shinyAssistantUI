@@ -101,6 +101,59 @@ bench_workspace_real <- function(repo) {
   }
 }
 
+bench_sessions <- function() {
+  cat("[sessions] synthetic: 3 Claude projects x 200 sessions (~300 KB each); Kiro 400 v1 + 400 v2\n")
+  config <- file.path(home, ".claude"); Sys.setenv(CLAUDE_CONFIG_DIR = config)
+  projects <- vapply(1:3, function(i) {
+    p <- file.path(home, sprintf("proj%d", i)); dir.create(p); normalizePath(p)
+  }, character(1))
+  filler <- strrep("y", 3000)
+  for (p in projects) {
+    d <- ClaudeAgentSDK:::.get_project_dir(p); dir.create(d, recursive = TRUE)
+    for (j in 1:200) {
+      id <- sprintf("%08d-0000-4000-8000-%012d", j, match(p, projects))
+      lines <- c(sprintf(paste0('{"type":"user","uuid":"u%d","sessionId":"%s","cwd":"%s",',
+                                '"timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user",',
+                                '"content":"prompt %d"}}'), j, id, p, j),
+                 rep(sprintf('{"type":"assistant","uuid":"a","message":{"content":"%s"}}', filler), 100))
+      writeLines(lines, file.path(d, paste0(id, ".jsonl")))
+    }
+  }
+  kiro_base <- file.path(home, ".kiro", "sessions"); kiro_root <- file.path(kiro_base, "cli")
+  dir.create(kiro_root, recursive = TRUE)
+  state <- strrep("z", 200000)
+  for (j in 1:400) {
+    cwd <- projects[[(j %% 3) + 1L]]
+    writeLines(sprintf(paste0('{"session_id":"v1-%03d","cwd":"%s","created_at":"2026-12-01T10:00:00Z",',
+                              '"updated_at":"2026-12-01T10:00:00Z","title":"t%d","session_state":{"x":"%s"}}'),
+                       j, cwd, j, state), file.path(kiro_root, sprintf("v1-%03d.json", j)))
+    writeLines('{"kind":"Prompt","data":{"content":[{"kind":"text","data":"hi"}]}}',
+               file.path(kiro_root, sprintf("v1-%03d.jsonl", j)))
+    d <- file.path(kiro_base, sprintf("h%d", j %% 7), sprintf("sess_%03d", j)); dir.create(d, recursive = TRUE)
+    writeLines(sprintf(paste0('{"id":"sess_%03d","workspacePaths":["%s"],"createdAt":"2026-12-01T10:00:00Z",',
+                              '"lastModifiedAt":"2026-12-01T10:00:00Z","title":"v2 %d"}'), j, cwd, j),
+               file.path(d, "session.json"))
+    writeLines('{"id":"m","payload":{"type":"user","content":["hi"]}}', file.path(d, "messages.jsonl"))
+  }
+  claude_all <- function() for (p in projects) ns$list_claude_sessions(p, limit = NULL)
+  row("Claude 3 projects, first call", elapsed(claude_all()))
+  row("Claude 3 projects, next call", elapsed(claude_all()))
+  row("Claude 1 project, next call", elapsed(ns$list_claude_sessions(projects[[1L]], limit = NULL)))
+  kiro <- function() ns$list_kiro_sessions(projects[[1L]], root = kiro_root)
+  row("Kiro list (one cwd), first call", elapsed(kiro()))
+  row("Kiro list (one cwd), next call", elapsed(n <- kiro()))
+  cat(sprintf("  kiro rows %d\n", length(n)))
+  # One new session in each store, then list again.
+  writeLines(sprintf(paste0('{"session_id":"v1-new","cwd":"%s","created_at":"2026-12-05T10:00:00Z",',
+                            '"updated_at":"2026-12-05T10:00:00Z","title":"new"}'), projects[[1L]]),
+             file.path(kiro_root, "v1-new.json"))
+  writeLines('{"kind":"Prompt","data":{"content":[{"kind":"text","data":"hi"}]}}',
+             file.path(kiro_root, "v1-new.jsonl"))
+  row("Kiro list after one new session", elapsed(n2 <- kiro()))
+  cat(sprintf("  new Kiro session listed first: %s\n", identical(n2[[1L]]$id, "v1-new")))
+}
+
 if (section %in% c("workspace", "all")) bench_workspace()
+if (section %in% c("sessions", "all")) bench_sessions()
 real_repo <- Sys.getenv("BENCH_REAL_REPO", "")
 if (section %in% c("workspace", "all") && nzchar(real_repo)) bench_workspace_real(real_repo)

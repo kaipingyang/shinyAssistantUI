@@ -7468,8 +7468,10 @@ make_claude_handler <- function(options       = NULL,
 #' @export
 list_claude_sessions <- function(directory = here::here(), limit = 100L,
                                  archived_ids = character()) {
+  # 0.5.8.9026: same result as ClaudeAgentSDK::list_sessions(), with per-file
+  # metadata and worktree caches (R/session-list-cache.R).
   raw <- tryCatch(
-    ClaudeAgentSDK::list_sessions(directory = directory, limit = limit),
+    .claude_list_sessions_cached(directory = directory, limit = limit),
     error = function(e) list()
   )
   sessions <- lapply(raw, function(s) {

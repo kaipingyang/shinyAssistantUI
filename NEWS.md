@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9026
+
+- **会话列表按文件缓存元数据**（`R/session-list-cache.R`）。
+  - Claude：`list_claude_sessions()` 改走 `.claude_list_sessions_cached()`，步骤与 `ClaudeAgentSDK::list_sessions(directory)` 相同、调用 SDK 自己的辅助函数，但每个转录文件解析出的元数据按路径 + 大小 + mtime 缓存，只重读新增或变化的文件；git worktree 列表按仓库 `worktrees` 目录的 mtime 缓存（不在仓库根目录时 30 s），不再每次起 `git worktree list`。辅助函数缺失或签名不同（0.2.5–0.3.x 已核对）时退回 SDK 原函数。新测试逐项比对两者结果（新增/修改/删除、`limit`）。
+  - Kiro：`list_kiro_sessions()` 的 v1（`cli/<id>.json`）与 v2（`<hash>/<id>/session.json`）头部按路径 + 大小 + mtime 缓存（含规范化后的 cwd 与更新时间），只解析新增或变化的头部；转录是否存在用一次向量化 `file.info`；显示标题按头部与转录大小缓存。
+  - 合成数据（3 个项目 × 200 个约 300 KB 的 Claude 会话；Kiro 400 v1 + 400 v2）：Claude 三个项目热调用 3691 ms → 44 ms，单项目 1210 → 15 ms；Kiro 热调用 506 → 58 ms，新增一个会话后 505 → 65 ms 且立即出现。首次调用不变（要读全部文件）。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> sessions`。
+
 # shinyAssistantUI 0.5.8.9025
 
 - **`@` 文件索引：提交后不再同步全量重建**。以前 git HEAD 一变，第一次 `@` 就在主线程上重跑 `git ls-files` 全目录遍历（本仓约 4–9 s），缓存是一个存所有项目的 rds，每次整读整写。现在：
