@@ -1256,7 +1256,7 @@ test_that("idle Assistant content publishes before Result and transient status s
   ))
 
   transcript <- c(transcript, list(list(
-    id = "proactive-mid", role = "assistant",
+    id = "h-proactive-mid", role = "assistant",
     content = list(list(type = "text", text = "background finished; checking log"))
   )))
   queue <- list(
@@ -1268,9 +1268,12 @@ test_that("idle Assistant content publishes before Result and transient status s
     plan91_sdk_message(
       "SystemMessage", subtype = "status", data = list(status = "background-ready")
     ),
+    # 0.5.8.9031: only a row with visible content starts a preview; its id is
+    # what the preview waits to observe.
     plan91_sdk_message(
       "AssistantMessage", session_id = "idle-preview-session",
-      content = list()
+      uuid = "proactive-mid",
+      content = list(list(type = "text", text = "background finished; checking log"))
     )
   )
 
