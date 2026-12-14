@@ -60,13 +60,34 @@
   out
 }
 
+.addin_workspace_block_re <- function() {
+  paste0("(^|/)(",
+         paste(gsub(".", "\\.", .WORKSPACE_BLOCK_DIRS, fixed = TRUE), collapse = "|"),
+         ")(/|$)")
+}
+
+# Index paths must be project-relative, use "/", and stay out of the blocklist.
+.addin_workspace_clean_paths <- function(files, block_re = .addin_workspace_block_re()) {
+  files <- gsub("\\\\", "/", as.character(files))
+  files <- files[nzchar(files) & !grepl("^(?:/|[A-Za-z]:|\\.\\.(?:/|$))", files)]
+  files[!grepl(block_re, files)]
+}
+
 .addin_workspace_index <- function(project, max_files = 10000L) {
-  if (is.null(project) || !dir.exists(project)) return(list())
+  files <- .addin_workspace_files(project, max_files = max_files)
+  if (is.null(files)) return(list())
+  .addin_workspace_index_from_files(files, incomplete = isTRUE(attr(files, "incomplete")))
+}
+
+# 0.5.8.9025: the sorted, unique project-relative file list behind the index
+# (attr `incomplete` when capped). NULL for a missing project. The cache and
+# the search work on this vector; `.addin_workspace_index()` turns it into
+# the list-of-entries shape other callers use.
+.addin_workspace_files <- function(project, max_files = 10000L) {
+  if (is.null(project) || !dir.exists(project)) return(NULL)
   project <- normalizePath(project, mustWork = TRUE)
   # 黑名单正则：git 结果兜底过滤 + 非 git 遍历时剪枝,两处共用。
-  block_re <- paste0("(^|/)(",
-                     paste(gsub(".", "\\.", .WORKSPACE_BLOCK_DIRS, fixed = TRUE), collapse = "|"),
-                     ")(/|$)")
+  block_re <- .addin_workspace_block_re()
 
   files <- NULL
   if (Sys.which("git") != "") {
@@ -96,30 +117,38 @@
   if (is.null(files)) files <- .addin_fs_walk(project, block_re, max_files)
   incomplete <- isTRUE(attr(files, "incomplete"))
 
-  files <- gsub("\\\\", "/", files)
-  files <- files[nzchar(files) & !grepl("^(?:/|[A-Za-z]:|\\.\\.(?:/|$))", files)]
-  files <- files[!grepl(block_re, files)]
+  files <- .addin_workspace_clean_paths(files, block_re)
   if (length(unique(files)) > max_files) incomplete <- TRUE
   files <- utils::head(sort(unique(files)), max(0L, as.integer(max_files)))
+  if (incomplete) attr(files, "incomplete") <- TRUE
+  files
+}
 
-  # 文件夹推导：先收集到 list（避免循环内 c() 的 O(n^2) 累加），最后一次 unique。
-  folder_lists <- lapply(files, function(file) {
-    acc <- character(0)
-    parent <- dirname(file)
-    while (!identical(parent, ".") && nzchar(parent)) {
-      acc <- c(acc, paste0(parent, "/"))
-      next_parent <- dirname(parent)
-      if (identical(next_parent, parent)) break
-      parent <- next_parent
-    }
-    acc
-  })
-  folders <- sort(unique(unlist(folder_lists, use.names = FALSE)))
+# 0.5.8.9025: folders of a file list, derived level by level over unique
+# parents (vectorized dirname): same set and order as the old per-file loop.
+.addin_workspace_folders <- function(files) {
+  levels <- list()
+  current <- unique(dirname(as.character(files)))
+  repeat {
+    current <- current[current != "." & nzchar(current)]
+    if (!length(current)) break
+    levels[[length(levels) + 1L]] <- current
+    parent <- dirname(current)
+    current <- unique(parent[parent != current])
+  }
+  if (!length(levels)) return(character())
+  sort(unique(paste0(unlist(levels, use.names = FALSE), "/")))
+}
+
+# Index entries (folders first, then files) from a sorted, unique file list.
+.addin_workspace_index_from_files <- function(files, incomplete = FALSE,
+                                              folders = .addin_workspace_folders(files)) {
+  files <- as.character(files)
   index <- c(
     lapply(folders, function(path) list(kind = "folder", path = path)),
     lapply(files, function(path) list(kind = "file", path = path))
   )
-  if (incomplete) attr(index, "incomplete") <- TRUE
+  if (isTRUE(incomplete)) attr(index, "incomplete") <- TRUE
   index
 }
 
@@ -164,26 +193,192 @@
   sha <- run_git(c("rev-parse", "--short=8", "HEAD"))
   if (is.null(sha)) NULL else paste0("detached@", sha)
 }
-# 命中直接读，HEAD 变化或非 git 时重建（非 git 不写缓存）。
-.addin_workspace_index_cached <- function(project, cache_path, max_files = 10000L) {
+# 0.5.8.9025: one cache file per project under `cache/workspace-index/`
+# (`.aui_storage_path("workspace_index")`), holding that project's sorted file
+# vector, so a lookup reads only its own project (the old shared rds held
+# every project's entry lists and was read and rewritten whole).
+#
+# Freshness is keyed on git HEAD. When HEAD moved and a cached list exists:
+#   1. the list is updated from `git diff --name-status` between the two
+#      commits (fast; at most `shinyAssistantUI.workspace_incremental_max`
+#      changed paths, default 5000), otherwise the old list stays in use;
+#   2. a full rebuild (it also picks up new untracked and ignored files)
+#      starts in a background Rscript worker. The caller keeps the current list; the next
+#      lookup after the worker exits reads its result. Nothing polls: the
+#      provider checks the worker on its next call.
+# Only a project with no cached list at all builds synchronously (first use),
+# and so does a HEAD change when neither a diff nor a worker is available.
+# Non-git folders are not cached (the bounded pruned walk runs each time).
+.addin_workspace_jobs <- new.env(parent = emptyenv())
+
+.addin_workspace_entry_version <- 2L
+
+.addin_workspace_key <- function(project) {
+  tryCatch(normalizePath(project, winslash = "/", mustWork = FALSE),
+           error = function(e) as.character(project))
+}
+
+.addin_workspace_cache_file <- function(cache_dir, key) {
+  file.path(cache_dir, paste0("ws-", .history_hash_text(key), ".rds"))
+}
+
+.addin_workspace_read_entry <- function(file, key) {
+  if (!file.exists(file)) return(NULL)
+  entry <- tryCatch(readRDS(file), error = function(e) NULL)
+  if (!is.list(entry) || !identical(entry$version, .addin_workspace_entry_version) ||
+      !identical(entry$project, key) || !is.character(entry$head) ||
+      !is.character(entry$files)) return(NULL)
+  if (isTRUE(entry$incomplete)) attr(entry$files, "incomplete") <- TRUE
+  entry
+}
+
+.addin_workspace_write_entry <- function(file, key, head, files) {
+  entry <- list(version = .addin_workspace_entry_version, project = key, head = head,
+                files = as.vector(files), incomplete = isTRUE(attr(files, "incomplete")),
+                built_at = as.numeric(Sys.time()))
+  tryCatch(.atomic_save_rds(entry, file), error = function(e) NULL)
+  invisible(entry)
+}
+
+# Paths added and deleted between two commits (NUL-safe), or NULL when git
+# cannot answer (unknown commit after gc, shallow clone, no git).
+.addin_workspace_git_changes <- function(project, from, to) {
+  if (Sys.which("git") == "" || !is.character(from) || !is.character(to)) return(NULL)
+  out <- tempfile("claude-workspace-diff-", fileext = ".nul")
+  on.exit(unlink(out), add = TRUE)
+  status <- suppressWarnings(tryCatch(
+    system2("git", c("-C", shQuote(project),
+                     "-c", shQuote("safe.directory=*"), "-c", shQuote("core.fsmonitor=false"),
+                     "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+                     shQuote(from), shQuote(to)),
+            stdout = out, stderr = FALSE),
+    error = function(e) 1L
+  ))
+  if (!identical(as.integer(status), 0L)) return(NULL)
+  tokens <- .read_nul_paths(out)
+  if (length(tokens) %% 2L) return(NULL)
+  if (!length(tokens)) return(list(added = character(), deleted = character()))
+  codes <- substr(tokens[c(TRUE, FALSE)], 1L, 1L)
+  paths <- tokens[c(FALSE, TRUE)]
+  list(added = paths[codes %in% c("A", "C", "T", "M")],
+       deleted = paths[codes == "D"])
+}
+
+# Apply commit changes to a cached file list: deleted paths that are gone from
+# the working tree leave, added paths that exist join (modified paths are
+# re-added, a no-op when present).
+.addin_workspace_apply_changes <- function(files, changes, project, max_files = 10000L) {
+  incomplete <- isTRUE(attr(files, "incomplete"))
+  block_re <- .addin_workspace_block_re()
+  gone <- .addin_workspace_clean_paths(changes$deleted, block_re)
+  gone <- gone[!file.exists(file.path(project, gone))]
+  added <- .addin_workspace_clean_paths(changes$added, block_re)
+  added <- added[file.exists(file.path(project, added)) &
+                   !dir.exists(file.path(project, added))]
+  files <- unique(c(setdiff(as.vector(files), gone), added))
+  if (length(files) > max_files) incomplete <- TRUE
+  files <- utils::head(sort(files), max(0L, as.integer(max_files)))
+  if (incomplete) attr(files, "incomplete") <- TRUE
+  files
+}
+
+# Worker body: list the project's files and write its cache entry. HEAD is
+# read before listing, so a commit during the build only makes the next
+# lookup apply that commit's diff.
+.addin_workspace_rebuild_entry <- function(project, file, max_files = 10000L) {
+  key <- .addin_workspace_key(project)
   head <- .addin_git_head(project)
-  key <- tryCatch(normalizePath(project, winslash = "/", mustWork = FALSE),
-                  error = function(e) as.character(project))
-  if (!is.null(head) && file.exists(cache_path)) {
-    store <- tryCatch(readRDS(cache_path), error = function(e) list())
-    entry <- if (is.list(store)) store[[key]] else NULL
-    if (is.list(entry) && identical(entry$head, head) && is.list(entry$index)) {
-      return(entry$index)
-    }
+  files <- .addin_workspace_files(project, max_files = max_files)
+  if (!is.null(head) && !is.null(files)) .addin_workspace_write_entry(file, key, head, files)
+  invisible(length(files))
+}
+
+.addin_workspace_background_available <- function() {
+  requireNamespace("processx", quietly = TRUE)
+}
+
+# A plain `Rscript` child through processx: ~10-25 ms on the main thread, where
+# the first `callr::r_bg()` of a process costs ~170 ms (callr setup). The child
+# gets this session's library paths, so it loads the same package copy.
+.start_addin_workspace_worker <- function(project, file, max_files) {
+  code <- paste(
+    "a <- commandArgs(TRUE)",
+    "if (nzchar(a[[4L]])) pkgload::load_all(a[[4L]], quiet = TRUE, helpers = FALSE, attach_testthat = FALSE)",
+    "invisible(asNamespace('shinyAssistantUI')$.addin_workspace_rebuild_entry(a[[1L]], a[[2L]], as.integer(a[[3L]])))",
+    sep = "; "
+  )
+  rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+  processx::process$new(
+    rscript,
+    c("--vanilla", "-e", code, project, file, as.character(as.integer(max_files)),
+      .history_worker_dev_path() %||% ""),
+    env = c("current", R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)),
+    stdin = NULL, stdout = NULL, stderr = NULL, cleanup = TRUE
+  )
+}
+
+# TRUE while a rebuild worker for `file` runs. A finished worker is forgotten,
+# so the caller reads the entry it wrote.
+.addin_workspace_job_running <- function(file) {
+  job <- get0(file, envir = .addin_workspace_jobs, inherits = FALSE)
+  if (is.null(job)) return(FALSE)
+  alive <- tryCatch(job$is_alive(), error = function(e) FALSE)
+  if (!alive) rm(list = file, envir = .addin_workspace_jobs)
+  alive
+}
+
+.addin_workspace_start_rebuild <- function(project, file, max_files) {
+  if (.addin_workspace_job_running(file) || !isTRUE(.addin_workspace_background_available())) {
+    return(FALSE)
   }
-  index <- .addin_workspace_index(project, max_files = max_files)
-  if (!is.null(head)) {
-    store <- if (file.exists(cache_path)) tryCatch(readRDS(cache_path), error = function(e) list()) else list()
-    if (!is.list(store)) store <- list()
-    store[[key]] <- list(head = head, index = index)
-    tryCatch(.atomic_save_rds(store, cache_path), error = function(e) NULL)
+  process <- tryCatch(.start_addin_workspace_worker(project, file, max_files),
+                      error = function(e) NULL)
+  if (is.null(process)) return(FALSE)
+  assign(file, process, envir = .addin_workspace_jobs)
+  TRUE
+}
+
+# The project's file vector (attr `incomplete`), from cache when possible.
+.addin_workspace_files_cached <- function(project, cache_dir, max_files = 10000L,
+                                          background = TRUE) {
+  head <- .addin_git_head(project)
+  if (is.null(head)) return(.addin_workspace_files(project, max_files = max_files))
+  key <- .addin_workspace_key(project)
+  file <- .addin_workspace_cache_file(cache_dir, key)
+  running <- .addin_workspace_job_running(file)
+  entry <- .addin_workspace_read_entry(file, key)
+  if (is.null(entry)) {
+    files <- .addin_workspace_files(project, max_files = max_files)
+    if (!is.null(files)) .addin_workspace_write_entry(file, key, head, files)
+    return(files)
   }
-  index
+  files <- entry$files
+  if (identical(entry$head, head)) return(files)
+  limit <- suppressWarnings(as.integer(getOption(
+    "shinyAssistantUI.workspace_incremental_max", 5000L))[[1L]])
+  if (is.na(limit) || limit < 0L) limit <- 5000L
+  changes <- .addin_workspace_git_changes(project, entry$head, head)
+  if (!is.null(changes) && length(changes$added) + length(changes$deleted) <= limit) {
+    files <- .addin_workspace_apply_changes(files, changes, project, max_files = max_files)
+    .addin_workspace_write_entry(file, key, head, files)
+  } else {
+    changes <- NULL
+  }
+  if (isTRUE(background) && !running &&
+      !.addin_workspace_start_rebuild(project, file, max_files) && is.null(changes)) {
+    # No worker and no usable diff: a synchronous build is the only correct list.
+    files <- .addin_workspace_files(project, max_files = max_files)
+    if (!is.null(files)) .addin_workspace_write_entry(file, key, head, files)
+  }
+  files
+}
+
+# List-shaped wrapper kept for callers that want index entries.
+.addin_workspace_index_cached <- function(project, cache_dir, max_files = 10000L,
+                                          background = TRUE) {
+  files <- .addin_workspace_files_cached(project, cache_dir, max_files, background)
+  if (is.null(files)) return(list())
+  .addin_workspace_index_from_files(files, incomplete = isTRUE(attr(files, "incomplete")))
 }
 
 .addin_fuzzy_match <- function(needle, haystack) {
@@ -207,85 +402,140 @@
 
 # 确定性 fuzzy 排序：basename prefix/substring > path prefix/substring >
 # subsequence；同分时浅层路径、folder、短路径、字典序优先。
-# 向量化实现（Q1 优化 C+D）：整列小写 + 向量化 startsWith/grepl，fuzzy 只对未命中子集，
-# 去掉 per-item lapply 与 5×vapply 排序，重项目下每次按键的搜索成本大幅下降。
-.addin_workspace_search <- function(index, query = "", kinds = c("file", "folder"), limit = 50L) {
-  query <- tolower(trimws(query %||% ""))
+# 0.5.8.9025: per-index columns (`.addin_workspace_columns()`) are computed once
+# and reused by every keystroke; the subsequence test is one regex over the
+# remaining candidates instead of an R loop per path. Order is unchanged.
+.addin_workspace_columns <- function(index) {
+  ok <- vapply(index, function(x) {
+    is.list(x) && is.character(x$kind) && length(x$kind) == 1L &&
+      is.character(x$path) && length(x$path) == 1L && !is.na(x$path) && nzchar(x$path)
+  }, logical(1))
+  .addin_workspace_columns_for(
+    vapply(index[ok], function(x) x$kind, character(1)),
+    vapply(index[ok], function(x) x$path, character(1))
+  )
+}
+
+# Same columns straight from folder/file vectors (no entry lists).
+.addin_workspace_columns_from_files <- function(files, folders = .addin_workspace_folders(files)) {
+  files <- as.vector(files)
+  .addin_workspace_columns_for(c(rep("folder", length(folders)), rep("file", length(files))),
+                               c(folders, files))
+}
+
+.addin_workspace_columns_for <- function(kind, path) {
+  base <- basename(sub("/$", "", path))
+  # Matching runs on UTF-8 bytes (`useBytes`): marked-UTF-8 strings otherwise
+  # get translated on every keystroke. A substring/subsequence of whole UTF-8
+  # characters matches at character boundaries only, so results are the same.
+  list(kind = kind, path = path, lpath = enc2utf8(tolower(path)), label = base,
+       lbase = enc2utf8(tolower(base)), depth = nchar(gsub("[^/]", "", path)),
+       folder_first = ifelse(kind == "folder", 0L, 1L), width = nchar(path))
+}
+
+# Regex for "needle is a subsequence of the text". Anchored, and each ASCII
+# step is `[^c]*+c` (possessive: jump to the next `c`, never backtrack), which
+# is the greedy leftmost walk of the old loop, so a miss costs one pass over
+# the text. Lazy `.*?` steps (which backtrack) are kept only for non-ASCII
+# characters, whose UTF-8 bytes cannot form a negated byte class.
+.addin_subsequence_pattern <- function(needle) {
+  chars <- strsplit(needle, "", fixed = TRUE)[[1L]]
+  codes <- vapply(chars, function(ch) utf8ToInt(ch)[[1L]], integer(1))
+  ascii <- codes <= 127L
+  literal <- chars
+  escape <- ascii & !grepl("^[A-Za-z0-9]$", chars)
+  literal[escape] <- paste0("\\", chars[escape])
+  steps <- ifelse(ascii, paste0("[^", literal, "]*+", literal), paste0(".*?", literal))
+  paste0("(?s)^", paste(steps, collapse = ""))
+}
+
+.addin_workspace_search <- function(index, query = "", kinds = c("file", "folder"), limit = 50L,
+                                    columns = NULL) {
+  query <- enc2utf8(tolower(trimws(query %||% "")))
   kinds <- intersect(as.character(kinds %||% c("file", "folder")), c("file", "folder"))
   if (!length(kinds)) return(list())
-  cand <- Filter(function(x) is.list(x) && x$kind %in% kinds && nzchar(x$path %||% ""), index)
-  n <- length(cand)
-  if (!n) return(list())
-
-  paths <- vapply(cand, function(x) x$path, character(1))
-  lpath <- tolower(paths)
-  lbase <- tolower(basename(sub("/$", "", paths)))
-  score <- rep(Inf, n)
-
+  columns <- columns %||% .addin_workspace_columns(index)
+  pool <- which(columns$kind %in% kinds)
+  if (!length(pool)) return(list())
+  lbase <- columns$lbase[pool]
+  lpath <- columns$lpath[pool]
+  score <- rep(NA_integer_, length(pool))
   if (!nzchar(query)) {
     score[] <- 0L
   } else {
-    hit <- startsWith(lbase, query);                 score[hit] <- pmin(score[hit], 0L)
-    rem <- is.infinite(score) & grepl(query, lbase, fixed = TRUE); score[rem] <- 1L
-    rem <- is.infinite(score) & startsWith(lpath, query);         score[rem] <- 2L
-    rem <- is.infinite(score) & grepl(query, lpath, fixed = TRUE); score[rem] <- 3L
-    # fuzzy（subsequence）最贵 —— 只对仍未命中的子集逐项算
-    idx_rem <- which(is.infinite(score))
-    if (length(idx_rem)) {
-      fb <- vapply(idx_rem, function(i) .addin_fuzzy_match(query, lbase[i]), logical(1))
-      score[idx_rem[fb]] <- 4L
-      idx_rem2 <- idx_rem[!fb]
-      if (length(idx_rem2)) {
-        fp <- vapply(idx_rem2, function(i) .addin_fuzzy_match(query, lpath[i]), logical(1))
-        score[idx_rem2[fp]] <- 5L
-      }
-    }
+    score[startsWith(lbase, query)] <- 0L
+    rem <- is.na(score); rem[rem] <- grepl(query, lbase[rem], fixed = TRUE, useBytes = TRUE); score[rem] <- 1L
+    rem <- is.na(score); rem[rem] <- startsWith(lpath[rem], query); score[rem] <- 2L
+    rem <- is.na(score); rem[rem] <- grepl(query, lpath[rem], fixed = TRUE, useBytes = TRUE); score[rem] <- 3L
+    pattern <- .addin_subsequence_pattern(query)
+    rem <- is.na(score); rem[rem] <- grepl(pattern, lbase[rem], perl = TRUE, useBytes = TRUE); score[rem] <- 4L
+    rem <- is.na(score); rem[rem] <- grepl(pattern, lpath[rem], perl = TRUE, useBytes = TRUE); score[rem] <- 5L
   }
-
-  keep <- which(is.finite(score))
+  keep <- which(!is.na(score))
   if (!length(keep)) return(list())
-  kpaths <- paths[keep]
-  depth <- nchar(gsub("[^/]", "", kpaths))                 # "/" 个数 = 路径深度（向量化）
-  folder_first <- vapply(cand[keep], function(x) if (identical(x$kind, "folder")) 0L else 1L, integer(1))
-  ord <- order(score[keep], depth, folder_first, nchar(kpaths), tolower(kpaths))
+  rows <- pool[keep]
+  ord <- order(score[keep], columns$depth[rows], columns$folder_first[rows],
+               columns$width[rows], columns$lpath[rows])
   cap <- max(1L, min(100L, as.integer(limit %||% 50L)))
-  sel <- keep[ord][seq_len(min(length(ord), cap))]
+  sel <- rows[ord][seq_len(min(length(ord), cap))]
   lapply(sel, function(i) {
-    x <- cand[[i]]
     list(
-      kind = x$kind,
-      path = x$path,
-      label = basename(sub("/$", "", x$path)),
-      insertText = .addin_mention_insert_text(x$path)
+      kind = columns$kind[[i]],
+      path = columns$path[[i]],
+      label = columns$label[[i]],
+      insertText = .addin_mention_insert_text(columns$path[[i]])
     )
   })
 }
 
 .make_addin_workspace_search_provider <- function(project, cache_path = NULL) {
-  cache_path <- cache_path %||% .aui_storage_path("workspace_cache")
+  cache_dir <- cache_path %||% .aui_storage_path("workspace_index")
   # project 可为字符串（固定）或函数（动态当前工作目录）。每次查询按当前目录取带缓存的索引，
   # 从而工作目录切换后 @mention 搜索自动跟随。
   dir_provider <- if (is.function(project)) project else function() project
   # Q1 优化 A：内存级 memo。同一目录 head_ttl 秒内的连续按键直接复用内存索引，
   # 跳过每键的 git rev-parse 子进程 + readRDS 磁盘反序列化（重项目的主要卡顿源）。
+  # 0.5.8.9025: the memo keeps the file vector and its search columns; the
+  # list-shaped index is built only when `peek_index` asks. While a background
+  # rebuild runs, each call checks the worker (no git) and re-reads the cache
+  # once it has exited.
   memo <- new.env(parent = emptyenv())
   head_ttl <- 5
-  get_index <- function(dir) {
+  get_entry <- function(dir) {
     now <- as.numeric(Sys.time())
     entry <- get0(dir, envir = memo, inherits = FALSE)
-    if (is.list(entry) && (now - entry$checked_at) < head_ttl) return(entry$index)  # 纯内存命中
-    head <- .addin_git_head(dir)
-    if (is.list(entry) && identical(entry$head, head)) {                            # HEAD 未变 → 复用，免 readRDS
-      assign(dir, list(index = entry$index, head = head, checked_at = now), envir = memo)
-      return(entry$index)
+    if (is.list(entry) && isTRUE(entry$pending)) {
+      if (.addin_workspace_job_running(entry$job_file)) return(entry)
+      entry$checked_at <- -Inf   # worker done: take its result now
     }
-    idx <- .addin_workspace_index_cached(dir, cache_path)                            # 真正重建/读盘（少见）
-    assign(dir, list(index = idx, head = head, checked_at = now), envir = memo)
-    idx
+    if (is.list(entry) && (now - entry$checked_at) < head_ttl) return(entry)  # 纯内存命中
+    head <- .addin_git_head(dir)
+    if (is.list(entry) && !isTRUE(entry$pending) && identical(entry$head, head)) {  # HEAD 未变 → 复用
+      entry$checked_at <- now
+      assign(dir, entry, envir = memo)
+      return(entry)
+    }
+    files <- .addin_workspace_files_cached(dir, cache_dir) %||% character()   # 读盘/增量/少见的冷建
+    job_file <- if (is.null(head)) NA_character_ else
+      .addin_workspace_cache_file(cache_dir, .addin_workspace_key(dir))
+    pending <- !is.na(job_file) && .addin_workspace_job_running(job_file)
+    if (is.list(entry) && identical(entry$files, files)) {
+      columns <- entry$columns
+      index <- entry$index
+    } else {
+      folders <- .addin_workspace_folders(files)
+      columns <- .addin_workspace_columns_from_files(files, folders)
+      index <- NULL
+    }
+    entry <- list(files = files, columns = columns, index = index, head = head,
+                  checked_at = now, pending = pending, job_file = job_file)
+    assign(dir, entry, envir = memo)
+    entry
   }
   provider <- function(query = "", kinds = c("file", "folder"), limit = 50L) {
-    index <- get_index(dir_provider())
-    .addin_workspace_search(index, query = query, kinds = kinds, limit = limit)
+    entry <- get_entry(dir_provider())
+    .addin_workspace_search(NULL, query = query, kinds = kinds, limit = limit,
+                            columns = entry$columns)
   }
   # Plan 58：文件点击只能“蹭”已经热过的 @mention 内存索引。这个 accessor
   # 绝不调用 get_index()/git/readRDS/BFS；冷 cwd 返回 NULL，避免文件夹黑洞负优化。
@@ -293,7 +543,16 @@
     dir <- dir_provider()
     if (is.null(dir) || length(dir) != 1L || !nzchar(dir)) return(NULL)
     entry <- get0(dir, envir = memo, inherits = FALSE)
-    if (is.list(entry) && is.list(entry$index)) entry$index else NULL
+    if (!is.list(entry) || !is.character(entry$files)) return(NULL)
+    if (is.null(entry$index)) {
+      files <- entry$files
+      entry$index <- .addin_workspace_index_from_files(
+        files, incomplete = isTRUE(attr(files, "incomplete")),
+        folders = entry$columns$path[entry$columns$kind == "folder"]
+      )
+      assign(dir, entry, envir = memo)
+    }
+    entry$index
   }
   provider
 }

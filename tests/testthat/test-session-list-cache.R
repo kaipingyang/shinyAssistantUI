@@ -1,0 +1,211 @@
+# 0.5.8.9026: cached session lists. Synthetic stores only (temporary
+# CLAUDE_CONFIG_DIR / Kiro roots); nothing reads the real ~/.claude or ~/.kiro.
+
+claude_line <- function(session_id, text, cwd, ts = "2026-12-01T10:00:00.000Z") {
+  sprintf(paste0(
+    '{"type":"user","uuid":"%s-u","sessionId":"%s","cwd":"%s","timestamp":"%s",',
+    '"message":{"role":"user","content":"%s"}}'
+  ), session_id, session_id, cwd, ts, text)
+}
+
+make_claude_store <- function() {
+  config <- tempfile("claude-config-")
+  project <- normalizePath(tempfile("claude-proj-"), mustWork = FALSE)
+  dir.create(project)
+  project <- normalizePath(project)
+  withr::local_envvar(CLAUDE_CONFIG_DIR = config, .local_envir = parent.frame())
+  dir <- ClaudeAgentSDK:::.get_project_dir(project)
+  dir.create(dir, recursive = TRUE)
+  list(config = config, project = project, dir = dir)
+}
+
+write_claude_session <- function(store, id, text, mtime = NULL) {
+  path <- file.path(store$dir, paste0(id, ".jsonl"))
+  writeLines(claude_line(id, text, store$project), path)
+  if (!is.null(mtime)) Sys.setFileTime(path, mtime)
+  path
+}
+
+counting_api <- function() {
+  api <- shinyAssistantUI:::.claude_session_list_api()
+  reads <- new.env()
+  reads$n <- 0L
+  read <- api$.read_session_lite
+  api$.read_session_lite <- function(file_path) {
+    reads$n <- reads$n + 1L
+    read(file_path)
+  }
+  list(api = api, reads = reads)
+}
+
+ids <- function(sessions) vapply(sessions, function(s) s$session_id, character(1))
+
+test_that("cached Claude listing equals ClaudeAgentSDK::list_sessions and rereads only changes", {
+  skip_if_not_installed("ClaudeAgentSDK")
+  skip_if(is.null(shinyAssistantUI:::.claude_session_list_api()), "SDK helpers changed")
+  store <- make_claude_store()
+  a <- "11111111-1111-4111-8111-111111111111"
+  b <- "22222222-2222-4222-8222-222222222222"
+  c <- "33333333-3333-4333-8333-333333333333"
+  write_claude_session(store, a, "first prompt", Sys.time() - 300)
+  write_claude_session(store, b, "second prompt", Sys.time() - 200)
+  writeLines("not a session", file.path(store$dir, "notes.jsonl"))
+  probe <- counting_api()
+
+  first <- shinyAssistantUI:::.claude_list_sessions_cached(store$project, api = probe$api)
+  expect_identical(first, ClaudeAgentSDK::list_sessions(directory = store$project))
+  expect_identical(ids(first), c(b, a))
+  expect_identical(probe$reads$n, 2L)
+
+  again <- shinyAssistantUI:::.claude_list_sessions_cached(store$project, api = probe$api)
+  expect_identical(again, first)
+  expect_identical(probe$reads$n, 2L)          # warm: nothing reread
+
+  write_claude_session(store, c, "third prompt")                       # added
+  writeLines(c(claude_line(a, "first prompt", store$project),
+               claude_line(a, "more text", store$project)),
+             file.path(store$dir, paste0(a, ".jsonl")))                 # modified
+  unlink(file.path(store$dir, paste0(b, ".jsonl")))                    # deleted
+  changed <- shinyAssistantUI:::.claude_list_sessions_cached(store$project, api = probe$api)
+  expect_identical(changed, ClaudeAgentSDK::list_sessions(directory = store$project))
+  expect_setequal(ids(changed), c(a, c))
+  expect_identical(probe$reads$n, 4L)          # only the added and modified files
+
+  limited <- shinyAssistantUI:::.claude_list_sessions_cached(store$project, limit = 1L,
+                                                             api = probe$api)
+  expect_identical(limited, ClaudeAgentSDK::list_sessions(directory = store$project, limit = 1L))
+})
+
+test_that("list_claude_sessions keeps its row shape through the cache", {
+  skip_if_not_installed("ClaudeAgentSDK")
+  store <- make_claude_store()
+  id <- "44444444-4444-4444-8444-444444444444"
+  write_claude_session(store, id, "hello there")
+  rows <- list_claude_sessions(store$project, limit = NULL, archived_ids = id)
+  expect_length(rows, 1L)
+  expect_identical(rows[[1L]]$id, id)
+  expect_identical(rows[[1L]]$preview, "hello there")
+  expect_true(rows[[1L]]$archived)
+})
+
+test_that("worktree list is reused until the repository's worktrees folder changes", {
+  skip_if(Sys.which("git") == "", "git not available")
+  skip_if_not_installed("ClaudeAgentSDK")
+  api <- shinyAssistantUI:::.claude_session_list_api()
+  skip_if(is.null(api))
+  repo <- normalizePath(tempfile("wt-repo-"), mustWork = FALSE)
+  dir.create(repo)
+  q <- function(...) suppressWarnings(system2("git", c("-C", shQuote(repo), ...),
+                                              stdout = FALSE, stderr = FALSE))
+  q("init", "-q"); q("config", "user.email", "t@example.com"); q("config", "user.name", "t")
+  writeLines("x", file.path(repo, "a.R")); q("add", "."); q("commit", "-qm", "one")
+  calls <- 0L
+  real <- api$.get_worktree_paths
+  api$.get_worktree_paths <- function(cwd) { calls <<- calls + 1L; real(cwd) }
+  repo <- api$.canonicalize_path(repo)
+
+  first <- shinyAssistantUI:::.claude_worktree_paths_cached(api, repo)
+  second <- shinyAssistantUI:::.claude_worktree_paths_cached(api, repo)
+  expect_identical(first, second)
+  expect_identical(calls, 1L)
+
+  other <- file.path(dirname(repo), paste0(basename(repo), "-wt"))
+  q("worktree", "add", "-q", shQuote(other))
+  third <- shinyAssistantUI:::.claude_worktree_paths_cached(api, repo)
+  expect_identical(calls, 2L)
+  expect_length(third, 2L)
+  # From inside the linked worktree the common dir is the main repository's.
+  expect_identical(
+    normalizePath(shinyAssistantUI:::.claude_git_common_dir(other)),
+    normalizePath(file.path(repo, ".git"))
+  )
+})
+
+# ---- Kiro ------------------------------------------------------------------
+
+write_kiro_v1 <- function(root, id, cwd, updated, title = NULL, prompt = "hi") {
+  header <- list(session_id = id, cwd = cwd, created_at = updated, updated_at = updated,
+                 session_state = list(blob = strrep("x", 2000)))
+  if (!is.null(title)) header$title <- title
+  writeLines(jsonlite::toJSON(header, auto_unbox = TRUE), file.path(root, paste0(id, ".json")))
+  writeLines(sprintf('{"kind":"Prompt","data":{"content":[{"kind":"text","data":"%s"}]}}', prompt),
+             file.path(root, paste0(id, ".jsonl")))
+}
+
+write_kiro_v2 <- function(base, id, cwd, updated, prompt = "v2 hi") {
+  dir <- file.path(base, "hash1", id)
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  header <- list(id = id, workspacePaths = list(cwd), createdAt = updated,
+                 lastModifiedAt = updated)
+  writeLines(jsonlite::toJSON(header, auto_unbox = TRUE), file.path(dir, "session.json"))
+  writeLines(sprintf('{"id":"m1","payload":{"type":"user","content":["%s"]}}', prompt),
+             file.path(dir, "messages.jsonl"))
+}
+
+make_kiro_store <- function() {
+  base <- tempfile("kiro-sessions-")
+  root <- file.path(base, "cli")
+  dir.create(root, recursive = TRUE)
+  project <- normalizePath(tempfile("kiro-proj-"), mustWork = FALSE)
+  dir.create(project)
+  list(base = base, root = root, project = normalizePath(project))
+}
+
+test_that("Kiro listing reparses only new or changed headers, both stores", {
+  store <- make_kiro_store()
+  write_kiro_v1(store$root, "v1a", store$project, "2026-12-01T10:00:00Z", title = "Alpha")
+  write_kiro_v1(store$root, "v1other", "/somewhere/else", "2026-12-01T11:00:00Z")
+  write_kiro_v2(store$base, "sess_b", store$project, "2026-12-02T10:00:00Z")
+  parsed <- 0L
+  real_v1 <- shinyAssistantUI:::.kiro_read_session_header
+  real_v2 <- shinyAssistantUI:::.kiro_read_v2_header
+  testthat::local_mocked_bindings(
+    .kiro_read_session_header = function(path, ...) { parsed <<- parsed + 1L; real_v1(path, ...) },
+    .kiro_read_v2_header = function(path, ...) { parsed <<- parsed + 1L; real_v2(path, ...) }
+  )
+  first <- shinyAssistantUI:::list_kiro_sessions(store$project, root = store$root)
+  expect_identical(vapply(first, `[[`, character(1), "id"), c("sess_b", "v1a"))
+  expect_identical(first[[2L]]$title, "Alpha")
+  expect_identical(parsed, 3L)
+
+  again <- shinyAssistantUI:::list_kiro_sessions(store$project, root = store$root)
+  expect_identical(again, first)
+  expect_identical(parsed, 3L)                  # warm: no header parsed
+
+  write_kiro_v1(store$root, "v1c", store$project, "2026-12-03T10:00:00Z", title = "Gamma")
+  write_kiro_v1(store$root, "v1a", store$project, "2026-12-04T10:00:00Z", title = "Alpha 2")
+  unlink(file.path(store$base, "hash1", "sess_b"), recursive = TRUE)
+  changed <- shinyAssistantUI:::list_kiro_sessions(store$project, root = store$root)
+  expect_identical(vapply(changed, `[[`, character(1), "id"), c("v1a", "v1c"))
+  expect_identical(changed[[1L]]$title, "Alpha 2")
+  expect_identical(parsed, 5L)                  # only the two written headers
+
+  all <- shinyAssistantUI:::list_kiro_sessions(NULL, root = store$root)
+  expect_setequal(vapply(all, `[[`, character(1), "id"), c("v1a", "v1c", "v1other"))
+  expect_identical(parsed, 5L)
+})
+
+test_that("warm session listing takes < 100 ms (300 Claude + 300 Kiro sessions)", {
+  skip_on_cran()
+  skip_if_not_installed("ClaudeAgentSDK")
+  skip_if(is.null(shinyAssistantUI:::.claude_session_list_api()))
+  claude <- make_claude_store()
+  for (i in seq_len(300)) {
+    id <- sprintf("%08d-0000-4000-8000-%012d", i, i)
+    write_claude_session(claude, id, paste("prompt", i))
+  }
+  kiro <- make_kiro_store()
+  for (i in seq_len(150)) {
+    write_kiro_v1(kiro$root, sprintf("v1-%03d", i), kiro$project, "2026-12-01T10:00:00Z")
+    write_kiro_v2(kiro$base, sprintf("sess_%03d", i), kiro$project, "2026-12-01T10:00:00Z")
+  }
+  list_claude_sessions(claude$project, limit = NULL)
+  shinyAssistantUI:::list_kiro_sessions(kiro$project, root = kiro$root)
+  best <- function(f) min(vapply(1:3, function(i) {
+    start <- proc.time()[["elapsed"]]; f(); proc.time()[["elapsed"]] - start
+  }, numeric(1)))
+  claude_warm <- best(function() list_claude_sessions(claude$project, limit = NULL))
+  kiro_warm <- best(function() shinyAssistantUI:::list_kiro_sessions(kiro$project, root = kiro$root))
+  expect_lt(claude_warm, 0.100, label = sprintf("Claude warm %.0f ms", claude_warm * 1000))
+  expect_lt(kiro_warm, 0.100, label = sprintf("Kiro warm %.0f ms", kiro_warm * 1000))
+})

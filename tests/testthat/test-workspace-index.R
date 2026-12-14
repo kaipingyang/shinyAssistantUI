@@ -79,12 +79,12 @@ test_that("non-git project falls back to a pruned file walk (empty @ index fix)"
 })
 
 test_that("search provider memoizes the index within TTL (no per-keystroke git/readRDS)", {
-  # Q1 优化 A：同一目录连续按键复用内存索引，不重跑 .addin_workspace_index_cached。
+  # Q1 优化 A：同一目录连续按键复用内存索引，不重跑 .addin_workspace_files_cached。
   build_calls <- 0L
   testthat::local_mocked_bindings(
-    .addin_workspace_index_cached = function(project, cache_path, max_files = 10000L) {
+    .addin_workspace_files_cached = function(project, cache_dir, max_files = 10000L) {
       build_calls <<- build_calls + 1L
-      list(list(kind = "file", path = "R/app.R"))
+      "R/app.R"
     }
   )
   provider <- shinyAssistantUI:::.make_addin_workspace_search_provider(
@@ -99,9 +99,9 @@ test_that("search provider memoizes the index within TTL (no per-keystroke git/r
 test_that("workspace provider peek is read-only and never builds a cold index", {
   build_calls <- 0L
   testthat::local_mocked_bindings(
-    .addin_workspace_index_cached = function(project, cache_path, max_files = 10000L) {
+    .addin_workspace_files_cached = function(project, cache_dir, max_files = 10000L) {
       build_calls <<- build_calls + 1L
-      list(list(kind = "file", path = "subfolder/dm.R"))
+      "subfolder/dm.R"
     }
   )
   provider <- shinyAssistantUI:::.make_addin_workspace_search_provider(
@@ -115,5 +115,7 @@ test_that("workspace provider peek is read-only and never builds a cold index", 
 
   provider("dm")
   expect_identical(build_calls, 1L)
-  expect_identical(peek(), list(list(kind = "file", path = "subfolder/dm.R")))
+  expect_identical(peek(), list(list(kind = "folder", path = "subfolder/"),
+                               list(kind = "file", path = "subfolder/dm.R")))
+  expect_identical(build_calls, 1L)
 })

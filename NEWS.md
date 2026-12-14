@@ -1,3 +1,29 @@
+# shinyAssistantUI 0.5.8.9027
+
+- **历史索引不再随 SDK 升级失效**。sidecar 的内容只取决于转录字节和本包自己的解析器（`.history_parse_index_line()` / `.history_content_metadata()` 用 jsonlite 直接解码原始 JSONL，不经 ClaudeAgentSDK；SDK 形状的消息只在读页时由 `.read_claude_index_entries()` 生成），所以有效性改为绑定新常量 `.history_index_parser_schema`（解析器输出变化时手动加一），不再要求 `sdk_version` 完全一致；修订号同样不含 SDK 版本。0.5.8.9027 之前写的 sidecar（修订号含 SDK 版本）在旧公式校验通过后就地改标，不重建。95 MB 转录：SDK 0.2.5 → 0.3.1 后第一次加载 7475 ms → 190 ms。
+- **删除会话不再全量解析转录**：`.session_tool_use_ids()` 有可用（或可追加扩展）的 sidecar 时，从索引里取最新叶子链上助手消息的 tool_use id（与 SDK 返回的消息同一批记录，95 MB 副本上与 SDK 结果逐个相同），没有 sidecar 才走 SDK。20497 ms → 284 ms。
+- **后台建索引失败不再回到主线程同步全量**：worker 失败或起不来时按 5/15/60/300 s（option `shinyAssistantUI.history_index_retry_secs`）退避重试，期间请求直接返回 pending（不读 sidecar），成功后清除记录；同步路径只处理阈值以下的小增量。没有 callr 时改用 processx 起 `Rscript` 子进程；两者都没有才同步建。worker 失败后的那次请求 7479 ms → 14 ms。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> history`（`BENCH_TRANSCRIPT` 指向只读转录副本，否则用合成转录）。
+
+# shinyAssistantUI 0.5.8.9026
+
+- **会话列表按文件缓存元数据**（`R/session-list-cache.R`）。
+  - Claude：`list_claude_sessions()` 改走 `.claude_list_sessions_cached()`，步骤与 `ClaudeAgentSDK::list_sessions(directory)` 相同、调用 SDK 自己的辅助函数，但每个转录文件解析出的元数据按路径 + 大小 + mtime 缓存，只重读新增或变化的文件；git worktree 列表按仓库 `worktrees` 目录的 mtime 缓存（不在仓库根目录时 30 s），不再每次起 `git worktree list`。辅助函数缺失或签名不同（0.2.5–0.3.x 已核对）时退回 SDK 原函数。新测试逐项比对两者结果（新增/修改/删除、`limit`）。
+  - Kiro：`list_kiro_sessions()` 的 v1（`cli/<id>.json`）与 v2（`<hash>/<id>/session.json`）头部按路径 + 大小 + mtime 缓存（含规范化后的 cwd 与更新时间），只解析新增或变化的头部；转录是否存在用一次向量化 `file.info`；显示标题按头部与转录大小缓存。
+  - 合成数据（3 个项目 × 200 个约 300 KB 的 Claude 会话；Kiro 400 v1 + 400 v2）：Claude 三个项目热调用 3691 ms → 44 ms，单项目 1210 → 15 ms；Kiro 热调用 506 → 58 ms，新增一个会话后 505 → 65 ms 且立即出现。首次调用不变（要读全部文件）。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> sessions`。
+
+# shinyAssistantUI 0.5.8.9025
+
+- **`@` 文件索引：提交后不再同步全量重建**。以前 git HEAD 一变，第一次 `@` 就在主线程上重跑 `git ls-files` 全目录遍历（本仓约 4–9 s），缓存是一个存所有项目的 rds，每次整读整写。现在：
+  - 每个项目一个缓存文件 `cache/workspace-index/ws-<hash>.rds`（新存储键 `workspace_index`），只存排好序的文件列表；旧的 `workspace_cache.rds` 不再读写。
+  - HEAD 变化时先用 `git diff --name-status -z` 把两次提交之间的增删套到旧列表上（默认最多 5000 条，option `shinyAssistantUI.workspace_incremental_max`），立即可用；同时在后台 `Rscript` 子进程（processx）里全量重建（补上新的未跟踪/被忽略文件），之后的按键检查子进程是否结束再读结果，没有轮询。只有从没建过索引的项目第一次 `@` 仍同步建。
+  - 本仓实测（只读，缓存设在 HEAD~1）：HEAD 变化后第一次 `@` 1952 ms → 750 ms（其中 git diff 冷缓存约 200 ms），下一次按键 297 ms → 27 ms。
+- **`@` 搜索每键 < 20 ms（10000 条）**。按索引一次算好小写路径/文件名/深度等列，每键只做 `startsWith`、`grepl(fixed)` 和一个子序列正则（锚定、每步 `[^c]*+c` 不回溯，按 UTF-8 字节匹配），不再逐条用 R 循环做模糊匹配。排序规则不变，新测试用旧实现逐条比对结果。合成 10101 条：每键 466 ms → 7 ms（最慢 690 → 17 ms）。
+- 文件夹推导改为按层对去重后的父目录做 `dirname`，结果与原逐文件循环相同；列表形状的索引只在点击文件确认（`peek_index`）时才生成。
+- 后台 worker 启动前判断开发加载改为只看 pkgload 是否已加载：原来 `requireNamespace("pkgload")` 在主线程上约 0.8 s（历史索引 worker 同样受益）。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> workspace`（合成仓库；`BENCH_REAL_REPO` 只读跑真实仓库）。
+
 # shinyAssistantUI 0.5.8.9024
 
 - **长历史下流式输出不再因“本轮改过的文件”重算而卡顿**。回复末尾的文件卡片（`turnSummaries`）和 Files 标签/项目树刷新用的本轮改动（`turnFileChanges`）以前按 messages 数组缓存；但每个流式 chunk 都会生成新数组和新的消息对象，于是每个 chunk 都对已加载的全部消息重算：每个 Edit 跑一遍 LCS 行对比，正文再跑文件名正则，每行的 `turnSummaryFor` 还要倒序扫一遍全部消息。现在：

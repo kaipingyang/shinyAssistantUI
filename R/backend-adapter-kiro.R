@@ -130,30 +130,27 @@
 #' @noRd
 list_kiro_sessions <- function(project = NULL, limit = NULL, cursor = NULL,
                                archived_ids = character(), root = NULL) {
-  dir <- .kiro_sessions_root(root)
-  files <- tryCatch(list.files(dir, pattern = "\\.json$", full.names = TRUE),
-                    error = function(error) character())
   target <- if (is.null(project)) NULL else .kiro_normalize_dir(project)
   # v1 headers (`cli/<id>.json`) and v2 headers (`<hash>/<id>/session.json`,
   # OPT-016); one row per id, the most recently updated copy wins.
-  headers <- c(
-    lapply(files, function(path) tryCatch(.kiro_read_session_header(path), error = function(e) NULL)),
-    lapply(.kiro_v2_header_paths(root), function(path) {
-      tryCatch(.kiro_read_v2_header(path), error = function(e) NULL)
-    })
-  )
+  # 0.5.8.9026: headers come from a memo keyed by path + size + mtime
+  # (`.kiro_cached_headers()`), so only new or changed files are parsed.
+  entries <- Filter(function(entry) {
+    !.kiro_is_subagent_header(entry$header) &&
+      (is.null(target) || identical(entry$cwd, target))
+  }, .kiro_cached_headers(root))
+  # OPT-017: sessions Kiro created but never prompted are not history.
+  has <- .kiro_has_transcripts(lapply(entries, `[[`, "header"))
+  sizes <- attr(has, "sizes")
   rows <- list()
-  for (header in headers) {
-    if (is.null(header) || .kiro_is_subagent_header(header)) next
-    if (!is.null(target) && !identical(.kiro_normalize_dir(header$cwd %||% ""), target)) next
-    # OPT-017: sessions Kiro created but never prompted are not history.
-    if (!.kiro_has_transcript(header)) next
-    updated <- .kiro_epoch_ms(header$updated_at %||% NA_character_)
-    if (is.na(updated)) updated <- .kiro_epoch_ms(header$created_at %||% NA_character_)
+  for (i in which(has)) {
+    entry <- entries[[i]]
+    header <- entry$header
+    updated <- entry$updated
     sort_key <- if (is.na(updated)) -Inf else updated
     previous <- rows[[header$session_id]]
     if (!is.null(previous) && previous$.sort >= sort_key) next
-    display <- .kiro_session_display(header)
+    display <- .kiro_session_display_cached(entry, sizes[[i]])
     rows[[header$session_id]] <- list(
       id = header$session_id,
       title = display$title,
