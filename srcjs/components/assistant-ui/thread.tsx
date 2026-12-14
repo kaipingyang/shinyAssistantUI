@@ -1034,11 +1034,11 @@ const ShinyUsageFooter: FC = () => {
   if (usage.durationMs != null) parts.push(`${(usage.durationMs / 1000).toFixed(1)}s`);
   return (
     <div
-      className="aui-usage-footer ms-auto flex shrink-0 items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground"
+      className="aui-usage-footer ms-auto flex min-w-0 shrink items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground"
       data-slot="aui_usage_footer"
       data-cost-usd={usage.costUsd ?? ""}
     >
-      <span>{parts.join(" · ")}</span>
+      <span className="truncate" title={parts.join(" · ")}>{parts.join(" · ")}</span>
     </div>
   );
 };
@@ -1094,9 +1094,12 @@ export const ProjectPathFooter: FC<{ path?: string }> = ({ path }) => {
       {copied ? (
         <span data-slot="aui_project_path_copied">Copied</span>
       ) : (
-        <span className="flex min-w-0">
-          <span className="truncate" dir="ltr">{parent}</span>
-          <span className="shrink-0">{name}</span>
+        <span className="flex min-w-0" data-slot="aui_project_path_text">
+          {/* The parent path gives way first; the folder name truncates only
+              once the parent is gone, so it never spills over the entries
+              on the right (0.5.8.9022). */}
+          <span className="min-w-0 truncate" dir="ltr">{parent}</span>
+          <span className="max-w-full shrink-0 truncate">{name}</span>
         </span>
       )}
     </button>
@@ -1124,14 +1127,16 @@ const ShinyComposerMetaFooter: FC = () => {
     <div
       data-slot="aui_composer_meta_footer"
       data-layout="inline"
-      className="flex min-h-5 items-center justify-between gap-3 px-1"
+      className="flex min-h-5 items-center justify-between gap-x-3 gap-y-0.5 px-1 @max-[360px]:flex-wrap"
     >
-      <div className="flex min-w-0 items-center gap-3" data-slot="aui_composer_meta_location">
+      {/* Location shrinks (path truncates); the status entries keep their
+          width and wrap to a second line on very narrow panes. */}
+      <div className="flex min-w-[min(6rem,40%)] shrink items-center gap-3" data-slot="aui_composer_meta_location">
         <ShinyProjectPathFooter />
         <ShinyGitBranchFooter />
       </div>
       <ShinyServiceReadyLine />
-      <div className="ms-auto flex shrink-0 items-center gap-2" data-slot="aui_composer_meta_status">
+      <div className="ms-auto flex min-w-0 shrink-[0.25] items-center gap-2 @max-[360px]:shrink" data-slot="aui_composer_meta_status">
         <ShinyArtifactsStatus />
         <ShinyMcpStatus />
         <ShinyUsageFooter />

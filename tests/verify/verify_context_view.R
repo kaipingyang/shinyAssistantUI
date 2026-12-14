@@ -10,7 +10,8 @@
 # threshold marker; category table; Messages / Memory files / MCP tools lists with per-tool
 # rows; cost card with cache chips; per-turn history); Normal / Warning / Critical from
 # used ÷ auto-compact threshold with "Nk left" labels; the popover's Compact button runs
-# the existing /compact action; 1280 px and 420 px screenshots.
+# the existing /compact action; 1280 px and 420 px screenshots; the status line under the
+# composer has no overlapping entries at 1280 / 520 / 420 / 360 px (0.5.8.9022).
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x
@@ -227,6 +228,36 @@ chk("420 px: drawer Context tab opens", waitf(paste0(drawer, "?.dataset.tab==='c
 chk("420 px: drawer has no sideways scrolling", isTRUE(ev(paste0(
   "(()=>{const t=document.querySelector('[data-slot=aui_context_tab]');return !!t&&t.scrollWidth<=t.clientWidth+1})()"))))
 shot("06-drawer-420")
+
+# 0.5.8.9022: the status line under the composer never overlaps. The project path
+# truncates; MCP and cost/tokens keep their place and wrap below ~360 px.
+ev("document.querySelector('[data-slot=aui_inspector_close]')?.click(); true"); Sys.sleep(0.5)
+status_line_js <- paste0(
+  "(()=>{const f=document.querySelector('[data-slot=aui_composer_meta_footer]');if(!f)return null;",
+  "const els=[...f.querySelectorAll('[data-slot=aui_project_path_text],[data-slot=aui_git_branch],[data-slot=aui_service_status]'),",
+  "...(f.querySelector('[data-slot=aui_composer_meta_status]')?.children||[])];",
+  "const fr=f.getBoundingClientRect();",
+  "const rs=els.map(e=>{const r=e.getBoundingClientRect();return {slot:e.dataset.slot||e.className.split(' ')[0],l:r.left,r:r.right,t:r.top,b:r.bottom,w:r.width}}).filter(r=>r.w>0);",
+  "const hit=[];for(let i=0;i<rs.length;i++)for(let j=i+1;j<rs.length;j++){const a=rs[i],c=rs[j];",
+  "if(a.l<c.r-0.5&&c.l<a.r-0.5&&a.t<c.b-0.5&&c.t<a.b-0.5)hit.push(a.slot+'/'+c.slot)}",
+  "const out=rs.filter(r=>r.l<fr.left-0.5||r.r>fr.right+0.5).map(r=>r.slot);",
+  "const p=f.querySelector('[data-slot=aui_project_path]')?.getBoundingClientRect();",
+  "const pt=f.querySelector('[data-slot=aui_project_path_text]')?.getBoundingClientRect();",
+  "const spill=!!(p&&pt&&pt.right>p.right+0.5);",
+  "const cs=rs.map(r=>(r.t+r.b)/2).sort((x,y)=>x-y);let lines=cs.length?1:0;for(let i=1;i<cs.length;i++)if(cs[i]-cs[i-1]>8)lines++;",
+  "const nm=f.querySelector('[data-slot=aui_project_path_text]')?.lastElementChild?.getBoundingClientRect().width||0;",
+  "return {n:rs.length,name:Math.round(nm),hit,out,spill,lines,mcp:!!f.querySelector('[data-slot=aui_mcp_status],.aui-status-entry')}})()")
+for (w in c(1280L, 520L, 420L, 360L)) {
+  b$Emulation$setDeviceMetricsOverride(width = w, height = 860L, deviceScaleFactor = 1, mobile = FALSE)
+  Sys.sleep(0.8)
+  r <- ev(status_line_js)
+  detail <- as.character(toJSON(r, auto_unbox = TRUE))
+  chk(sprintf("%d px: status line entries never overlap", w),
+      is.list(r) && r$n >= 3 && isTRUE(r$mcp) && !length(r$hit) && !length(r$out) && !isTRUE(r$spill), detail)
+  if (w >= 420L) chk(sprintf("%d px: status line stays on one line", w), is.list(r) && identical(as.integer(r$lines), 1L), detail)
+  chk(sprintf("%d px: folder name keeps at least 60 px", w), is.list(r) && isTRUE(r$name >= 60), detail)
+  shot(sprintf("07-status-line-%d", w))
+}
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) {
