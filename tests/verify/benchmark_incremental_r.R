@@ -153,7 +153,57 @@ bench_sessions <- function() {
   cat(sprintf("  new Kiro session listed first: %s\n", identical(n2[[1L]]$id, "v1-new")))
 }
 
+# BENCH_TRANSCRIPT: a large Claude transcript to read (read-only; it is only
+# symlinked into the temporary HOME). Without it a ~60 MB synthetic one is used.
+bench_history <- function() {
+  transcript <- Sys.getenv("BENCH_TRANSCRIPT", "")
+  if (!nzchar(transcript)) {
+    transcript <- file.path(home, "synthetic.jsonl")
+    filler <- strrep("w", 6000)
+    con <- file(transcript, "wb")
+    parent <- NULL
+    for (i in 1:5000) {
+      u <- sprintf("u%05d", i); a <- sprintf("a%05d", i)
+      lines <- c(
+        jsonlite::toJSON(list(type = "user", uuid = u, parentUuid = parent, sessionId = "s",
+                              message = list(role = "user", content = paste("q", i))),
+                         auto_unbox = TRUE, null = "null"),
+        jsonlite::toJSON(list(type = "assistant", uuid = a, parentUuid = u, sessionId = "s",
+                              message = list(role = "assistant", content = list(
+                                list(type = "tool_use", id = paste0("t", i), name = "Read",
+                                     input = list(x = filler))))),
+                         auto_unbox = TRUE, null = "null"))
+      writeBin(charToRaw(paste0(paste(lines, collapse = "\n"), "\n")), con)
+      parent <- a
+    }
+    close(con)
+  }
+  cat(sprintf("[history] transcript %.0f MB\n", file.size(transcript) / 2^20))
+  config <- file.path(home, ".claude"); Sys.setenv(CLAUDE_CONFIG_DIR = config)
+  project <- file.path(home, "hproj"); dir.create(project); project <- normalizePath(project)
+  pdir <- ClaudeAgentSDK:::.get_project_dir(project); dir.create(pdir, recursive = TRUE)
+  session_id <- "99999999-9999-4999-8999-999999999999"
+  path <- file.path(pdir, paste0(session_id, ".jsonl"))
+  file.symlink(normalizePath(transcript), path)
+  root <- file.path(home, "hidx"); options(shinyAssistantUI.history_index_dir = root)
+  row("full index build", elapsed(ns$.load_claude_history_index(path, root, "0.2.5")))
+  row("load, same SDK version", elapsed(ns$.load_claude_history_index(path, root, "0.2.5")))
+  row("load after SDK upgrade (0.2.5 -> 0.3.1)",
+      elapsed(ns$.load_claude_history_index(path, root, "0.3.1")))
+  row("tool_use ids before delete", elapsed(ids <- ns$.session_tool_use_ids(session_id, project)))
+  cat(sprintf("  tool_use ids %d\n", length(ids)))
+  # Worker failure on a first build (no sidecar): the old code built synchronously.
+  unlink(root, recursive = TRUE)
+  options(shinyAssistantUI.history_index_background_bytes = 1)
+  dead <- list(is_alive = function() FALSE, get_result = function() stop("crashed"))
+  assignInNamespace(".start_history_index_worker", function(...) dead, "shinyAssistantUI")
+  ns$.request_claude_history_index(path, root, "0.3.1")
+  row("request after the worker failed", elapsed(r <- ns$.request_claude_history_index(path, root, "0.3.1")))
+  cat(sprintf("  state %s\n", r$state))
+}
+
 if (section %in% c("workspace", "all")) bench_workspace()
+if (section %in% c("history", "all")) bench_history()
 if (section %in% c("sessions", "all")) bench_sessions()
 real_repo <- Sys.getenv("BENCH_REAL_REPO", "")
 if (section %in% c("workspace", "all") && nzchar(real_repo)) bench_workspace_real(real_repo)

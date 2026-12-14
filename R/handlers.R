@@ -492,7 +492,15 @@
   invisible(NULL)
 }
 # 读某 session 的所有 tool_use id(删除前调用,此时 transcript 还在)。
+# 0.5.8.9027: a valid (or appendable) history sidecar already lists every
+# record's tool_use ids, so deleting a large session no longer runs the SDK's
+# full parse (~20 s for a 95 MB transcript). Ids are taken from the same
+# records the SDK returns (the chain of the latest leaf, assistant messages).
+# Without a usable sidecar the SDK parse below still runs.
 .session_tool_use_ids <- function(session_id, directory = NULL) {
+  indexed <- tryCatch(.session_tool_use_ids_indexed(session_id, directory),
+                      error = function(e) NULL)
+  if (is.character(indexed)) return(indexed)
   msgs <- tryCatch(
     .get_claude_session_messages(session_id, directory = directory),
     error = function(e) list()
@@ -509,6 +517,26 @@
     }
   }
   unique(ids)
+}
+
+.session_tool_use_ids_indexed <- function(session_id, directory = NULL,
+                                          cache_root = .claude_history_cache_root()) {
+  capability <- .claude_history_index_capability()
+  if (!isTRUE(capability$ok)) return(NULL)
+  path <- capability$finder(session_id, directory)
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !file.exists(path)) return(NULL)
+  source <- .claude_history_source(path)
+  sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  cached <- .history_index_upgrade(.read_history_sidecar(sidecar))
+  index <- if (.history_index_valid(cached, source)) cached else
+    .extend_claude_history_index(cached, source, capability$version)
+  if (!is.list(index)) return(NULL)
+  # Same records as the SDK's messages: the chain of the latest leaf.
+  chain <- index$entries[.claude_index_chain_positions(.history_index_columns_for(index))]
+  ids <- unlist(lapply(chain, function(entry) {
+    if (identical(entry$type, "assistant")) entry$tool_uses else NULL
+  }), use.names = FALSE)
+  unique(as.character(ids %||% character(0)))
 }
 
 # ── 权限模式切换策略 ─────────────────────────────────────────────────────────

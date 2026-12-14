@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.8.9027
+
+- **历史索引不再随 SDK 升级失效**。sidecar 的内容只取决于转录字节和本包自己的解析器（`.history_parse_index_line()` / `.history_content_metadata()` 用 jsonlite 直接解码原始 JSONL，不经 ClaudeAgentSDK；SDK 形状的消息只在读页时由 `.read_claude_index_entries()` 生成），所以有效性改为绑定新常量 `.history_index_parser_schema`（解析器输出变化时手动加一），不再要求 `sdk_version` 完全一致；修订号同样不含 SDK 版本。0.5.8.9027 之前写的 sidecar（修订号含 SDK 版本）在旧公式校验通过后就地改标，不重建。95 MB 转录：SDK 0.2.5 → 0.3.1 后第一次加载 7475 ms → 190 ms。
+- **删除会话不再全量解析转录**：`.session_tool_use_ids()` 有可用（或可追加扩展）的 sidecar 时，从索引里取最新叶子链上助手消息的 tool_use id（与 SDK 返回的消息同一批记录，95 MB 副本上与 SDK 结果逐个相同），没有 sidecar 才走 SDK。20497 ms → 284 ms。
+- **后台建索引失败不再回到主线程同步全量**：worker 失败或起不来时按 5/15/60/300 s（option `shinyAssistantUI.history_index_retry_secs`）退避重试，期间请求直接返回 pending（不读 sidecar），成功后清除记录；同步路径只处理阈值以下的小增量。没有 callr 时改用 processx 起 `Rscript` 子进程；两者都没有才同步建。worker 失败后的那次请求 7479 ms → 14 ms。
+- 基准脚本 `tests/verify/benchmark_incremental_r.R <临时库> history`（`BENCH_TRANSCRIPT` 指向只读转录副本，否则用合成转录）。
+
 # shinyAssistantUI 0.5.8.9026
 
 - **会话列表按文件缓存元数据**（`R/session-list-cache.R`）。
