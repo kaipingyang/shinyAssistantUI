@@ -65,6 +65,8 @@ test_that(".claude_chat_app injects project sessions into the sidebar", {
     make_claude_handler = function(options, cwd_provider = NULL, models = NULL, session_map_path) function(...) NULL,
     load_claude_skills = function(project_dir) list(),
     make_claude_session_loader = function(session_map_path) function(...) NULL,
+    # The support-bundle action depends on a reachable RStudio; keep this test independent of it.
+    .diagnostics_export_capability = function(...) list(available = FALSE),
     .stop_claude_gadget_normally = function() {
       normal_stop_calls <<- normal_stop_calls + 1L
       invisible(NULL)

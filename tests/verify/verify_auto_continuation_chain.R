@@ -2,7 +2,12 @@
 site_library <- "/posit_share/site_library_u/4.4.3"
 if (dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
-project <- "<shared>/shinyAssistantUI"
+# The source tree under test: the one this script lives in (tests/verify/..), not the main checkout.
+script_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+project <- if (length(script_file) == 1L) {
+  normalizePath(file.path(dirname(script_file), "..", ".."), mustWork = TRUE)
+} else normalizePath(getwd(), mustWork = TRUE)
+stopifnot(file.exists(file.path(project, "DESCRIPTION")))
 home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
 expected_version <- unname(read.dcf(file.path(project, "DESCRIPTION"), fields = "Version")[[1L]])
 port <- 9696L
