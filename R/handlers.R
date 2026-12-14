@@ -2836,7 +2836,6 @@ make_ellmer_session_loader <- function(store) {
   state_for <- function(key) {
     get0(key, envir = states, inherits = FALSE)
   }
-
   baseline <- function(thread_id, session_id, project) {
     snapshot <- read_snapshot(thread_id, session_id, project) %||% list()
     key <- key_for(thread_id, session_id, project)
@@ -2855,7 +2854,8 @@ make_ellmer_session_loader <- function(store) {
   reconcile <- function(thread_id, session_id, project, after_run_id,
                         must_advance = FALSE, is_current = function() TRUE,
                         on_complete = function(ok, reason = NULL) invisible(NULL),
-                        watch_updates = FALSE, observed_message_id = NULL) {
+                        watch_updates = FALSE, observed_message_id = NULL,
+                        pending_status = "pending") {
     force(thread_id)
     force(session_id)
     force(project)
@@ -2865,6 +2865,7 @@ make_ellmer_session_loader <- function(store) {
     force(on_complete)
     force(watch_updates)
     force(observed_message_id)
+    force(pending_status)
     key <- key_for(thread_id, session_id, project)
     previous_job <- get0(key, jobs, inherits = FALSE)
     if (is.function(previous_job)) previous_job()
@@ -2888,6 +2889,22 @@ make_ellmer_session_loader <- function(store) {
     last_observed <- is.null(observed_message_id)
     last_advanced <- !isTRUE(must_advance)
     summarized <- FALSE
+    # A cached reader returns the same snapshot object on every unchanged read;
+    # serializing and hashing a multi-MB transcript (~70 ms) on each retry was
+    # the main cost of a quiet wait. identical() returns at once for the same
+    # object and is cheaper than a hash for an equal copy. Held only while this
+    # job runs, so a settled reconciler keeps no snapshot alive.
+    last_snapshot <- NULL
+    last_fingerprint <- NULL
+    fingerprint_of <- function(snapshot) {
+      if (!is.null(last_fingerprint) && identical(last_snapshot, snapshot)) {
+        return(last_fingerprint)
+      }
+      fingerprint <- .claude_transcript_fingerprint(snapshot)
+      last_snapshot <<- snapshot
+      last_fingerprint <<- fingerprint
+      fingerprint
+    }
     duration_us <- function() {
       value <- elapsed(started) * 1e6
       if (length(value) != 1L || !is.finite(value) || value < 0) value <- 0
@@ -2933,6 +2950,8 @@ make_ellmer_session_loader <- function(store) {
       if (!isTRUE(ok)) summarize(outcome)
       settled <<- TRUE
       candidate_fingerprint <<- NULL
+      last_snapshot <<- NULL
+      last_fingerprint <<- NULL
       if (is.function(pending_timer)) pending_timer()
       pending_timer <<- NULL
       if (exists(key, jobs, inherits = FALSE) &&
@@ -2992,7 +3011,7 @@ make_ellmer_session_loader <- function(store) {
           class = c("claude_history_pending", "simpleError", "error", "condition")
         )
         notify(FALSE, reason)
-        deferred("pending", reason)
+        deferred(pending_status, reason)
       }
 
       attempt_count <<- attempt_count + 1
@@ -3010,13 +3029,13 @@ make_ellmer_session_loader <- function(store) {
         if (!notified) {
           reason <- structure(snapshot, class = unique(c("claude_history_pending", class(snapshot))))
           notify(FALSE, reason)
-          deferred("pending", snapshot)
+          deferred(pending_status, snapshot)
         }
         retry_delay <<- min(1, max(quiet_delay, retry_delay * 2))
         schedule_tick(retry_delay)
         return(invisible(NULL))
       }
-      current_fingerprint <- .claude_transcript_fingerprint(snapshot)
+      current_fingerprint <- fingerprint_of(snapshot)
       stable <- !is.null(candidate_fingerprint) &&
         identical(current_fingerprint, candidate_fingerprint)
       candidate_fingerprint <<- current_fingerprint
@@ -4647,6 +4666,12 @@ make_claude_handler <- function(options       = NULL,
             isTRUE(active_turns[[thread_id]]) || !is.function(route$on_status)) {
           return(invisible(NULL))
         }
+        # A preview of a background turn that is still running is not a
+        # completed-history sync; say what is actually happening.
+        if (identical(status, "working")) {
+          route$on_status("background-working", text = "Claude is working in the background\u2026")
+          return(invisible(NULL))
+        }
         text <- if (identical(status, "complete")) NULL else if (identical(status, "pending")) {
           "Synchronizing completed Claude history..."
         } else {
@@ -4854,6 +4879,11 @@ make_claude_handler <- function(options       = NULL,
     record$idle_preview_published <- FALSE
     record$idle_preview_sid <- NULL
     record$idle_preview_message_id <- NULL
+    # Last visible top-level assistant row of the current idle turn, and whether
+    # a background approval made its continuation required. Together they decide
+    # what the terminal reconcile has to see in the transcript.
+    record$idle_last_message_id <- NULL
+    record$idle_needs_continuation <- FALSE
     record$idle_finalizer <- NULL
     record$reconciler <- reconciler
     record$coordinator <- NULL
@@ -4901,6 +4931,7 @@ make_claude_handler <- function(options       = NULL,
         after_run_id = preview_route$last_run_id,
         must_advance = require_advance,
         observed_message_id = record$idle_preview_message_id,
+        pending_status = "working",
         is_current = consumer_guard(thread_id, record),
         on_complete = function(ok, reason = NULL) {
           record$idle_preview_running <- FALSE
@@ -4922,11 +4953,32 @@ make_claude_handler <- function(options       = NULL,
       )
       invisible(NULL)
     }
+    # What the terminal reconcile of an idle turn must see. The last visible
+    # assistant id proves the turn's rows are written; with no visible row and
+    # no approval continuation there is nothing to wait for (thinking and
+    # metadata rows do not change the converted snapshot).
+    idle_terminal_requirement <- function() {
+      observed <- record$idle_last_message_id
+      needs_change <- isTRUE(record$idle_must_advance) &&
+        !isTRUE(record$idle_preview_published)
+      list(
+        must_advance = needs_change &&
+          (isTRUE(record$idle_needs_continuation) || !is.null(observed)),
+        observed = observed
+      )
+    }
     request_idle_preview <- function(message) {
+      # Only a row with visible content (text or a tool call) can be proven to
+      # be in the transcript by its id. A thinking-only row converts to nothing,
+      # so a preview for it would wait for a change that never comes and keep
+      # re-reading until the next preview cancels it.
+      message_id <- .claude_history_message_id(message)
+      if (is.null(message_id)) return(invisible(NULL))
+      record$idle_last_message_id <- message_id
       sid <- message$session_id %||% message$sessionId %||% read_session_id(thread_id)
       if (valid_idle_sid(sid)) record$idle_preview_sid <- as.character(sid[[1L]])
       if (!valid_idle_sid(record$idle_preview_sid)) return(invisible(NULL))
-      record$idle_preview_message_id <- .claude_history_message_id(message)
+      record$idle_preview_message_id <- message_id
       record$idle_preview_requested <- TRUE
       run_idle_preview()
       invisible(NULL)
@@ -5061,6 +5113,7 @@ make_claude_handler <- function(options       = NULL,
             # the approved/denied tool continuation rather than accepting the
             # unchanged baseline snapshot.
             record$idle_must_advance <- TRUE
+            record$idle_needs_continuation <- TRUE
             on_complete()
           }, error = on_failure)
           invisible(NULL)
@@ -5081,6 +5134,7 @@ make_claude_handler <- function(options       = NULL,
         if (.claude_idle_opener(message)) {
           if (!isTRUE(record$idle_must_advance)) {
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
           }
           record$idle_must_advance <- TRUE
         }
@@ -5115,6 +5169,8 @@ make_claude_handler <- function(options       = NULL,
             record$idle_must_advance <- FALSE
             record$idle_preview_requested <- FALSE
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
+            record$idle_needs_continuation <- FALSE
             on_complete()
             return(invisible(NULL))
           }
@@ -5130,6 +5186,8 @@ make_claude_handler <- function(options       = NULL,
             record$idle_must_advance <- FALSE
             record$idle_preview_requested <- FALSE
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
+            record$idle_needs_continuation <- FALSE
             record$reconciler$reconcile(
               thread_id, sid, record$project %||% route$project, route$last_run_id,
               is_current = consumer_guard(thread_id, record), watch_updates = TRUE
@@ -5138,20 +5196,22 @@ make_claude_handler <- function(options       = NULL,
             later::later(function() flush_pending_client_reset(), delay = 0)
             return(invisible(NULL))
           }
-          must_advance <- isTRUE(record$idle_must_advance) &&
-            !isTRUE(record$idle_preview_published)
+          requirement <- idle_terminal_requirement()
           record$reconciler$reconcile(
             thread_id = thread_id,
             session_id = sid,
             project = record$project %||% route$project,
             after_run_id = route$last_run_id,
-            must_advance = must_advance,
+            must_advance = requirement$must_advance,
+            observed_message_id = requirement$observed,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reason = NULL) {
               record$idle_must_advance <- FALSE
               record$idle_preview_requested <- FALSE
               record$idle_preview_published <- FALSE
+              record$idle_last_message_id <- NULL
+              record$idle_needs_continuation <- FALSE
               if (!isTRUE(ok) && !inherits(reason, "claude_history_pending") &&
                   is.function(route$on_status)) {
                 tryCatch(route$on_status(
@@ -5185,6 +5245,8 @@ make_claude_handler <- function(options       = NULL,
           record$idle_must_advance <- FALSE
           record$idle_preview_requested <- FALSE
           record$idle_preview_published <- FALSE
+          record$idle_last_message_id <- NULL
+          record$idle_needs_continuation <- FALSE
           if (is.function(failure_route$on_status)) {
             tryCatch(failure_route$on_status(
               "proactive-error", text = conditionMessage(reason)
@@ -5200,13 +5262,14 @@ make_claude_handler <- function(options       = NULL,
             finish_failure()
             return(invisible(NULL))
           }
+          # A failed or interrupted idle turn may never write more rows; publish
+          # what is there instead of waiting for a change.
           record$reconciler$reconcile(
             thread_id = thread_id,
             session_id = as.character(sid[[1L]]),
             project = record$project %||% failure_route$project,
             after_run_id = failure_route$last_run_id,
-            must_advance = isTRUE(record$idle_must_advance) &&
-              !isTRUE(record$idle_preview_published),
+            must_advance = FALSE,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reconcile_reason = NULL) finish_failure()
@@ -5223,6 +5286,7 @@ make_claude_handler <- function(options       = NULL,
       handle_idle_permission = handle_associated_permission,
       deny_idle_permission = function(message, interrupt = FALSE) {
         record$idle_must_advance <- TRUE
+        record$idle_needs_continuation <- TRUE
         client$deny_tool(
           message$request_id,
           "Denied because no interactive foreground run owns this request",
@@ -6208,6 +6272,9 @@ make_claude_handler <- function(options       = NULL,
     assistant_terminal_resolves_post_tool <- FALSE
     assistant_terminal_force_text <- ""
     assistant_stop_reason    <- NULL
+    # Transcript id of the last visible top-level assistant row of this turn;
+    # the terminal reconcile waits to observe it instead of a changed snapshot.
+    last_visible_message_id  <- NULL
     thinking_content_seen    <- FALSE
     structured_tool_seen     <- FALSE
     tool_result_boundary_seen <- FALSE
@@ -6564,6 +6631,8 @@ make_claude_handler <- function(options       = NULL,
           return("continue")
         }
         assistant_stop_reason <<- msg$stop_reason %||% assistant_stop_reason
+        visible_id <- .claude_history_message_id(msg)
+        if (!is.null(visible_id)) last_visible_message_id <<- visible_id
         assistant_text_so_far <- ""
         message_resolves_post_tool <- FALSE
         message_force_text <- FALSE
@@ -7114,10 +7183,12 @@ make_claude_handler <- function(options       = NULL,
       if (!is.null(terminal_sid) && length(terminal_sid) &&
           !is.na(terminal_sid[[1L]]) && nzchar(as.character(terminal_sid[[1L]]))) {
         terminal_sid <- as.character(terminal_sid[[1L]])
+        # A failed or interrupted turn may stop writing at any point, so its
+        # snapshot need not change; publish whatever is there once stable.
         if (!is.null(terminal_error)) {
           record$reconciler$reconcile(
             thread_id, terminal_sid, record$project, run_id,
-            must_advance = TRUE,
+            must_advance = FALSE,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reason = NULL) invisible(NULL)
@@ -7132,7 +7203,8 @@ make_claude_handler <- function(options       = NULL,
                 session_id = terminal_sid,
                 project = record$project,
                 after_run_id = run_id,
-                must_advance = TRUE,
+                must_advance = !isTRUE(interrupted),
+                observed_message_id = if (!isTRUE(interrupted)) last_visible_message_id else NULL,
                 watch_updates = TRUE,
                 is_current = consumer_guard(thread_id, record),
                 on_complete = function(ok, reason = NULL) {
