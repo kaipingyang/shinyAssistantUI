@@ -212,8 +212,11 @@
 #' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL)`
 #'   returning a list describing a file for the inspector's Files tab (`ok`, `kind`
 #'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
-#'   `truncated`, `dataUri`, or `error`). When supplied, tool cards show a preview
-#'   button next to confirmed file paths. The Claude addin reads project files only.
+#'   `truncated`, `dataUri`, or `error`; optionally `render` (`"html"`,
+#'   `"markdown"`, `"csv"`), `large` (over the render limit: shown as source) and,
+#'   for CSV, `table` (`columns`, `rows`, `shown`, `totalRows`)). When supplied,
+#'   tool cards show a preview button next to confirmed file paths. The Claude
+#'   addin reads project files only.
 #' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
 #'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
 #'   inspector's Project tab. `op = "list"` returns one directory level of the

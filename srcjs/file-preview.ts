@@ -6,9 +6,14 @@ import { turnSegments, type Turn } from "./turn-segments";
 export type FilePreviewScope = { threadId: string; project?: string };
 export type FilePreviewRequest = FilePreviewScope & { version: 1; requestId: string; path: string };
 export type FilePreviewKind = "text" | "image" | "binary" | "too_large";
+/** 0.5.8.9030: how a text file can be rendered (R decides from the extension and size). */
+export type FilePreviewRender = "html" | "markdown" | "csv";
+/** CSV/TSV grid read by R: header, the first rows, and the total when it was cheap to count. */
+export type FilePreviewTable = { columns: string[]; rows: string[][]; shown: number; totalRows?: number };
 export type FilePreviewResult =
   | { ok: true; path: string; resolvedPath: string; kind: FilePreviewKind; content?: string;
-      lines?: number; totalLines?: number; truncated?: boolean; dataUri?: string; bytes?: number }
+      lines?: number; totalLines?: number; truncated?: boolean; dataUri?: string; bytes?: number;
+      render?: FilePreviewRender; large?: boolean; table?: FilePreviewTable }
   | { ok: false; path: string; error: string; detail?: string };
 
 export type DiffLine = { kind: "ctx" | "add" | "del"; text: string };
@@ -220,6 +225,92 @@ export function changedLineNumbers(content: string, written: readonly string[]):
   return out;
 }
 
+// ── 0.5.8.9030: views by file type ──────────────────────────────────────────
+/** The Files tab's views; "changes" only exists for a file this turn wrote. */
+export type FilePreviewView = "rendered" | "source" | "changes";
+const RENDER_KINDS = new Set<FilePreviewRender>(["html", "markdown", "csv"]);
+
+const stringList = (value: unknown): string[] | null => {
+  // R unboxes a one-element vector to a plain string.
+  if (typeof value === "string") return [value];
+  return Array.isArray(value) && value.every((item) => typeof item === "string") ? value as string[] : null;
+};
+
+function parseTable(value: unknown): FilePreviewTable | undefined {
+  if (!record(value)) return undefined;
+  const columns = stringList(value.columns);
+  if (!columns || !Array.isArray(value.rows)) return undefined;
+  const rows: string[][] = [];
+  for (const row of value.rows) {
+    const cells = stringList(row);
+    if (!cells) return undefined;
+    rows.push(cells);
+  }
+  return {
+    columns, rows,
+    shown: typeof value.shown === "number" ? value.shown : rows.length,
+    totalRows: typeof value.totalRows === "number" ? value.totalRows : undefined,
+  };
+}
+
+/** Views the result offers, default first: rendered types and images open rendered. */
+export function previewViews(result: FilePreviewResult | "loading" | undefined, hasChange: boolean): FilePreviewView[] {
+  const views: FilePreviewView[] = [];
+  const ok = result && result !== "loading" && result.ok ? result : null;
+  if (ok?.kind === "image" && ok.dataUri) views.push("rendered");
+  if (ok?.kind === "text") {
+    if (ok.render && !ok.large) views.push("rendered");
+    views.push("source");
+  }
+  if (hasChange) views.push("changes");
+  return views;
+}
+
+/** The requested view when the file offers it, otherwise the type's default. */
+export function resolvePreviewView(requested: FilePreviewView | null | undefined, views: readonly FilePreviewView[]): FilePreviewView | null {
+  if (requested && views.includes(requested)) return requested;
+  return views[0] ?? null;
+}
+
+/** iframe sandbox tokens: nothing by default; scripts only on request; never same-origin. */
+export const htmlSandbox = (allowScripts: boolean): string => (allowScripts ? "allow-scripts" : "");
+
+/**
+ * Shorten a path in the middle to fit `maxWidth` (as measured by `measure`): keep the
+ * root (first two folders of an absolute path, first folder of a relative one) and
+ * the file name, then add back the last folders that still fit.
+ */
+export function middleEllipsis(path: string, maxWidth: number, measure: (text: string) => number): string {
+  if (measure(path) <= maxWidth) return path;
+  const parts = path.split("/");
+  const file = parts[parts.length - 1];
+  if (parts.length < 2) return path;
+  const headEnd = (parts[0] === "" ? 1 : 0) + (parts[0] === "" ? 2 : 1);
+  const fallback = `…/${file}`;
+  if (parts.length - 1 <= headEnd) return fallback;
+  const head = parts.slice(0, headEnd).join("/");
+  let tail = file;
+  for (let i = parts.length - 2; i >= headEnd; i--) {
+    const next = `${parts[i]}/${tail}`;
+    if (measure(`${head}/…/${next}`) > maxWidth) break;
+    tail = next;
+  }
+  const out = `${head}/…/${tail}`;
+  return measure(out) <= maxWidth ? out : fallback;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const count = (n: number) => n.toLocaleString("en-US");
+export function tableRowsLabel(shown: number, total: number | undefined): string {
+  if (total !== undefined && total <= shown) return `${count(total)} ${total === 1 ? "row" : "rows"}`;
+  return total !== undefined ? `Showing first ${count(shown)} of ${count(total)} rows` : `Showing first ${count(shown)} rows`;
+}
+
 // ── request client ──────────────────────────────────────────────────────────
 let clientSequence = 0;
 export type FilePreviewClient = ReturnType<typeof createFilePreviewClient>;
@@ -261,6 +352,9 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
           truncated: data.truncated === true,
           dataUri: typeof data.dataUri === "string" && data.dataUri.startsWith("data:image/") ? data.dataUri : undefined,
           bytes: typeof data.bytes === "number" ? data.bytes : undefined,
+          render: RENDER_KINDS.has(data.render as FilePreviewRender) ? data.render as FilePreviewRender : undefined,
+          large: data.large === true ? true : undefined,
+          table: parseTable(data.table),
         });
       } else {
         entry.resolve({ ok: false, path: entry.path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });
