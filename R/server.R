@@ -209,12 +209,15 @@
 #'   Defaults to checking explicit paths or paths relative to `working_dir` when
 #'   `on_open_file` is supplied. The Claude addin also uses its warm workspace index.
 #'   It must not read file contents or build a recursive index.
-#' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL)`
+#' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL, cursor = NULL)`
 #'   returning a list describing a file for the inspector's Files tab (`ok`, `kind`
 #'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
 #'   `truncated`, `dataUri`, or `error`; optionally `render` (`"html"`,
 #'   `"markdown"`, `"csv"`), `large` (over the render limit: shown as source) and,
-#'   for CSV, `table` (`columns`, `rows`, `shown`, `totalRows`)). When supplied,
+#'   for CSV, `table` (`columns`, `rows`, `shown`, `totalRows`, `nextCursor`)). A
+#'   reader that declares `cursor` also returns later CSV pages: called with the
+#'   `nextCursor` of an earlier reply, it returns `kind = "page"` and `table`
+#'   (`rows`, `shown`, `cursor`, `nextCursor`). When supplied,
 #'   tool cards show a preview button next to confirmed file paths. The Claude
 #'   addin reads project files only.
 #' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
@@ -1665,10 +1668,21 @@ assistantUIServer <- function(id, handler,
         warning("Invalid file-preview request.", call. = FALSE)
         return()
       }
-      result <- tryCatch(
-        .call_compatible_callback(file_preview_reader, list(
-          path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir
-        )),
+      # 0.5.8.9032: `op = "page"` asks for the CSV/TSV rows after byte offset `cursor`.
+      page <- identical(msg$op, "page")
+      if ((!is.null(msg$op) && !page) ||
+          (page && (!is.numeric(msg$cursor) || length(msg$cursor) != 1L || !is.finite(msg$cursor) ||
+                    msg$cursor < 1 || msg$cursor != floor(msg$cursor)))) {
+        warning("Invalid file-preview request.", call. = FALSE)
+        return()
+      }
+      args <- list(path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir)
+      if (page) args$cursor <- as.numeric(msg$cursor)
+      reader_formals <- names(formals(file_preview_reader))
+      result <- if (page && !any(c("cursor", "...") %in% reader_formals)) {
+        list(ok = FALSE, error = "paging_unsupported")
+      } else tryCatch(
+        .call_compatible_callback(file_preview_reader, args),
         error = function(e) list(ok = FALSE, error = "read_failed", detail = conditionMessage(e))
       )
       if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed", detail = "Invalid reader result.")

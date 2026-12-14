@@ -94,13 +94,13 @@ describe("Files tab: other types", () => {
   });
   it("shows CSV as a table with a fixed header and the row count", () => {
     const csv: FilePreviewResult = { ok: true, path: "/p/d.csv", resolvedPath: "/p/d.csv", kind: "text", render: "csv", content: "a,b\n1,2\n",
-      table: { columns: ["a", "b"], rows: [["1", "2"], ["3", "4"]], shown: 2000, totalRows: 48213 } };
+      table: { columns: ["a", "b"], rows: [["1", "2"], ["3", "4"]], shown: 2, totalRows: 48213, nextCursor: 12 } };
     const view = render(tab(stateOf("/p/d.csv", csv)));
     const grid = view.container.querySelector("[data-slot=aui_files_csv]")!;
     expect([...grid.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["#", "a", "b"]);
     expect(grid.querySelector("thead")!.className).toContain("sticky");
-    expect(grid.querySelectorAll("tbody tr")).toHaveLength(2);
-    expect(view.container.textContent).toContain("Showing first 2,000 of 48,213 rows");
+    expect(grid.querySelectorAll("tbody tr[data-row]")).toHaveLength(2);
+    expect(view.container.textContent).toContain("Showing first 2 of 48,213 rows");
   });
   it("does not render a file over the limit: shows the head as source and Open in RStudio", () => {
     const big: FilePreviewResult = { ...(htmlResult() as Extract<FilePreviewResult, { ok: true }>), large: true, truncated: true, bytes: 6.4 * 1024 * 1024, lines: 2, totalLines: 112480, content: "<p>1</p>\n<p>2</p>\n" };

@@ -126,6 +126,61 @@ test_that("assistantUIServer answers file-preview requests by requestId", {
   expect_identical(hits[[1]]$message$content, "x <- 1\n")
 })
 
+test_that("a page request passes the cursor to the reader and checks it", {
+  project <- local_project()
+  writeLines(c("a,b", sprintf("%d,%d", 1:150, 1:150)), file.path(project, "x.csv"))
+  sent <- list()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = function(...) NULL, working_dir = project,
+                      file_preview_reader = function(path, thread_id = NULL, project = NULL, cursor = NULL) {
+                        shinyAssistantUI:::.file_preview_read(path, project, cursor = cursor)
+                      })
+  }, {
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_file_preview = list(
+      version = 1L, requestId = "fp-p", threadId = "t1", project = project, path = "x.csv"))
+    session$flushReact()
+    cursor <- sent[[length(sent)]]$message$table$nextCursor
+    session$setInputs(chat_input_file_preview = list(
+      version = 1L, requestId = "fp-p2", threadId = "t1", project = project, path = "x.csv",
+      op = "page", cursor = cursor))
+    session$flushReact()
+    expect_warning(session$setInputs(chat_input_file_preview = list(
+      version = 1L, requestId = "fp-p3", threadId = "t1", path = "x.csv", op = "page", cursor = "9")),
+      "Invalid file-preview request")
+    expect_warning(session$setInputs(chat_input_file_preview = list(
+      version = 1L, requestId = "fp-p4", threadId = "t1", path = "x.csv", op = "nope")),
+      "Invalid file-preview request")
+  })
+  hits <- Filter(function(x) identical(x$type, "chat_input:file-preview"), sent)
+  expect_length(hits, 2L)
+  expect_identical(hits[[2]]$message$requestId, "fp-p2")
+  expect_identical(hits[[2]]$message$kind, "page")
+  expect_identical(hits[[2]]$message$table$rows[1, ], c("101", "101"))
+})
+
+test_that("a page request to a reader without a cursor argument is answered, not misread", {
+  sent <- list()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = function(...) NULL,
+                      file_preview_reader = function(path, thread_id = NULL, project = NULL) stop("not called"))
+  }, {
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_file_preview = list(
+      version = 1L, requestId = "fp-u", threadId = "t1", path = "x.csv", op = "page", cursor = 10))
+    session$flushReact()
+  })
+  hits <- Filter(function(x) identical(x$type, "chat_input:file-preview"), sent)
+  expect_length(hits, 1L)
+  expect_identical(hits[[1]]$message$error, "paging_unsupported")
+})
+
 test_that("a reader error is sent back, never swallowed", {
   sent <- list()
   shiny::testServer(function(input, output, session) {

@@ -470,12 +470,15 @@ page is reloaded or the Viewer is cleared) keeps running; a page opened
 later shows it. Only Stop or ending the app cancels it. Handlers that do not
 support it keep the previous behaviour (the reply is cancelled).}
 
-\item{file_preview_reader}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
+\item{file_preview_reader}{Optional \verb{function(path, thread_id = NULL, project = NULL, cursor = NULL)}
 returning a list describing a file for the inspector's Files tab (\code{ok}, \code{kind}
 (\code{"text"}, \code{"image"}, \code{"binary"}, \code{"too_large"}), \code{content}, \code{lines},
 \code{truncated}, \code{dataUri}, or \code{error}; optionally \code{render} (\code{"html"},
 \code{"markdown"}, \code{"csv"}), \code{large} (over the render limit: shown as source) and,
-for CSV, \code{table} (\code{columns}, \code{rows}, \code{shown}, \code{totalRows})). When supplied,
+for CSV, \code{table} (\code{columns}, \code{rows}, \code{shown}, \code{totalRows}, \code{nextCursor})). A
+reader that declares \code{cursor} also returns later CSV pages: called with the
+\code{nextCursor} of an earlier reply, it returns \code{kind = "page"} and \code{table}
+(\code{rows}, \code{shown}, \code{cursor}, \code{nextCursor}). When supplied,
 tool cards show a preview button next to confirmed file paths. The Claude
 addin reads project files only.}
 

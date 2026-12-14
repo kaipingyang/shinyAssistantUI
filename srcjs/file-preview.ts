@@ -2,14 +2,22 @@
 // Pure helpers (diffs, per-turn file changes, file type tiles) plus the request
 // client that talks to R (`<id>_file_preview` → `<id>:file-preview`).
 import { turnSegments, type Turn } from "./turn-segments";
+import type { CsvPageResult } from "./csv-preview";
 
 export type FilePreviewScope = { threadId: string; project?: string };
-export type FilePreviewRequest = FilePreviewScope & { version: 1; requestId: string; path: string };
+export type FilePreviewRequest = FilePreviewScope & {
+  version: 1; requestId: string; path: string;
+  /** 0.5.8.9032: "page" asks for the CSV/TSV rows that start at byte offset `cursor`. */
+  op?: "page"; cursor?: number;
+};
 export type FilePreviewKind = "text" | "image" | "binary" | "too_large";
 /** 0.5.8.9030: how a text file can be rendered (R decides from the extension and size). */
 export type FilePreviewRender = "html" | "markdown" | "csv";
-/** CSV/TSV grid read by R: header, the first rows, and the total when it was cheap to count. */
-export type FilePreviewTable = { columns: string[]; rows: string[][]; shown: number; totalRows?: number };
+/**
+ * CSV/TSV grid read by R: header, the first rows, the total when it was cheap to count,
+ * and the cursor of the next page (0.5.8.9032) when the file has more rows.
+ */
+export type FilePreviewTable = { columns: string[]; rows: string[][]; shown: number; totalRows?: number; nextCursor?: number };
 export type FilePreviewResult =
   | { ok: true; path: string; resolvedPath: string; kind: FilePreviewKind; content?: string;
       lines?: number; totalLines?: number; truncated?: boolean; dataUri?: string; bytes?: number;
@@ -236,20 +244,46 @@ const stringList = (value: unknown): string[] | null => {
   return Array.isArray(value) && value.every((item) => typeof item === "string") ? value as string[] : null;
 };
 
-function parseTable(value: unknown): FilePreviewTable | undefined {
-  if (!record(value)) return undefined;
-  const columns = stringList(value.columns);
-  if (!columns || !Array.isArray(value.rows)) return undefined;
+const cursorOf = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+
+function parseRows(value: unknown): string[][] | undefined {
+  // R sends an empty matrix as an empty list (or nothing).
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return undefined;
   const rows: string[][] = [];
-  for (const row of value.rows) {
+  for (const row of value) {
     const cells = stringList(row);
     if (!cells) return undefined;
     rows.push(cells);
   }
+  return rows;
+}
+
+function parseTable(value: unknown): FilePreviewTable | undefined {
+  if (!record(value)) return undefined;
+  const columns = stringList(value.columns);
+  const rows = parseRows(value.rows);
+  if (!columns || !rows) return undefined;
   return {
     columns, rows,
     shown: typeof value.shown === "number" ? value.shown : rows.length,
     totalRows: typeof value.totalRows === "number" ? value.totalRows : undefined,
+    nextCursor: cursorOf(value.nextCursor),
+  };
+}
+
+/** A later CSV page (`kind: "page"`), or an error. */
+export function parseCsvPage(data: unknown): CsvPageResult {
+  if (!record(data)) return { ok: false, error: "read_failed" };
+  if (data.ok !== true) return { ok: false, error: str(data.error) ?? "read_failed" };
+  const table = record(data.table) ? data.table : null;
+  const rows = table ? parseRows(table.rows) : undefined;
+  if (data.kind !== "page" || !table || !rows) return { ok: false, error: "read_failed" };
+  return {
+    ok: true,
+    bytes: typeof data.bytes === "number" ? data.bytes : undefined,
+    page: { rows, nextCursor: cursorOf(table.nextCursor), ...(table.tooLong === true ? { tooLong: true } : {}) },
   };
 }
 
@@ -318,24 +352,48 @@ export type FilePreviewClient = ReturnType<typeof createFilePreviewClient>;
 export function createFilePreviewClient(send: (request: FilePreviewRequest) => void, timeoutMs = 15_000) {
   const clientId = ++clientSequence;
   let sequence = 0;
-  const pending = new Map<string, { resolve: (result: FilePreviewResult) => void; path: string; timer: ReturnType<typeof setTimeout> }>();
+  // Each entry settles its own promise from the reply data (null = failed with `error`).
+  const pending = new Map<string, { finish: (data: Record<string, unknown> | null, error?: string) => void; timer: ReturnType<typeof setTimeout> }>();
+  const ask = (request: Omit<FilePreviewRequest, "version" | "requestId">, finish: (data: Record<string, unknown> | null, error?: string) => void) => {
+    const requestId = `file-preview-${clientId}-${++sequence}`;
+    const timer = setTimeout(() => { pending.delete(requestId); finish(null, "timeout"); }, timeoutMs);
+    pending.set(requestId, { finish, timer });
+    try {
+      send({ version: 1, requestId, ...request });
+    } catch {
+      clearTimeout(timer);
+      pending.delete(requestId);
+      finish(null, "send_failed");
+    }
+  };
+  const scoped = (scope: FilePreviewScope) => ({ threadId: scope.threadId, ...(scope.project ? { project: scope.project } : {}) });
   return {
     request(scope: FilePreviewScope, path: string): Promise<FilePreviewResult> {
-      const requestId = `file-preview-${clientId}-${++sequence}`;
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          pending.delete(requestId);
-          resolve({ ok: false, path, error: "timeout" });
-        }, timeoutMs);
-        pending.set(requestId, { resolve, path, timer });
-        try {
-          send({ version: 1, requestId, threadId: scope.threadId, ...(scope.project ? { project: scope.project } : {}), path });
-        } catch {
-          clearTimeout(timer);
-          pending.delete(requestId);
-          resolve({ ok: false, path, error: "send_failed" });
+      return new Promise((resolve) => ask({ ...scoped(scope), path }, (data, error) => {
+        if (!data) { resolve({ ok: false, path, error: error ?? "read_failed" }); return; }
+        if (data.ok === true && typeof data.resolvedPath === "string" && typeof data.kind === "string") {
+          resolve({
+            ok: true, path, resolvedPath: data.resolvedPath, kind: data.kind as FilePreviewKind,
+            content: str(data.content) ?? undefined,
+            lines: typeof data.lines === "number" ? data.lines : undefined,
+            totalLines: typeof data.totalLines === "number" ? data.totalLines : undefined,
+            truncated: data.truncated === true,
+            dataUri: typeof data.dataUri === "string" && data.dataUri.startsWith("data:image/") ? data.dataUri : undefined,
+            bytes: typeof data.bytes === "number" ? data.bytes : undefined,
+            render: RENDER_KINDS.has(data.render as FilePreviewRender) ? data.render as FilePreviewRender : undefined,
+            large: data.large === true ? true : undefined,
+            table: parseTable(data.table),
+          });
+        } else {
+          resolve({ ok: false, path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });
         }
-      });
+      }));
+    },
+    /** 0.5.8.9032: the CSV/TSV rows that start at `cursor` (a `nextCursor` from R). */
+    requestPage(scope: FilePreviewScope, path: string, cursor: number): Promise<CsvPageResult> {
+      return new Promise((resolve) => ask({ ...scoped(scope), path, op: "page", cursor }, (data, error) => {
+        resolve(data ? parseCsvPage(data) : { ok: false, error: error ?? "read_failed" });
+      }));
     },
     accept(data: unknown) {
       if (!record(data) || typeof data.requestId !== "string") return;
@@ -343,28 +401,13 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
       if (!entry) return;
       pending.delete(data.requestId);
       clearTimeout(entry.timer);
-      if (data.ok === true && typeof data.resolvedPath === "string" && typeof data.kind === "string") {
-        entry.resolve({
-          ok: true, path: entry.path, resolvedPath: data.resolvedPath, kind: data.kind as FilePreviewKind,
-          content: str(data.content) ?? undefined,
-          lines: typeof data.lines === "number" ? data.lines : undefined,
-          totalLines: typeof data.totalLines === "number" ? data.totalLines : undefined,
-          truncated: data.truncated === true,
-          dataUri: typeof data.dataUri === "string" && data.dataUri.startsWith("data:image/") ? data.dataUri : undefined,
-          bytes: typeof data.bytes === "number" ? data.bytes : undefined,
-          render: RENDER_KINDS.has(data.render as FilePreviewRender) ? data.render as FilePreviewRender : undefined,
-          large: data.large === true ? true : undefined,
-          table: parseTable(data.table),
-        });
-      } else {
-        entry.resolve({ ok: false, path: entry.path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });
-      }
+      entry.finish(data);
     },
     clear() {
       for (const [id, entry] of pending) {
         clearTimeout(entry.timer);
-        entry.resolve({ ok: false, path: entry.path, error: "closed" });
         pending.delete(id);
+        entry.finish(null, "closed");
       }
     },
   };

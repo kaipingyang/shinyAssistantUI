@@ -457,7 +457,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             : tab === "project" ? <ProjectTab store={projectTree} scope={projectScope}
                 onPreview={(path) => filePreviewApi.open(path)} />
             : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
-                openRecent={(path) => filePreview.open(path)} canExpand={inspectorMode !== "full"} />
+                openRecent={(path) => filePreview.open(path)} canExpand={inspectorMode !== "full"}
+                loadCsvPage={filePreview.loadCsvPage} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />

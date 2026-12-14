@@ -1016,14 +1016,14 @@
         }
       } else NULL,
       # 0.5.8.9003 (LOCAL-016): the inspector's Files tab reads project files only.
-      file_preview_reader = function(path, thread_id = NULL, project = NULL) {
+      file_preview_reader = function(path, thread_id = NULL, project = NULL, cursor = NULL) {
         target <- project_for(thread_id, project)
         peek <- if (isTRUE(workspace)) {
           function() workspace_index_peek(target)
         } else workspace_index_peek
         .file_preview_read(path, target, resolve = function(path, project) {
           .addin_resolve_file_path(path, project, peek)
-        })
+        }, cursor = cursor)
       },
       # 0.5.8.9011: the inspector's Project tab lists the conversation's project
       # folder one level at a time; its filter reuses the `@` mention index.

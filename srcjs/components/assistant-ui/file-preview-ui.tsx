@@ -22,13 +22,17 @@ import { useResolvedFileReference } from "@/file-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import {
   changedLineNumbers, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
-  previewLanguage, previewViews, resolvePreviewView, tableRowsLabel,
+  previewLanguage, previewViews, resolvePreviewView,
   type FileChange, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
 } from "@/file-preview";
 import {
   buildTurnRows, changedRowFor, isSensitivePath, layoutTurnFiles, mentionedNotChanged, turnTotals,
   type CommandCheck, type TurnFileRow, type TurnSection, type TurnSummary,
 } from "@/turn-files";
+import {
+  CSV_FILTER_DEBOUNCE_MS, CSV_MAX_ROWS, CSV_ROW_HEIGHT, createCsvPager, csvNearBottom, csvRowsLabel, csvWindow, filterCsvRows,
+  type CsvPageResult, type CsvPagerState,
+} from "@/csv-preview";
 
 export type { FilePreviewView } from "@/file-preview";
 export type FilePreviewOpenOptions = { view?: FilePreviewView; change?: FileChange; line?: number };
@@ -45,7 +49,11 @@ export type FilePreviewCurrent = {
   result?: FilePreviewResult | "loading";
 };
 export type FilePreviewState = { current: FilePreviewCurrent | null; recent: string[] };
-type PreviewClientLike = { request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult> };
+type PreviewClientLike = {
+  request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult>;
+  requestPage?: (scope: FilePreviewScope, path: string, cursor: number) => Promise<CsvPageResult>;
+};
+export type LoadCsvPage = (path: string, cursor: number) => Promise<CsvPageResult>;
 
 const RECENT_MAX = 4;
 
@@ -89,7 +97,13 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     changes.current.clear();
     setState({ current: null, recent: [] });
   }, []);
-  return { state, open, setView, reset };
+  // 0.5.8.9032: later CSV/TSV rows, asked for by the grid as the reader scrolls.
+  const loadCsvPage = useCallback<LoadCsvPage>((path, cursor) => {
+    const target = scopeRef.current;
+    if (!client?.requestPage || !target) return Promise.resolve({ ok: false, error: "unavailable" });
+    return client.requestPage(target, path, cursor);
+  }, [client]);
+  return { state, open, setView, reset, loadCsvPage };
 }
 
 // ── small parts ─────────────────────────────────────────────────────────────
@@ -583,35 +597,169 @@ const ImageView: FC<{ path: string; uri: string; bytes?: number }> = ({ path, ur
   );
 };
 
-const CsvGrid: FC<{ table: FilePreviewTable; bytes?: number }> = memo(({ table, bytes }) => (
-  <div data-slot="aui_files_csv" className="text-[12.5px]">
-    <div className="text-muted-foreground flex flex-wrap gap-3 px-3 py-1.5 text-xs tabular-nums">
-      <b className="text-foreground font-semibold">{tableRowsLabel(table.shown, table.totalRows)}</b>
-      <span>{table.columns.length} {table.columns.length === 1 ? "column" : "columns"}</span>
-      {bytes != null && <span>{formatBytes(bytes)}</span>}
+const CSV_ERROR_TEXT: Record<string, string> = {
+  changed: "The file changed on disk; open it again to see current rows.",
+  too_long: "A row is longer than 1 MB, so the rest is not shown.",
+};
+
+/** Debounced copy of `value` (the filter input). */
+function useDebounced<T>(value: T, ms: number): T {
+  const [out, setOut] = useState(value);
+  useEffect(() => {
+    if (Object.is(value, out)) return undefined;
+    const timer = setTimeout(() => setOut(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, out, ms]);
+  return out;
+}
+
+// 0.5.8.9032: windowed grid (only rows in view are in the DOM), fixed header, a
+// filter over the loaded rows, and the next 100 rows asked for near the bottom.
+const CsvGrid: FC<{ path: string; table: FilePreviewTable; bytes?: number; loadPage?: LoadCsvPage }> = ({ path, table, bytes, loadPage }) => {
+  const loadRef = useRef(loadPage);
+  loadRef.current = loadPage;
+  const [, setTick] = useState(0);
+  const pager = useMemo(() => createCsvPager(
+    table,
+    (cursor) => loadRef.current ? loadRef.current(path, cursor) : Promise.resolve({ ok: false, error: "unavailable" }),
+    () => setTick((n) => n + 1),
+    { bytes },
+  ), [table, path, bytes]);
+  useEffect(() => () => pager.dispose(), [pager]);
+  const state: CsvPagerState = pager.state;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(0);
+  const [query, setQuery] = useState("");
+  const [column, setColumn] = useState<number | null>(null);
+  const debounced = useDebounced(query, CSV_FILTER_DEBOUNCE_MS);
+  const matches = useMemo(() => filterCsvRows(state.rows, debounced, column), [state.rows, debounced, column]);
+  const count = matches ? matches.length : state.rows.length;
+  // While a filter is on, a short match list sits "near the bottom" at every scroll
+  // (the scroll reset included), so pages are loaded only with the footer button.
+  const filteringRef = useRef(false);
+  filteringRef.current = matches !== null;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    setViewport(el.clientHeight);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => setViewport(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    // A new filter starts at the top.
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [debounced, column]);
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (!filteringRef.current && csvNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight) && pager.canLoad()) void pager.loadMore();
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => setScrollTop(el.scrollTop));
+  }, [pager]);
+  const { start, end } = csvWindow(scrollTop, viewport, count);
+  // Column widths from the header and the first page, so they do not jump while scrolling.
+  const widths = useMemo(() => {
+    const out: number[] = [];
+    for (let c = 0; c < state.width; c++) {
+      let w = (table.columns[c] ?? "").length;
+      for (let r = 0; r < Math.min(table.rows.length, 100); r++) w = Math.max(w, (table.rows[r][c] ?? "").length);
+      out.push(Math.min(40, Math.max(4, w)) + 2);
+    }
+    return out;
+  }, [table, state.width]);
+  const numberWidth = String(state.rows.length).length + 2;
+  const columns = useMemo(() => Array.from({ length: state.width }, (_, c) => table.columns[c] ?? ""), [table.columns, state.width]);
+  const body: ReactNode[] = [];
+  for (let i = start; i < end; i++) {
+    const index = matches ? matches[i] : i;
+    const row = state.rows[index];
+    body.push(
+      <tr key={index} data-row={index + 1} style={{ height: CSV_ROW_HEIGHT }} className={index % 2 ? "bg-muted/30" : undefined}>
+        <td className="text-muted-foreground/70 px-2 text-end tabular-nums">{index + 1}</td>
+        {columns.map((_, c) => {
+          const cell = row[c] ?? "";
+          return <td key={c} title={cell.length > 40 ? cell : undefined}
+            className="border-border overflow-hidden border-s px-2 text-ellipsis whitespace-nowrap">{cell}</td>;
+        })}
+      </tr>,
+    );
+  }
+  const canLoad = pager.canLoad();
+  return (
+    <div data-slot="aui_files_csv" className="absolute inset-0 flex flex-col text-[12.5px]">
+      <div className="text-muted-foreground flex flex-wrap gap-3 px-3 pt-1.5 text-xs tabular-nums">
+        <b data-slot="aui_files_csv_rows" className="text-foreground font-semibold">{csvRowsLabel(state, table.totalRows)}</b>
+        <span>{columns.length} {columns.length === 1 ? "column" : "columns"}</span>
+        {bytes != null && <span>{formatBytes(bytes)}</span>}
+      </div>
+      <div className="flex items-center gap-2 px-3 py-1.5">
+        <input type="search" data-slot="aui_files_csv_filter" aria-label="Filter loaded rows" placeholder="Filter loaded rows"
+          value={query} onChange={(event) => setQuery(event.target.value)}
+          className="border-border bg-background min-w-0 flex-1 rounded-md border px-2 py-0.5 text-xs" />
+        <select data-slot="aui_files_csv_column" aria-label="Filter column" value={column === null ? "" : String(column)}
+          onChange={(event) => setColumn(event.target.value === "" ? null : Number(event.target.value))}
+          className="border-border bg-background max-w-[40%] rounded-md border px-1 py-0.5 text-xs">
+          <option value="">All columns</option>
+          {columns.map((name, c) => <option key={c} value={c}>{name || `Column ${c + 1}`}</option>)}
+        </select>
+      </div>
+      {matches && (
+        <p data-slot="aui_files_csv_filtering" className="text-muted-foreground px-3 pb-1 text-xs tabular-nums">
+          Filtering {state.rows.length.toLocaleString("en-US")} loaded rows: {matches.length.toLocaleString("en-US")} {matches.length === 1 ? "match" : "matches"}.
+          {state.done ? "" : " Rows not loaded yet are not searched."}
+        </p>
+      )}
+      <div ref={scrollRef} data-slot="aui_files_csv_scroll" onScroll={onScroll} className="min-h-0 flex-1 overflow-auto">
+        <table className="border-separate border-spacing-0 font-mono text-xs" style={{ tableLayout: "fixed", width: `${numberWidth + widths.reduce((a, b) => a + b, 0)}ch`, minWidth: "100%" }}>
+          <colgroup>
+            <col style={{ width: `${numberWidth}ch` }} />
+            {widths.map((w, c) => <col key={c} style={{ width: `${w}ch` }} />)}
+          </colgroup>
+          <thead className="bg-muted sticky top-0 z-10">
+            <tr>
+              <th className="border-border text-muted-foreground border-b px-2 py-1 text-end font-normal">#</th>
+              {columns.map((name, i) => (
+                <th key={i} title={name} className="border-border overflow-hidden border-b border-s px-2 py-1 text-start font-semibold text-ellipsis whitespace-nowrap">{name}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {start > 0 && <tr aria-hidden="true" data-slot="aui_files_csv_spacer" style={{ height: start * CSV_ROW_HEIGHT }} />}
+            {body}
+            {end < count && <tr aria-hidden="true" data-slot="aui_files_csv_spacer" style={{ height: (count - end) * CSV_ROW_HEIGHT }} />}
+          </tbody>
+        </table>
+        <div data-slot="aui_files_csv_footer" className="text-muted-foreground flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs">
+          {state.loading && <><LoaderCircleIcon className="size-3 animate-spin" aria-hidden="true" />Loading rows…</>}
+          {!state.loading && canLoad && (
+            <button type="button" data-slot="aui_files_csv_more" onClick={() => void pager.loadMore()} className="aui-web-link-color hover:underline">
+              Load next 100 rows
+            </button>
+          )}
+          {state.capped && (
+            <span data-slot="aui_files_csv_capped" className="inline-flex flex-wrap items-center gap-1">
+              Showing the first {CSV_MAX_ROWS.toLocaleString("en-US")} rows.
+              <OpenInRStudio path={path} label="Open in RStudio for the full file" />
+            </span>
+          )}
+          {state.error && (
+            <span role="alert" data-slot="aui_files_csv_error" className="text-destructive inline-flex flex-wrap items-center gap-1">
+              {CSV_ERROR_TEXT[state.error] ?? `Could not load more rows (${state.error}).`}
+              {CSV_ERROR_TEXT[state.error] ? <OpenInRStudio path={path} />
+                : <button type="button" onClick={() => { pager.retry(); void pager.loadMore(); }} className="aui-web-link-color hover:underline">Retry</button>}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
-    <table className="w-max min-w-full border-separate border-spacing-0 font-mono text-xs">
-      <thead className="bg-muted sticky top-0 z-10">
-        <tr>
-          <th className="border-border text-muted-foreground border-b px-2 py-1 text-end font-normal">#</th>
-          {table.columns.map((name, i) => (
-            <th key={i} className="border-border border-b border-s px-2 py-1 text-start font-semibold whitespace-nowrap">{name}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {table.rows.map((row, r) => (
-          <tr key={r} className="even:bg-muted/30">
-            <td className="text-muted-foreground/70 px-2 py-0.5 text-end tabular-nums">{r + 1}</td>
-            {table.columns.map((_, c) => (
-              <td key={c} className="border-border border-s px-2 py-0.5 whitespace-nowrap">{row[c] ?? ""}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-));
+  );
+};
 CsvGrid.displayName = "CsvGrid";
 
 type OkResult = Extract<FilePreviewResult, { ok: true }>;
@@ -727,7 +875,9 @@ export const FilesTab: FC<{
   openRecent: (path: string) => void;
   /** False when the drawer already fills the addin (narrow): no expand button. */
   canExpand?: boolean;
-}> = ({ state, setView, openRecent, canExpand = false }) => {
+  /** 0.5.8.9032: later rows of a CSV/TSV grid. */
+  loadCsvPage?: LoadCsvPage;
+}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -781,7 +931,7 @@ export const FilesTab: FC<{
   } else if (view === "rendered" && result.kind === "text" && result.render === "markdown") {
     content = <MarkdownView content={result.content ?? ""} />;
   } else if (view === "rendered" && result.kind === "text" && result.render === "csv" && result.table) {
-    content = <CsvGrid table={result.table} bytes={result.bytes} />;
+    content = <CsvGrid key={result.resolvedPath} path={current.path} table={result.table} bytes={result.bytes} loadPage={loadCsvPage} />;
   } else if (view === "rendered" && htmlContent !== null) {
     content = null;
   } else if (result.kind === "text") {
@@ -840,9 +990,10 @@ export const FilesTab: FC<{
         {/* Kept while Source / Changes of the same file are shown (scroll position stays);
             keyed by path, so another file releases it and resets "Allow scripts". */}
         {htmlContent !== null && <HtmlFrame key={fullPath} path={current.path} content={htmlContent} hidden={!showHtml} />}
-        {!showHtml && (
-          // The CSV grid has no top padding, so its sticky header meets the top edge.
-          <div data-slot="aui_files_scroll" className={cn("absolute inset-0 overflow-auto", isCsv ? "pb-1.5" : "py-1.5")}>{content}</div>
+        {/* 0.5.8.9032: the CSV grid scrolls itself (windowed rows, filter above). */}
+        {!showHtml && isCsv && content}
+        {!showHtml && !isCsv && (
+          <div data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5">{content}</div>
         )}
       </div>
       {state.recent.length > 0 && (

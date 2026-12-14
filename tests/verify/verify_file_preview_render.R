@@ -10,8 +10,11 @@
 # iframe, another file releases it; expand covers the addin root with the same panel
 # (same iframe element, same scroll position), Esc closes it, focus returns to the
 # expand button and the drawer stays open; Markdown renders without running HTML; PNG
-# and SVG through img only; CSV grid with a sticky header and "Showing first 2,000 of
-# 2,500 rows"; files over 2 MB show a source head with Open in RStudio; middle-truncated
+# and SVG through img only; CSV grid (0.5.8.9032): a 2+ MB file shows its first 100
+# rows with a sticky header, only rows in view are in the DOM, the next 100 rows are
+# read only near the bottom (no duplicate cursor, none while idle), a quoted field
+# with a newline survives the page boundary, the filter matches loaded rows only, and
+# paging stops at 5,000 rows with "Open in RStudio for the full file"; files over 2 MB show a source head with Open in RStudio; middle-truncated
 # path that fits, with the full path on hover and a copy button; no expand button when
 # the drawer fills a narrow addin; no reads while idle (no polling).
 # Locate the source tree under test from this script's own path (see verify_root.R).
@@ -45,7 +48,10 @@ grDevices::png(png_file, width = 160, height = 100); graphics::par(mar = c(0, 0,
 svg_file <- file.path(project, "output", "figures", "logo.svg")
 writeLines('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#36c"/><script>parent.postMessage("AUI_SVG_SCRIPT_RAN","*")</script></svg>', svg_file)
 csv_file <- file.path(project, "output", "diff", "adlb_value_diff.csv")
-writeLines(c("USUBJID,PARAMCD,BETA,PROD", sprintf("SUBJ-%04d,ALT,%d.0,%d.0", 1:2500, 1:2500, 1:2500)), csv_file)
+csv_rows <- sprintf("SUBJ-%05d,ALT,%d.0,%d.0,note %d", 1:80000, 1:80000, 1:80000, 1:80000)
+csv_rows[[150]] <- 'SUBJ-00150,ALT,150.0,150.0,"line A\nline B"'
+writeLines(c("USUBJID,PARAMCD,BETA,PROD,NOTE", csv_rows), csv_file)
+stopifnot(file.size(csv_file) > 2 * 1024^2)
 big_txt <- file.path(project, "output", "listings", "adlb_listing.txt")
 writeLines(sprintf("SUBJ-%06d  ALT  BASELINE  %s", 1:60000, strrep("x", 30)), big_txt)
 big_html <- file.path(project, "output", "listings", "big.html")
@@ -79,10 +85,13 @@ app <- callr::r_bg(function(root, project, port) {
         tick(isolate(tick()) + 1L)
         result
       },
-      file_preview_reader = function(path, thread_id = NULL, project = NULL) {
-        result <- shinyAssistantUI:::.file_preview_read(path, project %||% fixture_project)
+      file_preview_reader = function(path, thread_id = NULL, project = NULL, cursor = NULL) {
+        started <- Sys.time()
+        result <- shinyAssistantUI:::.file_preview_read(path, project %||% fixture_project, cursor = cursor)
         reads[[length(reads) + 1L]] <<- list(path = path, ok = result$ok, kind = result$kind %||% NA,
-                                            render = result$render %||% NA, large = isTRUE(result$large))
+                                            render = result$render %||% NA, large = isTRUE(result$large),
+                                            cursor = cursor %||% NA,
+                                            ms = round(as.numeric(difftime(Sys.time(), started, units = "secs")) * 1000, 1))
         tick(isolate(tick()) + 1L)
         result
       },
@@ -201,23 +210,85 @@ chk("the drawer stays open on the Files tab", isTRUE(ev(tab_on("files"))))
 chk("focus returns to the expand button", isTRUE(ev("document.activeElement?.dataset.slot==='aui_files_expand'")))
 chk("still the same iframe after closing", isTRUE(ev(sprintf("%s.__auiMark==='report'", frame_js))))
 
-# CSV grid; scroll position survives expand and the close button.
+# CSV grid (0.5.8.9032): first 100 rows, windowed, pages near the bottom, filter, 5,000 cap.
+CS <- sprintf("%s [data-slot=aui_files_csv_scroll]", FT)
+csv_label <- function() ev(sprintf("document.querySelector('%s [data-slot=aui_files_csv_rows]')?.innerText||''", FT))
+csv_dom_rows <- function() ev(sprintf("document.querySelectorAll('%s [data-slot=aui_files_csv] tbody tr[data-row]').length", FT))
+page_reads <- function() Filter(function(r) identical(r$path, csv_file) && !is.na(r$cursor %||% NA), probe()$reads)
+scroll_csv <- function(top) ev(sprintf("(()=>{const s=document.querySelector('%s');s.scrollTop=%s;s.dispatchEvent(new Event('scroll'));return s.scrollTop})()", CS, top))
 chk("open the CSV", preview(csv_file) && identical(pressed(), "rendered"))
 chk("CSV header is sticky", isTRUE(ev(sprintf("getComputedStyle(document.querySelector('%s [data-slot=aui_files_csv] thead')).position==='sticky'", FT))))
-chk("CSV shows 2,000 rows", isTRUE(ev(sprintf("document.querySelectorAll('%s [data-slot=aui_files_csv] tbody tr').length===2000", FT))))
-chk("CSV says Showing first 2,000 of 2,500 rows", isTRUE(ev(sprintf("document.querySelector('%s [data-slot=aui_files_csv]').innerText.includes('Showing first 2,000 of 2,500 rows')", FT))))
+chk("CSV says Showing first 100 of N rows (cheap line count)", grepl("^Showing first 100 of 80,00[0-9] rows$", csv_label()), csv_label())
 cols <- unlist(ev(sprintf("[...document.querySelectorAll('%s [data-slot=aui_files_csv] thead th')].map(t=>t.innerText)", FT)))
-chk("CSV columns", identical(cols, c("#", "USUBJID", "PARAMCD", "BETA", "PROD")), paste(cols, collapse = ","))
-ev(sprintf("document.querySelector('%s [data-slot=aui_files_scroll]').scrollTop=900;true", FT)); Sys.sleep(0.3)
-top0 <- ev(sprintf("document.querySelector('%s [data-slot=aui_files_scroll]').scrollTop", FT))
+chk("CSV columns", identical(cols, c("#", "USUBJID", "PARAMCD", "BETA", "PROD", "NOTE")), paste(cols, collapse = ","))
+chk("only rows in view are in the DOM", isTRUE(csv_dom_rows() < 100), sprintf("%s rows", csv_dom_rows()))
+chk("first read had no cursor", length(page_reads()) == 0L)
+scroll_csv(300); Sys.sleep(1)
+chk("scrolling away from the bottom reads nothing", length(page_reads()) == 0L)
+t0 <- Sys.time()
+for (i in 1:5) scroll_csv("s.scrollHeight")
+chk("near the bottom: the next 100 rows", waitf(sprintf("document.querySelector('%s [data-slot=aui_files_csv_rows]')?.innerText.startsWith('Showing first 200 ')", FT), 10), csv_label())
+first_page_ms <- round(as.numeric(difftime(Sys.time(), t0, units = "secs")) * 1000)
+Sys.sleep(0.5)
+chk("five scroll events sent one page request", length(page_reads()) == 1L, sprintf("%d requests", length(page_reads())))
+csv_idle <- function() waitf(sprintf("!(document.querySelector('%s [data-slot=aui_files_csv_footer]')?.innerText||'').includes('Loading rows')", FT), 10)
+# The probe output can trail the last read by one flush: wait until it stops changing.
+settled_reads <- function() { n <- -1L; for (i in 1:20) { m <- length(probe()$reads); if (m == n) return(m); n <- m; Sys.sleep(0.5) }; n }
+scroll_csv(148 * 22); Sys.sleep(0.4); csv_idle()
+cell <- ev(sprintf("document.querySelector('%s tr[data-row=\"150\"] td:last-child')?.textContent||''", FT))
+chk("a quoted field with a newline is one cell across the page boundary", grepl("line A", cell) && grepl("line B", cell), cell)
+chk("row 151 follows it", isTRUE(ev(sprintf("document.querySelector('%s tr[data-row=\"151\"] td:nth-child(2)')?.textContent==='SUBJ-00151'", FT))))
+set_filter <- function(value) ev(sprintf("(()=>{const i=document.querySelector('%s [data-slot=aui_files_csv_filter]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,%s);i.dispatchEvent(new Event('input',{bubbles:true}));return true})()", FT, q(value)))
+set_column <- function(value) ev(sprintf("(()=>{const i=document.querySelector('%s [data-slot=aui_files_csv_column]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(i,%s);i.dispatchEvent(new Event('change',{bubbles:true}));return true})()", FT, q(value)))
+filter_note <- function() ev(sprintf("document.querySelector('%s [data-slot=aui_files_csv_filtering]')?.innerText||''", FT))
+# Scrolling to row 150 may itself be near the bottom and load one more page.
+loaded <- sub("^Showing first ([0-9,]+) .*$", "\\1", csv_label())
+invisible(settled_reads()); reads_before_filter <- length(page_reads())
+set_filter("subj-0015")
+chk("filter matches loaded rows only, case-insensitive", waitf(sprintf("(document.querySelector('%s [data-slot=aui_files_csv_filtering]')?.innerText||'').includes(%s)", FT, q(sprintf("Filtering %s loaded rows: 10 matches.", loaded))), 5), filter_note())
+chk("filter says unloaded rows are not searched", grepl("Rows not loaded yet are not searched.", filter_note(), fixed = TRUE))
+set_column("1")
+chk("filter in one column (PARAMCD)", waitf(sprintf("(document.querySelector('%s [data-slot=aui_files_csv_filtering]')?.innerText||'').includes(': 0 matches.')", FT), 5), filter_note())
+set_column(""); set_filter("")
+waitf(sprintf("!document.querySelector('%s [data-slot=aui_files_csv_filtering]')", FT), 5)
+invisible(settled_reads())
+chk("no page read while filtering", length(page_reads()) == reads_before_filter)
+# Page to the 5,000-row limit, one request at a time.
+page_ms <- numeric()
+for (i in 1:60) {
+  before <- csv_label()
+  if (isTRUE(ev(sprintf("!!document.querySelector('%s [data-slot=aui_files_csv_capped]')", FT)))) break
+  t1 <- Sys.time()
+  scroll_csv("s.scrollHeight"); scroll_csv("s.scrollHeight")
+  if (!waitf(sprintf("(document.querySelector('%s [data-slot=aui_files_csv_rows]')?.innerText||'')!==%s", FT, q(before)), 10)) break
+  page_ms <- c(page_ms, as.numeric(difftime(Sys.time(), t1, units = "secs")) * 1000)
+}
+csv_idle(); invisible(settled_reads())
+cursors <- vapply(page_reads(), function(r) as.numeric(r$cursor), numeric(1))
+chk("paging stops at 5,000 rows", grepl("^Showing first 5,000 of ", csv_label()), csv_label())
+chk("49 page requests, no cursor asked twice", length(cursors) == 49L && !anyDuplicated(cursors), sprintf("%d requests, %d distinct", length(cursors), length(unique(cursors))))
+chk("Open in RStudio for the full file", isTRUE(ev(sprintf("(document.querySelector('%s [data-slot=aui_files_csv_capped]')?.innerText||'').includes('Open in RStudio for the full file')", FT))))
+scroll_csv("s.scrollHeight"); Sys.sleep(1)
+chk("no request after the limit", length(page_reads()) == 49L)
+chk("5,000 loaded rows, still few in the DOM", isTRUE(csv_dom_rows() < 100), sprintf("%s rows", csv_dom_rows()))
+r_ms <- vapply(page_reads(), function(r) as.numeric(r$ms), numeric(1))
+cat(sprintf("[perf] CSV page: first scroll-to-rows %d ms; scroll-to-rows median %.0f ms (max %.0f) over %d pages; R read median %.1f ms (max %.1f)\n",
+            first_page_ms, stats::median(page_ms), max(page_ms), length(page_ms), stats::median(r_ms), max(r_ms)))
+filter_ms <- tryCatch(b$Runtime$evaluate(sprintf("new Promise(res=>{const i=document.querySelector('%s [data-slot=aui_files_csv_filter]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'');i.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>{const t=performance.now();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'subj-04');i.dispatchEvent(new Event('input',{bubbles:true}));const tick=()=>{const n=document.querySelector('%s [data-slot=aui_files_csv_filtering]');if(n&&n.innerText.includes('Filtering 5,000 loaded rows'))res(performance.now()-t);else requestAnimationFrame(tick)};tick()},400)})", FT, FT), awaitPromise = TRUE, returnByValue = TRUE)$result$value, error = function(e) NA)
+chk("filter over 5,000 loaded rows", grepl("Filtering 5,000 loaded rows: 1,000 matches.", filter_note(), fixed = TRUE), filter_note())
+cat(sprintf("[perf] CSV filter at 5,000 rows: input to new matches %.0f ms (incl. 150 ms debounce and one frame)\n", filter_ms %||% NA))
+set_filter(""); waitf(sprintf("!document.querySelector('%s [data-slot=aui_files_csv_filtering]')", FT), 5)
+# Scroll position survives expand and the close button.
+scroll_csv(900); Sys.sleep(0.3)
+top0 <- ev(sprintf("document.querySelector('%s').scrollTop", CS))
 click_sel(sprintf("%s [data-slot=aui_files_expand]", FT)); Sys.sleep(0.5)
-top1 <- ev(sprintf("document.querySelector('%s [data-slot=aui_files_scroll]').scrollTop", FT))
+top1 <- ev(sprintf("document.querySelector('%s').scrollTop", CS))
 chk("expanded: scroll position kept", isTRUE(top0 > 500) && isTRUE(abs(top1 - top0) < 2), sprintf("%s -> %s", top0, top1))
-sticky <- ev(sprintf("(()=>{const s=document.querySelector('%s [data-slot=aui_files_scroll]').getBoundingClientRect(),h=document.querySelector('%s thead').getBoundingClientRect();return h.top-s.top})()", FT, FT))
+sticky <- ev(sprintf("(()=>{const s=document.querySelector('%s').getBoundingClientRect(),h=document.querySelector('%s thead').getBoundingClientRect();return h.top-s.top})()", CS, FT))
 chk("expanded: header still sticks at the top", isTRUE(abs(sticky) < 2), sprintf("offset %s px", sticky))
 shot("03-csv-expanded")
 chk("close button closes", click_sel(sprintf("%s [data-slot=aui_files_close]", FT)) && waitf(sprintf("!document.querySelector('%s')?.dataset.expanded", FT), 5))
-top2 <- ev(sprintf("document.querySelector('%s [data-slot=aui_files_scroll]').scrollTop", FT))
+top2 <- ev(sprintf("document.querySelector('%s').scrollTop", CS))
 chk("after close: scroll position kept", isTRUE(abs(top2 - top0) < 2), sprintf("%s -> %s", top0, top2))
 
 # Markdown, rendered safely.
@@ -266,7 +337,7 @@ copied <- tryCatch(b$Runtime$evaluate("navigator.clipboard.readText().catch(()=>
 chk("the copied (or selected) text is the full path", identical(copied, report), copied %||% "")
 
 # No polling: nothing is read while idle.
-n0 <- length(probe()$reads); Sys.sleep(4); n1 <- length(probe()$reads)
+n0 <- settled_reads(); Sys.sleep(4); n1 <- length(probe()$reads)
 chk("no reads while idle", n1 == n0, sprintf("%d -> %d", n0, n1))
 
 # Overlay (520-840 px): the absolute drawer stretches, so the expanded panel still covers the root.

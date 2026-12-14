@@ -74,23 +74,77 @@ test_that("count_lines counts a missing final newline", {
   expect_null(shinyAssistantUI:::.file_preview_count_lines(path, 4, max_bytes = 3))
 })
 
-test_that("CSV comes back as a table: header, first rows only, cheap total", {
+test_that("CSV comes back as a table: header, the first 100 rows, cheap total, a cursor", {
   project <- local_project()
   rows <- sprintf('S%04d,"a, b",%d', 1:2500, 1:2500)
   writeLines(c("USUBJID,LABEL,N", rows), file.path(project, "diff.csv"))
-  out <- read_preview("diff.csv", project, max_csv_rows = 2000L)
+  out <- read_preview("diff.csv", project)
   expect_true(out$ok)
   expect_identical(out$render, "csv")
   expect_identical(out$table$columns, c("USUBJID", "LABEL", "N"))
-  expect_identical(nrow(out$table$rows), 2000L)
+  expect_identical(nrow(out$table$rows), 100L)
   expect_identical(out$table$rows[1, ], c("S0001", "a, b", "1"))
-  expect_identical(out$table$shown, 2000L)
+  expect_identical(out$table$shown, 100L)
   expect_identical(out$table$totalRows, 2500L)
+  # The cursor is the byte offset just after row 100.
+  head <- paste0(paste(c("USUBJID,LABEL,N", rows[1:100]), collapse = "\n"), "\n")
+  expect_identical(out$table$nextCursor, as.numeric(nchar(head, type = "bytes")))
   # Source view still gets the text head.
   expect_match(out$content, "^USUBJID,LABEL,N\n")
 })
 
-test_that("a short CSV reports its exact row count; TSV uses tabs", {
+test_that("pages follow the cursor to the end of the file, 100 rows each", {
+  project <- local_project()
+  writeLines(c("a,b", sprintf("%d,%d", 1:250, 1:250)), file.path(project, "x.csv"))
+  first <- read_preview("x.csv", project)
+  p2 <- read_preview("x.csv", project, cursor = first$table$nextCursor)
+  expect_true(p2$ok)
+  expect_identical(p2$kind, "page")
+  expect_identical(p2$table$cursor, first$table$nextCursor)
+  expect_identical(p2$table$shown, 100L)
+  expect_identical(p2$table$rows[1, ], c("101", "101"))
+  expect_null(p2$table$columns)
+  p3 <- read_preview("x.csv", project, cursor = p2$table$nextCursor)
+  expect_identical(p3$table$shown, 50L)
+  expect_identical(p3$table$rows[50, ], c("250", "250"))
+  expect_null(p3$table$nextCursor)
+})
+
+test_that("a quoted field with newlines is never split across pages", {
+  project <- local_project()
+  rows <- sprintf('%d,"line one\nline two, %d"', 1:30, 1:30)
+  writeLines(c("id,note", rows), file.path(project, "q.csv"))
+  first <- read_preview("q.csv", project, max_csv_rows = 7L)
+  expect_identical(first$table$rows[7, ], c("7", "line one\nline two, 7"))
+  seen <- first$table$rows
+  cursor <- first$table$nextCursor
+  while (!is.null(cursor)) {
+    page <- read_preview("q.csv", project, cursor = cursor, max_csv_rows = 7L)
+    seen <- rbind(seen, page$table$rows)
+    cursor <- page$table$nextCursor
+  }
+  expect_identical(seen[, 1], as.character(1:30))
+  expect_identical(seen[30, 2], "line one\nline two, 30")
+})
+
+test_that("a record cut by the batch byte limit moves the cursor back to its start", {
+  project <- local_project()
+  long <- strrep("x", 300L)
+  writeLines(c("id,note", sprintf('%d,"%s\n%s"', 1:20, long, long)), file.path(project, "cut.csv"))
+  # Each record is ~606 bytes; a 2000-byte batch holds the header and 3 whole rows.
+  first <- read_preview("cut.csv", project, max_csv_batch_bytes = 2000L)
+  expect_identical(first$table$shown, 3L)
+  page <- read_preview("cut.csv", project, cursor = first$table$nextCursor, max_csv_batch_bytes = 2000L)
+  expect_identical(page$table$rows[, 1], c("4", "5", "6"))
+  expect_identical(page$table$rows[1, 2], paste0(long, "\n", long))
+  # A single record bigger than the batch limit ends the paging with `tooLong`.
+  tiny <- read_preview("cut.csv", project, cursor = first$table$nextCursor, max_csv_batch_bytes = 100L)
+  expect_identical(tiny$table$shown, 0L)
+  expect_true(tiny$table$tooLong)
+  expect_null(tiny$table$nextCursor)
+})
+
+test_that("a short CSV reports its exact row count; TSV uses tabs and pages too", {
   project <- local_project()
   writeLines(c("a\tb", "1\t2", "3\t4"), file.path(project, "x.tsv"))
   out <- read_preview("x.tsv", project)
@@ -98,6 +152,12 @@ test_that("a short CSV reports its exact row count; TSV uses tabs", {
   expect_identical(out$table$columns, c("a", "b"))
   expect_identical(out$table$totalRows, 2L)
   expect_identical(out$table$rows[2, ], c("3", "4"))
+  expect_null(out$table$nextCursor)
+  writeLines(c("a\tb", sprintf("%d\tv, %d", 1:150, 1:150)), file.path(project, "y.tsv"))
+  first <- read_preview("y.tsv", project)
+  page <- read_preview("y.tsv", project, cursor = first$table$nextCursor)
+  expect_identical(page$table$rows[1, ], c("101", "v, 101"))
+  expect_identical(page$table$shown, 50L)
 })
 
 test_that("CSV total rows are left out when counting would be expensive", {
@@ -108,17 +168,35 @@ test_that("CSV total rows are left out when counting would be expensive", {
   expect_null(out$table$totalRows)
 })
 
-test_that("a large CSV still previews its first rows, reading at most the render limit", {
+test_that("a large CSV pages past the old 2 MB head, reading at most 1 MB per batch", {
   project <- local_project()
-  writeLines(c("a,b", sprintf("%d,%d", 1:3000, 1:3000)), file.path(project, "x.csv"))
-  out <- read_preview("x.csv", project, max_render_bytes = 200L, max_csv_rows = 2000L)
-  expect_identical(out$render, "csv")
-  expect_lt(out$table$shown, 2000L)
-  expect_gt(out$table$shown, 0L)
-  expect_identical(out$table$totalRows, 3000L)
-  # No partial last row from the byte cut.
-  last <- out$table$rows[out$table$shown, ]
-  expect_identical(last[[1]], last[[2]])
+  path <- file.path(project, "big.csv")
+  rows <- sprintf("%07d,%s", 1:60000, strrep("v", 40L))
+  writeLines(c("id,value", rows), path)
+  expect_gt(file.size(path), 2 * 1024^2)
+  # Seek to a record start beyond 2 MB.
+  offset <- nchar("id,value\n", type = "bytes") + 55000 * nchar(paste0(rows[[1]], "\n"), type = "bytes")
+  expect_gt(offset, 2 * 1024^2)
+  started <- proc.time()[["elapsed"]]
+  page <- read_preview("big.csv", project, cursor = offset)
+  elapsed <- proc.time()[["elapsed"]] - started
+  expect_identical(page$table$rows[1, 1], "0055001")
+  expect_identical(page$table$shown, 100L)
+  expect_lt(elapsed, 1)
+  first <- read_preview("big.csv", project, max_count_bytes = 1024L)
+  expect_null(first$table$totalRows)
+  expect_identical(first$table$shown, 100L)
+})
+
+test_that("a cursor that does not start a record, or a cursor on a non-CSV file, is refused", {
+  project <- local_project()
+  writeLines(c("a,b", "1,2", "3,4"), file.path(project, "x.csv"))
+  writeLines("x <- 1", file.path(project, "app.R"))
+  for (bad in list(5, 0, -1, 1e9, 4.5, NA_real_, "4")) {
+    expect_identical(read_preview("x.csv", project, cursor = bad)$error, "invalid_cursor", info = format(bad))
+  }
+  expect_identical(read_preview("x.csv", project, cursor = 4)$table$rows[1, ], c("1", "2"))
+  expect_identical(read_preview("app.R", project, cursor = 7)$error, "invalid_cursor")
 })
 
 test_that("ragged CSV rows are padded to the widest row, never wrapped", {

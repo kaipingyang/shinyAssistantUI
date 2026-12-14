@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9032
+
+- **Files 标签的 CSV/TSV 分批读取**。首屏只读表头和前 100 行；往下滚动到离底部 10 行以内时才读下一批 100 行（不轮询，同一时间只有一个请求）。前端最多保留 5000 行，到上限后显示 “Open in RStudio for the full file”。
+  - 协议：沿用 `<id>_file_preview` / `<id>:file-preview`。第一页的 `table` 新增 `nextCursor`（下一行开头的字节偏移）；分页请求带 `op = "page"`、`cursor`，回复 `kind = "page"`、`table`（`rows`、`shown`、`cursor`、`nextCursor`，单行超过 1 MB 时 `tooLong`）。读取函数要声明 `cursor` 参数（插件的已声明），否则回复 `paging_unsupported`；不是记录开头的 cursor 回复 `invalid_cursor`。
+  - R 端（`.file_preview_csv_records()`）：从 cursor 定位读取，单批最多 1 MB（从 64 KB 开始按需加倍），只在引号外的换行处切分记录，所以引号里带换行的字段不会被切开；批末不完整的记录不用，cursor 退回到最后一条完整记录之后。去掉了原来“只读开头 2 MB”的限制。总行数仍按 32 MB 以内的换行数统计，算不出时显示 “Showing first N rows”；读到文件末尾后显示实际行数。文件大小在两批之间变化时停止分页并提示重新打开。
+  - 前端（`srcjs/csv-preview.ts`）：表格只渲染可见行（行高固定 22 px，上下各留 8 行），表头固定，列宽按表头和第一页定好、滚动时不跳。表格上方的筛选框对已加载的行做大小写不敏感的子串匹配，可选全部列或某一列，输入 150 ms 防抖，显示 “Filtering N loaded rows: M matches.”，还没加载的行不参与。筛选期间滚动不自动读下一批（匹配少时列表一直“在底部”，否则每次滚动都会读），用表格下方的 “Load next 100 rows” 按钮加载。不排序。
+  - 性能（vitest 基准，5000 行 × 10 列）：筛选第一键（含建缓存）约 7 ms、之后约 1.4 ms；jsdom 里含渲染每键中位数约 10 ms；4900 行时再加一页约 7 ms（含渲染）。
+- 测试：`test-file-preview-render.R`（cursor、跨批引号换行、批末回退、TSV、超过 2 MB 的大文件、非法 cursor）、`test-file-preview.R`（分页请求与旧读取函数）、`srcjs/csv-preview.test.ts`、`srcjs/csv-preview-ui.test.tsx`；门禁 `verify_file_preview_render.R` 加了滚动分页与筛选。
+
 # shinyAssistantUI 0.5.8.9031
 
 - **会话列表缓存的文件戳不再随其他文件变化**。`.session_file_stamps()` 原来对整组 size/mtime 调 `format()`，各元素按共同宽度补位、取同样位数，新增一个文件就会让其他文件的戳变样、全部重新解析（`test-session-list-cache.R` 的 Kiro 用例因此偶发失败）。改为 `sprintf()` 逐个格式化。
