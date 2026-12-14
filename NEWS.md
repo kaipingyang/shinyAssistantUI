@@ -1,3 +1,17 @@
+# shinyAssistantUI 0.5.8.9030
+
+- **抽屉 Files 标签按文件类型显示**（按确认过的原型 `.claude/artifacts/file-preview-prototype.html`）。视图切换改为 “Rendered / Source / Changes”（原 “Full file / Changes / Rendered”）；Changes 只在这一轮改过的文件上出现。
+  - **HTML**：默认 Rendered，放在 `srcdoc` iframe 里，`sandbox=""`，不运行脚本；工具条写 “Scripts off”。点 “Allow scripts” 才加 `allow-scripts`，只对当前文件有效（换文件或再回来都恢复关闭），从不加 `allow-same-origin`。HTML 从不插进插件页面本身。**限制**：页面里的相对资源（同目录的图片、CSS）不解析，加载不到就不显示。
+  - **Markdown**：用聊天里的 Markdown 渲染组件；文件里的 HTML 按文本处理，不执行。
+  - **图片**（png/jpg/gif/webp/svg）：R 读成 data URI，只放在 `img` 里（SVG 不内联，其中的脚本不运行），棋盘格背景，显示像素尺寸、格式和大小。
+  - **CSV/TSV**：表格，表头固定；R 只解析前 2000 行（最多读 2 MB），显示 “Showing first 2,000 of N rows”。总行数在 32 MB 以内的文件按换行数统计（分块读原始字节，不解析）；更大的文件只写 “Showing first 2,000 rows”。引号里带换行的记录会让行数偏多。
+  - **超过 2 MB** 的文件不渲染（CSV/TSV 除外：仍从开头 2 MB 里显示前 2000 行）：显示文件大小、源码开头（前 5000 行 / 512 KB）和 “Open in RStudio”。
+  - 各类型的读取上限都在 R 端（`.file_preview_read()` 新参数 `max_render_bytes`、`max_csv_rows`、`max_count_bytes`）。回复新增可选字段 `render`（html/markdown/csv）、`large`、`table`（`columns`、`rows`、`shown`、`totalRows`）；协议清单已更新说明。可能存有密钥的文件仍按 `.file_preview_sensitive()` 拒绝读取。
+- **放大**：文件头的放大按钮把同一个面板改成 `absolute inset-0`，盖住整个插件；不重新挂载，iframe、当前视图和滚动位置都保留。Esc 或关闭按钮退出，焦点回到放大按钮，抽屉保持打开。抽屉本来就铺满时（窄于 520 px）不显示放大按钮。
+- **文件头**：路径按实际宽度从中间省略（保留开头两级和文件名，能放下就补回最后几级目录），宽度变化时由 ResizeObserver 重新测量，不在每次渲染时测量；悬停显示完整路径；复制按钮复制完整路径，剪贴板不可用（如 Viewer 拒绝）时改为选中路径文本并提示按 Ctrl+C。
+- 性能：只渲染当前选中的文件；HTML 的 iframe 在同一文件切到 Source/Changes 时保留（隐藏），换文件即释放；不新增轮询；Recent 仍只记路径。源码视图最多排 5000 行，超过 200 K 字符不做语法高亮。
+- 测试：`tests/testthat/test-file-preview-render.R`、`srcjs/file-preview-render.test.ts`、`srcjs/file-preview-render-ui.test.tsx`；新门禁 `tests/verify/verify_file_preview_render.R`（不用 CLI，从 Project 标签打开文件），`verify_file_preview.R` 改用新的视图名称。
+
 # shinyAssistantUI 0.5.8.9024
 
 - **长历史下流式输出不再因“本轮改过的文件”重算而卡顿**。回复末尾的文件卡片（`turnSummaries`）和 Files 标签/项目树刷新用的本轮改动（`turnFileChanges`）以前按 messages 数组缓存；但每个流式 chunk 都会生成新数组和新的消息对象，于是每个 chunk 都对已加载的全部消息重算：每个 Edit 跑一遍 LCS 行对比，正文再跑文件名正则，每行的 `turnSummaryFor` 还要倒序扫一遍全部消息。现在：

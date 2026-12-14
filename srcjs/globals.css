@@ -945,3 +945,13 @@
 .aui-root .aui-ctx-turns .k { font-size: 12px; color: var(--aui-perf-muted); }
 .aui-root .aui-ctx-turns .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (forced-colors: active) { .aui-root .aui-ctx-minibar > i, .aui-root .aui-ctx-sw { forced-color-adjust: none; } }
+
+/* 0.5.8.9030: an expanded Files preview (`absolute inset-0` on the same panel) covers
+   the whole addin root. In push mode the drawer stops being the positioned ancestor;
+   in overlay mode the (absolute) drawer stretches over the root. Nothing is moved in
+   the DOM, so the iframe and the scroll position stay. */
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"][data-mode="push"] { position: static; }
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"][data-mode="overlay"] {
+  inset-inline-start: 0; width: auto !important;
+}
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"] > [data-slot="aui_inspector_resizer"] { display: none; }

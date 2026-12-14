@@ -4,11 +4,15 @@
 // Clicking a file NAME still opens it in RStudio (unchanged); the eye button on a
 // tool card and "Preview ↗" on the end-of-turn card open this tab instead.
 import {
-  createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type FC, type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { EyeIcon, ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
+import { TextMessagePartProvider } from "@assistant-ui/react";
+import {
+  CheckIcon, CopyIcon, EyeIcon, ExternalLinkIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+} from "lucide-react";
+import { MarkdownText } from "./markdown-text";
 import { PrismLight } from "react-syntax-highlighter";
 import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import "./syntax-highlighter"; // registers the Prism languages
@@ -17,15 +21,16 @@ import { useShinyConfig } from "@/shiny-config-context";
 import { useResolvedFileReference } from "@/file-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import {
-  changedLineNumbers, fileBaseName, fileDirName, fileTile, isHtmlPath, previewLanguage,
-  type FileChange, type FilePreviewResult, type FilePreviewScope,
+  changedLineNumbers, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
+  previewLanguage, previewViews, resolvePreviewView, tableRowsLabel,
+  type FileChange, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
 } from "@/file-preview";
 import {
   buildTurnRows, changedRowFor, isSensitivePath, layoutTurnFiles, mentionedNotChanged, turnTotals,
   type CommandCheck, type TurnFileRow, type TurnSection, type TurnSummary,
 } from "@/turn-files";
 
-export type FilePreviewView = "full" | "diff" | "render";
+export type { FilePreviewView } from "@/file-preview";
 export type FilePreviewOpenOptions = { view?: FilePreviewView; change?: FileChange; line?: number };
 export type FilePreviewApi = { enabled: boolean; project?: string; open: (path: string, options?: FilePreviewOpenOptions) => void };
 export const FilePreviewContext = createContext<FilePreviewApi | null>(null);
@@ -33,7 +38,8 @@ export const useFilePreview = () => useContext(FilePreviewContext);
 
 export type FilePreviewCurrent = {
   path: string;
-  view: FilePreviewView;
+  /** Requested view; null = the file type's default (0.5.8.9030). */
+  view: FilePreviewView | null;
   change?: FileChange;
   line?: number;
   result?: FilePreviewResult | "loading";
@@ -53,7 +59,9 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
   const open = useCallback((path: string, options: FilePreviewOpenOptions = {}) => {
     if (options.change) changes.current.set(path, options.change);
     const change = options.change ?? changes.current.get(path);
-    const view: FilePreviewView = options.view === "diff" && !change ? "full" : options.view ?? "full";
+    // 0.5.8.9030: no view = the type's default once the file arrives; a line opens Source.
+    const view: FilePreviewView | null = options.view === "changes" && !change ? null
+      : options.view ?? (options.line ? "source" : null);
     const ticket = ++sequence.current;
     setState((previous) => ({
       current: { path, view, change, line: options.line, result: "loading" },
@@ -117,7 +125,7 @@ export const PreviewFileButton: FC<{ path: string; change?: FileChange }> = ({ p
   if (!api?.enabled || !confirmed || !api.project || isSensitivePath(confirmed)) return null;
   return (
     <button type="button" data-slot="aui_file_preview_button" aria-label={`Preview ${path}`} title={`Preview ${path}`}
-      onClick={() => api.open(path, { view: "full", change })}
+      onClick={() => api.open(path, { change })}
       className="border-border bg-background text-muted-foreground hover:text-foreground hover:border-[var(--aui-link-color)] inline-flex h-[22px] w-6 shrink-0 items-center justify-center rounded-md border transition-colors">
       <EyeIcon className="size-3.5" aria-hidden="true" />
     </button>
@@ -170,7 +178,7 @@ const RowPreview: FC<{ row: TurnFileRow; className?: string }> = ({ row, classNa
   if (!api?.enabled || isSensitivePath(row.path)) return null;
   return (
     <button type="button" data-slot="aui_turn_file_preview" aria-label={`Preview changes in ${row.display}`}
-      onClick={() => api.open(row.path, row.change ? { view: "diff", change: row.change } : { view: "full" })}
+      onClick={() => api.open(row.path, row.change ? { view: "changes", change: row.change } : {})}
       className={cn("aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold whitespace-nowrap", className)}>
       Preview ↗
     </button>
@@ -380,7 +388,7 @@ export const InlineFileRef: FC<{
   };
   const hide = (delay: number) => { clear(); timer.current = setTimeout(() => setCard(null), delay); };
   const portalRoot = wrapRef.current?.closest(".aui-root") ?? null;
-  const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "diff", change: changed.change, line } : { view: "full", line }); };
+  const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "changes", change: changed.change, line } : { line }); };
   const status = !refs ? null : changed
     ? <>{changed.added != null && <span className="text-green-700">+{changed.added}</span>} {changed.removed != null && changed.removed > 0 && <span className="text-red-700">−{changed.removed}</span>} · changed this turn</>
     : "not changed this turn";
@@ -438,14 +446,16 @@ const ERROR_TEXT: Record<string, string> = {
 };
 
 const HIGHLIGHT_MAX_LINES = 1500;
+// 0.5.8.9030: a rendered type arrives whole (up to 2 MB), so Source caps what it lays out.
+const HIGHLIGHT_MAX_CHARS = 200_000;
+const SOURCE_MAX_LINES = 5000;
 
-const CodeLines: FC<{ path: string; content: string; changed: Set<number>; line?: number }> = memo(({ path, content, changed, line }) => {
+const CodeLines: FC<{ path: string; lines: string[]; changed: Set<number>; line?: number }> = memo(({ path, lines, changed, line }) => {
   const rootRef = useRef<HTMLDivElement>(null);
-  const lines = useMemo(() => content.replace(/\n$/, "").split("\n"), [content]);
   useEffect(() => {
     if (!line) return;
     rootRef.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: "center" });
-  }, [line, content]);
+  }, [line, lines]);
   const rowClass = (n: number) => cn("grid grid-cols-[38px_minmax(0,1fr)] pe-2.5",
     changed.has(n) && "bg-blue-50 shadow-[inset_3px_0_0_var(--aui-link-color)]",
     line === n && "bg-amber-50");
@@ -453,7 +463,8 @@ const CodeLines: FC<{ path: string; content: string; changed: Set<number>; line?
   const highlightedRowClass = (n: number) => cn("relative block ps-[38px] pe-2.5 whitespace-pre-wrap break-all",
     changed.has(n) && "bg-blue-50 shadow-[inset_3px_0_0_var(--aui-link-color)]",
     line === n && "bg-amber-50");
-  if (lines.length > HIGHLIGHT_MAX_LINES) {
+  const chars = useMemo(() => lines.reduce((sum, text) => sum + text.length, 0), [lines]);
+  if (lines.length > HIGHLIGHT_MAX_LINES || chars > HIGHLIGHT_MAX_CHARS) {
     return (
       <div ref={rootRef} className="font-mono text-[12.5px] leading-[1.6]">
         {lines.map((text, i) => (
@@ -494,6 +505,9 @@ CodeLines.displayName = "CodeLines";
 
 const DiffLines: FC<{ change: FileChange }> = ({ change }) => (
   <div className="font-mono text-[12.5px] leading-[1.6]">
+    <div data-slot="aui_files_diff_summary" className="text-muted-foreground px-3 pb-1 font-sans text-xs">
+      Changed this turn: <b className="text-green-700">+{change.added}</b> <span className="text-red-700">−{change.removed}</span>
+    </div>
     {change.hunks.map((hunk, h) => (
       <div key={h} className={cn(h > 0 && "border-border mt-1 border-t pt-1")}>
         {hunk.map((line, i) => (
@@ -509,72 +523,326 @@ const DiffLines: FC<{ change: FileChange }> = ({ change }) => (
   </div>
 );
 
+// ── 0.5.8.9030: rendered views ─────────────────────────────────────────────
+/**
+ * HTML only ever goes into a sandboxed iframe (srcdoc), never into this document.
+ * Scripts stay off until "Allow scripts", which adds `allow-scripts` for this file
+ * only (the parent keys this component by path); `allow-same-origin` is never set,
+ * so even with scripts the page cannot reach the addin. Relative resources (images,
+ * CSS next to the file) are not resolved.
+ */
+const HtmlFrame: FC<{ path: string; content: string; hidden: boolean }> = ({ path, content, hidden }) => {
+  const [scripts, setScripts] = useState(false);
+  return (
+    <div data-slot="aui_files_html" hidden={hidden} className="absolute inset-0 flex flex-col">
+      <div className="border-border text-muted-foreground flex items-center gap-2 border-b px-3 py-1 text-xs">
+        <span data-slot="aui_files_scripts" data-scripts={scripts ? "on" : "off"}
+          className={cn("inline-flex items-center gap-1 font-medium", scripts && "text-amber-700")}>
+          {scripts ? <LockOpenIcon className="size-3" aria-hidden="true" /> : <LockIcon className="size-3" aria-hidden="true" />}
+          {scripts ? "Scripts on for this file" : "Scripts off"}
+        </span>
+        <button type="button" data-slot="aui_files_scripts_toggle" onClick={() => setScripts((value) => !value)}
+          className="border-border hover:border-[var(--aui-link-color)] rounded-md border px-1.5 py-px text-xs">
+          {scripts ? "Turn scripts off" : "Allow scripts"}
+        </button>
+        <span className="ms-auto" title="Sandboxed iframe; the page keeps its own styles">Sandboxed · own styles</span>
+      </div>
+      <iframe key={scripts ? "scripts" : "static"} data-slot="aui_files_html_frame" title={`${fileBaseName(path)} preview`}
+        sandbox={htmlSandbox(scripts)} srcDoc={content} className="min-h-0 w-full flex-1 border-0 bg-white" />
+    </div>
+  );
+};
+
+const MarkdownView: FC<{ content: string }> = memo(({ content }) => (
+  // The chat's Markdown renderer: raw HTML in the file is shown as text, never run.
+  <div data-slot="aui_files_markdown" className="aui-md px-4 py-2">
+    <TextMessagePartProvider text={content} isRunning={false}>
+      <MarkdownText />
+    </TextMessagePartProvider>
+  </div>
+));
+MarkdownView.displayName = "MarkdownView";
+
+const CHECKER = "repeating-conic-gradient(#eef0f3 0% 25%, #fff 0% 50%) 0 0 / 16px 16px";
+
+const ImageView: FC<{ path: string; uri: string; bytes?: number }> = ({ path, uri, bytes }) => {
+  const [size, setSize] = useState<string | null>(null);
+  return (
+    <div data-slot="aui_files_image" className="grid gap-2 p-3">
+      <div className="border-border flex items-center justify-center rounded-md border p-2" style={{ background: CHECKER }}>
+        {/* SVG too is shown only through img, so its scripts never run. */}
+        <img src={uri} alt={fileBaseName(path)} className="max-w-full object-contain"
+          onLoad={(event) => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight} px`)} />
+      </div>
+      <div className="text-muted-foreground flex flex-wrap gap-3 text-xs tabular-nums">
+        {size && <span>{size}</span>}
+        <span>{fileExtension(path).toUpperCase() || "Image"}</span>
+        {bytes != null && <span>{formatBytes(bytes)}</span>}
+      </div>
+    </div>
+  );
+};
+
+const CsvGrid: FC<{ table: FilePreviewTable; bytes?: number }> = memo(({ table, bytes }) => (
+  <div data-slot="aui_files_csv" className="text-[12.5px]">
+    <div className="text-muted-foreground flex flex-wrap gap-3 px-3 py-1.5 text-xs tabular-nums">
+      <b className="text-foreground font-semibold">{tableRowsLabel(table.shown, table.totalRows)}</b>
+      <span>{table.columns.length} {table.columns.length === 1 ? "column" : "columns"}</span>
+      {bytes != null && <span>{formatBytes(bytes)}</span>}
+    </div>
+    <table className="w-max min-w-full border-separate border-spacing-0 font-mono text-xs">
+      <thead className="bg-muted sticky top-0 z-10">
+        <tr>
+          <th className="border-border text-muted-foreground border-b px-2 py-1 text-end font-normal">#</th>
+          {table.columns.map((name, i) => (
+            <th key={i} className="border-border border-b border-s px-2 py-1 text-start font-semibold whitespace-nowrap">{name}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row, r) => (
+          <tr key={r} className="even:bg-muted/30">
+            <td className="text-muted-foreground/70 px-2 py-0.5 text-end tabular-nums">{r + 1}</td>
+            {table.columns.map((_, c) => (
+              <td key={c} className="border-border border-s px-2 py-0.5 whitespace-nowrap">{row[c] ?? ""}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+));
+CsvGrid.displayName = "CsvGrid";
+
+type OkResult = Extract<FilePreviewResult, { ok: true }>;
+
+const SourceView: FC<{ current: FilePreviewCurrent; result: OkResult }> = ({ current, result }) => {
+  const all = useMemo(() => (result.content ?? "").replace(/\n$/, "").split("\n"), [result.content]);
+  const lines = useMemo(() => (all.length > SOURCE_MAX_LINES ? all.slice(0, SOURCE_MAX_LINES) : all), [all]);
+  const changed = useMemo(() => current.change
+    ? changedLineNumbers(result.content ?? "", current.change.writtenLines) : new Set<number>(),
+  [current.change, result.content]);
+  const total = result.totalLines;
+  return (
+    <>
+      {result.large && (
+        <div data-slot="aui_files_large" className="bg-amber-50 border-border mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs">
+          <span>
+            <b className="font-semibold">{result.bytes != null ? `File is ${formatBytes(result.bytes)}; showing source preview` : "Large file; showing source preview"}</b>{" "}
+            (first {lines.length.toLocaleString("en-US")}{total ? ` of ${total.toLocaleString("en-US")}` : ""} lines)
+          </span>
+          <OpenInRStudio path={current.path} line={current.line} className="ms-auto" />
+        </div>
+      )}
+      <CodeLines path={current.path} lines={lines} changed={changed} line={current.line} />
+      {!result.large && (result.truncated || all.length > lines.length) && (
+        <p className="text-muted-foreground border-border mx-3 mt-2 border-t pt-2 text-xs">
+          Large file: showing the first {lines.length} lines{total ? ` of ${total}` : ""}. Open it in RStudio for the rest.
+        </p>
+      )}
+    </>
+  );
+};
+
+// Shared canvas for measuring the path (one per page; measured only on resize).
+let measureContext: CanvasRenderingContext2D | null | undefined;
+function measurer(font: string): (text: string) => number {
+  if (measureContext === undefined) {
+    try { measureContext = document.createElement("canvas").getContext("2d"); } catch { measureContext = null; }
+  }
+  const context = measureContext;
+  if (!context) return (text) => text.length * 7;
+  return (text) => { context.font = font; return context.measureText(text).width; };
+}
+
+/** Full path, shortened in the middle to the measured width; hover shows it whole; copy button. */
+const PathLine: FC<{ path: string }> = ({ path }) => {
+  const boxRef = useRef<HTMLSpanElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState<{ width: number; font: string } | null>(null);
+  const [copy, setCopy] = useState<"idle" | "copied" | "selected">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return undefined;
+    // Measure only when the width changes, never on each render.
+    const observer = new ResizeObserver((entries) => {
+      const width = Math.floor(entries[0]?.contentRect.width ?? box.clientWidth);
+      const font = getComputedStyle(textRef.current ?? box).font;
+      setFit((previous) => (previous && previous.width === width && previous.font === font ? previous : { width, font }));
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => { setCopy("idle"); }, [path]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useEffect(() => {
+    if (copy !== "selected" || !textRef.current) return;
+    const range = document.createRange();
+    range.selectNodeContents(textRef.current);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, [copy]);
+  const shown = useMemo(() => (fit && copy !== "selected" && fit.width > 0
+    ? middleEllipsis(path, fit.width, measurer(fit.font)) : path), [path, fit, copy]);
+  const onCopy = () => {
+    const done = () => {
+      setCopy("copied");
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopy("idle"), 1400);
+    };
+    // RStudio's Viewer may refuse the clipboard: then select the text for Ctrl+C.
+    const fallback = () => setCopy("selected");
+    try {
+      const write = navigator.clipboard?.writeText(path);
+      if (write) write.then(done, fallback); else fallback();
+    } catch { fallback(); }
+  };
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <span ref={boxRef} className="min-w-0 flex-1 overflow-hidden">
+        <span ref={textRef} data-slot="aui_files_path" title={path}
+          className={cn("text-muted-foreground block font-mono text-xs whitespace-nowrap", copy === "selected" ? "overflow-x-auto" : "truncate")}>
+          {shown}
+        </span>
+      </span>
+      <button type="button" data-slot="aui_files_copy" aria-label="Copy path" title={copy === "copied" ? "Copied" : "Copy full path"} onClick={onCopy}
+        className={cn("text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md", copy === "copied" && "text-green-700")}>
+        {copy === "copied" ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
+      </button>
+      <span aria-live="polite" className="sr-only">
+        {copy === "copied" ? "Path copied" : copy === "selected" ? "Path selected; press Ctrl+C" : ""}
+      </span>
+    </div>
+  );
+};
+
+const VIEW_LABEL: Record<FilePreviewView, string> = { rendered: "Rendered", source: "Source", changes: "Changes" };
+const iconButton = "text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md";
+
 export const FilesTab: FC<{
   state: FilePreviewState;
   setView: (view: FilePreviewView) => void;
   openRecent: (path: string) => void;
-}> = ({ state, setView, openRecent }) => {
+  /** False when the drawer already fills the addin (narrow): no expand button. */
+  canExpand?: boolean;
+}> = ({ state, setView, openRecent, canExpand = false }) => {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const wasExpanded = useRef(false);
+  useEffect(() => { if (!canExpand) setExpanded(false); }, [canExpand]);
+  // The panel stays where it is in the DOM (an iframe moved in the DOM reloads); the
+  // drawer gives up its positioning so `absolute inset-0` covers the addin root.
+  useLayoutEffect(() => {
+    const drawer = rootRef.current?.closest("[data-slot=aui_inspector]");
+    if (!drawer) return undefined;
+    if (expanded) drawer.setAttribute("data-files-expanded", "true");
+    else drawer.removeAttribute("data-files-expanded");
+    return () => drawer.removeAttribute("data-files-expanded");
+  }, [expanded]);
+  useEffect(() => {
+    if (expanded) closeRef.current?.focus();
+    else if (wasExpanded.current) expandRef.current?.focus();
+    wasExpanded.current = expanded;
+  }, [expanded]);
+  useEffect(() => {
+    if (!expanded) return undefined;
+    // Capture phase on window: runs before the drawer's own Esc (which closes the drawer).
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [expanded]);
   const current = state.current;
   if (!current) {
     return <p className="text-muted-foreground p-3 text-sm">Click the eye icon on a tool card, or "Preview ↗" under a reply, to view a file here.</p>;
   }
   const result = current.result;
   const ok = result && result !== "loading" && result.ok ? result : null;
-  const html = isHtmlPath(current.path) && ok?.kind === "text";
-  const views: Array<[FilePreviewView, string]> = [["full", "Full file"]];
-  if (current.change) views.push(["diff", "Changes"]);
-  if (html) views.push(["render", "Rendered"]);
-  const view = views.some(([v]) => v === current.view) ? current.view : "full";
-  const changed = ok?.kind === "text" && current.change
-    ? changedLineNumbers(ok.content ?? "", current.change.writtenLines) : new Set<number>();
+  const views = previewViews(result, !!current.change);
+  const view = resolvePreviewView(current.view, views);
+  const htmlContent = ok?.kind === "text" && ok.render === "html" && !ok.large ? ok.content ?? "" : null;
+  let content: ReactNode = null;
+  if (result === "loading" || result === undefined) {
+    content = <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>;
+  } else if (!result.ok) {
+    content = <p role="alert" className="text-destructive p-3 text-sm">{ERROR_TEXT[result.error] ?? `Could not read the file: ${result.detail ?? result.error}`}</p>;
+  } else if (view === "changes" && current.change) {
+    content = <DiffLines change={current.change} />;
+  } else if (view === "rendered" && result.kind === "image" && result.dataUri) {
+    content = <ImageView path={current.path} uri={result.dataUri} bytes={result.bytes} />;
+  } else if (view === "rendered" && result.kind === "text" && result.render === "markdown") {
+    content = <MarkdownView content={result.content ?? ""} />;
+  } else if (view === "rendered" && result.kind === "text" && result.render === "csv" && result.table) {
+    content = <CsvGrid table={result.table} bytes={result.bytes} />;
+  } else if (view === "rendered" && htmlContent !== null) {
+    content = null;
+  } else if (result.kind === "text") {
+    content = <SourceView current={current} result={result} />;
+  } else {
+    content = (
+      <div className="text-muted-foreground grid gap-2 p-3 text-sm">
+        <p>{result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed."}</p>
+        <OpenInRStudio path={current.path} />
+      </div>
+    );
+  }
+  const fullPath = ok?.resolvedPath ?? current.path;
+  const showHtml = view === "rendered" && htmlContent !== null;
+  const isCsv = view === "rendered" && ok?.kind === "text" && ok.render === "csv" && !!ok.table;
   return (
-    <div data-slot="aui_files_tab" className="flex h-full min-h-0 flex-col">
+    <div ref={rootRef} data-slot="aui_files_tab" data-expanded={expanded ? "true" : undefined}
+      className={cn("bg-background flex min-h-0 flex-col", expanded ? "absolute inset-0 z-50" : "h-full")}>
       <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <FileTypeTile path={current.path} tone={current.change ? "edit" : "read"} />
-          <b className="truncate font-mono text-[13.5px]">{fileBaseName(current.path)}</b>
-        </div>
-        <div className="text-muted-foreground truncate font-mono text-xs" title={ok?.resolvedPath ?? current.path}>
-          {ok?.resolvedPath ?? current.path}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="View" className="border-border inline-flex overflow-hidden rounded-lg border">
-            {views.map(([v, label]) => (
-              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
-                className={cn("px-2.5 py-0.5 text-[12.5px]", view === v ? "bg-[var(--aui-tile-read-bg)] text-[var(--aui-tile-read-fg)] font-semibold" : "text-muted-foreground")}>
-                {label}
+          <b className="min-w-0 truncate font-mono text-[13.5px]" title={fileBaseName(current.path)}>{fileBaseName(current.path)}</b>
+          {current.change && <span className="aui-turn-tag shrink-0">edited</span>}
+          <span className="ms-auto" />
+          {expanded ? (
+            <>
+              <span className="text-muted-foreground shrink-0 text-xs"><kbd className="font-sans">Esc</kbd> to close</span>
+              <button ref={closeRef} type="button" data-slot="aui_files_close" aria-label="Close expanded preview"
+                title="Close expanded preview" onClick={() => setExpanded(false)} className={iconButton}>
+                <XIcon className="size-4" aria-hidden="true" />
               </button>
-            ))}
-          </div>
-          <OpenInRStudio path={current.path} line={current.line} label="Open in RStudio" className="ms-auto" />
+            </>
+          ) : canExpand ? (
+            <button ref={expandRef} type="button" data-slot="aui_files_expand" aria-label="Expand preview"
+              title="Expand preview" onClick={() => setExpanded(true)} className={iconButton}>
+              <Maximize2Icon className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+        <PathLine path={fullPath} />
+        <div className="flex flex-nowrap items-center gap-2">
+          {views.length > 0 && (
+            <div role="group" aria-label="View" className="border-border inline-flex shrink-0 overflow-hidden rounded-lg border">
+              {views.map((v) => (
+                <button key={v} type="button" data-slot="aui_files_view" data-view={v} aria-pressed={view === v} onClick={() => setView(v)}
+                  className={cn("px-2.5 py-0.5 text-[12.5px]", view === v ? "bg-[var(--aui-tile-read-bg)] text-[var(--aui-tile-read-fg)] font-semibold" : "text-muted-foreground")}>
+                  {VIEW_LABEL[v]}
+                </button>
+              ))}
+            </div>
+          )}
+          <OpenInRStudio path={current.path} line={current.line} label="Open in RStudio" className="ms-auto shrink-0 whitespace-nowrap" />
         </div>
       </div>
-      <div data-slot="aui_files_body" className="min-h-0 flex-1 overflow-auto py-1.5">
-        {result === "loading" || result === undefined ? (
-          <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>
-        ) : !result.ok ? (
-          <p role="alert" className="text-destructive p-3 text-sm">{ERROR_TEXT[result.error] ?? `Could not read the file: ${result.detail ?? result.error}`}</p>
-        ) : view === "diff" && current.change ? (
-          <DiffLines change={current.change} />
-        ) : view === "render" && html ? (
-          <iframe title={`${fileBaseName(current.path)} preview`} sandbox="" srcDoc={result.content ?? ""}
-            className="h-full min-h-[360px] w-full border-0 bg-white" />
-        ) : result.kind === "image" && result.dataUri ? (
-          <img src={result.dataUri} alt={fileBaseName(current.path)} className="mx-auto max-w-full p-2" />
-        ) : result.kind === "text" ? (
-          <>
-            <CodeLines path={current.path} content={result.content ?? ""} changed={changed} line={current.line} />
-            {result.truncated && (
-              <p className="text-muted-foreground border-border mx-3 mt-2 border-t pt-2 text-xs">
-                Large file: showing the first {result.lines} lines{result.totalLines ? ` of ${result.totalLines}` : ""}. Open it in RStudio for the rest.
-              </p>
-            )}
-          </>
-        ) : (
-          <div className="text-muted-foreground grid gap-2 p-3 text-sm">
-            <p>{result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed."}</p>
-            <OpenInRStudio path={current.path} />
-          </div>
+      <div data-slot="aui_files_body" className="relative min-h-0 flex-1">
+        {/* Kept while Source / Changes of the same file are shown (scroll position stays);
+            keyed by path, so another file releases it and resets "Allow scripts". */}
+        {htmlContent !== null && <HtmlFrame key={fullPath} path={current.path} content={htmlContent} hidden={!showHtml} />}
+        {!showHtml && (
+          // The CSV grid has no top padding, so its sticky header meets the top edge.
+          <div data-slot="aui_files_scroll" className={cn("absolute inset-0 overflow-auto", isCsv ? "pb-1.5" : "py-1.5")}>{content}</div>
         )}
       </div>
       {state.recent.length > 0 && (

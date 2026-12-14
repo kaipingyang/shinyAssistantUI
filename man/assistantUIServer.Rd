@@ -473,8 +473,11 @@ support it keep the previous behaviour (the reply is cancelled).}
 \item{file_preview_reader}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
 returning a list describing a file for the inspector's Files tab (\code{ok}, \code{kind}
 (\code{"text"}, \code{"image"}, \code{"binary"}, \code{"too_large"}), \code{content}, \code{lines},
-\code{truncated}, \code{dataUri}, or \code{error}). When supplied, tool cards show a preview
-button next to confirmed file paths. The Claude addin reads project files only.}
+\code{truncated}, \code{dataUri}, or \code{error}; optionally \code{render} (\code{"html"},
+\code{"markdown"}, \code{"csv"}), \code{large} (over the render limit: shown as source) and,
+for CSV, \code{table} (\code{columns}, \code{rows}, \code{shown}, \code{totalRows})). When supplied,
+tool cards show a preview button next to confirmed file paths. The Claude
+addin reads project files only.}
 
 \item{project_tree_reader}{Optional \verb{function(op, path = "", cursor = NULL, show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)} for the
 inspector's Project tab. \code{op = "list"} returns one directory level of the

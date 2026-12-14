@@ -55,7 +55,7 @@ describe("TurnFilesCard", () => {
     fireEvent.click(view.getByRole("button", { name: "Open app.R in RStudio" }));
     expect(onOpenFile.mock.calls[0][0]).toBe("app.R");
     fireEvent.click(view.getAllByRole("button", { name: /^Preview changes in app.R/ })[0]);
-    expect(open).toHaveBeenCalledWith("app.R", expect.objectContaining({ view: "diff" }));
+    expect(open).toHaveBeenCalledWith("app.R", expect.objectContaining({ view: "changes" }));
   });
   it("shows one file as a single line", () => {
     const view = render(withConfig(<TurnFilesCard summary={summaryOf([change])} />, {}, {}));
@@ -122,7 +122,7 @@ describe("InlineFileRef", () => {
     const view = refView("/p/R/summary.R", true);
     expect(view.getByTestId("ref").getAttribute("data-changed")).toBe("yes");
     fireEvent.click(view.getByRole("button", { name: "Preview /p/R/summary.R" }));
-    expect(openSpy).toHaveBeenCalledWith("/p/R/summary.R", expect.objectContaining({ view: "diff" }));
+    expect(openSpy).toHaveBeenCalledWith("/p/R/summary.R", expect.objectContaining({ view: "changes" }));
   });
   it("shows a hover card on keyboard focus", () => {
     vi.useFakeTimers();
@@ -152,7 +152,7 @@ describe("PreviewFileButton", () => {
     const open = vi.fn();
     const view = render(withConfig(<PreviewFileButton path="app.R" />, confirmed("/p/app.R"), { open, project: "/p" }));
     fireEvent.click(view.getByRole("button", { name: "Preview app.R" }));
-    expect(open).toHaveBeenCalledWith("app.R", expect.objectContaining({ view: "full" }));
+    expect(open).toHaveBeenCalledWith("app.R", expect.not.objectContaining({ view: expect.anything() }));
     cleanup();
     const none = render(withConfig(<PreviewFileButton path="secret.R" />, confirmed(null), { open, project: "/p" }));
     expect(none.queryByRole("button")).toBeNull();
@@ -173,7 +173,7 @@ const textResult: FilePreviewResult = {
   ok: true, path: "app.R", resolvedPath: "/p/app.R", kind: "text", content: "a <- 2\nb <- 3\nc\n", lines: 3,
 };
 const state = (over: Partial<FilePreviewState>): FilePreviewState => ({
-  current: { path: "app.R", view: "full", change, result: textResult }, recent: ["app.R"], ...over,
+  current: { path: "app.R", view: null, change, result: textResult }, recent: ["app.R"], ...over,
 });
 
 describe("FilesTab", () => {
@@ -185,27 +185,27 @@ describe("FilesTab", () => {
     expect(lines[0].getAttribute("data-changed")).toBe("true");
     expect(lines[2].getAttribute("data-changed")).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Changes" }));
-    expect(setView).toHaveBeenCalledWith("diff");
+    expect(setView).toHaveBeenCalledWith("changes");
     cleanup();
-    const diff = render(withConfig(<FilesTab state={state({ current: { path: "app.R", view: "diff", change, result: textResult } })}
+    const diff = render(withConfig(<FilesTab state={state({ current: { path: "app.R", view: "changes", change, result: textResult } })}
       setView={() => {}} openRecent={() => {}} />));
     expect(diff.container.querySelectorAll("[data-diff=add]")).toHaveLength(2);
     expect(diff.container.querySelectorAll("[data-diff=del]")).toHaveLength(1);
   });
   it("renders HTML only in a sandbox without scripts, image as img, binary as a note", () => {
-    const html: FilePreviewResult = { ...textResult, path: "r.html", content: "<script>alert(1)</script><h1>x</h1>" };
-    const view = render(withConfig(<FilesTab state={state({ current: { path: "r.html", view: "render", result: html } })}
+    const html: FilePreviewResult = { ...textResult, path: "r.html", render: "html", content: "<script>alert(1)</script><h1>x</h1>" };
+    const view = render(withConfig(<FilesTab state={state({ current: { path: "r.html", view: "rendered", result: html } })}
       setView={() => {}} openRecent={() => {}} />));
     const frame = view.container.querySelector("iframe")!;
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.getAttribute("srcdoc")).toContain("<h1>x</h1>");
     cleanup();
-    const img = render(withConfig(<FilesTab state={state({ current: { path: "p.png", view: "full",
+    const img = render(withConfig(<FilesTab state={state({ current: { path: "p.png", view: null,
       result: { ok: true, path: "p.png", resolvedPath: "/p/p.png", kind: "image", dataUri: "data:image/png;base64,AA==" } } })}
       setView={() => {}} openRecent={() => {}} />));
     expect(img.container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA==");
     cleanup();
-    const bin = render(withConfig(<FilesTab state={state({ current: { path: "d.bin", view: "full",
+    const bin = render(withConfig(<FilesTab state={state({ current: { path: "d.bin", view: null,
       result: { ok: true, path: "d.bin", resolvedPath: "/p/d.bin", kind: "binary" } } })}
       setView={() => {}} openRecent={() => {}} />, { onOpenFile: () => {} }));
     expect(bin.container.textContent).toContain("cannot be previewed");
@@ -214,7 +214,7 @@ describe("FilesTab", () => {
   it("lists recent files and reports read errors", () => {
     const openRecent = vi.fn();
     const view = render(withConfig(<FilesTab state={state({
-      current: { path: "x.R", view: "full", result: { ok: false, path: "x.R", error: "outside_project" } },
+      current: { path: "x.R", view: null, result: { ok: false, path: "x.R", error: "outside_project" } },
       recent: ["x.R", "R/app.R"],
     })} setView={() => {}} openRecent={openRecent} />));
     expect(view.getByRole("alert").textContent).toContain("outside the project");

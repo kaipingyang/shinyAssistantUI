@@ -161,7 +161,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, or error code."
+      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows} for CSV/TSV; or error code."
     },
     "file-references": {
       "direction": "r_to_js",

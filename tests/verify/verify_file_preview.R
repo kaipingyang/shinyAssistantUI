@@ -6,6 +6,8 @@
 # (rstudioapi::navigateToFile is replaced by a recorder).
 #   Rscript tests/verify/verify_file_preview.R
 #   AUI_SHOTS=/tmp/aui-9003-shots Rscript tests/verify/verify_file_preview.R
+# 0.5.8.9030: views are Rendered / Source / Changes (was Full file / Changes / Rendered);
+# verify_file_preview_render.R covers rendering by type.
 # Checks: the card is hidden while the reply runs and lists the turn's files after
 # it (top 3 by lines changed, the rest behind "Show N more" since 0.5.8.9020); the eye on a tool card opens the Files tab with numbered,
 # highlighted lines; "Preview ↗" shows the red/green diff; the file name still goes
@@ -223,7 +225,7 @@ chk("diff removes threshold <- 0.5", "del:threshold <- 0.5" %in% unlist(diff), p
 chk("diff adds threshold <- 0.7 and min_n <- 30", all(c("add:threshold <- 0.7", "add:min_n <- 30") %in% unlist(diff)))
 chk("diff lists the removed line first", identical(head(unlist(diff), 1L), "del:threshold <- 0.5"))
 shot("03-wide-files-diff")
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Full file').click();true")
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Source').click();true")
 waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10)
 changed_lines <- unlist(ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [data-changed=true]')].map(e=>+e.dataset.line)"))
 chk("full content after Preview: edited lines 3-4 highlighted", identical(as.integer(changed_lines), c(3L, 4L)), paste(changed_lines, collapse = ","))
@@ -238,13 +240,13 @@ chk("file name did not change the Files view", isTRUE(ev("document.querySelector
 chk("Open in RStudio ↗ also goes through on_open_file", click_sel("[data-slot=aui_files_tab] [data-slot=aui_file_open_rstudio]") &&
       waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.length>%d", before + 1L), 10))
 
-# HTML: source by default, render view sandboxed without scripts.
+# HTML: Source shows the markup, Rendered is a sandboxed iframe without scripts.
 ev("window.__auiSandboxMsgs=[];window.addEventListener('message',e=>window.__auiSandboxMsgs.push(String(e.data)));true")
 html <- file.path(project, "www", "index.html")
 chk("open index.html preview", click_sel(sprintf("[data-slot=aui_turn_file][data-path=%s] [data-slot=aui_turn_file_preview]", q(html))))
 chk("index.html offers Rendered", waitf("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].some(x=>x.innerText==='Rendered')", 10))
-ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Full file').click();true")
-chk("source view is shown first for Full file", waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10))
+ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Source').click();true")
+chk("Source shows the HTML source", waitf("!!document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_file_line]')", 10))
 ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [role=group] button')].find(x=>x.innerText==='Rendered').click();true")
 chk("render view is a sandboxed iframe", waitf("(()=>{const f=document.querySelector('[data-slot=aui_files_tab] iframe');return !!f&&f.getAttribute('sandbox')===''})()", 10))
 Sys.sleep(1.5)
@@ -284,6 +286,9 @@ shot("06-wide-history-card")
 # 0.5.8.9008: a highlighted Markdown line is one line (tokens must not become grid cells).
 readme <- file.path(project, "README.md")
 ev(sprintf("(()=>{const b=document.querySelector(%s);if(b){b.scrollIntoView({block:'center'});b.click()}return !!b})()", q(eye(readme))))
+# 0.5.8.9030: Markdown opens Rendered; these checks are about the highlighted Source.
+waitf("document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('README.md')&&!!document.querySelector('[data-slot=aui_files_tab] [data-view=source]')", 15)
+ev("document.querySelector('[data-slot=aui_files_tab] [data-view=source]')?.click();true")
 chk("README.md preview opens", waitf("document.querySelector('[data-slot=aui_files_tab]')?.innerText.includes('README.md')&&document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]').length>=13", 15))
 md <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]')];const lh=parseFloat(getComputedStyle(rows[0]).lineHeight)||20;return rows.map(r=>{const t=r.getBoundingClientRect();const num=r.querySelector('.linenumber,.react-syntax-highlighter-line-number');const n=num?num.getBoundingClientRect():null;return {line:Number(r.dataset.line),h:t.height,lh:lh,numTop:n?Math.round(n.top-t.top):null,numLeft:n?Math.round(n.left-t.left):null,text:r.innerText.slice(0,40)}})})()")
 heights <- vapply(md, function(r) r$h / r$lh, numeric(1))
