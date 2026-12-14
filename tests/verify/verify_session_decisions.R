@@ -1,4 +1,5 @@
 # Bug a/c 无头验证:打开历史 session,工具卡回填 ✓ Approved / ✕ Denied,且不崩。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

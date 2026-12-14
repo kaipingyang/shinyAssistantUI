@@ -17,6 +17,7 @@
 # Screenshots go to AUI_SHOTS (default /tmp/aui-9055-shots).
 # Temporary HOME and storage; the user's ~/.shinyassistantui is checked untouched.
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_boot_and_version.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

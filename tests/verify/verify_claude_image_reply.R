@@ -1,3 +1,4 @@
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 project <- normalizePath(".", winslash = "/", mustWork = TRUE)
 port <- 9650L

@@ -20,6 +20,7 @@ installed_version <- as.character(utils::packageVersion(
 cat("HOME_PACKAGE_PATH=", normalizePath(installed_package), "\n", sep = "")
 cat("HOME_PACKAGE_VERSION=", installed_version, "\n", sep = "")
 
+source(file.path(project, "tests", "verify", "ide_isolation.R"))
 source(file.path(project, "tests", "verify", "owned_process_cleanup.R"))
 run_id <- paste0(Sys.getpid(), "-", as.integer(Sys.time()))
 paths <- file.path("/tmp", paste0("aui-memory-guard-", run_id, c(

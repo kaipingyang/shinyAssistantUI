@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # Plan 165 browser gate: Claude Code 2.1.3xx AskUserQuestion extended kinds.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 

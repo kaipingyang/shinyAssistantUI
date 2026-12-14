@@ -4,6 +4,7 @@
 # answer text keeps its separation.
 #   Rscript tests/verify/verify_reasoning_spacing.R
 #   AUI_SHOTS=/tmp/plan191-shots Rscript tests/verify/verify_reasoning_spacing.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 root <- normalizePath(".")

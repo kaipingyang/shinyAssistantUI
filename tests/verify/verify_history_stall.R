@@ -5,6 +5,7 @@
 # status keeps "Loading history…" for the whole wait.
 #   Rscript tests/verify/verify_history_stall.R
 #   AUI_SHOTS=/tmp/plan193-shots Rscript tests/verify/verify_history_stall.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

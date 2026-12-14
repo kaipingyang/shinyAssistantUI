@@ -1,4 +1,5 @@
 #!/usr/bin/env Rscript
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 site_library <- "/posit_share/site_library_u/4.4.3"
 if (dir.exists(site_library)) .libPaths(c(.libPaths(), site_library))
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })

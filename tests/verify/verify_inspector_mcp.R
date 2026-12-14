@@ -4,6 +4,7 @@
 # SDK client; server config (with a secret sentinel) never reaches the page.
 #   Rscript tests/verify/verify_inspector_mcp.R
 #   AUI_SHOTS=/tmp/plan197-shots Rscript tests/verify/verify_inspector_mcp.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

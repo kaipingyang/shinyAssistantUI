@@ -21,6 +21,7 @@
 # Also prints the measured time "page left -> new page connected" with the default wait.
 # The app runs the way the Background Job runs it with a temporary HOME and storage.
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_network_watch.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

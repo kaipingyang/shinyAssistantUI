@@ -6,6 +6,7 @@
 # sidebar is collapsed.
 #   Rscript tests/verify/verify_panel_resize.R
 #   AUI_SHOTS=/tmp/panel-resize-shots Rscript tests/verify/verify_panel_resize.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

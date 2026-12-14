@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 验证审批工具卡不再重复:一次 tool call = 一张卡(合并流式+审批),无 Interrupted 幽灵卡。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"

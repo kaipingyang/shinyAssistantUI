@@ -9,6 +9,7 @@ verify_memory_breakdown <- function() {
   home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
   expected <- file.path(home_lib, "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib)), expected))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   source(file.path(project, "tests/verify/window_error_capture.R"), local = TRUE)
   root <- tempfile("aui-memory-breakdown-")

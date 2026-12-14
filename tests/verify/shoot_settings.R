@@ -2,6 +2,7 @@
 # Screenshots of the Settings panel (Plan 191 polish) at sidebar widths, Kiro
 # and copilot backends. Visual review only; no assertions beyond "opened".
 #   AUI_SHOTS=/tmp/plan191-shots Rscript tests/verify/shoot_settings.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 root <- normalizePath(".")

@@ -366,6 +366,8 @@ R CMD INSTALL --no-multiarch --with-keep.source .    # 再把 R + inst/www/ 一�
 
 ## 测试
 
+**本机测试不得连到真实 IDE**：RStudio 终端里起的 R 继承 IPC 变量，`rstudioapi::isAvailable(child_ok = TRUE)` 会为 TRUE，测试里的 `navigateToFile()`/`filesPaneNavigate()` 会真的弹到用户 IDE。单元测试靠 `tests/testthat/setup-isolate-ide.R`，`tests/verify/` 靠 `ide_isolation.R`；本机直接跑 R 时先 `env -u RSTUDIO -u RS_RPOSTBACK_PATH -u RSTUDIOAPI_IPC_REQUESTS_FILE -u RSTUDIOAPI_IPC_RESPONSE_FILE -u RSTUDIOAPI_IPC_SHARED_SECRET -u RSTUDIO_SESSION_STREAM -u RSTUDIO_WORKBENCH_JOB -u RS_SERVER_ADDRESS -u RS_SESSION_RPC_COOKIE -u PWB_SESSION_RUNTIME_DIR`。需要 IDE 的测试用 mock。
+
 纯逻辑抽到独立模块（无 React/DOM 强耦合）：`srcjs/helpers.ts`（纯函数）、`srcjs/error-boundary.tsx`（ErrorBoundary class）。bridge.ts 用全局 `Shiny`，mock 即可测。
 
 ```bash

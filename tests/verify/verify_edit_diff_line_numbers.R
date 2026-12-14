@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
 })
 # OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
 # Chrome) on any exit, so the bounded runner no longer reports LEAK.
+source("<shared>/shinyAssistantUI/tests/verify/ide_isolation.R")
 source("<shared>/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
 register_owned_process_cleanup()
 

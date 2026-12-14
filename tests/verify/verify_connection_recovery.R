@@ -6,6 +6,7 @@
 # Job runs them (`.claude_run_in_job`), with a temporary HOME.
 #   Rscript tests/verify/verify_connection_recovery.R
 #   AUI_SHOTS=/tmp/plan194-shots Rscript tests/verify/verify_connection_recovery.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

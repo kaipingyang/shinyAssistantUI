@@ -1,6 +1,7 @@
 # 验证 permission_mode 在【连接时】生效:default 弹审批,bypassPermissions 不弹。
 # 这是"切换模式=reset_clients 重连生效"修复的地基证据(切换后下条消息经此路径重连)。
 # 真实 claude CLI(copilot-api :4141),需 .Renviron。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 验证 v0.1.0 观感回归:toolName(参数摘要) 标题 + 子agent嵌套缩进 + 无 React 崩溃。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"

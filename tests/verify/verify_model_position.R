@@ -1,4 +1,5 @@
 # ModelSelector 位置:应在 composer 输入框内部底部行(而非顶部)。fixture=thinking_app.R(含 model)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9761L

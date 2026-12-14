@@ -2,6 +2,7 @@
 # 验证预热:
 #  A) example 11(prewarm=TRUE 默认):挂载时预热(指示器欢迎屏出现→消失),之后首条消息【不再】显示冷启动指示器。
 #  B) prewarm_off_app(prewarm=FALSE):挂载不预热,首条消息【仍】显示冷启动指示器。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"

@@ -55,3 +55,23 @@ test_that("开启同步 + 重选当前目录 都会导航 Files 面板（Bug2）
   expect_gte(length(nav_calls), 2L)
   expect_true(all(nav_calls == proj))
 })
+
+test_that(".addin_files_pane_navigate does not ask RStudio to open a missing directory", {
+  skip_if_not_installed("rstudioapi")
+  calls <- character()
+  testthat::local_mocked_bindings(
+    isAvailable = function(...) TRUE,
+    filesPaneNavigate = function(path) { calls <<- c(calls, path); invisible(NULL) },
+    .package = "rstudioapi"
+  )
+  missing <- file.path(tempdir(), "aui-no-such-dir")
+  file_only <- tempfile("aui-pane-file-")
+  file.create(file_only)
+  on.exit(unlink(file_only), add = TRUE)
+  expect_false(shinyAssistantUI:::.addin_files_pane_navigate(missing))
+  expect_false(shinyAssistantUI:::.addin_files_pane_navigate(file_only))
+  expect_false(shinyAssistantUI:::.addin_files_pane_navigate(NA_character_))
+  expect_length(calls, 0L)
+  expect_true(shinyAssistantUI:::.addin_files_pane_navigate(tempdir()))
+  expect_identical(calls, tempdir())
+})

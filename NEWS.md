@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.8.9028
+
+- **本机测试不再连到用户的 RStudio**。在 RStudio 终端里（或由那里启动的代理）跑测试、基准和门禁时，R 进程继承了会话的 IPC 变量，`rstudioapi::isAvailable(child_ok = TRUE)` 为 TRUE，测试里调到的 `navigateToFile()`、`filesPaneNavigate()` 就真的发到了用户 IDE，反复弹出 “Error navigating to /tmp/Rtmp…: No such file or directory”。
+  - 新的 `tests/testthat/setup-isolate-ide.R` 在全部单元测试期间清掉 rstudioapi 0.19.0 用来找 IDE 的变量：后台任务 IPC（`RSTUDIOAPI_IPC_REQUESTS_FILE` / `_RESPONSE_FILE` / `_SHARED_SECRET`）、`RSTUDIO_WORKBENCH_JOB`、Workbench RPC（`RS_SERVER_ADDRESS`、`RS_SESSION_RPC_COOKIE`、`PWB_SESSION_RUNTIME_DIR`），以及 `RSTUDIO`、`RS_RPOSTBACK_PATH`、`RSTUDIO_SESSION_STREAM`。`test-ide-isolation.R` 检查清掉后 `isAvailable(child_ok = TRUE)` 为 FALSE、子进程也看不到这些变量。
+  - `tests/verify/` 里会启动 R 子进程的脚本都先 source 新的 `ide_isolation.R`（同一组变量）；Workbench Pod 上本来没有这些变量，行为不变。
+  - `.addin_files_pane_navigate()` 对不存在的目录（或普通文件）直接返回 FALSE，不发请求；`.addin_open_file()` 调 `navigateToFile()` 前再确认文件仍存在，否则提示 “Unable to locate file”。
+
 # shinyAssistantUI 0.5.8.9021
 
 - **上下文用量只有一个入口：输入框里的圆环**（按确认过的原型 `.claude/artifacts/context-prototype.html`）。以前有两个圆环：输入框里的只有悬停提示（读 `usage` 事件），状态行里的才有浮层和抽屉链接（读 `context_view`），两者的阈值也不同（65/85 与 60/85）。现在去掉状态行里的圆环（状态行保留 MCP 与费用/token），输入框圆环点击打开快速浮层，“Open in panel →” 打开抽屉 Context 标签。

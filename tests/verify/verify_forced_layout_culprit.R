@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # 抓"敲字时到底是谁把布局弄脏的":记录 viewport style 的具体变化,
 # 并劫持布局读取 API 统计每次击键触发了多少次强制同步布局。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

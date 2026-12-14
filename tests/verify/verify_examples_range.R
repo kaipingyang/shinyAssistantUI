@@ -4,6 +4,8 @@
 #   区间按 sort(examples) 的 1-based 全局索引(端点含)。
 #   端口用全局索引 8940+i,两个区间互不冲突。
 # 每个 app:callr 后台启动 -> chromote 验证 .aui-root 渲染 -> 立即 kill + 关闭会话(严格清理,防 OOM)。
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
 
 PROJ <- "<shared>/shinyAssistantUI"

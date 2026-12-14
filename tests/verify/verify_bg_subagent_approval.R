@@ -9,6 +9,7 @@
 #   AUI_SHOTS=/tmp/aui-bga-shots Rscript tests/verify/verify_bg_subagent_approval.R
 # Checks: the approval card is shown and visible without extra clicks, Approve
 # sends allow to the CLI, the sub-agent's task ends, 0 page exceptions.
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x

@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 探索验证 app 的 DOM，确定 composer 输入元素与提交方式
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 
 PORT <- 8931

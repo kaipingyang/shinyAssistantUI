@@ -1,4 +1,5 @@
 # 验证 usage 环显示 context_tokens(当前占用 31%),非 tokens(累计 92%)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
 PROJ<-"<shared>/shinyAssistantUI"; PORT<-9820L

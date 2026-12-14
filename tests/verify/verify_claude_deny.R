@@ -1,3 +1,4 @@
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 project <- "<shared>/shinyAssistantUI"; port <- 9477L
 unlink(c("/tmp/aui-dny.out","/tmp/aui-dny.err","/tmp/deny_probe.txt"))

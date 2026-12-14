@@ -3,6 +3,7 @@
 # (installed package, headless Chromium, several turns, screenshots).
 #   Rscript tests/verify/verify_background_activity.R
 #   AUI_SHOTS=/tmp/plan191-shots Rscript tests/verify/verify_background_activity.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

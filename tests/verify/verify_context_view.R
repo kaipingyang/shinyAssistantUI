@@ -11,6 +11,7 @@
 # rows; cost card with cache chips; per-turn history); Normal / Warning / Critical from
 # used ÷ auto-compact threshold with "Nk left" labels; the popover's Compact button runs
 # the existing /compact action; 1280 px and 420 px screenshots.
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x

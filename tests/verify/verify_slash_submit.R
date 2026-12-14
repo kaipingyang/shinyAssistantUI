@@ -3,6 +3,7 @@
 # Before the fix: completion left "/cmd" with no trailing space -> "/cmdarg" (one token)
 # -> never sent. Fix: TrailingSpacePlugin appends a space on the chip's "created"
 # mutation + moves the caret after it.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9895L

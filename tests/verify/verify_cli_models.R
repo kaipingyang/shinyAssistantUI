@@ -10,6 +10,7 @@
 # Phase B: the thread starts on "sonnet" and the CLI does not offer it: the
 #   picker keeps it selected, marked "(not offered by the CLI)", and no
 #   set_model is sent.
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x)) y else x

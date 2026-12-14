@@ -2,6 +2,7 @@
 # ComposerQuotePreview shows the quote -> type follow-up + send -> R receives the quote and
 # .prepend_quote injects it as a markdown blockquote before the message. Echo fixture
 # (handler replies GOT[<message>]) so the final reply reveals the injected "> <quote>".
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9931L

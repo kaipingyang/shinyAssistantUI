@@ -3,6 +3,7 @@
 # nothing is resumed until the user agrees (button, or typing "continue").
 #   Rscript tests/verify/verify_interrupted_resume.R
 #   AUI_SHOTS=/tmp/plan191-shots Rscript tests/verify/verify_interrupted_resume.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

@@ -5,6 +5,7 @@
 # runs gc() every second -> the installer must stay alive (field report 2026-12-02)
 # -> Settings "claude-kiro setup" reopens that same installer.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

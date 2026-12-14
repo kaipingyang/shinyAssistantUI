@@ -1,3 +1,4 @@
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 .libPaths(c(Sys.getenv("R_LIBS_USER"), strsplit(Sys.getenv("AUI_EXTRA_LIBS"), ":", fixed = TRUE)[[1]], .libPaths()))
 suppressPackageStartupMessages({
   library(callr)

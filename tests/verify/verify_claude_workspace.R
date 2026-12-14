@@ -1,4 +1,5 @@
 #!/usr/bin/env Rscript
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)

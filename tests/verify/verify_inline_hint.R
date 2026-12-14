@@ -3,6 +3,7 @@
 #  2) type " world" -> data-cmd-bare cleared -> ghost gone
 #  3) Enter submits "/greet world" cleanly (handler receives it) -> the critical
 #     regression the previous (real-span) version broke.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9886L

@@ -5,6 +5,7 @@ suppressPackageStartupMessages({
 })
 
 main <- function() {
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x

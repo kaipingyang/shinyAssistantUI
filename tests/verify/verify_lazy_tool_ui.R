@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 
 main <- function() {
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
   home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")

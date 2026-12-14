@@ -4,6 +4,7 @@
 # hover, no content reversal while wheel scrolling a 200-row history).
 #   Rscript tests/verify/verify_tool_fields_bubbles.R
 #   AUI_SHOTS=/tmp/fields-shots Rscript tests/verify/verify_tool_fields_bubbles.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })

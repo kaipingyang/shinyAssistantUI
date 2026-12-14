@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 # 验证每线程冷启动指示器:首条消息冷启动时出现,连上后消失,同线程第二条不再出现。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"

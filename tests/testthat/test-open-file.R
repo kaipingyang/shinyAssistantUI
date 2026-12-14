@@ -362,3 +362,25 @@ test_that(".addin_resolve_file_path safely handles a repeated cwd basename prefi
     normalizePath(outside, winslash = "/")
   )
 })
+
+test_that("a file removed after resolving is not sent to RStudio", {
+  skip_if_not_installed("rstudioapi")
+  gone <- tempfile("aui-gone-", fileext = ".R")
+  notices <- character()
+  navigations <- 0L
+  testthat::local_mocked_bindings(
+    .addin_resolve_file_path = function(...) gone
+  )
+  testthat::local_mocked_bindings(
+    showNotification = function(ui, ...) { notices <<- c(notices, as.character(ui)); invisible(NULL) },
+    .package = "shiny"
+  )
+  testthat::local_mocked_bindings(
+    navigateToFile = function(...) { navigations <<- navigations + 1L; invisible(NULL) },
+    .package = "rstudioapi"
+  )
+  expect_false(.addin_open_file("gone.R", 3L))
+  expect_identical(navigations, 0L)
+  expect_length(notices, 1L)
+  expect_match(notices[[1L]], "Unable to locate file", fixed = TRUE)
+})

@@ -4,6 +4,7 @@
 # expands to the full text, never enters the chat, and is not in the popover.
 #   Rscript tests/verify/verify_inspector_activity_output.R
 #   AUI_SHOTS=/tmp/plan198-shots Rscript tests/verify/verify_inspector_activity_output.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 shots <- Sys.getenv("AUI_SHOTS", "")

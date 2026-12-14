@@ -6,6 +6,7 @@
 # to base names.
 #   Rscript tests/verify/verify_inspector_context.R
 #   AUI_SHOTS=/tmp/plan199-shots Rscript tests/verify/verify_inspector_context.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

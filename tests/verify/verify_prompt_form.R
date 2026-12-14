@@ -1,4 +1,5 @@
 # Plan 47 B 无头验证:PromptUser 表单 → 选 ANOVA + 提交 → decision$updatedInput 往返(installed 包)。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%`<-function(x,y) if(is.null(x))y else x
 PROJ<-"<shared>/shinyAssistantUI"; PORT<-9847L

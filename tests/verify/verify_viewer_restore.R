@@ -15,6 +15,7 @@
 # that process the Job's request to the main session ("show the page again")
 # appends a line to a file instead.
 #   R_LIBS=<lib with this build> Rscript tests/verify/verify_viewer_restore.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

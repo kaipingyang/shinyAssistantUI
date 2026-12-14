@@ -10,6 +10,7 @@
 # The throwaway HOME (its ~/.bashrc then holds the key) lives under this R process's
 # tempdir(), which R removes on exit; the proxy started there is stopped on exit too.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 
 main <- function() {

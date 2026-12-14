@@ -4,6 +4,7 @@
 # Real pieces: installed package, AskUserForm stdio MCP subprocess, nanonext form
 # endpoint, A2UI authority/transport/renderer, A2UI actions, headless Chromium.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 

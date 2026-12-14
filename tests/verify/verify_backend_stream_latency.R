@@ -17,6 +17,7 @@
 #     browser --files tests/verify/verify_backend_stream_latency.R --timeout 300
 # No network, no model, no user configuration: each app runs with a temporary HOME.
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 

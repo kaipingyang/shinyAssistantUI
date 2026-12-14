@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 source_files <- Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile))
 source_file <- if (length(source_files)) tail(source_files, 1L)[[1L]] else NULL
 script_argument <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)

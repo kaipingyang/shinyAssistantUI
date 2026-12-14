@@ -4,6 +4,7 @@
 # × closes; the status-line entry reopens it; status entries share one style.
 #   Rscript tests/verify/verify_inspector_artifacts.R
 #   AUI_SHOTS=/tmp/plan200-shots Rscript tests/verify/verify_inspector_artifacts.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x

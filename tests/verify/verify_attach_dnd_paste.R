@@ -1,6 +1,7 @@
 # Verify: paste an image (Ctrl+V) and drag-drop an image both add an attachment
 # to the composer (.aui-attachment-root). Synthetic ClipboardEvent/DragEvent with
 # a real File in a DataTransfer, dispatched on the editable (bubbles to dropzone).
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9879L

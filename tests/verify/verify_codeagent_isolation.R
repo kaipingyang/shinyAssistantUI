@@ -6,6 +6,8 @@
 #
 # PASS = MAIN loadedNamespaces() has NO curl/ellmer, worker streamed, an ask was
 #        marshaled to MAIN + approved, and the tool executed (42 seen).
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({library(callr); library(jsonlite)})   # MAIN: no ellmer/codeagent/curl
 `%||%` <- function(x,y) if(is.null(x))y else x
 NEWLIB <- "<shared>/Rlibs/codeagent/R-4.4"

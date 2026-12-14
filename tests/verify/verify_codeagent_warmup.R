@@ -1,4 +1,5 @@
 # Plan 51 A — codeagent client prewarm: UI remains interactive and reports warming.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

@@ -2,6 +2,7 @@
 # 定性实验:加载大历史后敲一个字符,消息列表是否发生 DOM 变更。
 #   有变更 -> React 把消息列表一起重渲染了(可用 memo 化修,收益大、改动小)
 #   无变更 -> 纯浏览器重排(必须上虚拟化)
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

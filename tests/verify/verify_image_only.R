@@ -2,6 +2,7 @@
 # reach the handler. server.R previously dropped every empty-text submit, so an
 # image-only first message was silently discarded (no cold-start, no reply). Uses
 # the echo fixture (handler replies GOT[<message>]) — no LLM needed.
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
 PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9927L

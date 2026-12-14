@@ -4,6 +4,7 @@
 # 对照组是同一个 app 在加载历史之前(0 条消息)的打字延迟。
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 main <- function() {
+source("tests/verify/ide_isolation.R", local = TRUE)
 source("tests/verify/owned_process_cleanup.R", local = TRUE)
 source("tests/verify/window_error_capture.R", local = TRUE)
 `%||%` <- function(x, y) if (is.null(x)) y else x

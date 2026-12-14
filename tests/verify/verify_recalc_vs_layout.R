@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # 用 CDP Performance 指标区分成本到底在「样式重算」还是「布局」。
 # RecalcStyleCount/Duration vs LayoutCount/Duration,敲字前后取差值。
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 PROJ <- "<shared>/shinyAssistantUI"

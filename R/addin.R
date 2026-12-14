@@ -17,7 +17,8 @@
 # 把 RStudio Files 面板导航到某目录（纯前端 rstudioapi 调用，gadget 占用 console 也生效）。
 # rstudioapi 不可用/无该函数/非目录时安全无操作。抽出以便复用（切目录 + 开启同步时）与测试。
 .addin_files_pane_navigate <- function(path) {
-  if (is.null(path) || !nzchar(path)) return(invisible(FALSE))
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
+      !dir.exists(path)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
     isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
     ("filesPaneNavigate" %in% getNamespaceExports("rstudioapi"))

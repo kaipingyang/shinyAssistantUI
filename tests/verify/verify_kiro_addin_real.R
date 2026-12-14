@@ -16,6 +16,7 @@ real_kiro <- Sys.which("kiro-cli")
 if (!nzchar(real_kiro)) { cat("SKIP: kiro-cli is not on PATH\n"); quit(save = "no") }
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 repo <- normalizePath(Sys.getenv("AUI_REPO", "."), mustWork = TRUE)
+source(file.path(repo, "tests", "verify", "ide_isolation.R"))
 source(file.path(repo, "tests", "verify", "window_error_capture.R"))
 source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()
