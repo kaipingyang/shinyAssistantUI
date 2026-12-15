@@ -62,7 +62,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 1. Shown only when the addin page is in the RStudio Viewer pane (Background Job app, or the foreground gadget with `viewer = "pane"`) and rstudioapi is available; never in a browser/dialog viewer, a plain Shiny app or a generic widget.
 2. Lives in the sidebar header next to the collapse button (next to the expand button when the sidebar is collapsed), never near the composer.
-3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). The label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen".
+3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). When the page can read its IDE parent (same origin, Workbench), the label is read from the layout: "Exit fullscreen" while the IDE pane holding the Viewer frame covers ≥ 95 % of the width and ≥ 98 % of the height of the IDE work area, whatever changed it (our button, Sidebar's own Maximize/Restore, Ctrl+Shift+9/0, View > Panes); re-checked only on size changes (ResizeObserver); a hidden pane keeps the label. Without a readable parent the label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen". Gates `verify_viewer_zoom_sync.R`, real RStudio `case_viewer_zoom_sync.R` (0.5.8.9037).
 
 ## Background activity and interrupted turns (Plan 191; gates `verify_background_activity.R`, `verify_interrupted_resume.R`)
 

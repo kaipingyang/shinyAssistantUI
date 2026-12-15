@@ -8,7 +8,8 @@ import { viewerZoomText, type ViewerZoomView } from "../../viewer-zoom-addon";
 /**
  * OPT-024: RStudio Viewer "Fullscreen / Exit fullscreen". Renders nothing unless the
  * addin declared the viewerZoom addon (RStudio Viewer pane only). Sits next to the
- * sidebar collapse button, away from the composer.
+ * sidebar collapse button, away from the composer. `data-zoom-source` says whether the
+ * state was read from the IDE layout ("layout") or kept by the page ("local").
  */
 export const ViewerZoomButton: FC<{ view: ViewerZoomView | undefined; className?: string }> = ({
   view,
@@ -27,6 +28,7 @@ export const ViewerZoomButton: FC<{ view: ViewerZoomView | undefined; className?
       title={title}
       data-slot="aui_viewer_zoom"
       data-zoomed={view.zoomed ? "true" : "false"}
+      data-zoom-source={view.source}
       className={cn(
         "text-muted-foreground hover:bg-accent hover:text-accent-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50",
         className,

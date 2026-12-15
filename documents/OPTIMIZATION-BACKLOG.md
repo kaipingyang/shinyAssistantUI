@@ -390,7 +390,7 @@ OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽
 RStudio 2026.10.1 已有 Sidebar 区域（命令 `layoutZoomSidebar` / `layoutZoomChat`；Posit Assistant 1.7.0 也在此）。
 `side::kick()`（simonpcouch/side）的做法与本插件相同：后台 Job + `rstudioapi::viewer()`，由用户把 Viewer 放进 Sidebar。
 因此无需迁移：① 使用说明加“把插件放进侧边栏”一节（零代码）；② 可选“在侧边栏打开”（`writeRStudioPreference` 改
-面板布局，必须用户主动且可恢复）；③ OPT-024 全屏在 Sidebar 内应调 `layoutZoomSidebar`。另：Posit Assistant 支持
+面板布局，必须用户主动且可恢复）；③ ~~OPT-024 全屏在 Sidebar 内应调 `layoutZoomSidebar`~~（0.5.8.9037 实测：Sidebar 内 `layoutZoomViewer` 与 `layoutZoomSidebar`、Sidebar 自带 Maximize 结果相同，无需改命令；按钮状态改为从 IDE 布局读取）。另：Posit Assistant 支持
 
 2026-12-02 真实 RStudio 2026.10.1 核实：命令面板与 Sidebar 有关的只有 Show/Hide Sidebar、Move Sidebar Location Left/Right、Zoom Sidebar（Ctrl+Alt+Shift+F10）、Adjust Sidebar Splitter，**没有“把 Viewer 放进 Sidebar”的命令**；做法是空 Sidebar 的 Configure Panes…（= Tools → Global Options → Pane Layout）在 *Sidebar on Left* 列勾选 Viewer。已写入 README 与更新教程（含截图，`~/pwb_runs/sidebar-shot/shots.R` 可重拍）。注意：Sidebar 默认约 400 px，插件历史列表展开时聊天区很窄（约 170 px），建议拖宽或收起历史列表；可考虑 Viewer 宽度 < 480 px 时默认收起插件历史列表。
 MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 claude-kiro 代理作为其 Anthropic baseURL（均未实测）。
