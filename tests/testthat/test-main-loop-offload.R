@@ -272,3 +272,53 @@ test_that(".history_sdk_request: pending, then ready once; failures are not rest
   expect_identical(.history_sdk_request(key, "s")$state, "failed")
   expect_identical(starts, 2L)
 })
+
+test_that("a rewritten prefix with a small size change rebuilds in the worker, not here", {
+  path <- tempfile(fileext = ".jsonl")
+  lines <- unlist(lapply(1:40, function(n) c(
+    sprintf('{"type":"user","uuid":"u%d","parentUuid":%s,"sessionId":"s","message":{"role":"user","content":"question %d %s"}}',
+            n, if (n == 1) "null" else sprintf('"a%d"', n - 1L), n, strrep("q", 200)),
+    sprintf('{"type":"assistant","uuid":"a%d","parentUuid":"u%d","sessionId":"s","message":{"role":"assistant","content":[{"type":"text","text":"answer %d"}]}}',
+            n, n, n)
+  )))
+  writeLines(lines, path)
+  root <- tempfile("idx-")
+  .load_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  # Rewrite the first record in place (same length), then append one line.
+  text <- readLines(path)
+  text[[1L]] <- sub("question 1", "QUESTION 1", text[[1L]], fixed = TRUE)
+  writeLines(c(text, text[[length(text)]]), path)
+  started <- NULL
+  local_mocked_bindings(
+    .start_history_index_worker = function(path, cache_root, sdk_version) {
+      started <<- path
+      list(is_alive = function() TRUE)
+    },
+    .history_background_available = function() TRUE,
+    .build_claude_history_index = function(...) stop("full rebuild on the main loop")
+  )
+  withr::local_options(shinyAssistantUI.history_index_background_bytes = 1000)
+  on.exit(rm(list = ls(.history_index_jobs, all.names = TRUE), envir = .history_index_jobs), add = TRUE)
+  plan <- .history_index_plan(path, root)
+  expect_false(plan$valid)
+  expect_false(plan$extendable)
+  expect_identical(plan$pending_bytes, plan$source$complete_end)
+  result <- .request_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  expect_identical(result$state, "pending")
+  expect_identical(started, normalizePath(path, winslash = "/"))
+})
+
+test_that("a plain append stays an in-place extension", {
+  path <- tempfile(fileext = ".jsonl")
+  line <- function(n) sprintf('{"type":"user","uuid":"u%d","parentUuid":null,"sessionId":"s","message":{"role":"user","content":"q%d"}}', n, n)
+  writeLines(vapply(1:20, line, character(1)), path)
+  root <- tempfile("idx-")
+  .load_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  cat(line(21), "\n", file = path, append = TRUE, sep = "")
+  plan <- .history_index_plan(path, root)
+  expect_true(plan$extendable)
+  expect_lt(plan$pending_bytes, 200)
+  result <- .request_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  expect_identical(result$state, "ready")
+  expect_length(result$index$entries, 21L)
+})

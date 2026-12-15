@@ -727,19 +727,15 @@
   failure <- get0(sidecar, envir = .history_index_failures, inherits = FALSE)
   # An in-memory index from the caller is only a base to extend: it is
   # validated against the transcript exactly like the sidecar copy.
-  if (!is.list(cached) || !identical(cached$source$path, source$path)) {
-    cached <- .read_history_sidecar(sidecar)
-  }
-  cached <- .history_index_upgrade(cached)
-  pending_bytes <- 0
-  if (!.history_index_valid(cached, source, sdk_version)) {
-    previous_end <- suppressWarnings(as.numeric(cached$source$complete_end %||% 0))
-    if (!length(previous_end) || !is.finite(previous_end)) previous_end <- 0
-    appendable <- is.list(cached) && identical(cached$schema, 3L) &&
-      identical(cached$parser, .history_index_parser_schema) &&
-      previous_end <= source$complete_end
-    pending_bytes <- source$complete_end - if (appendable) previous_end else 0
-  }
+  # 0.5.8.9042: an index counts as appendable only when its prefix samples
+  # still match (`.history_index_extendable()`). Before, a rewritten prefix
+  # (compact, edit) with a small size change looked like a small append, and
+  # the full rebuild then ran here on the main loop (8.6-13.6 s for 85-150 MB);
+  # now all `complete_end` bytes are pending and a large rebuild goes to the
+  # background worker.
+  plan <- .history_index_plan(source$path, cache_root, cached = cached, source = source)
+  cached <- plan$cached
+  pending_bytes <- plan$pending_bytes
   threshold <- suppressWarnings(as.numeric(getOption(
     "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
   ))[[1L]])

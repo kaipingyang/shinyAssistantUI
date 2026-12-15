@@ -4,6 +4,7 @@
   - 新增 `R/async-worker.R`：`.aui_worker_run()` 在 callr 子进程里运行包内函数，子进程退出时经 poll 连接 + `later::later_fd()` 唤醒主循环（不轮询），超时（默认 180 s，`shinyAssistantUI.history_sdk_max_wait`）杀掉子进程并报告。
   - 删除：sidecar 有效或只需解析不超过 4 MiB 的追加时仍在主线程取 id（约 0.3 s）；否则大于 4 MiB（`shinyAssistantUI.history_sdk_background_bytes`）的转录交给 worker（`.session_tool_use_ids_full()`：在内存里建索引，不写 sidecar；再不行才用 SDK）。删除流程改为异步：`assistantUIServer(on_delete_session=)` 的回调可带 `on_done`，结果经新消息 `<id>:delete-session-result`（`{sessionId, requestId, ok}`）回给页面；config `delete_session_protocol = 1` 时，侧栏该行显示 “Deleting…”（不可点击），确认后才移除，失败时该行恢复并显示 “Delete failed”。不带 `on_done` 的回调照旧同步，返回 `FALSE` 视为失败。
   - 加载器与对账器的 SDK 兜底（索引请求出错、无 finder）：大于 4 MiB 的转录在 worker 里解析，只回最新 200 条（`shinyAssistantUI.history_fallback_messages`）。加载器先发 “history-reading”，worker 结束时由 worker 唤醒并发页面；失败或超时发新状态 “history-read-failed”，页面显示 “Could not read this conversation's history.” 与 Retry。对账器把运行中的 worker 当作索引 pending，失败作为错误（30 s 内不重启）。
+- **sidecar 前缀失效时不再在主线程全量重建**（85–150 MB 转录卡 8.6–13.6 s）。`.request_claude_history_index()` 以前只要 sidecar 的 schema/parser 对、文件没变短，就把“新增字节”当作待解析量；前缀被改写（compact、编辑）而大小只变一点时，待解析量很小，于是同步调用 `.load_claude_history_index()`，扩展失败后整份重建。现在先经 `.history_index_plan()` 核对前缀采样哈希与 prefix probe（`.history_index_extendable()`，与扩展用同一判断），不能续建时待解析量按整个 `complete_end` 计算，超过阈值就交给后台 worker。
 - 测试：`tests/testthat/test-main-loop-offload.R`；`srcjs/runtime.test.tsx`（删除结果协议）。
 
 # shinyAssistantUI 0.5.8.9038
