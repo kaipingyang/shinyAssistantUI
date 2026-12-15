@@ -49,6 +49,10 @@ test_that("the page brought back by the restore reopens the last conversation", 
   h$fire()
   expect_identical(h$reopened, 1L)
   target <- h$restore$session_started()
+  # 0.5.8.9045: `at` = when the page reported the view (the page picks the newer
+  # of this and its own save before a reload).
+  expect_true(is.numeric(target$at))
+  target$at <- NULL
   expect_identical(target, list(threadId = "sess-1", project = "/p/a", draft = "half a question"))
   # Only the first page after the restore gets it.
   h$restore$session_ended()
@@ -131,5 +135,10 @@ test_that("the bound page reports its view and receives the restore target", {
   shiny::testServer(function(input, output, session) {
     config <<- bind(restore, session, "chat_input")
   }, {})
+  # 0.5.8.9045: the target's `at` and the Job's `now` (epoch seconds) let the page
+  # compare the target with its own save on its own clock.
+  expect_true(is.numeric(config$restore$at) && is.numeric(config$now) && config$now >= config$restore$at)
+  config$restore$at <- NULL
+  config$now <- NULL
   expect_identical(config, list(version = 1L, restore = list(threadId = "sess-9", project = "/p/c", draft = "hi")))
 })

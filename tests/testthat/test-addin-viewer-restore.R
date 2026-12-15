@@ -198,6 +198,27 @@ test_that("the restorer is wired into the Job page server", {
   expect_identical(seen, c("start", "end:ide_unload:hidden"))
 })
 
+test_that("0.5.8.9045: the page's visibility reaches the restorer under its session id", {
+  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
+  restore <- make(reopen = function() NULL, notify = function(text) NULL,
+                  schedule = function(callback, delay) function() NULL, heartbeat_secs = 15)
+  bind <- getFromNamespace(".bind_viewer_restore", "shinyAssistantUI")
+  started <- NULL
+  states <- list()
+  start <- restore$session_started
+  restore$session_started <- function(id = NULL) { started <<- id; start(id = id) }
+  restore$note_state <- function(id, visibility) states[[length(states) + 1L]] <<- list(id = id, visibility = visibility)
+  shiny::testServer(function(input, output, session) {
+    bind(restore, session, "chat_input")
+  }, {
+    session$setInputs(chat_input_page_state = list(visibility = "hidden", lastActivityAgoMs = 10))
+    session$setInputs(chat_input_page_state = list(visibility = "visible", lastActivityAgoMs = 0))
+  })
+  expect_length(states, 2L)
+  expect_identical(states[[1]]$id, started)
+  expect_identical(vapply(states, `[[`, "", "visibility"), c("hidden", "visible"))
+})
+
 # ── Plan 201 revision: the Job asks, the main session shows ─────────────────────
 # Inside an RStudio Background Job rstudioapi::isAvailable() is FALSE and viewer()
 # opens the system browser, so the Job writes a request file and the main session

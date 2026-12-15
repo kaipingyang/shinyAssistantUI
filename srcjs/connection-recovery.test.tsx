@@ -62,6 +62,30 @@ describe("connection recovery helpers (Plan 194)", () => {
 describe("useConnectionRecovery", () => {
   const flush = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2_100); }); };
 
+  it("0.5.8.9045: saves the conversation just before Reconnect reloads, and not when it does not", async () => {
+    const order: string[] = [];
+    const beforeReload = vi.fn(() => order.push("save"));
+    const reload = vi.fn(() => order.push("reload"));
+    let answer: boolean | "timeout" = "timeout";
+    const probe = vi.fn(async () => answer);
+    const { result } = renderHook(() => useConnectionRecovery(config, false, { probe, reload, storage: memoryStore(), beforeReload }));
+    await act(async () => { result.current!.reconnect(); await vi.advanceTimersByTimeAsync(10); });
+    expect(result.current!.phase).toBe("not_responding");
+    expect(beforeReload).not.toHaveBeenCalled();
+    answer = true;
+    await act(async () => { result.current!.reconnect(); await vi.advanceTimersByTimeAsync(10); });
+    expect(order).toEqual(["save", "reload"]);
+  });
+
+  it("0.5.8.9045: a failing save does not stop the reload", async () => {
+    const reload = vi.fn();
+    const { result } = renderHook(() => useConnectionRecovery(config, false, {
+      probe: async () => true, reload, storage: memoryStore(), beforeReload: () => { throw new Error("x"); },
+    }));
+    await act(async () => { result.current!.reconnect(); await vi.advanceTimersByTimeAsync(10); });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it("reloads after a disconnect when the app still answers", async () => {
     const store = memoryStore();
     const reload = vi.fn();
@@ -212,7 +236,9 @@ describe("not responding (0.5.8.9039)", () => {
 
   it("the banner explains how to restart a stuck addin", () => {
     const r = render(<ConnectionLostBanner recovery={{ phase: "not_responding", reconnect: vi.fn() }} />);
-    expect(r.container.textContent).toContain("The addin is not responding");
+    // 0.5.8.9045: says what was seen, not a cause (no "busy with a long task").
+    expect(r.container.textContent).toContain("The addin did not answer within 5 s.");
+    expect(r.container.textContent).not.toMatch(/busy|long task/);
     expect(r.container.textContent).not.toContain("addin_status");
     act(() => (r.container.querySelector('[data-slot="aui_connection_restart"]') as HTMLButtonElement).click());
     expect(r.container.textContent).toContain("shinyAssistantUI::addin_status()");

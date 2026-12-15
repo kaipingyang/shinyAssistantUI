@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.8.9045
+
+- **隐藏的页面不再被当成离开或“没有响应”**。浏览器会限流隐藏标签页（或隐藏的 Viewer）的计时器，Chrome 最慢一分钟一次，心跳因此变稀。2026-12-15 10:47 一个仍在线的隐藏页面 31 s 没有心跳，被 9039 的幽灵会话规则判为 `silent`，Job 开始请求重显 Viewer，用户回来时页面被刷新。现在页面最后一次 `page_state` 为 hidden 的会话按 max(2 个心跳, 10 分钟) 计算静默（`.new_viewer_restore()` 的 `note_state`，`page_state` 报告也算一次心跳）；完全不发心跳的幽灵会话仍会在 10 分钟后被识别。
+  - 页面隐藏时不启动 5 s 无 pong 计时器，隐藏期间排队的计时器到期后忽略；页面重新可见时立即补发一次心跳确认。断线后的探测 fetch 超时不变。
+  - 横幅文案改为 “The addin did not answer within 5 s.”，不再断言 R 进程在忙长任务。
+- **Reconnect 和自动重连刷新后回到原对话**。这类刷新不是 Viewer 恢复，Job 没有恢复目标（10:51 那次刷新后落在新对话里）。现在页面刷新前把当前对话、项目和草稿写进 sessionStorage（`aui-reload-view:v1:<key>`，2 分钟内有效，按插件区分），新页面挂载时读取一次；Job 的恢复目标带 `at`（addon 带 Job 的 `now` 换算到页面时钟），两者都有时取较新的。
+
 # shinyAssistantUI 0.5.8.9044
 
 - **回合结束时较大的追加内容不再在主线程解析**。`.request_claude_history_index()` 在主线程直接扩展索引的上限（option `shinyAssistantUI.history_index_background_bytes`）从 16 MiB 降到 4 MiB，与 9042 删除路径的 SDK 解析上限（`shinyAssistantUI.history_sdk_background_bytes`）一致；超过 4 MiB 的追加交给 9042 的后台 worker，reconcile 按原有节奏重试直到索引就绪。读取历史前的 “Reading a large conversation history…” 提示用同一个阈值（新增 `.history_index_background_bytes()`）。

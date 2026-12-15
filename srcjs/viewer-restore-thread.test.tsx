@@ -4,7 +4,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useShinyRuntime } from "./runtime";
-import { parseViewerRestoreTarget, createPageViewReporter, usePageViewReport } from "./viewer-restore";
+import {
+  parseViewerRestoreTarget, createPageViewReporter, usePageViewReport, saveReloadView, takeReloadView,
+  pickRestoreTarget, serverRestoreTarget, reloadViewScope, initialRestoreTarget, RELOAD_VIEW_PREFIX,
+} from "./viewer-restore";
 
 type Handler = (data: unknown) => void;
 let handlers: Map<string, Handler>;
@@ -15,6 +18,7 @@ beforeEach(() => {
   handlers = new Map();
   inputs = [];
   localStorage.clear();
+  sessionStorage.clear();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (globalThis as any).Shiny = {
     addCustomMessageHandler: (t: string, h: Handler) => handlers.set(t, h),
@@ -164,5 +168,66 @@ describe("Plan 211: the page reports its conversation and draft to the Job", () 
     });
     await fireR("sessions", { sessions: [{ id: "sess-a", title: "A" }] });
     expect(views()).toHaveLength(0);
+  });
+});
+
+// 0.5.8.9045: Reconnect reloads the page by itself; the reloaded page reopens the
+// conversation the page showed, even though the Job has no restore target for it.
+describe("0.5.8.9045: the conversation survives a reload the page does itself", () => {
+  const KEY = "0123456789abcdef";
+  const reloadConfig = (restore?: Record<string, unknown>, now?: number) => ({
+    persistence: "server",
+    addons: {
+      networkWatch: { version: 1, key: KEY, heartbeatSecs: 15 },
+      viewerRestore: { version: 1, ...(restore ? { restore } : {}), ...(now !== undefined ? { now } : {}) },
+    },
+  });
+
+  it("saves and reads the view once; old or broken saves are ignored", () => {
+    saveReloadView("s", { threadId: "t_1", project: "/p", draft: "d" }, sessionStorage, 1_000);
+    expect(takeReloadView("s", sessionStorage, 2_000)).toEqual({ threadId: "t_1", project: "/p", draft: "d", at: 1_000 });
+    expect(takeReloadView("s", sessionStorage, 2_000)).toBeNull();
+    saveReloadView("s", { threadId: "t_1" }, sessionStorage, 1_000);
+    expect(takeReloadView("s", sessionStorage, 1_000 + 3 * 60_000)).toBeNull();
+    sessionStorage.setItem(RELOAD_VIEW_PREFIX + "s", "{not json");
+    expect(takeReloadView("s", sessionStorage, 1_000)).toBeNull();
+    saveReloadView("s", { threadId: "" }, sessionStorage, 1_000);
+    expect(sessionStorage.getItem(RELOAD_VIEW_PREFIX + "s")).toBeNull();
+  });
+
+  it("the newer of the Job's target and the page's own save wins", () => {
+    const job = serverRestoreTarget(reloadConfig({ threadId: "sess-job", at: 100 }, 160), 1_000_000);
+    expect(job).toEqual({ threadId: "sess-job", at: 1_000_000 - 60_000 });
+    expect(pickRestoreTarget(job, { threadId: "sess-mine", at: 1_000_000 - 1_000 })).toEqual({ threadId: "sess-mine" });
+    expect(pickRestoreTarget(job, { threadId: "sess-mine", at: 1_000_000 - 90_000 })).toEqual({ threadId: "sess-job" });
+    expect(pickRestoreTarget({ threadId: "sess-job" }, { threadId: "sess-mine", at: 1 })).toEqual({ threadId: "sess-mine" });
+    expect(pickRestoreTarget(job, null)).toEqual({ threadId: "sess-job" });
+    expect(pickRestoreTarget(null, null)).toBeNull();
+  });
+
+  it("a page loaded after Reconnect reopens the saved conversation, once", async () => {
+    const config = reloadConfig();
+    saveReloadView(reloadViewScope(config, "test"), { threadId: "t_9_local", draft: "unsent" });
+    const { result } = setup(config);
+    await fireR("sessions", { sessions: [{ id: "sess-a", title: "A" }, { id: "sess-n", title: "N", aliases: ["t_9_local"] }] });
+    expect(current(result)).toBe("sess-n");
+    expect(loads("sess-n")).toBe(1);
+    expect(result.current.runtime.thread.composer.getState().text).toBe("unsent");
+    expect(sessionStorage.getItem(RELOAD_VIEW_PREFIX + reloadViewScope(config, "test"))).toBeNull();
+  });
+
+  it("the saved view is per addin: another addin's page in the same tab does not take it", () => {
+    const mine = reloadConfig();
+    saveReloadView(reloadViewScope(mine, "test"), { threadId: "sess-a" });
+    const other = { addons: { networkWatch: { version: 1, key: "fedcba9876543210" }, viewerRestore: { version: 1 } } };
+    expect(initialRestoreTarget(other, "test")).toBeNull();
+    expect(initialRestoreTarget(mine, "test")).toEqual({ threadId: "sess-a" });
+    expect(initialRestoreTarget(mine, "test")).toEqual({ threadId: "sess-a" });   // same answer for the same config
+  });
+
+  it("without the viewerRestore addon nothing is read", () => {
+    saveReloadView("test", { threadId: "sess-a" });
+    expect(initialRestoreTarget({ addons: {} }, "test")).toBeNull();
+    expect(sessionStorage.getItem(RELOAD_VIEW_PREFIX + "test")).not.toBeNull();
   });
 });

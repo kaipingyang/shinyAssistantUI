@@ -97,6 +97,8 @@ export type ConnectionRecoveryDeps = {
   reload?: () => void;
   storage?: StorageLike;
   now?: () => number;
+  /** 0.5.8.9045: called just before the page reloads (saves the conversation to reopen). */
+  beforeReload?: () => void;
 };
 
 /** GET the page: true when it answers, false on a network error, "timeout" when
@@ -141,7 +143,8 @@ export function useConnectionRecovery(
 
   const attempt = useCallback(async (reason: "auto_reload" | "manual_reload") => {
     if (checking.current || suppressedRef.current) return;
-    const { probe = defaultProbe, reload = () => window.location.reload(), storage = sessionStore(), now = Date.now } = depsRef.current;
+    const { probe = defaultProbe, reload = () => window.location.reload(), storage = sessionStore(), now = Date.now,
+      beforeReload } = depsRef.current;
     checking.current = true;
     setPhase("checking");
     const result = await probe();
@@ -153,6 +156,7 @@ export function useConnectionRecovery(
     // unreachable can still be picked up by a later automatic check.
     if (ok && (reason === "manual_reload" || allowAutoReload(storage, now()))) {
       safe(() => storage?.setItem(REASON_KEY, reason), undefined);
+      safe(() => beforeReload?.(), undefined);
       reload();
       return;
     }

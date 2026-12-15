@@ -117,3 +117,80 @@ test_that("the reason says which: last page left, or every page fell silent", {
   expect_identical(left[[1]]$reason, "last_page")
   expect_identical(left[[1]]$open_sessions, 1L)
 })
+
+# 0.5.8.9045: a hidden page (another browser tab, a hidden Viewer) gets its timers
+# throttled by the browser, down to one heartbeat a minute. Its last page_state
+# said hidden, so it counts as open for max(2 heartbeats, 10 min) since it was
+# last heard from; a page that sends nothing for that long is still a ghost.
+test_that("a hidden page with a throttled heartbeat is not taken for silent", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$restore$note_ping("p")
+  h$restore$note_state("p", "hidden")
+  for (i in 1:5) { h$advance(60); h$restore$note_ping("p") }   # one ping a minute
+  h$advance(5 * 60)                                             # then 5 min without one
+  expect_false("page_left" %in% h$events())
+  expect_identical(h$reopened, 0L)
+  expect_identical(h$restore$snapshot()$live_sessions, 1L)
+  pending <- Filter(function(t) !t$cancelled && is.function(t$callback), h$timers)
+  expect_length(pending, 1L)                                    # still one check, not a loop
+})
+
+test_that("a hidden page that sends nothing for 10 minutes is still found", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$restore$note_state("p", "hidden")
+  h$advance(599)
+  expect_identical(h$reopened, 0L)
+  h$advance(2 + 4)                                              # past 10 min, then the grace
+  left <- Filter(function(e) identical(e$event, "page_left"), h$log)
+  expect_length(left, 1L)
+  expect_identical(left[[1]]$reason, "silent")
+  expect_identical(h$reopened, 1L)
+})
+
+test_that("a page that is visible again goes back to the short limit", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$restore$note_state("p", "hidden")
+  h$advance(120)
+  h$restore$note_state("p", "visible")                          # counts as heard from
+  h$advance(30)
+  expect_identical(h$reopened, 0L)
+  h$advance(1 + 4)
+  expect_identical(h$reopened, 1L)
+})
+
+test_that("a hidden ghost does not hold the restore after the live page leaves for 10 min", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "ghost")
+  h$restore$note_state("ghost", "hidden")
+  h$restore$session_started(id = "live")
+  h$advance(10); h$restore$note_ping("live")
+  h$restore$session_ended(NULL, id = "live")
+  expect_false("page_left" %in% h$events())                     # the hidden page may still be there
+  h$advance(601 + 4)
+  expect_true("page_left" %in% h$events())
+  expect_identical(h$reopened, 1L)
+})
+
+test_that("page_state for an unknown session or a bad value is ignored", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  expect_silent(h$restore$note_state("nope", "hidden"))
+  expect_silent(h$restore$note_state("p", NA_character_))
+  h$advance(31 + 4)
+  expect_identical(h$reopened, 1L)                              # still the short limit
+})
+
+test_that("the restore target carries when the page last reported its view", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$restore$note_view(list(threadId = "t_1", project = "/x"))
+  viewed_at <- h$clock
+  h$advance(31 + 4)                                             # silent, then ask
+  expect_identical(h$reopened, 1L)
+  target <- h$restore$session_started(id = "q")
+  expect_identical(target$threadId, "t_1")
+  expect_identical(target$at, viewed_at)
+})

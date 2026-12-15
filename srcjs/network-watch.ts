@@ -195,18 +195,29 @@ export type NetworkWatchDeps = {
   onResponsive?: (ok: boolean) => void;
   /** One-shot timer (default window.setTimeout); one per ping, never a new interval. */
   setTimer?: (fn: () => void, ms: number) => void;
+  /** 0.5.8.9045: true while the page is hidden (default document.hidden). */
+  isHidden?: () => boolean;
+};
+
+const documentHidden = () => {
+  try { return typeof document !== "undefined" && document.visibilityState === "hidden"; } catch { return false; }
 };
 
 /** The watcher's logic, without timers or DOM (tests drive it directly). */
 export function createNetworkWatch({
   log, sendPing, record, heartbeatMs, now = Date.now, onResponsive = () => {},
-  setTimer = (fn, ms) => { setTimeout(fn, ms); },
+  setTimer = (fn, ms) => { setTimeout(fn, ms); }, isHidden = documentHidden,
 }: NetworkWatchDeps) {
   let connected = false;
   let silentSince = 0;   // > 0 while the Job does not answer
   let seq = 0;
   const pending = new Map<number, number>();
   let closedAt = 0;
+  // 0.5.8.9045: the browser throttles a hidden page's timers (to one wake-up a
+  // minute in Chrome), so a pong timer that ran late says nothing about the Job.
+  // No pong timer is started while hidden, and one that fires after the page was
+  // hidden since its ping is ignored.
+  let hiddenAt = isHidden() ? now() : 0;
   const staleMs = Math.max(30_000, 2 * heartbeatMs);
 
   const flush = () => {
@@ -241,6 +252,11 @@ export function createNetworkWatch({
       flush();
     },
     onPageHide() { log.note("page_left"); },
+    /** Visibility changed: when the page shows again, ping at once to re-check. */
+    onVisibility(hidden: boolean) {
+      if (hidden) { hiddenAt = now(); return; }
+      this.tick();
+    },
     tick() {
       if (!connected || heartbeatMs <= 0) { log.touch(); return; }
       seq += 1;
@@ -254,8 +270,11 @@ export function createNetworkWatch({
       try { sendPing(ping); } catch { /* best effort */ }
       const mine = seq;
       const sentAt = now();
+      if (isHidden()) { hiddenAt = sentAt; log.touch(); flush(); return; }
       setTimer(() => {
         if (!connected || silentSince > 0 || !pending.has(mine)) return;
+        if (isHidden()) { hiddenAt = now(); return; }
+        if (hiddenAt > sentAt) return;
         silentSince = sentAt;
         log.note("not_responding");
         try { onResponsive(false); } catch { /* best effort */ }
@@ -343,9 +362,11 @@ export function useNetworkWatch(
     const onOffline = () => watch.onOffline();
     const onOnline = () => watch.onOnline();
     const onHide = () => watch.onPageHide();
+    const onVisibility = () => watch.onVisibility(documentHidden());
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
     window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
     if (socketOf()?.readyState === 1) onConnected();
     else log.touch();
     // One timer at the heartbeat pace (it also keeps this page's record fresh).
@@ -356,6 +377,7 @@ export function useNetworkWatch(
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(timer);
       if (pongHandlers.get(inputId)) pongHandlers.set(inputId, () => {});
     };

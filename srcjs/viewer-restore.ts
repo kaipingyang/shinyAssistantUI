@@ -141,6 +141,105 @@ export function parseViewerRestoreTarget(config: Record<string, unknown> | undef
 
 const MAX_DRAFT = 50_000;
 
+// ── 0.5.8.9045: Reconnect / automatic reload returns to the same conversation ────
+// A reload the page does itself (connection recovery) is not a Viewer restore, so
+// the Job has no target for it. Just before reloading, the page saves its view in
+// sessionStorage (same tab, same origin); the next page reads it once at mount.
+// When the Job also has a target (the page came back through the Viewer restore),
+// the newer one wins: the Job's `at` is put on this page's clock with the Job's
+// `now` from the same addon.
+
+export type RestoreTarget = PageView & { at?: number };   // at: ms on this page's clock
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export const RELOAD_VIEW_PREFIX = "aui-reload-view:v1:";
+export const RELOAD_VIEW_MAX_AGE_MS = 2 * 60_000;
+
+const sessionStore = (): StorageLike | undefined => {
+  try { return typeof window === "undefined" ? undefined : window.sessionStorage; } catch { return undefined; }
+};
+
+function cleanView(raw: unknown): PageView | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.threadId !== "string" || value.threadId.length === 0 || value.threadId.length > 200) return null;
+  const out: PageView = { threadId: value.threadId };
+  if (typeof value.project === "string" && value.project.length > 0 && value.project.length <= 4096) out.project = value.project;
+  if (typeof value.draft === "string" && value.draft.length > 0) out.draft = value.draft.slice(0, MAX_DRAFT);
+  return out;
+}
+
+/** Save the view the next page should reopen (before a reload of this page). */
+export function saveReloadView(scope: string, view: PageView | null, storage: StorageLike | undefined = sessionStore(),
+                               now: number = Date.now()): void {
+  const clean = cleanView(view);
+  if (!storage || !clean) return;
+  try { storage.setItem(RELOAD_VIEW_PREFIX + scope, JSON.stringify({ ...clean, at: now })); } catch { /* best effort */ }
+}
+
+/** Read and remove the saved view; null when there is none or it is older than `maxAgeMs`. */
+export function takeReloadView(scope: string, storage: StorageLike | undefined = sessionStore(),
+                               now: number = Date.now(), maxAgeMs = RELOAD_VIEW_MAX_AGE_MS): RestoreTarget | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(RELOAD_VIEW_PREFIX + scope);
+    if (raw === null) return null;
+    storage.removeItem(RELOAD_VIEW_PREFIX + scope);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const at = typeof parsed?.at === "number" && Number.isFinite(parsed.at) ? parsed.at : NaN;
+    const view = cleanView(parsed);
+    if (!view || !(at > 0) || at > now + 5_000 || now - at > maxAgeMs) return null;
+    return { ...view, at };
+  } catch { return null; }
+}
+
+/** The Job's target with its `at` on this page's clock (undefined when not sent). */
+export function serverRestoreTarget(config: Record<string, unknown> | undefined, now: number = Date.now()): RestoreTarget | null {
+  const target = parseViewerRestoreTarget(config);
+  if (!target) return null;
+  const addon = (config?.addons as Record<string, unknown>).viewerRestore as { restore?: { at?: unknown }; now?: unknown };
+  const at = addon?.restore?.at;
+  const jobNow = addon?.now;
+  if (typeof at === "number" && Number.isFinite(at) && typeof jobNow === "number" && Number.isFinite(jobNow)) {
+    return { ...target, at: now - (jobNow - at) * 1000 };
+  }
+  return target;
+}
+
+/** The newer of the two; the page's own save wins when the Job's has no time. */
+export function pickRestoreTarget(server: RestoreTarget | null, local: RestoreTarget | null): PageView | null {
+  const strip = (t: RestoreTarget): PageView => {
+    const { at: _at, ...view } = t;
+    return view;
+  };
+  if (!server) return local ? strip(local) : null;
+  if (!local) return strip(server);
+  if (typeof server.at !== "number") return strip(local);
+  return strip((local.at ?? 0) >= server.at ? local : server);
+}
+
+/** Scope of the saved view: one per addin (the network-watch key), else the input id. */
+export function reloadViewScope(config: Record<string, unknown> | undefined, inputId: string): string {
+  const addons = config?.addons as Record<string, unknown> | undefined;
+  const key = (addons?.networkWatch as { key?: unknown } | undefined)?.key;
+  return typeof key === "string" && /^[0-9a-f]{8,64}$/.test(key) ? `${key}:${inputId}` : inputId;
+}
+
+const initialTargets = new WeakMap<object, PageView | null>();
+
+/**
+ * The conversation this page opens first (once per config object, so the runtime
+ * and the boot screen see the same answer and the saved view is read once).
+ */
+export function initialRestoreTarget(config: Record<string, unknown> | undefined, inputId: string,
+                                     storage: StorageLike | undefined = sessionStore(), now: number = Date.now()): PageView | null {
+  if (!parseViewerRestoreAddon(config)) return null;
+  const cached = initialTargets.get(config as object);
+  if (cached !== undefined) return cached;
+  const target = pickRestoreTarget(serverRestoreTarget(config, now), takeReloadView(reloadViewScope(config, inputId), storage, now));
+  initialTargets.set(config as object, target);
+  return target;
+}
+
 /**
  * Reports the page's view: a change of conversation or project at once, a draft
  * change after `debounceMs` without typing. Identical views are not sent again.
