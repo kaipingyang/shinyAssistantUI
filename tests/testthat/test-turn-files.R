@@ -129,7 +129,9 @@ test_that("a slow git is killed at the time budget", {
   waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
   expect_false(result$ok)
   expect_equal(result$status, "timeout")
-  expect_lt(waited, 3)
+  # Budget 0.6 s plus one 0.1 s retry; under a full-suite load the kill and the process
+  # reaping take seconds, so the bound is 6 s, still far below the fake git's 10 s sleep.
+  expect_lt(waited, 6)
 })
 
 test_that("a cancelled check never calls back", {
