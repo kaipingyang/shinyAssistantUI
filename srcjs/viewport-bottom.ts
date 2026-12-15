@@ -68,3 +68,13 @@ export function registerViewportFollowing(viewport: HTMLElement, ref: { current:
 export function isViewportFollowing(viewport: HTMLElement): boolean | undefined {
   return followRefs.get(viewport)?.current;
 }
+/**
+ * 0.5.8.9038: a reader action that grows content in place (a card's "Show N more")
+ * stops the bottom follow, as scrolling up does; otherwise the next height correction
+ * scrolls to the new bottom and the card jumps up one frame after it grew. The next
+ * submitted turn, or scrolling back to the bottom, follows again.
+ */
+export function stopViewportFollowing(viewport: HTMLElement): void {
+  const ref = followRefs.get(viewport);
+  if (ref) ref.current = false;
+}

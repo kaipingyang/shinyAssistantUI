@@ -10,6 +10,7 @@ import { ShinyConfigContext } from "./shiny-config-context";
 import { fileChangesFromParts, parseDownloadUrl, type FileChange, type FilePreviewResult } from "./file-preview";
 import { buildTurnRows, createTurnFilesStore, type TurnSummary } from "./turn-files";
 import { renderHook } from "@testing-library/react";
+import { registerViewportFollowing } from "./viewport-bottom";
 
 afterEach(() => cleanup());
 
@@ -172,6 +173,60 @@ describe("TurnFilesCard", () => {
       const shownRow = folded.container.querySelector(`[data-slot=aui_turn_file][data-path="${outside}"]`);
       expect(nameOf(shownRow)).toBe("/home/…/memory/local-r-no-ide-ipc.md");
       expect(shownRow?.querySelector("[data-slot=aui_turn_file_preview]")?.className).toMatch(/\bshrink-0\b/);
+    });
+  });
+  // 0.5.8.9038: "Show N more" flickered. A new row painted the end-truncated path, then
+  // the middle-shortened one (the observer's first callback renders after the paint),
+  // and the thread's bottom follow scrolled the card up one frame after it grew.
+  describe("Show N more without a second frame", () => {
+    const outside = "/home/user.name/.claude/projects/<claude-project-dir>/memory/local-r-no-ide-ipc.md";
+    const filler = Array.from({ length: 4 }, (_, i) => ({ ...change, path: `R/f${i}.R`, added: 50 + i }));
+    const longChange = { ...change, path: outside, added: 1, removed: 1 };
+    let observers = 0;
+    let observedCount = 0;
+    beforeEach(() => {
+      observers = 0;
+      observedCount = 0;
+      // An observer that never reports: only the measure before paint can shorten the path.
+      vi.stubGlobal("ResizeObserver", class {
+        constructor() { observers += 1; }
+        observe() { observedCount += 1; }
+        unobserve() {}
+        disconnect() {}
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-open-file") || this.title ? 252 : 0;
+        return { width, height: 20, top: 0, left: 0, right: width, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    });
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    it("commits the shortened path with the first render of the new rows, one observer per card", () => {
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }));
+      expect(observers).toBe(1);
+      // The click is one task: no paint can happen before this check, and the observer
+      // above never reports, so the text comes from the measure before paint.
+      fireEvent.click(view.getByRole("button", { name: "Show 2 more" }));
+      const name = view.container.querySelector(`[data-path="${outside}"] [data-slot=aui_turn_file_name]`);
+      expect(name?.textContent).toBe("/home/…/memory/local-r-no-ide-ipc.md");
+      expect(observers).toBe(1);
+      expect(observedCount).toBe(5);
+      expect(name?.className).toMatch(/\btruncate\b/);
+    });
+    it("Show N more stops the thread's bottom follow; Show fewer leaves it", () => {
+      const following = { current: true };
+      const viewport = document.createElement("div");
+      viewport.setAttribute("data-slot", "aui_thread-viewport");
+      document.body.appendChild(viewport);
+      const unregister = registerViewportFollowing(viewport, following);
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }),
+        { container: viewport });
+      fireEvent.click(view.getByRole("button", { name: "Show 2 more" }));
+      expect(following.current).toBe(false);
+      following.current = true;
+      fireEvent.click(view.getByRole("button", { name: "Show fewer" }));
+      expect(following.current).toBe(true);
+      unregister();
+      viewport.remove();
     });
   });
   it("renders nothing without changes or without the preview feature", () => {

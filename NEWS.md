@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.8.9038
+
+- **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。
+  - 路径中间省略在首次绘制前就算好：`useMiddleEllipsis()` 在 `useLayoutEffect` 里同步测一次内容宽度（与 ResizeObserver 的 contentRect 同一口径）；原来只等 ResizeObserver 的首次回调，其中的 setState 在绘制之后才渲染，新行第一帧显示原路径、第二帧才换成省略后的（窄宽度实测 f1 `R/utils.R` → f2 `…/utils.R`）。同一张卡的所有行共用一个 ResizeObserver（`WidthWatchContext`），之后只在宽度变化时重新测量。文字本身仍有 `truncate` 兜底，不会撑开或换行。
+- 测试：`srcjs/file-preview-ui.test.tsx`；门禁 `verify_turn_files.R` 在 1440 px 和一个让新行需要缩短的窄宽度下，点击前后逐帧记录（点击前 + 10 帧）卡片顶部、`scrollTop` 和新行文字/宽度。
+
 # shinyAssistantUI 0.5.8.9037
 
 - **Viewer 全屏按钮的状态改为从 RStudio 实际布局读取**。插件放进 Sidebar 后，用 Sidebar 自带的 Maximize/Restore、Ctrl+Shift+9/0 或 View > Panes 改布局，按钮原来显示的状态会和实际相反。Workbench 里插件页面与 IDE 同源，页面经 `window.frameElement` 找到包住自己的 IDE 窗格（`.windowframe`）和主工作区（`.gwt-SplitLayoutPanel-Workbench`）；窗格宽 ≥ 工作区 95% 且高 ≥ 98% 即为“已放大”。用 IDE 窗口的 ResizeObserver 监听框架、窗格和工作区，只在尺寸变化时判断，不轮询；窗格隐藏（尺寸为 0）时不改状态。点我们的按钮后，标签等布局真的变了才切换，不再按 R 的回执切换。读不到父窗口时（跨源，如没有代理的 standalone RStudio）仍用原来的本地状态。按钮新增 `data-zoom-source`（`layout` / `local`）。
