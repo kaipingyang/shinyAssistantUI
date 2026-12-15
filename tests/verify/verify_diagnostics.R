@@ -296,14 +296,17 @@ initial_settings_owner <- as.numeric(value(db,
 check("memory monitor expanded", click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("memory monitor expanded in viewport", wait_for(db,
   "document.querySelector('[data-slot=aui_inspector]')?.getAttribute('data-tab') === 'performance' && !document.querySelector('[data-slot=aui_settings_dialog]')", 8))
-check("expanded visibility reaches R with exact v4 envelope", wait_for(db,
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.sample===null&&Object.keys(v).length===6;})()", 8))
+# memory-monitor protocol v6 is the default since 0.5.8.9014 (CLAUDE.md "性能视图"); the
+# envelope keys are version/ownerId/openId/visible/revision/sample.
+check("expanded visibility reaches R with exact v6 envelope", wait_for(db,
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===6&&v?.visible===true&&v?.sample===null&&Object.keys(v).length===6;})()", 8))
+# 0.5.8.9014 Performance view: PSS is its own key/value row (dt "PSS", dd slot aui_guard_pss).
 check("first opening freezes latest collapsed observation", wait_for(db,
-  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 25.0 MiB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory] [data-slot=aui_guard_pss]')?.textContent.trim() === '25.0 MiB'", 8))
 check("memory v2 renders no history rows", identical(as.integer(value(db,
   "document.querySelectorAll('[data-slot=aui_memory_sample]').length")), 0L))
 check("memory thresholds and guard state render", isTRUE(value(db,
-  "document.querySelector('[data-slot=aui_memory_thresholds]')?.innerText.includes('PSS soft 10.0 MiB · hard 20.0 MiB') && /Hard|high/.test(document.querySelector('[data-slot=aui_process_guard]')?.textContent || '')")))
+  "document.querySelector('[data-slot=aui_memory_thresholds]')?.textContent.includes('PSS 10.0 MiB / 20.0 MiB') && /Hard|high/.test(document.querySelector('[data-slot=aui_process_guard]')?.textContent || '')")))
 memory_panel_text <- value(db, "document.querySelector('[data-slot=aui_inspector]')?.innerText || ''")
 memory_privacy_sentinels <- c(
   "MEMORY_PID_PRIVACY_SENTINEL", "MEMORY_PATH_PRIVACY_SENTINEL",
@@ -325,7 +328,7 @@ check("memory monitor reopened", click_selector(db, "button[aria-label='Settings
   wait_for(db, "!!document.querySelector('[data-slot=aui_settings_open_performance]')", 8) &&
   click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("reopen receives latest sample 26", wait_for(db,
-  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 26.0 MiB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory] [data-slot=aui_guard_pss]')?.textContent.trim() === '26.0 MiB'", 8))
 check("reopen adds exactly one WebSocket memory frame",
       identical(disabled_browser$memory_frame_count(), visible_frames + 1L),
       disabled_browser$memory_frame_count())
@@ -367,11 +370,11 @@ check("remounted settings controls appear", wait_for(db,
   "!!document.querySelector('[data-slot=aui_diagnostics_settings]')", 8))
 check("remounted memory monitor opens", click_selector(db, "[data-slot=aui_settings_open_performance]"))
 check("memory remount uses a higher owner accepted by R", wait_for(db, sprintf(
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.ownerId>%s&&v?.openId===1&&v?.sample===null;})()",
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===6&&v?.visible===true&&v?.ownerId>%s&&v?.openId===1&&v?.sample===null;})()",
   initial_memory_owner
 ), 8))
 check("memory remount still receives the latest frozen snapshot", wait_for(db,
-  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory]')?.innerText.includes('PSS 26.0 MiB')", 8))
+  "document.querySelector('[data-slot=aui_inspector] [data-slot=aui_backend_memory] [data-slot=aui_guard_pss]')?.textContent.trim() === '26.0 MiB'", 8))
 check("Settings reopens after the remounted panel", click_selector(db, "[data-slot=aui_inspector_close]") &&
   click_selector(db, "button[aria-label='Settings']") &&
   wait_for(db, "!!document.querySelector('input[aria-label=\"Show Performance Orb\"]')", 8))
