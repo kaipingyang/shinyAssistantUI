@@ -165,6 +165,10 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   memory-monitor 协议默认 **v6**：cpu 对象加 `quotaUsec`/`periodUsec`（`cpu.max`；`max` = quota null + period 有值）；v5 帧不带这两个键。详细 slot 在抽屉里，
   门禁先点 Orb 再点 `aui_performance_open_panel`；Refresh（`aria-label="Refresh backend memory"`）在抽屉工具条。
 
+- **Viewer 全屏按钮跟随布局（0.5.8.9037，`srcjs/viewer-zoom-addon.ts`）**：同源时经 `window.frameElement` 比较 `.windowframe` 与
+  `.gwt-SplitLayoutPanel-Workbench`（宽 ≥ 95 % 且高 ≥ 98 % 为放大），IDE 窗口的 ResizeObserver 触发，不轮询；不用 `windowframe-*` 类（会残留）。
+  跨源时退回本地状态。门禁 `verify_viewer_zoom_sync.R`；真实 RStudio 用例 `case_viewer_zoom_sync.R`（实测尺寸见 NEWS 9037）。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.8.9037
+
+- **Viewer 全屏按钮的状态改为从 RStudio 实际布局读取**。插件放进 Sidebar 后，用 Sidebar 自带的 Maximize/Restore、Ctrl+Shift+9/0 或 View > Panes 改布局，按钮原来显示的状态会和实际相反。Workbench 里插件页面与 IDE 同源，页面经 `window.frameElement` 找到包住自己的 IDE 窗格（`.windowframe`）和主工作区（`.gwt-SplitLayoutPanel-Workbench`）；窗格宽 ≥ 工作区 95% 且高 ≥ 98% 即为“已放大”。用 IDE 窗口的 ResizeObserver 监听框架、窗格和工作区，只在尺寸变化时判断，不轮询；窗格隐藏（尺寸为 0）时不改状态。点我们的按钮后，标签等布局真的变了才切换，不再按 R 的回执切换。读不到父窗口时（跨源，如没有代理的 standalone RStudio）仍用原来的本地状态。按钮新增 `data-zoom-source`（`layout` / `local`）。
+  - 真实 RStudio 2026.10.1（Workbench Pod，窗口 1500 × 950，工作区 1484 × 876）实测窗格尺寸：普通窗格 675 × 570，放大 1481 × 876；窗格自带的纵向 Maximize 675 × 842；中间分隔条拖到最左 1458 × 570；Sidebar 普通 400 × 876，放大 1469 × 876，拖到最宽 970 × 876；Sidebar 在右侧同样。Sidebar 里 `layoutZoomViewer`、`layoutZoomSidebar`、Sidebar 自带 Maximize 结果相同（Sidebar 标题栏按钮随之变成 Restore Sidebar），`layoutEndZoom` 与 Sidebar 自带 Restore 都能还原，所以按钮的命令不变。不用窗格的 CSS 类判断：Sidebar 先自带 Maximize 再 `layoutEndZoom` 后，尺寸已还原但仍带 `windowframe-maximized`。隐藏/再显示 Sidebar 或换左右位置时 Viewer 框架会重建（页面重新加载），重新加载后的页面按当时布局显示。
+- 测试：`srcjs/viewer-zoom-addon.test.tsx`（判断规则用实测尺寸：放大、未放大、读不到父窗口；尺寸变化时状态更新；回退到本地状态）；门禁 `verify_viewer_zoom_sync.R`（同源父页面 + iframe 模拟 IDE，改尺寸后断言 aria-label）；真实 RStudio 用例 `case_viewer_zoom_sync.R`（普通窗格与 Sidebar 两种位置，33 项）。
+
 # shinyAssistantUI 0.5.8.9035
 
 - **Files 标签打开时按插件宽度自动算宽**。每次经 Preview 按钮或眼睛按钮（以及 Project 标签里点文件）打开 Files 标签，抽屉宽度 = clamp(根宽 × 50%, 520, min(根宽 × 60%, 960, 根宽 − 展开的会话栏 − 480))；小于 520 时保持原来的宽度。只在并排模式下生效，覆盖/铺满模式不变。根宽与会话栏宽度用 ResizeObserver 测（会话栏展开/收起时重新找），不在 render 中测量；抽屉关闭时也测，打开的第一帧就是算好的宽度。宽度变化有 180 ms 过渡，拖动时与减少动态效果时不过渡。
