@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9036
+
+- **正在写入的大会话里 “Load older” 不再空手而归**。9023 起 ClaudeAgentSDK 0.3.x 也走转录索引（此前走 SDK 全量解析的兜底路径，旧页来自内存，不受转录增长影响）；旧页游标绑定索引版本（revision 哈希了大小、mtime 和内容采样），而会话还在写入时（回复进行中、终端里的同一会话）每次追加都会换版本，于是加载器把下一页判为过期，回一个空的末页，按钮消失、什么都没加载出来。
+  - 游标新增可选字段 `a`：已发送的最早一轮首条记录的 uuid。下一页按这条记录在当前索引里的祖先路径取（`.claude_index_ancestor_positions()`），转录只追加时位置不变，回合进行中、新的压缩边界都不影响；对账器发出的 tail 游标同样带上。没有 `a` 的旧游标仍按原版本判断。
+  - 9027 的退避只推迟再起一个后台构建进程：有效的 sidecar 与小追加在退避期间照常同步读取（原来一次 worker 失败后最长 300 s 内所有请求都是 pending，旧页同样变空）。
+  - 旧页遇到后台构建：像首页一样等它完成再发送（`shinyAssistantUI.history_older_max_wait`，默认 120 s）；构建失败在退避中、等待超时、转录被改写时，回复带 `error`（`index-failed` / `index-timeout` / `stale`），不再是空的末页。
+  - 前端：旧页请求 15 s 未回复时显示 “Older messages are taking longer than expected…” 与 Retry（迟到的页面仍会接收，Plan 193 的做法）；R 报错时显示原因与 Retry（`stale` 为 Reload，重新打开会话）。滚动与跳转分页不会在失败后自动重试。
+- 测试：`tests/testthat/test-history-load-older.R`（增长中分页、tail 游标、旧 sidecar 升级、退避、等待/超时、压缩、最早一页、改写）；`srcjs/runtime.test.tsx`。
+
 # shinyAssistantUI 0.5.8.9035
 
 - **Files 标签打开时按插件宽度自动算宽**。每次经 Preview 按钮或眼睛按钮（以及 Project 标签里点文件）打开 Files 标签，抽屉宽度 = clamp(根宽 × 50%, 520, min(根宽 × 60%, 960, 根宽 − 展开的会话栏 − 480))；小于 520 时保持原来的宽度。只在并排模式下生效，覆盖/铺满模式不变。根宽与会话栏宽度用 ResizeObserver 测（会话栏展开/收起时重新找），不在 render 中测量；抽屉关闭时也测，打开的第一帧就是算好的宽度。宽度变化有 180 ms 过渡，拖动时与减少动态效果时不过渡。

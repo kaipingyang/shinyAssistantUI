@@ -144,6 +144,8 @@ export type HistoryLoadPayload = {
   hasMore?: boolean;
   prepend?: boolean;
   a2uiCheckpoint?: unknown;
+  /** 0.5.8.9036: why an older page could not be read. */
+  error?: string;
 };
 
 export type A2uiActionPayload = {

@@ -689,11 +689,11 @@
     rm(list = sidecar, envir = .history_index_jobs)
     if (.history_worker_failed(job$process)) .history_index_note_failure(sidecar)
   }
+  # 0.5.8.9036: the backoff only delays starting another worker. A valid
+  # sidecar or a small append is still served during it; before, every request
+  # answered "pending" for up to 300 s after one failed worker, and older
+  # history pages of an active conversation came back empty.
   failure <- get0(sidecar, envir = .history_index_failures, inherits = FALSE)
-  if (isTRUE(background) && is.list(failure) && as.numeric(Sys.time()) < failure$next_at) {
-    return(list(state = "pending", sidecar = sidecar, retry_at = failure$next_at,
-                failures = failure$count))
-  }
   # An in-memory index from the caller is only a base to extend: it is
   # validated against the transcript exactly like the sidecar copy.
   if (!is.list(cached) || !identical(cached$source$path, source$path)) {
@@ -715,6 +715,10 @@
   if (is.na(threshold) || threshold < 0) threshold <- 16 * 1024^2
   if (isTRUE(background) && pending_bytes > threshold &&
       isTRUE(.history_background_available())) {
+    if (is.list(failure) && as.numeric(Sys.time()) < failure$next_at) {
+      return(list(state = "pending", sidecar = sidecar, retry_at = failure$next_at,
+                  failures = failure$count))
+    }
     process <- tryCatch(
       .start_history_index_worker(source$path, cache_root, sdk_version),
       error = function(error) NULL
@@ -794,9 +798,35 @@
   entries[.claude_index_chain_positions(.history_index_columns(entries))]
 }
 
-.claude_index_units <- function(index) {
+# 0.5.8.9036: the path from the root to the record `uuid` (its ancestors and
+# itself), with the same parent rules as `.claude_index_chain_positions()`.
+# Empty when the record is not in the index.
+.claude_index_ancestor_positions <- function(columns, uuid) {
+  uuids <- columns$uuid
+  start <- match(uuid, uuids)
+  if (is.na(start)) return(integer())
+  parent_index <- match(columns$parent, uuids)
+  visited <- logical(length(uuids))
+  path <- integer(length(uuids))
+  length_path <- 0L
+  current <- start
+  while (!is.na(current) && !visited[[current]]) {
+    visited[[current]] <- TRUE
+    length_path <- length_path + 1L
+    path[[length_path]] <- current
+    current <- parent_index[[current]]
+  }
+  rev(path[seq_len(length_path)])
+}
+
+# Units of the latest chain, or (with `anchor`, a record uuid) of the path that
+# ends at that record. Older pages use the anchor: the units before a record
+# never change when the transcript only grows, whatever the latest leaf is
+# (a reply in progress, a new compact boundary).
+.claude_index_units <- function(index, anchor = NULL) {
   columns <- .history_index_columns_for(index)
-  positions <- .claude_index_chain_positions(columns)
+  positions <- if (is.null(anchor)) .claude_index_chain_positions(columns) else
+    .claude_index_ancestor_positions(columns, anchor)
   chain <- index$entries[positions]
   carrier_positions <- positions[columns$results[positions] > 0L]
   empty <- list(chain = chain, units = list(), unit_positions = list(),
@@ -819,10 +849,15 @@
   empty
 }
 
-.encode_history_cursor <- function(traversal_id, revision, upper) {
-  payload <- as.character(jsonlite::toJSON(list(
-    v = 1L, t = traversal_id, r = revision, u = as.integer(upper)
-  ), auto_unbox = TRUE))
+# `anchor` (0.5.8.9036, optional field `a`): uuid of the first record of the
+# oldest unit already sent. With it the next page is found by record, so the
+# cursor stays usable after the transcript grows (the revision changes).
+.encode_history_cursor <- function(traversal_id, revision, upper, anchor = NULL) {
+  value <- list(v = 1L, t = traversal_id, r = revision, u = as.integer(upper))
+  if (is.character(anchor) && length(anchor) == 1L && !is.na(anchor) && nzchar(anchor)) {
+    value$a <- anchor
+  }
+  payload <- as.character(jsonlite::toJSON(value, auto_unbox = TRUE))
   base64enc::base64encode(charToRaw(payload))
 }
 
@@ -837,6 +872,8 @@
         is.null(value$u)) return(NULL)
     value$u <- as.integer(value$u)
     if (is.na(value$u) || value$u < 0L) return(NULL)
+    if (!is.null(value$a) && !(is.character(value$a) && length(value$a) == 1L &&
+                               !is.na(value$a) && nzchar(value$a))) return(NULL)
     value
   }, error = function(error) NULL)
 }
@@ -987,6 +1024,7 @@
   if (!is.environment(cache)) {
     converted <- .claude_index_convert_units(index, indexed, lower, upper, decisions, metadata)
     attr(converted, "tail_lower") <- as.integer(lower)
+    attr(converted, "tail_anchor") <- units[[lower]][[1L]]$uuid
     return(converted)
   }
   positions <- seq.int(lower, upper)
@@ -1034,6 +1072,7 @@
   converted <- unlist(lapply(keys, get, envir = cache, inherits = FALSE),
                       recursive = FALSE) %||% list()
   attr(converted, "tail_lower") <- as.integer(lower)
+  attr(converted, "tail_anchor") <- units[[lower]][[1L]]$uuid
   converted
 }
 
@@ -1042,6 +1081,15 @@
   structure(list(
     messages = list(), cursor = NULL, has_more = FALSE,
     revision = revision, stale = TRUE
+  ), class = c("shinyAssistantUI_history_page", "list"))
+}
+
+# 0.5.8.9036: an older page that could not be read. The cursor is returned so
+# the page can ask again; `has_more` stays TRUE.
+.history_error_page <- function(cursor, error) {
+  structure(list(
+    messages = list(), cursor = cursor, has_more = TRUE,
+    revision = NULL, stale = FALSE, error = error
   ), class = c("shinyAssistantUI_history_page", "list"))
 }
 
@@ -1079,14 +1127,28 @@
   limit <- suppressWarnings(as.integer(limit)[[1L]])
   if (is.na(limit) || limit < 1L) limit <- 50L
   limit <- min(limit, 200L)
-  indexed <- .claude_index_units(index)
-  units <- indexed$units
   decoded <- if (is.null(cursor)) NULL else .decode_history_cursor(cursor)
-  if (!is.null(cursor) && (is.null(decoded) ||
-      !identical(decoded$t, traversal_id) || !identical(decoded$r, index$revision))) {
+  if (!is.null(cursor) && (is.null(decoded) || !identical(decoded$t, traversal_id))) {
     return(.history_stale_page(index$revision))
   }
-  upper <- if (is.null(decoded)) length(units) else min(length(units), decoded$u)
+  anchor <- decoded$a
+  if (!is.null(decoded) && is.null(anchor) && !identical(decoded$r, index$revision)) {
+    # A cursor without an anchor (before 0.5.8.9036) addresses unit positions
+    # of one revision only.
+    return(.history_stale_page(index$revision))
+  }
+  indexed <- .claude_index_units(index, anchor = anchor)
+  units <- indexed$units
+  if (!is.null(anchor)) {
+    # The anchor opens the last unit of its own path; the page is what precedes it.
+    first_ids <- vapply(units, function(unit) unit[[1L]]$uuid %||% "", character(1))
+    if (!length(units) || !identical(first_ids[[length(units)]], anchor)) {
+      return(.history_stale_page(index$revision))
+    }
+    upper <- length(units) - 1L
+  } else {
+    upper <- if (is.null(decoded)) length(units) else min(length(units), decoded$u)
+  }
   if (upper <= 0L) {
     return(structure(list(
       messages = list(), cursor = NULL, has_more = FALSE,
@@ -1102,7 +1164,8 @@
   structure(list(
     messages = converted,
     cursor = if (next_upper > 0L) .encode_history_cursor(
-      traversal_id, index$revision, next_upper
+      traversal_id, index$revision, next_upper,
+      anchor = units[[lower]][[1L]]$uuid
     ) else NULL,
     has_more = next_upper > 0L,
     revision = index$revision,
@@ -1274,12 +1337,15 @@
     # OPT-012: a bounded tail publishes the loader cursor for the older units
     # (deterministic per revision, so stable reads keep equal fingerprints).
     tail_lower <- attr(snapshot, "tail_lower") %||% 1L
+    tail_anchor <- attr(snapshot, "tail_anchor")
     attr(snapshot, "tail_lower") <- NULL
+    attr(snapshot, "tail_anchor") <- NULL
     if (tail_lower > 1L) {
       attr(snapshot, "history_page") <- list(
         cursor = .encode_history_cursor(
           .history_tail_traversal_id(result$index$revision),
-          result$index$revision, tail_lower - 1L
+          result$index$revision, tail_lower - 1L,
+          anchor = tail_anchor
         ),
         has_more = TRUE
       )
