@@ -19,6 +19,120 @@
 .session_list_cache$worktrees <- new.env(parent = emptyenv())
 .session_list_cache$kiro <- list()
 .session_list_cache$kiro_display <- new.env(parent = emptyenv())
+.session_list_cache$worktree_jobs <- new.env(parent = emptyenv())
+
+# 0.5.8.9042: time budget for one sidebar scan step. A cold list (13 projects,
+# 96 transcripts) read every transcript head/tail and ran `git worktree list`
+# synchronously: 2.3-4.7 s on the main loop. Inside `.session_list_budgeted()`
+# the scan stops reading transcripts once the step's deadline passes and runs
+# `git worktree list` as a child process instead of waiting for it; the step
+# reports itself incomplete and the caller runs another step later (the memo
+# keeps what was read). Outside a budget (public `list_claude_sessions()`) the
+# scan is complete and synchronous as before.
+.session_list_budget <- new.env(parent = emptyenv())
+.session_list_budget$active <- FALSE
+
+.session_list_tick_secs <- function() {
+  value <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.session_list_tick_secs", 0.25
+  ))[[1L]])
+  if (!is.finite(value) || value <= 0) value <- 0.25
+  value
+}
+
+# Run `fn()` as one budgeted step. Returns list(value, complete, waits): `waits`
+# are the git children the scan is waiting for.
+.session_list_budgeted <- function(fn, secs = .session_list_tick_secs()) {
+  state <- .session_list_budget
+  previous <- as.list(state)
+  state$active <- TRUE
+  state$deadline <- as.numeric(Sys.time()) + secs
+  state$incomplete <- FALSE
+  state$waits <- list()
+  state$reads <- 0L
+  on.exit({
+    for (name in c("active", "deadline", "incomplete", "waits", "reads")) {
+      assign(name, previous[[name]], envir = state)
+    }
+  }, add = TRUE)
+  value <- fn()
+  list(value = value, complete = !isTRUE(state$incomplete), waits = state$waits)
+}
+
+.session_list_out_of_time <- function() {
+  state <- .session_list_budget
+  if (!isTRUE(state$active)) return(FALSE)
+  # Every step reads at least one transcript, so a scan always progresses.
+  if (as.numeric(Sys.time()) < state$deadline || !isTRUE(state$reads > 0L)) {
+    state$reads <- state$reads + 1L
+    return(FALSE)
+  }
+  state$incomplete <- TRUE
+  TRUE
+}
+
+.session_list_wait_for <- function(process) {
+  state <- .session_list_budget
+  state$incomplete <- TRUE
+  state$waits <- c(state$waits, list(process))
+  invisible(NULL)
+}
+
+# Call `callback()` once: when one of the git children in `waits` exits (its
+# stdout closes; `later::later_fd()`), after at most 5 s, or on the next loop
+# turn when there is nothing to wait for (a step that ran out of time).
+.session_list_schedule <- function(waits, callback) {
+  fds <- unlist(lapply(waits, function(process) tryCatch(
+    processx::conn_get_fileno(process$get_output_connection()),
+    error = function(error) NULL
+  )), use.names = FALSE)
+  if (length(fds) && "later_fd" %in% getNamespaceExports("later")) {
+    later::later_fd(function(ready) callback(), readfds = fds, timeout = 5)
+  } else {
+    later::later(callback, delay = if (length(waits)) 0.5 else 0)
+  }
+  invisible(NULL)
+}
+
+# `git worktree list --porcelain` in a child (the SDK's `.get_worktree_paths()`
+# runs it with system2 and a 5 s timeout). Returns the paths, or NULL while
+# the child runs (the scan step is then incomplete).
+.claude_worktree_paths_async <- function(canonical, timeout = 5) {
+  jobs <- .session_list_cache$worktree_jobs
+  job <- get0(canonical, envir = jobs, inherits = FALSE)
+  if (is.null(job)) {
+    git <- Sys.which("git")
+    if (!nzchar(git) || !requireNamespace("processx", quietly = TRUE)) return(character(0))
+    process <- tryCatch(processx::process$new(
+      git, c("-C", canonical, "worktree", "list", "--porcelain"),
+      stdout = "|", stderr = NULL, cleanup = TRUE
+    ), error = function(error) NULL)
+    if (is.null(process)) return(character(0))
+    job <- list(process = process, started = as.numeric(Sys.time()), out = character())
+    assign(canonical, job, envir = jobs)
+  }
+  process <- job$process
+  lines <- tryCatch(process$read_output_lines(), error = function(error) character())
+  if (length(lines)) {
+    job$out <- c(job$out, lines)
+    assign(canonical, job, envir = jobs)
+  }
+  if (process$is_alive()) {
+    if (as.numeric(Sys.time()) - job$started < timeout) {
+      .session_list_wait_for(process)
+      return(NULL)
+    }
+    tryCatch(process$kill(), error = function(error) NULL)
+    rm(list = canonical, envir = jobs)
+    return(character(0))
+  }
+  rest <- tryCatch(process$read_all_output_lines(), error = function(error) character())
+  out <- c(job$out, rest)
+  rm(list = canonical, envir = jobs)
+  status <- tryCatch(process$get_exit_status(), error = function(error) NA_integer_)
+  if (!identical(as.integer(status), 0L) || !length(out)) return(character(0))
+  sub("^worktree ", "", out[grepl("^worktree ", out)])
+}
 
 .session_file_stamps <- function(paths) {
   if (!length(paths)) return(character())
@@ -95,7 +209,12 @@
                        (is.null(stamp) && is.null(hit$stamp) && now - hit$at < ttl))) {
     return(hit$paths)
   }
-  paths <- tryCatch(api$.get_worktree_paths(canonical), error = function(e) character(0))
+  if (isTRUE(.session_list_budget$active)) {
+    paths <- .claude_worktree_paths_async(canonical)
+    if (is.null(paths)) return(if (is.list(hit)) hit$paths else character(0))
+  } else {
+    paths <- tryCatch(api$.get_worktree_paths(canonical), error = function(e) character(0))
+  }
   assign(canonical, list(stamp = stamp, at = now, paths = paths),
          envir = .session_list_cache$worktrees)
   paths
@@ -117,6 +236,10 @@
     hit <- old[[path]]
     if (is.list(hit) && identical(hit$stamp, stamps[[i]])) {
       info <- hit$info
+    } else if (.session_list_out_of_time()) {
+      # Budget spent: keep the old entry (read again next step) and skip it.
+      if (is.list(hit)) memo[[i]] <- hit
+      next
     } else {
       info <- NULL
       session_id <- api$.validate_uuid(tools::file_path_sans_ext(basename(path)))

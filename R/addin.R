@@ -1124,15 +1124,24 @@
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。
-    push_sessions <- function() {
-      payload <- if (isTRUE(workspace)) {
-        snapshot <- .workspace_session_snapshot(
+    collect_sessions <- function() {
+      if (isTRUE(workspace)) {
+        .workspace_session_snapshot(
           workspace_router$projects(),
           archived_path = archived_path,
           list_sessions = function(directory, limit = NULL, archived_ids = character()) {
             .addin_adapter_list_sessions(adapter, directory, archived_ids)
           }
         )
+      } else {
+        .addin_adapter_list_sessions(
+          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
+        )
+      }
+    }
+    send_collected <- function(collected) {
+      payload <- if (isTRUE(workspace)) {
+        snapshot <- collected
         if (!isTRUE(workspace_router$order_initialized())) {
           workspace_router$reorder(.workspace_project_activity_order(
             workspace_router$projects(),
@@ -1150,10 +1159,7 @@
         }
         list(sessions = snapshot, projectOrder = as.list(project_order))
       } else {
-        sessions <- .addin_adapter_list_sessions(
-          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
-        )
-        list(sessions = sessions)
+        list(sessions = collected)
       }
       # Plan 208: list the local thread ids of each session so a chat created in
       # this page and its catalog entry show as one row.
@@ -1165,6 +1171,30 @@
         )
       }
       ctrl$send_sessions(payload)
+    }
+    # 0.5.8.9042: the scan runs in budgeted steps (`.session_list_budgeted()`,
+    # 0.25 s each); a step that ran out of time or waits for `git worktree list`
+    # schedules the next one (woken by the git child, or on the next loop turn)
+    # and only a complete scan is sent. Until then the sidebar keeps what it
+    # showed (the skeleton on first open). A push asked for while a scan is
+    # pending is served by that scan. Sending partial catalogs would drop rows
+    # and the Viewer restore target, which is matched on the first catalog.
+    push_state <- new.env(parent = emptyenv())
+    push_state$scheduled <- FALSE
+    push_sessions <- function() {
+      if (isTRUE(push_state$scheduled)) return(invisible(NULL))
+      step <- .session_list_budgeted(collect_sessions)
+      if (isTRUE(step$complete)) {
+        send_collected(step$value)
+        return(invisible(NULL))
+      }
+      push_state$scheduled <- TRUE
+      .session_list_schedule(step$waits, function() {
+        push_state$scheduled <- FALSE
+        if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+        tryCatch(push_sessions(), error = function(e) NULL)
+      })
+      invisible(NULL)
     }
 
     # Session discovery can traverse several projects on shared storage. Running
