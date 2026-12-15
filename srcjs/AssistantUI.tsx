@@ -156,6 +156,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   }, [rt.activeArtifactId, openInspectorTab]);
   useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
   const openFilePreview = filePreview.open;
+  const openDirPreview = filePreview.openDir;
   const resetFilePreview = filePreview.reset;
   const pendingFilesTab = useRef(false);
   const turnFilesView = useMemo(() => rt.turnFilesEnabled
@@ -165,7 +166,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     enabled: rt.filePreviewEnabled,
     project: rt.filePreviewScope.project,
     open: (path: string, options?: FilePreviewOpenOptions) => { openFilePreview(path, options); pendingFilesTab.current = true; },
-  }), [rt.filePreviewEnabled, rt.filePreviewScope.project, openFilePreview]);
+    // 0.5.8.9050: a folder outside the project, listed one level deep.
+    openDir: rt.dirListEnabled
+      ? (path: string) => { openDirPreview(path); pendingFilesTab.current = true; }
+      : undefined,
+  }), [rt.filePreviewEnabled, rt.filePreviewScope.project, openFilePreview, rt.dirListEnabled, openDirPreview]);
   // The tab exists only after the first open, so switch to it after that render.
   useEffect(() => {
     if (pendingFilesTab.current && inspectorTabs.includes("files")) {
@@ -482,8 +487,9 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             : tab === "project" ? <ProjectTab store={projectTree} scope={projectScope}
                 onPreview={(path) => filePreviewApi.open(path)} />
             : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
-                openRecent={(path) => filePreview.open(path)} canExpand={inspectorMode !== "full"}
-                loadCsvPage={filePreview.loadCsvPage} />
+                openRecent={(path) => (path.endsWith("/") ? filePreview.openDir(path) : filePreview.open(path))}
+                canExpand={inspectorMode !== "full"} loadCsvPage={filePreview.loadCsvPage}
+                openFile={(path) => filePreview.open(path)} openDir={rt.dirListEnabled ? filePreview.openDir : undefined} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />

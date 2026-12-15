@@ -168,7 +168,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows, nextCursor} for CSV/TSV (first 100 rows); a page request gets kind page + table {rows, shown, cursor, nextCursor, tooLong}; or error code (invalid_cursor, parse_failed, paging_unsupported)."
+      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows, nextCursor} for CSV/TSV (first 100 rows); a page request gets kind page + table {rows, shown, cursor, nextCursor, tooLong}; or error code (invalid_cursor, parse_failed, paging_unsupported). 0.5.8.9050: a list request gets kind dir + resolvedPath, entries [{name, dir, size, mtime (ms), sensitive}] (one level, sorted by name, at most 500, dot entries left out), total, truncated; or error (sensitive, not_found, not_a_folder, not_readable, outside_project, unavailable)."
     },
     "file-references": {
       "direction": "r_to_js",
@@ -576,7 +576,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Files tab read request {version, requestId, threadId, path, project}, or a CSV/TSV page {op: page, cursor (byte offset from nextCursor)}; only when config file_preview_protocol is 1 (file_preview_reader set)."
+      "note": "Files tab read request {version, requestId, threadId, path, project}, or a CSV/TSV page {op: page, cursor (byte offset from nextCursor)}; only when config file_preview_protocol is 1 (file_preview_reader set). 0.5.8.9050: {op: list, path} lists one level of a folder (eye on a folder reference outside the project); only when config dir_list_protocol is 1 (folder references on and file_preview_reader set)."
     },
     "files_pane_follow": {
       "direction": "js_to_r",
@@ -695,7 +695,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "0.5.8.9041: \"Show in Files pane\" for an image in the Files preview or its hover card: {path, threadId, project}; R on_reveal_file (addin: Files pane goes to the file's folder; rstudioapi cannot select a file). Failure shows a notification. 0.5.8.9046: also an inline folder reference outside the project (the addin shows that folder)."
+      "note": "0.5.8.9041: \"Show in Files pane\" for an image in the Files preview or its hover card: {path, threadId, project}; R on_reveal_file (addin: Files pane goes to the file's folder; rstudioapi cannot select a file). Failure shows a notification. 0.5.8.9046: also an inline folder reference outside the project (the addin shows that folder). 0.5.8.9050: the addin then runs activateFiles so the Files pane comes to the front (it shares a pane with the Viewer)."
     },
     "run_in_console": {
       "direction": "js_to_r",

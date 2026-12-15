@@ -7,9 +7,16 @@ import type { CsvPageResult } from "./csv-preview";
 export type FilePreviewScope = { threadId: string; project?: string };
 export type FilePreviewRequest = FilePreviewScope & {
   version: 1; requestId: string; path: string;
-  /** 0.5.8.9032: "page" asks for the CSV/TSV rows that start at byte offset `cursor`. */
-  op?: "page"; cursor?: number;
+  /** 0.5.8.9032: "page" asks for the CSV/TSV rows that start at byte offset `cursor`.
+   *  0.5.8.9050: "list" asks for one level of a folder (R `.dir_list_read()`). */
+  op?: "page" | "list"; cursor?: number;
 };
+/** 0.5.8.9050: one entry of a folder listing (stat only; `sensitive` files are never previewed). */
+export type DirListEntry = { name: string; dir: boolean; size?: number; mtime?: number; sensitive?: true };
+export type DirListResult =
+  | { ok: true; path: string; resolvedPath: string; entries: DirListEntry[]; total: number; truncated: boolean }
+  | { ok: false; path: string; error: string; detail?: string };
+export const DIR_LIST_MAX = 500;
 export type FilePreviewKind = "text" | "image" | "binary" | "too_large";
 /** 0.5.8.9030: how a text file can be rendered (R decides from the extension and size). */
 export type FilePreviewRender = "html" | "markdown" | "csv";
@@ -367,6 +374,37 @@ export function tableRowsLabel(shown: number, total: number | undefined): string
   return total !== undefined ? `Showing first ${count(shown)} of ${count(total)} rows` : `Showing first ${count(shown)} rows`;
 }
 
+/** 0.5.8.9050: a folder listing from R; entries with a bad name are dropped, at most 500 kept. */
+export function parseDirList(path: string, data: Record<string, unknown>): DirListResult {
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  if (data.ok !== true) return { ok: false, path, error: text(data.error) ?? "list_failed", ...(text(data.detail) ? { detail: text(data.detail) } : {}) };
+  if (data.kind !== "dir" || typeof data.resolvedPath !== "string" || !Array.isArray(data.entries)) {
+    return { ok: false, path, error: "list_failed" };
+  }
+  const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const entries: DirListEntry[] = [];
+  for (const raw of data.entries) {
+    if (entries.length >= DIR_LIST_MAX) break;
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const name = item.name;
+    if (typeof name !== "string" || !name || name === "." || name === ".." || /[\\/\0\r\n]/.test(name) || typeof item.dir !== "boolean") continue;
+    const entry: DirListEntry = { name, dir: item.dir };
+    const size = item.dir ? undefined : number(item.size);
+    if (size !== undefined) entry.size = size;
+    const mtime = number(item.mtime);
+    if (mtime !== undefined) entry.mtime = mtime;
+    if (item.sensitive === true) entry.sensitive = true;
+    entries.push(entry);
+  }
+  const total = number(data.total);
+  return {
+    ok: true, path, resolvedPath: data.resolvedPath, entries,
+    total: total !== undefined ? Math.max(Math.floor(total), entries.length) : entries.length,
+    truncated: data.truncated === true,
+  };
+}
+
 // ── request client ──────────────────────────────────────────────────────────
 let clientSequence = 0;
 export type FilePreviewClient = ReturnType<typeof createFilePreviewClient>;
@@ -416,6 +454,12 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
     requestPage(scope: FilePreviewScope, path: string, cursor: number): Promise<CsvPageResult> {
       return new Promise((resolve) => ask({ ...scoped(scope), path, op: "page", cursor }, (data, error) => {
         resolve(data ? parseCsvPage(data) : { ok: false, error: error ?? "read_failed" });
+      }));
+    },
+    /** 0.5.8.9050: one level of a folder. */
+    requestList(scope: FilePreviewScope, path: string): Promise<DirListResult> {
+      return new Promise((resolve) => ask({ ...scoped(scope), path, op: "list" }, (data, error) => {
+        resolve(data ? parseDirList(path, data) : { ok: false, path, error: error ?? "list_failed" });
       }));
     },
     accept(data: unknown) {

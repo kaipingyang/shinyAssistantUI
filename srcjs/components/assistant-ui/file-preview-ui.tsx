@@ -25,7 +25,7 @@ import { isPreviewImagePath } from "@/helpers";
 import {
   changedLineNumbers, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
   previewLanguage, previewViews, resolvePreviewView,
-  type FileChange, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
+  type DirListResult, type FileChange, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
 } from "@/file-preview";
 import {
   buildTurnRows, changedRowFor, isSensitivePath, layoutTurnFiles, mentionedNotChanged, turnTotals,
@@ -39,7 +39,11 @@ import { stopViewportFollowing } from "@/viewport-bottom";
 
 export type { FilePreviewView } from "@/file-preview";
 export type FilePreviewOpenOptions = { view?: FilePreviewView; change?: FileChange; line?: number };
-export type FilePreviewApi = { enabled: boolean; project?: string; open: (path: string, options?: FilePreviewOpenOptions) => void };
+export type FilePreviewApi = {
+  enabled: boolean; project?: string; open: (path: string, options?: FilePreviewOpenOptions) => void;
+  /** 0.5.8.9050: list one level of a folder in the Files tab (R config dir_list_protocol). */
+  openDir?: (path: string) => void;
+};
 export const FilePreviewContext = createContext<FilePreviewApi | null>(null);
 export const useFilePreview = () => useContext(FilePreviewContext);
 
@@ -50,11 +54,14 @@ export type FilePreviewCurrent = {
   change?: FileChange;
   line?: number;
   result?: FilePreviewResult | "loading";
+  /** 0.5.8.9050: set when the Files tab shows a folder (path ends with "/"). */
+  dir?: DirListResult | "loading";
 };
 export type FilePreviewState = { current: FilePreviewCurrent | null; recent: string[] };
 type PreviewClientLike = {
   request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult>;
   requestPage?: (scope: FilePreviewScope, path: string, cursor: number) => Promise<CsvPageResult>;
+  requestList?: (scope: FilePreviewScope, path: string) => Promise<DirListResult>;
 };
 export type LoadCsvPage = (path: string, cursor: number) => Promise<CsvPageResult>;
 
@@ -106,7 +113,23 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     if (!client?.requestPage || !target) return Promise.resolve({ ok: false, error: "unavailable" });
     return client.requestPage(target, path, cursor);
   }, [client]);
-  return { state, open, setView, reset, loadCsvPage };
+  // 0.5.8.9050: one level of a folder; Recent keeps it as "<path>/".
+  const openDir = useCallback((path: string) => {
+    const key = path.endsWith("/") ? path : `${path}/`;
+    const ticket = ++sequence.current;
+    setState((previous) => ({
+      current: { path: key, view: null, dir: "loading" },
+      recent: [key, ...previous.recent.filter((item) => item !== key)].slice(0, RECENT_MAX),
+    }));
+    const target = scopeRef.current;
+    const done = (dir: DirListResult) => {
+      if (ticket !== sequence.current) return;
+      setState((previous) => previous.current?.path === key ? { ...previous, current: { ...previous.current, dir } } : previous);
+    };
+    if (!client?.requestList || !target) { done({ ok: false, path: key, error: "unavailable" }); return; }
+    void client.requestList(target, key).then(done);
+  }, [client]);
+  return { state, open, openDir, setView, reset, loadCsvPage };
 }
 
 // ── small parts ─────────────────────────────────────────────────────────────
@@ -522,12 +545,22 @@ export const InlineDirRef: FC<{
   path: string; dir: DirReference; action: DirReferenceAction; className?: string; children: ReactNode;
 }> = ({ path, dir, action, className, children }) => {
   const { onShowProjectDir, onRevealFile } = useShinyConfig();
+  const api = useFilePreview();
   const { wrapRef, card, setCard, clear, show, hide, portalRoot } = useRefHoverCard();
   const label = action.kind === "project" ? "Show in Project tab" : "Show in Files pane";
   const go = () => {
     setCard(null);
     if (action.kind === "project") onShowProjectDir?.(action.projectPath);
     else onRevealFile?.(action.path);
+  };
+  // 0.5.8.9050: the eye. In the project it opens the Project tab at the folder (as the
+  // name does); elsewhere the Files tab lists the folder (one level, read-only).
+  const projectPath = dir.projectPath !== undefined && onShowProjectDir ? dir.projectPath : undefined;
+  const canPreview = projectPath !== undefined || (!!api?.enabled && !!api.openDir && !isSensitivePath(`${dir.path.replace(/\/+$/, "")}/`));
+  const preview = () => {
+    setCard(null);
+    if (projectPath !== undefined) onShowProjectDir?.(projectPath);
+    else api?.openDir?.(dir.path);
   };
   const name = fileBaseName(dir.path.replace(/\/+$/, "")) || dir.path;
   return (
@@ -547,6 +580,17 @@ export const InlineDirRef: FC<{
         <FolderIcon data-slot="aui_dir_ref_icon" aria-hidden="true" className="me-1 inline size-3 align-[-2px]" />
         {children}
       </code>
+      {/* A zero-width anchor after the name: a long folder path wraps, and the eye then
+          sits after the last line instead of past the right edge of the reply. */}
+      {canPreview && (
+        <span className="aui-ref-eye-anchor">
+          <button type="button" data-slot="aui_dir_ref_eye" aria-label={`Preview ${dir.path}`} title={`Preview ${dir.path}`}
+            onClick={preview}
+            className="aui-file-ref-eye border-border bg-background text-muted-foreground hover:text-[var(--aui-link-color)] hover:border-[var(--aui-link-color)]">
+            <EyeIcon className="size-3" aria-hidden="true" />
+          </button>
+        </span>
+      )}
       {card && portalRoot && createPortal(
         <span role="dialog" aria-label="Folder reference" data-slot="aui_dir_ref_card"
           onMouseEnter={clear} onMouseLeave={() => hide(CARD_CLOSE_DELAY)}
@@ -557,6 +601,10 @@ export const InlineDirRef: FC<{
             {dir.path}{action.kind === "files-pane" && dir.projectPath === undefined && <> · outside the project</>}
           </span>
           <span className="flex flex-wrap items-center gap-2">
+            {canPreview && (
+              <button type="button" data-slot="aui_dir_ref_card_preview" onClick={preview}
+                className="aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold">Preview ↗</button>
+            )}
             <button type="button" data-slot="aui_dir_ref_card_go" onClick={go}
               className="aui-web-link-color text-[12.5px] font-medium hover:underline">{label}</button>
           </span>
@@ -1056,6 +1104,107 @@ export const DownloadFileButton: FC<{ url: string; path: string }> = ({ url, pat
 const VIEW_LABEL: Record<FilePreviewView, string> = { rendered: "Rendered", source: "Source", changes: "Changes" };
 const iconButton = "text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md";
 
+// ── 0.5.8.9050: folder listing (eye on a folder reference outside the project) ──
+const DIR_ERROR_TEXT: Record<string, string> = {
+  sensitive: "This folder may hold credentials, so it is not listed.",
+  not_found: "Folder not found. It may have been moved or deleted.",
+  not_a_folder: "This is not a folder.",
+  not_readable: "No permission to read this folder.",
+  outside_project: "This folder is outside the project.",
+  invalid_path: "Invalid folder path.",
+  no_project: "This conversation has no project folder.",
+  timeout: "Reading the folder timed out. Try again.",
+  unavailable: "Folder listing unavailable.",
+};
+const formatListTime = (ms: number) => new Date(ms).toLocaleString(undefined, {
+  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+});
+
+const DirListView: FC<{
+  rootRef: RefObject<HTMLDivElement | null>; path: string; dir: DirListResult | "loading"; recent: string[];
+  openRecent: (path: string) => void; openFile?: (path: string) => void; openDir?: (path: string) => void;
+}> = ({ rootRef, path, dir, recent, openRecent, openFile, openDir }) => {
+  const { onRevealFile } = useShinyConfig();
+  const full = dir !== "loading" && dir.ok ? dir.resolvedPath : path.replace(/\/+$/, "") || path;
+  const join = (name: string) => `${full.replace(/\/+$/, "")}/${name}`;
+  let body: ReactNode;
+  if (dir === "loading") {
+    body = <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>;
+  } else if (!dir.ok) {
+    body = <p role="alert" className="text-destructive p-3 text-sm">{DIR_ERROR_TEXT[dir.error] ?? `Could not list the folder: ${dir.detail ?? dir.error}`}</p>;
+  } else if (!dir.entries.length) {
+    body = <p className="text-muted-foreground p-3 text-sm">This folder is empty.</p>;
+  } else {
+    body = (
+      <ul data-slot="aui_dir_list" aria-label={`Contents of ${full}`} className="grid px-1.5">
+        {dir.entries.map((entry) => {
+          const target = entry.dir ? `${join(entry.name)}/` : join(entry.name);
+          const can = !entry.sensitive && (entry.dir ? !!openDir : !!openFile);
+          return (
+            <li key={entry.name} data-slot="aui_dir_list_row" data-name={entry.name} data-kind={entry.dir ? "dir" : "file"}>
+              <button type="button" disabled={!can}
+                title={entry.sensitive ? "May hold credentials; not previewed" : target}
+                onClick={() => { if (!can) return; if (entry.dir) openDir?.(target); else openFile?.(target); }}
+                className="hover:bg-muted disabled:hover:bg-transparent grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-md px-1.5 py-1 text-left text-[12.5px] disabled:cursor-default disabled:opacity-60">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {entry.dir
+                    ? <FolderIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+                    : entry.sensitive ? <LockIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+                    : <span className="size-3.5 shrink-0" aria-hidden="true" />}
+                  <span className="truncate font-mono">{entry.name}{entry.dir ? "/" : ""}</span>
+                </span>
+                <span className="text-muted-foreground tabular-nums text-xs">{entry.size !== undefined ? formatBytes(entry.size) : ""}</span>
+                <span className="text-muted-foreground text-xs">
+                  {entry.mtime !== undefined && <time dateTime={new Date(entry.mtime).toISOString()}>{formatListTime(entry.mtime)}</time>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  const count = dir !== "loading" && dir.ok ? dir.entries.length : 0;
+  return (
+    <div ref={rootRef} data-slot="aui_files_tab" data-kind="dir" className="bg-background flex h-full min-h-0 flex-col">
+      <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <FolderOpenIcon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+          <b className="min-w-0 truncate font-mono text-[13.5px]" title={full}>{fileBaseName(full) || full}/</b>
+          <span className="ms-auto" />
+          {onRevealFile && (
+            <button type="button" data-slot="aui_dir_list_reveal" onClick={() => onRevealFile(full)}
+              className="aui-web-link-color shrink-0 text-[12.5px] font-medium hover:underline inline-flex items-center gap-1">
+              Show in Files pane <FolderOpenIcon className="size-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <PathLine path={full} />
+        <span data-slot="aui_dir_list_note" className="text-muted-foreground text-xs">
+          Read-only{dir !== "loading" && dir.ok && <> · {dir.truncated && dir.total > count
+            ? `Showing the first ${count.toLocaleString("en-US")} of ${dir.total.toLocaleString("en-US")} items`
+            : `${count.toLocaleString("en-US")} ${count === 1 ? "item" : "items"}`}</>}
+        </span>
+      </div>
+      <div data-slot="aui_files_body" className="relative min-h-0 flex-1">
+        <div data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5">{body}</div>
+      </div>
+      {recent.length > 0 && (
+        <div className="border-border text-muted-foreground flex flex-wrap items-center gap-2 border-t px-3 py-2 text-[12.5px]">
+          Recent:
+          {recent.map((item) => (
+            <button key={item} type="button" data-slot="aui_file_recent" onClick={() => openRecent(item)} title={item}
+              aria-current={item === path ? "true" : undefined}
+              className={cn("bg-muted/40 border-border rounded-full border px-2 font-mono text-xs", item === path && "border-[var(--aui-link-color)] text-foreground")}>
+              {fileBaseName(item)}{item.endsWith("/") ? "/" : ""}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const FilesTab: FC<{
   state: FilePreviewState;
   setView: (view: FilePreviewView) => void;
@@ -1064,7 +1213,10 @@ export const FilesTab: FC<{
   canExpand?: boolean;
   /** 0.5.8.9032: later rows of a CSV/TSV grid. */
   loadCsvPage?: LoadCsvPage;
-}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage }) => {
+  /** 0.5.8.9050: a file / folder clicked in a folder listing. */
+  openFile?: (path: string) => void;
+  openDir?: (path: string) => void;
+}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, openFile, openDir }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -1100,6 +1252,10 @@ export const FilesTab: FC<{
   const current = state.current;
   if (!current) {
     return <p className="text-muted-foreground p-3 text-sm">Click the eye icon on a tool card, or "Preview ↗" under a reply, to view a file here.</p>;
+  }
+  if (current.dir !== undefined) {
+    return <DirListView rootRef={rootRef} path={current.path} dir={current.dir} recent={state.recent}
+      openRecent={openRecent} openFile={openFile} openDir={openDir} />;
   }
   const result = current.result;
   const ok = result && result !== "loading" && result.ok ? result : null;
@@ -1192,7 +1348,7 @@ export const FilesTab: FC<{
             <button key={path} type="button" data-slot="aui_file_recent" onClick={() => openRecent(path)} title={path}
               aria-current={path === current.path ? "true" : undefined}
               className={cn("bg-muted/40 border-border rounded-full border px-2 font-mono text-xs", path === current.path && "border-[var(--aui-link-color)] text-foreground")}>
-              {fileBaseName(path)}
+              {fileBaseName(path)}{path.endsWith("/") ? "/" : ""}
             </button>
           ))}
         </div>

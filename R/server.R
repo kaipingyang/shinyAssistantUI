@@ -789,6 +789,10 @@ assistantUIServer <- function(id, handler,
   if (is.function(on_reveal_file)) config$file_reveal <- TRUE
   # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
+  # 0.5.8.9050: the eye on a folder reference lists the folder in the Files tab
+  # (op = "list" on the file-preview channel, `.dir_list_read()`).
+  dir_listing <- isTRUE(config$dir_reference) && is.function(file_preview_reader)
+  if (dir_listing) config$dir_list_protocol <- 1L
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
   config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
   # 0.5.8.9042: the page waits for `<id>:delete-session-result` before removing
@@ -1764,6 +1768,19 @@ assistantUIServer <- function(id, handler,
           !preview_string(msg$requestId) || !preview_string(msg$threadId) ||
           !preview_string(msg$path) || (!is.null(msg$project) && !preview_string(msg$project))) {
         warning("Invalid file-preview request.", call. = FALSE)
+        return()
+      }
+      # 0.5.8.9050: `op = "list"` asks for one level of a folder (`.dir_list_read()`).
+      if (identical(msg$op, "list")) {
+        result <- if (!dir_listing) list(ok = FALSE, error = "unavailable") else tryCatch(
+          .dir_list_read(msg$path, msg$project %||% working_dir),
+          error = function(e) list(ok = FALSE, error = "list_failed", detail = conditionMessage(e))
+        )
+        if (session_finalized) return()
+        session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+          list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+          result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+        ))
         return()
       }
       # 0.5.8.9032: `op = "page"` asks for the CSV/TSV rows after byte offset `cursor`.

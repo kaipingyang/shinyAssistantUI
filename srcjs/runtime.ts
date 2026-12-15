@@ -4524,6 +4524,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // 0.5.8.9046: R also confirms inline folder candidates.
     dirReferencesEnabled: !!fileReferences && config?.dir_reference === true,
     filePreviewEnabled: config?.file_preview_protocol === 1,
+    // 0.5.8.9050: the eye on a folder reference lists the folder in the Files tab.
+    dirListEnabled: config?.file_preview_protocol === 1 && config?.dir_list_protocol === 1,
     filePreviewClient: filePreviewClient.current,
     projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,
     projectTreeClient: projectTreeClient.current,

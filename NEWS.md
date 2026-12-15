@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9050
+
+- **"Show in Files pane" 现在把 Files 面板切到前面**。9046 的文件夹引用与 9041 的图片 “Show in Files pane” 其实已经让 Files 面板换了目录，但 RStudio 默认把 Files 与 Viewer 放在同一个窗格，插件在 Viewer 标签里，Files 标签一直留在后面，看起来点了没有反应。真实 RStudio（Pod 上的独立 rsession，Background Job 方式启动插件）里实测：`rstudioapi::isAvailable(child_ok = TRUE)` 与 `filesPaneNavigate()` 从 Job 转发都正常，面包屑确实变成了目标目录，只是 Files 标签没有被选中。现在 `.addin_reveal_file()` 导航后再执行 RStudio 命令 `activateFiles`（View > Show Files）；`.addin_files_pane_navigate(activate = FALSE)` 默认不变，“Sync Files pane to folder” 跟随工作目录时不会把插件挤到后面。导航失败时不切换。回到 Viewer 标签后插件页面仍在。
+- **文件夹引用也有眼睛按钮**（悬停卡片另有 “Preview ↗”，图标与文件相同）。项目内的文件夹：打开抽屉的 Project 标签并展开、高亮该文件夹（与点名字相同）。项目外的文件夹：Files 标签显示这一层的只读列表（名字、大小、修改时间，按名字排序、不区分大小写，最多 500 项，超出时写明 “Showing the first 500 of N items”；点开头的条目不列出，与 RStudio Files 面板一致）。点列表里的文件走现有的文件预览，点子文件夹再列一层，Recent 里文件夹记为 `name/`。
+  - R 端 `.dir_list_read()`（`R/dir-list.R`）：只 stat、不打开任何文件；`.file_preview_sensitive()` 的目录（`.ssh`、`.gnupg`、`.aws` …）拒绝（`sensitive`）；可能含凭据的文件照常列出但标 `sensitive`，页面不提供预览；相对路径规范化后必须在项目内。调用包进 stall recorder（标签 `dir_list`）。
+  - 协议：复用 `<id>_file_preview` / `<id>:file-preview`，新增 `op = "list"`（回复 `kind = "dir"`、`entries`、`total`、`truncated`）；config `dir_list_protocol = 1` 仅在文件夹引用开启且有 `file_preview_reader` 时声明。manifest 说明已更新。
+  - 长文件夹路径换行时，眼睛按钮放在最后一行之后（零宽锚点 `.aui-ref-eye-anchor`），不会超出回复右边界。
+- 测试：`tests/testthat/test-dir-list.R`（排序、大小与时间、无读权限的文件也能列出、500 上限、敏感目录与文件、项目外相对路径、server `op = "list"`、导航后 `activateFiles`、跟随工作目录不切换、导航失败不切换）；`srcjs/dir-list.test.tsx`（解析与 500 上限、请求、store、Files 标签文件夹视图）；`srcjs/components/assistant-ui/dir-reference-ui.test.tsx`（项目内外的眼睛与卡片 Preview）。真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_folder_reveal.R`：0.5.8.9049 上 Files 标签从不到前面（3 处失败，没有眼睛），0.5.8.9050 全部 25 项通过（项目外文件夹、`/usrfiles` 卡片、图片卡片都让面包屑变到目标并切到 Files 标签；文件夹列表与列表里的文件预览）。
+
 # shinyAssistantUI 0.5.8.9049
 
 - **`SHINYASSISTANTUI_HOME` 指向 HOME 下的新目录、旧 `~/.claude_addin` 已有 `MIGRATED.txt` 时，直接用新布局**。原来 `.aui_layout_effective()` 只要旧目录存在、新目录还没有完成的 `layout.json`，就按旧布局解析，诊断等目录仍写进 `~/.claude_addin`，可那里的数据早已复制到另一个根目录。现在 `.aui_storage_ctx()` 带 `override`（根目录不是该 HOME 的 `.shinyassistantui`），`override` 且旧目录有 `MIGRATED.txt` 时视为新布局。默认根目录（未设置，或等于 `~/.shinyassistantui`）不变，仍只看 `layout.json`；HOME 之外的根目录仍用私有的旧目录（Plan 195）。

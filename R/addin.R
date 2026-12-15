@@ -16,15 +16,24 @@
 }
 # 把 RStudio Files 面板导航到某目录（纯前端 rstudioapi 调用，gadget 占用 console 也生效）。
 # rstudioapi 不可用/无该函数/非目录时安全无操作。抽出以便复用（切目录 + 开启同步时）与测试。
-.addin_files_pane_navigate <- function(path) {
+# 0.5.8.9050: `activate = TRUE` (an explicit "Show in Files pane") also brings the
+# Files pane to the front ("activateFiles", View > Show Files). filesPaneNavigate()
+# only changes the folder: in a real RStudio the Files tab stays behind the Viewer
+# tab that shows the addin (both sit in the same pane by default), so the click
+# looked like it did nothing. Following the working folder never activates.
+.addin_files_pane_navigate <- function(path, activate = FALSE) {
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
       !dir.exists(path)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
     isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
     ("filesPaneNavigate" %in% getNamespaceExports("rstudioapi"))
   if (!ok) return(invisible(FALSE))
-  tryCatch({ rstudioapi::filesPaneNavigate(path); TRUE },
-           error = function(e) FALSE)
+  moved <- tryCatch({ rstudioapi::filesPaneNavigate(path); TRUE },
+                    error = function(e) FALSE)
+  if (moved && isTRUE(activate)) {
+    tryCatch(rstudioapi::executeCommand("activateFiles", quiet = TRUE), error = function(e) NULL)
+  }
+  moved
 }
 
 # Run an RStudio dialog (folder/file picker) from the background Job and wait for
@@ -53,7 +62,7 @@
 # the Files pane goes to the file's folder. rstudioapi 0.19 has no call that selects
 # a file there (filesPaneNavigate() on a file also goes to its folder).
 .addin_reveal_file <- function(path, project = NULL, workspace_index_peek = NULL,
-                               navigate = .addin_files_pane_navigate) {
+                               navigate = function(dir) .addin_files_pane_navigate(dir, activate = TRUE)) {
   # 0.5.8.9046: a folder reference outside the project shows the folder itself.
   folder <- .addin_resolve_dir_path(path, project)
   if (!is.null(folder)) return(invisible(isTRUE(navigate(folder))))
