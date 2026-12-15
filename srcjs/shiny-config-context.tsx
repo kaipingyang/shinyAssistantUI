@@ -90,6 +90,8 @@ export interface ShinyConfigCtx {
   onRename: (threadId: string, title: string) => void;
   onInvokeAction: (item: ShinyActionItem) => void;
   onOpenFile?: (path: string, line?: number) => void | Promise<boolean>;
+  /** 0.5.8.9041: show a file in the IDE's Files pane (offered for images). */
+  onRevealFile?: (path: string) => void;
   fileReferences?: FileReferenceView;
   /** 0.5.8.9020: command-change checks and background agents' file edits per Agent call. */
   turnFiles?: { store: TurnFilesStore; agentFiles: Record<string, AgentLogFile[]> };

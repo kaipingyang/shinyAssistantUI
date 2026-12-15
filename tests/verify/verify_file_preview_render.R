@@ -79,7 +79,15 @@ app <- callr::r_bg(function(root, project, port) {
     output$probe <- renderText({ tick(); as.character(jsonlite::toJSON(list(opened = opened, reads = reads), auto_unbox = TRUE, null = "null")) })
     outputOptions(output, "probe", suspendWhenHidden = FALSE)
     assistantUIServer(
-      "chat", handler = function(...) NULL, working_dir = project, show_thread_list = TRUE,
+      "chat", working_dir = project, show_thread_list = TRUE,
+      # 0.5.8.9040: a reply that names a PNG and a Markdown file as inline code.
+      handler = function(message, on_chunk, on_done, ...) {
+        on_chunk("Screenshot: `output/figures/km_overall.png`. Notes: `README.md`. INLINE_IMAGE_READY")
+        on_done()
+      },
+      file_reference_resolver = function(path, thread_id = NULL, project = NULL) {
+        shinyAssistantUI:::.addin_resolve_file_path(path, project %||% fixture_project)
+      },
       on_open_file = function(path, line = NULL, ...) {
         result <- shinyAssistantUI:::.addin_open_file(path, line, project)
         tick(isolate(tick()) + 1L)
@@ -339,6 +347,32 @@ chk("the copied (or selected) text is the full path", identical(copied, report),
 # No polling: nothing is read while idle.
 n0 <- settled_reads(); Sys.sleep(4); n1 <- length(probe()$reads)
 chk("no reads while idle", n1 == n0, sprintf("%d -> %d", n0, n1))
+
+# 0.5.8.9040: an image named as inline code in a reply is a confirmed reference with an
+# eye; clicking the name opens it in the Files tab (never navigateToFile); a text file's
+# name still opens in RStudio.
+chk("send a message", isTRUE(ev("(()=>{const e=document.querySelector('[contenteditable=true]');if(!e)return false;e.focus();return true})()")) && {
+  b$Input$insertText(text = "where is the screenshot?"); Sys.sleep(0.3); key("Enter", "Enter", 13L)
+  waitf("document.body.innerText.includes('INLINE_IMAGE_READY')", 20)
+})
+img_ref <- sprintf("code[data-file-ref=%s]", q("output/figures/km_overall.png"))
+chk("PNG reference is confirmed (blue, clickable)", waitf(sprintf("(()=>{const c=document.querySelector(%s);if(!c)return false;const s=getComputedStyle(c);return c.getAttribute('role')==='button'&&c.dataset.resolvedFile===%s&&c.dataset.fileRefAction==='preview'&&c.classList.contains('aui-file-ref')&&(()=>{const m=s.color.match(/oklch\\(([0-9.]+) ([0-9.]+) ([0-9.]+)/);if(m)return +m[3]>230&&+m[3]<290&&+m[2]>0.1;const r=s.color.match(/rgba?\\((\\d+), (\\d+), (\\d+)/);return !!r&&+r[3]>+r[1]+60})()})()", q(img_ref), q(png_file)), 15),
+    ev(sprintf("(()=>{const c=document.querySelector(%s);return c?getComputedStyle(c).color+' '+c.outerHTML.slice(0,160):'none'})()", q(img_ref))) %||% "")
+chk("PNG reference has the eye button", isTRUE(ev(sprintf("!!document.querySelector(%s)?.closest('[data-slot=aui_file_ref]')?.querySelector('[data-slot=aui_file_ref_eye]')", q(img_ref)))))
+chk("open the report first, so the Files tab shows something else", preview(report))
+opened_before <- length(probe()$opened)
+chk("clicking the PNG name opens it in the Files tab", click_sel(img_ref) && waitf(tab_on("files"), 10) &&
+      waitf(sprintf("document.querySelector('%s [data-slot=aui_files_path]')?.title===%s", FT, q(png_file)), 10) &&
+      waitf(sprintf("(()=>{const i=document.querySelector('%s [data-slot=aui_files_image] img');return !!i&&i.src.startsWith('data:image/png;base64,')&&i.naturalWidth===160})()", FT), 10))
+Sys.sleep(0.5)
+chk("clicking the PNG name never calls navigateToFile", length(probe()$opened) == opened_before, sprintf("%d -> %d", opened_before, length(probe()$opened)))
+shot("05b-inline-image")
+md_ref <- sprintf("code[data-file-ref=%s]", q("README.md"))
+chk("Markdown reference still opens in RStudio",
+    waitf(sprintf("document.querySelector(%s)?.getAttribute('role')==='button'&&!document.querySelector(%s).dataset.fileRefAction", q(md_ref), q(md_ref)), 10) &&
+      click_sel(md_ref) && waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.length>%d", opened_before), 10))
+
+chk("back to the report for the layout checks", preview(report))
 
 # Overlay (520-840 px): the absolute drawer stretches, so the expanded panel still covers the root.
 b$Emulation$setDeviceMetricsOverride(width = 720L, height = 900L, deviceScaleFactor = 1, mobile = FALSE)

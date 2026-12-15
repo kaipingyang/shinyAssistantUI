@@ -334,7 +334,34 @@ const defaultComponents = memoizeMarkdownComponents({
     if (fileRef && confirmedPath && onOpenFile) {
       // 0.5.8.9020: the wrapper adds the preview eye, the changed-this-turn dot and the hover card.
       return (
-        <InlineFileRef path={fileRef.path} resolved={confirmedPath} line={fileRef.line} render={(changed) => (
+        <InlineFileRef path={fileRef.path} resolved={confirmedPath} line={fileRef.line} render={(changed, previewImage) => (
+        previewImage ? (
+          // 0.5.8.9040: RStudio's editor refuses binary files, so an image name previews it.
+          <code
+            role="button"
+            tabIndex={0}
+            data-file-ref={fileRef.path}
+            data-file-ref-action="preview"
+            data-resolved-file={confirmedPath}
+            aria-label={`Preview ${confirmedPath}`}
+            title={`Preview ${confirmedPath}`}
+            onClick={previewImage}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                previewImage();
+              }
+            }}
+            className={cn(
+              "aui-md-inline-code aui-file-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
+              changed && "aui-file-ref-changed",
+              className,
+            )}
+            {...props}
+          >
+            {children}
+          </code>
+        ) :
         <code
           role="button"
           tabIndex={0}

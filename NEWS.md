@@ -1,3 +1,20 @@
+# shinyAssistantUI 0.5.8.9041
+
+- **每轮文件卡补上 git 看不到的命令输出**。命令（Bash）生成的文件如果在 `.gitignore` 忽略的目录里（如 `docs/x.png`），或在一个新的未跟踪目录里（`git status` 只报 `?? newdir/`，原来整条丢掉），卡片里不出现，回复里提到它们时还会落进 “Mentioned, not changed”。现在页面把本轮点名过的路径一起发给 R（工具参数里的路径、Bash 命令文本里带已知扩展名的词、回复里的行内文件引用；只解析文本，不执行命令；最多 200 个）。R 在子进程里（探针，与 `git status` 并行；用 perl，几毫秒启动，没有 perl 时退回 `Rscript --vanilla`，后者在负载下启动要 0.2–0.5 s）对这些路径做 lstat（最多 50 ms，超出即停）；修改时间在本轮开始之后、git 没有列出、`git ls-files` 也不认为是已跟踪文件的，按 “command” 来源加入卡片。新未跟踪目录里的文件标 new 并计行数；被忽略的文件不知道是否原来就有，不给行数。不扫描任何目录，没点名的文件不会出现。页脚注明 “Files git ignores were found by modification time.”。
+  - 未跟踪的二进制文件标 binary，不再显示成 +N 行：探针读文件头 8 KB，有 NUL 字节即二进制（只读最近修改过的文件；文本行数只数 ≤ 1 MB 的文件，单次合计 ≤ 16 MB）。
+  - 命令检查进行中不显示 “Mentioned, not changed”，避免把本轮其实改过的文件先列为没改。
+  - 耗时：200 个项目内文件（NFS，负载 13）探针内 stat 循环 5 ms，连同子进程启动 37–52 ms（首次冷缓存 396 ms，此时 50 ms 预算会截断）。整次检查（负载 13–15）：无候选 213–354 ms，5 个候选 264–391 ms，200 个候选 464–645 ms；门禁里卡片检查 161–201 ms（Rscript 探针时 496–513 ms）。
+  - 主线程不做文件 IO：路径换算只做字符串比较（`.turn_files_relative(normalize = FALSE)`）；stat、读文件头、`git ls-files` 都在子进程里，结果经 `later_fd` 回到主循环合并。
+- **git status 超时放宽并自动重试**。冷缓存下 `git status` 在负载 10–13 的共享文件系统上要 2.5–2.8 s，接近原来的 3 s 上限，用户会看到 “Changes made by commands were not checked: git status took longer than 3 s”。现在每步上限 10 s（option `shinyAssistantUI.turn_files_git_timeout`；旧的 `shinyAssistantUI.turn_files_timeout` 仍认），超时后用一次性 `later` 在 2 s 后（`shinyAssistantUI.turn_files_retry_secs`）再试一次；重试期间卡片先列出按修改时间找到的文件并显示 “git status is still running”，两次都超时才显示 “git status timed out twice”，Check now 保留。git 命令加 `--no-optional-locks` 与 `-c core.untrackedCache=true`（索引里已有 untracked cache 时才有用；只读调用不会写入它）。`git diff --numstat` 仍在 status 之后只对本轮改过的已跟踪文件运行（与 status 合并或并行要对整个工作树做 diff，改动多时更慢）。页面等待上限改为 45 s。
+- **图片的 “Open in RStudio” 改成 “Show in Files pane”**。Files 预览标题栏和行内引用的悬停卡片里，图片（png、jpg、gif、webp、svg）不再提供在编辑器打开（RStudio 报 “File is binary”），改为把 RStudio 的 Files 面板导航到图片所在目录（新参数 `assistantUIServer(on_reveal_file =)`，输入 `<id>_reveal_file`；插件用 `.addin_reveal_file()` → `.addin_files_pane_navigate()`）。rstudioapi 0.19 没有在 Files 面板里选中某个文件的接口（`filesPaneNavigate()` 收到文件路径也只是转到所在目录），所以只导航到目录。
+- 测试：`tests/testthat/test-turn-files.R`（临时 git 仓库：忽略目录里的 png、未跟踪新目录、未跟踪二进制、本轮之前的文件、候选与 stat 预算截断、200 个文件的探针耗时、PATH 注入的慢 git：自动重试成功 / 两次超时 / mtime 兜底；服务端转发；Show in Files pane）；`srcjs/turn-files.test.ts`、`srcjs/file-preview-ui.test.tsx`；门禁 `verify_turn_files.R` 新增一轮 Bash 生成被忽略的 `docs/x.png` 和 `newdir/report.csv`，慢 git 改为 2 s × 2 次。
+
+# shinyAssistantUI 0.5.8.9040
+
+- **回复里的图片路径也成为文件引用**。行内代码 `docs/report/x.png` 原来不变蓝、没有眼睛按钮：`parseFileRef()` 的扩展名白名单（`srcjs/helpers.ts`）没有图片。现在加上 png、jpg/jpeg、gif、webp、svg（与 Files 标签能预览的图片类型 `.file_preview_image_types` 一致）。pdf 不加：Files 标签没有 PDF 视图，只会显示 binary。R 端确认（`.addin_resolve_file_path()`）本来就不看扩展名，只查是不是可读的普通文件（`file_test("-f")` + `file.access()`），不读内容，未改。
+  - 点图片名打开 Files 标签预览（与眼睛按钮相同），不再调 `rstudioapi::navigateToFile()`：RStudio 的 `documentOpen` 走源码编辑器，服务端 `openDocument` 遇到非文本文件直接报错 “File is binary rather than text so cannot be opened by the source editor”（`SessionSource.cpp`），SVG 则作为 XML 源码打开。图片的悬停卡片不再显示 “Open in RStudio”。不能预览时（没有 Files 标签、项目未知、敏感文件）仍走原来的打开方式。文本文件点击照旧在编辑器打开。
+- 测试：`srcjs/helpers.test.ts`、`srcjs/file-preview-ui.test.tsx`；`tests/testthat/test-open-file.R`；门禁 `verify_file_preview_render.R` 增加回复里的 PNG 行内引用（变蓝、有眼睛、点名字后 Files 标签显示该图片且未调用 navigateToFile；Markdown 引用仍在 RStudio 打开）。
+
 # shinyAssistantUI 0.5.8.9038
 
 - **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。

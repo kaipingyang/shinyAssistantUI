@@ -8,7 +8,7 @@ import {
 } from "./components/assistant-ui/file-preview-ui";
 import { ShinyConfigContext } from "./shiny-config-context";
 import { fileChangesFromParts, parseDownloadUrl, type FileChange, type FilePreviewResult } from "./file-preview";
-import { buildTurnRows, createTurnFilesStore, type TurnSummary } from "./turn-files";
+import { buildTurnRows, createTurnFilesStore, mentionedNotChanged, type TurnSummary } from "./turn-files";
 import { renderHook } from "@testing-library/react";
 import { registerViewportFollowing } from "./viewport-bottom";
 
@@ -36,7 +36,7 @@ const change = fileChangesFromParts([
 ])[0];
 
 const summaryOf = (changes: FileChange[], extra: Partial<TurnSummary> = {}): TurnSummary => ({
-  endId: "a1", changes, agents: [], toolCallIds: new Set(), bashCount: 0, bashKey: null, mentions: [], ...extra,
+  endId: "a1", changes, agents: [], toolCallIds: new Set(), bashCount: 0, bashKey: null, mentions: [], candidates: [], ...extra,
 });
 
 describe("TurnFilesCard", () => {
@@ -89,7 +89,7 @@ describe("TurnFilesCard", () => {
     store.accept({ requestId: (sent[0] as { requestId: string }).requestId, ok: false, status: "timeout" });
     const view = render(withConfig(<TurnFilesCard summary={summaryOf([change], { bashKey: "b1", bashCount: 3 })} />,
       { currentThreadId: "t1", turnFiles: { store, agentFiles: {} } }, { project: "/p" }));
-    expect(view.container.textContent).toContain("Bash ran 3 commands. Changes made by commands were not checked");
+    expect(view.container.textContent).toContain("Bash ran 3 commands. git status timed out twice, so other changes made by commands were not checked.");
     fireEvent.click(view.getByRole("button", { name: "Check now" }));
     expect(sent).toHaveLength(2);
     act(() => store.accept({ requestId: (sent[1] as { requestId: string }).requestId, ok: true, elapsedMs: 270,
@@ -98,6 +98,32 @@ describe("TurnFilesCard", () => {
     expect(command?.getAttribute("data-path")).toBe("/p/R/utils.R");
     expect(view.container.textContent).toContain("(0.27 s)");
     expect(view.container.querySelector("[data-slot=aui_turn_files_group][data-kind=command]")?.textContent).toBe("Changed by commands");
+    store.clear();
+  });
+  it("lists a binary file found by mtime while git runs again, and after git times out (0.5.8.9041)", () => {
+    const sent: Array<{ requestId: string }> = [];
+    const store = createTurnFilesStore((request) => sent.push(request));
+    store.start({ threadId: "t1", bashKey: "b1", startedAt: Date.now(), exclude: [], bashCount: 1, candidates: ["docs/x.png"] });
+    const summary = summaryOf([], { bashKey: "b1", bashCount: 1, mentions: ["docs/x.png", "R/other.R"] });
+    const config = { currentThreadId: "t1", turnFiles: { store, agentFiles: {} }, onOpenFile: () => {} };
+    const view = render(withConfig(<TurnFilesCard summary={summary} />, config, { project: "/p" }));
+    // While the check runs, nothing claims a mention is unchanged.
+    expect(view.container.querySelector("[data-slot=aui_turn_mentions]")).toBeNull();
+    const file = { path: "docs/x.png", created: false, binary: true, via: "mtime" };
+    act(() => store.accept({ requestId: sent[0].requestId, ok: false, partial: true, status: "retrying", files: [file] }));
+    const row = () => view.container.querySelector("[data-slot=aui_turn_file][data-source=command]");
+    expect(row()?.getAttribute("data-path")).toBe("/p/docs/x.png");
+    expect(row()?.textContent).toContain("binary");
+    expect(row()?.textContent).not.toMatch(/\+\d/);
+    expect(view.container.textContent).toContain("git status is still running");
+    act(() => store.accept({ requestId: sent[0].requestId, ok: false, status: "timeout", files: [file], elapsedMs: 22_000 }));
+    expect(row()?.getAttribute("data-path")).toBe("/p/docs/x.png");
+    expect(view.container.textContent).toContain("git status timed out twice (22.00 s)");
+    expect(view.container.textContent).toContain("by modification time");
+    expect(view.getByRole("button", { name: "Check now" })).toBeTruthy();
+    // The mentions row is back; the changed png is not among "Mentioned, not changed".
+    expect(view.container.querySelector("[data-slot=aui_turn_mentions]")).not.toBeNull();
+    expect(mentionedNotChanged(summary, buildTurnRows(summary, {}, [file], "/p"), "/p")).toEqual(["R/other.R"]);
     store.clear();
   });
   // 0.5.8.9033: a file outside the project shows its absolute path; a long one is
@@ -264,6 +290,54 @@ describe("InlineFileRef", () => {
     expect(card?.textContent).toContain("Open in RStudio");
     vi.useRealTimers();
   });
+  it("clicking an image name opens the Files preview, not RStudio (0.5.8.9040)", () => {
+    vi.useFakeTimers();
+    const openFile = vi.fn();
+    const preview = vi.fn();
+    const view = render(
+      <div className="aui-root">
+        {withConfig(
+          <InlineFileRef path="docs/shot.png" resolved="/p/docs/shot.png"
+            render={(_changed, previewImage) => (
+              <code data-testid="img-ref" onClick={previewImage ?? (() => openFile("/p/docs/shot.png"))}>docs/shot.png</code>
+            )} />,
+          { onOpenFile: openFile }, { open: preview, project: "/p" },
+        )}
+      </div>);
+    fireEvent.click(view.getByTestId("img-ref"));
+    expect(preview).toHaveBeenCalledWith("/p/docs/shot.png", expect.anything());
+    expect(openFile).not.toHaveBeenCalled();
+    expect(view.getByRole("button", { name: "Preview /p/docs/shot.png" })).toBeTruthy();
+    fireEvent.focus(view.getByTestId("img-ref"));
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(document.querySelector("[data-slot=aui_file_ref_card_open]")).toBeNull();
+    vi.useRealTimers();
+  });
+  it("the hover card of an image offers Show in Files pane (0.5.8.9041)", () => {
+    vi.useFakeTimers();
+    const reveal = vi.fn();
+    const view = render(
+      <div className="aui-root">
+        {withConfig(
+          <InlineFileRef path="docs/shot.svg" resolved="/p/docs/shot.svg" render={() => <code data-testid="svg-ref">docs/shot.svg</code>} />,
+          { onOpenFile: () => {}, onRevealFile: reveal }, { open: () => {}, project: "/p" },
+        )}
+      </div>);
+    fireEvent.focus(view.getByTestId("svg-ref"));
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(document.querySelector("[data-slot=aui_file_ref_card_open]")).toBeNull();
+    fireEvent.click(document.querySelector("[data-slot=aui_file_ref_card_reveal]")!);
+    expect(reveal).toHaveBeenCalledWith("/p/docs/shot.svg");
+    vi.useRealTimers();
+  });
+  it("a text file keeps its click and gets no preview override", () => {
+    const seen: unknown[] = [];
+    refView("/p/R/summary.R", false);
+    render(withConfig(<InlineFileRef path="R/a.R" resolved="/p/R/a.R"
+      render={(_c, previewImage) => { seen.push(previewImage); return <code>R/a.R</code>; }} />,
+      { onOpenFile: () => {} }, { open: () => {}, project: "/p" }));
+    expect(seen.every((x) => x === undefined)).toBe(true);
+  });
   it("never offers a preview of a credentials file", () => {
     const view = refView("/p/.Renviron", true);
     expect(view.queryByRole("button", { name: /^Preview/ })).toBeNull();
@@ -380,6 +454,30 @@ describe("FilesTab download (0.5.8.9035)", () => {
     expect(parseDownloadUrl("session/abc/dataobj/x?w=&token=short")).toBeUndefined();
     expect(parseDownloadUrl("/session/abc/dataobj/x?w=&token=" + "a".repeat(32))).toBeUndefined();
     expect(parseDownloadUrl(42)).toBeUndefined();
+  });
+
+  it("an image's header offers Show in Files pane instead of Open in RStudio (0.5.8.9041)", () => {
+    const reveal = vi.fn();
+    const open = vi.fn();
+    const imageState = (path: string) => state({ current: { path, view: null,
+      result: { ok: true, path, resolvedPath: `/p/${path}`, kind: "image", dataUri: "data:image/png;base64,AA==" } } });
+    for (const path of ["docs/x.png", "fig/a.svg"]) {
+      const view = render(withConfig(<FilesTab state={imageState(path)} setView={() => {}} openRecent={() => {}} />,
+        { onOpenFile: open, onRevealFile: reveal }));
+      expect(view.container.querySelector("[data-slot=aui_file_open_rstudio]")).toBeNull();
+      fireEvent.click(view.getByRole("button", { name: `Show ${path} in the Files pane` }));
+      expect(reveal).toHaveBeenLastCalledWith(path);
+      cleanup();
+    }
+    expect(open).not.toHaveBeenCalled();
+    // Without the reveal callback an image offers neither.
+    const plain = render(withConfig(<FilesTab state={imageState("docs/x.png")} setView={() => {}} openRecent={() => {}} />, { onOpenFile: open }));
+    expect(plain.container.querySelector("[data-slot=aui_file_open_rstudio]")).toBeNull();
+    expect(plain.container.querySelector("[data-slot=aui_file_reveal]")).toBeNull();
+    cleanup();
+    const text = render(withConfig(<FilesTab state={state({})} setView={() => {}} openRecent={() => {}} />, { onOpenFile: open, onRevealFile: reveal }));
+    expect(text.container.querySelector("[data-slot=aui_file_open_rstudio]")).not.toBeNull();
+    expect(text.container.querySelector("[data-slot=aui_file_reveal]")).toBeNull();
   });
 
   it("shows a Download file link next to Open in RStudio, only with a link", () => {

@@ -378,7 +378,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "0.5.8.9020: reply to <id>_turn_files (requestId, threadId, ok, status ok/timeout/not_git/error, files [{path relative to the project, added, removed, created, binary}], elapsedMs)."
+      "note": "0.5.8.9020: reply to <id>_turn_files (requestId, threadId, ok, status ok/timeout/not_git/error, files [{path relative to the project, added, removed, created, binary, via}], elapsedMs). 0.5.8.9041: status retrying with partial = true (git's second try still runs; files found by mtime so far), then the final reply; a timeout still carries the mtime files (via = \"mtime\")."
     },
     "usage": {
       "direction": "r_to_js",
@@ -683,6 +683,13 @@
       ],
       "note": ""
     },
+    "reveal_file": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9041: \"Show in Files pane\" for an image in the Files preview or its hover card: {path, threadId, project}; R on_reveal_file (addin: Files pane goes to the file's folder; rstudioapi cannot select a file). Failure shows a notification."
+    },
     "run_in_console": {
       "direction": "js_to_r",
       "js": [
@@ -765,7 +772,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "0.5.8.9020: when a turn that used Bash ends (or on Check now): {version, requestId, threadId, project, elapsedMs since the turn started (page clock), exclude: Edit/Write paths}; the checker runs git in child processes with a 3 s budget."
+      "note": "0.5.8.9020: when a turn that used Bash ends (or on Check now): {version, requestId, threadId, project, elapsedMs since the turn started (page clock), exclude: Edit/Write paths, candidates: paths the turn named (0.5.8.9041, at most 200)}; the checker runs git in child processes with a 10 s budget and one retry 2 s later, and finds named files git does not list by mtime."
     },
     "viewer_zoom": {
       "direction": "js_to_r",

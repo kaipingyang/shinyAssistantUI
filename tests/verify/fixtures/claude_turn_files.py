@@ -15,6 +15,9 @@ provider):
   gate makes git slow for this one).
 * TURN_LONG (0.5.8.9033): Edit one file outside the project with a long absolute
   path under the fixture HOME (AUI_TF_LONG_FILE, created by the gate); no Bash.
+* TURN_PNG (0.5.8.9041): a Bash call during which the peer writes docs/x.png
+  (binary, in the folder the project's .gitignore ignores) and newdir/report.csv
+  (a new untracked folder), then a reply naming both and R/old.R.
 """
 
 import json
@@ -209,6 +212,25 @@ def turn_slow():
     result("TURN_SLOW_DONE")
 
 
+PNG = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D]) + b"IHDR" + bytes(64)
+
+
+def write_outputs():
+    (PROJECT / "docs").mkdir(exist_ok=True)
+    (PROJECT / "docs" / "x.png").write_bytes(PNG)
+    (PROJECT / "newdir").mkdir(exist_ok=True)
+    (PROJECT / "newdir" / "report.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+
+
+def turn_png():
+    init()
+    bash("Rscript -e 'png(\"docs/x.png\"); plot(1); dev.off()' && mkdir -p newdir && "
+         "printf 'a,b\\n1,2\\n' > newdir/report.csv", write_outputs)
+    text("Saved the plot to `docs/x.png` and the table to `newdir/report.csv`; "
+         "the settings stay in `R/old.R`. TURN_PNG_DONE")
+    result("TURN_PNG_DONE")
+
+
 def user(request):
     content = request["message"]["content"]
     if isinstance(content, list):
@@ -220,6 +242,8 @@ def user(request):
         target = turn_slow
     elif content.startswith("TURN_LONG"):
         target = turn_long
+    elif content.startswith("TURN_PNG"):
+        target = turn_png
     else:
         raise ValueError(f"Unexpected synthetic prompt: {content[:80]!r}")
 

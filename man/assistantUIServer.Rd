@@ -74,7 +74,8 @@ assistantUIServer(
   keep_runs_on_disconnect = FALSE,
   file_preview_reader = NULL,
   project_tree_reader = NULL,
-  turn_files_checker = NULL
+  turn_files_checker = NULL,
+  on_reveal_file = NULL
 )
 }
 \arguments{
@@ -500,7 +501,16 @@ in a turn. It must not block: it calls \code{on_done(result)} once, later, with
 \code{path} relative to the project, \code{added}, \code{removed}, \code{created}, \code{binary}) and
 \code{elapsedMs}, and returns a function that cancels the check. The page asks once
 when a turn that used Bash ends (and again on "Check now"). The Claude addin
-runs \verb{git status} in a child process with a 3 s budget.}
+runs \verb{git status} in a child process with a 10 s budget and one retry. When the
+checker also declares \code{candidates} it receives the paths the turn named (at most
+200); when it declares \code{on_partial} it may call that before \code{on_done} with
+\code{partial = TRUE} and the files found so far (the page shows them while it waits).}
+
+\item{on_reveal_file}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
+called when the user asks to show a file in the IDE's file browser (the Files
+preview offers it for images, which an editor cannot open). The Claude addin
+navigates RStudio's Files pane to the file's folder. Return \code{FALSE} to report
+failure.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

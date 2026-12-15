@@ -343,8 +343,12 @@ export function safeUrl(url: string): string | null {
 // 行内 `code` 是否长得像"可打开的文件引用"（addin 里点击可在 RStudio 打开）。
 // 最稳妥策略：必须有已知代码/文本扩展名（避免把 1.5 / e.g / modules_metadata 之类误判），
 // 允许可选 :行号；含空格/引号/括号一律不算。返回 {path,line} 或 null。
+// 0.5.8.9040: images the Files tab previews (R `.file_preview_image_types`) count too;
+// pdf does not (the preview has no PDF view, it would only say "binary").
+const IMAGE_REF_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
+export const isPreviewImagePath = (path: string): boolean => IMAGE_REF_EXT.test(path);
 const FILE_REF_EXT =
-  /\.(R|r|Rmd|rmd|qmd|Rnw|py|pyi|js|jsx|ts|tsx|mjs|cjs|json|ya?ml|toml|ini|cfg|xml|csv|tsv|sql|sh|bash|zsh|md|markdown|txt|c|h|cc|cpp|hpp|hxx|java|kt|go|rs|rb|php|cs|swift|css|scss|sass|less|html?|vue|svelte|lua|pl|jl|dart|scala|clj)$/i;
+  /\.(png|jpe?g|gif|webp|svg|R|r|Rmd|rmd|qmd|Rnw|py|pyi|js|jsx|ts|tsx|mjs|cjs|json|ya?ml|toml|ini|cfg|xml|csv|tsv|sql|sh|bash|zsh|md|markdown|txt|c|h|cc|cpp|hpp|hxx|java|kt|go|rs|rb|php|cs|swift|css|scss|sass|less|html?|vue|svelte|lua|pl|jl|dart|scala|clj)$/i;
 export function parseFileRef(raw: string): { path: string; line?: number } | null {
   if (!raw) return null;
   const text = raw.trim();
