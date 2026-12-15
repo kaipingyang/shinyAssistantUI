@@ -1,7 +1,8 @@
 // 0.5.8.9009: user-resizable side panels (thread sidebar, inspector drawer).
 // A panel keeps its built-in default width until the user drags its edge; the dragged
-// width is clamped to a range, remembered per panel in localStorage, and reset by a
-// double click. Only the panel re-renders while dragging; the chat column flexes.
+// width is clamped to a range and reset by a double click. The sidebar remembers it in
+// localStorage (usePanelWidth); since 0.5.8.9051 the drawer keeps a drag only for the
+// current tab and opening (inspector.tsx) and clears its old keys (clearPanelWidth). Only the panel re-renders while dragging; the chat column flexes.
 // Drag ranges keep the chat column at least CHAT_MIN_WIDTH wide; the CSS width formulas
 // also cap each panel by the other panel's published width when the window shrinks.
 import {
@@ -36,6 +37,11 @@ function writePanelWidth(key: string, width: number | null): void {
   } catch {
     // Storage blocked or full: the width still applies for this page.
   }
+}
+
+/** Forget a remembered width (e.g. a key a panel no longer uses). */
+export function clearPanelWidth(key: string): void {
+  writePanelWidth(key, null);
 }
 
 export type SetPanelWidth = (width: number | null, persist?: boolean) => void;
