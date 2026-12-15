@@ -298,6 +298,11 @@
   state$silent_cancel <- NULL
   silent_secs <- if (is.numeric(heartbeat_secs) && length(heartbeat_secs) == 1L &&
                      is.finite(heartbeat_secs) && heartbeat_secs > 0) 2 * heartbeat_secs else 0
+  # 0.5.8.9045: a page whose last page_state said hidden (another browser tab, a
+  # hidden Viewer) has its timers throttled by the browser, down to one heartbeat a
+  # minute, so it counts as open for max(2 heartbeats, 10 min) since it was last
+  # heard from. A ghost that sends nothing is still found, only later.
+  hidden_secs <- if (silent_secs > 0) max(silent_secs, 600) else 0
   state$cancel <- NULL
   state$disabled <- FALSE
   # Plan 211: the conversation the pages last showed, and when the restore asked
@@ -339,24 +344,29 @@
     if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
     invisible(NULL)
   }
+  limit_of <- function(x) if (isTRUE(x$hidden)) hidden_secs else silent_secs
   live_count <- function() {
     if (silent_secs <= 0) return(length(state$sessions))
     t <- now()
-    sum(vapply(state$sessions, function(x) t - x$seen <= silent_secs, logical(1)))
+    sum(vapply(state$sessions, function(x) t - x$seen <= limit_of(x), logical(1)))
   }
-  # One pending check at a time, re-armed by each start or ping (not a repeating
-  # timer): when it fires, no page was heard from for 2 heartbeat periods.
+  # One pending check at a time, re-armed by each start, ping or page_state (not a
+  # repeating timer): it fires when the last page still counted would fall silent
+  # (2 heartbeat periods, or the longer limit of a hidden page).
   arm_silent_check <- function() {
     if (silent_secs <= 0) return(invisible(NULL))
     cancel <- state$silent_cancel
     state$silent_cancel <- NULL
     if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
+    if (!length(state$sessions)) return(invisible(NULL))
+    t <- now()
+    due <- max(vapply(state$sessions, function(x) x$seen + limit_of(x) - t, numeric(1)), 0)
     state$silent_cancel <- schedule(function() {
       state$silent_cancel <- NULL
       if (state$disabled || is.list(state$run) || !length(state$sessions)) return(invisible(NULL))
-      if (live_count() == 0L) depart("silent")
+      if (live_count() == 0L) depart("silent") else arm_silent_check()
       invisible(NULL)
-    }, silent_secs + 1)
+    }, due + 1)
     invisible(NULL)
   }
 
@@ -377,7 +387,7 @@
     state$restore_at <- NULL
     state$serial <- state$serial + 1L
     if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id)) id <- paste0("s", state$serial)
-    state$sessions[[id]] <- list(started = now(), seen = now())
+    state$sessions[[id]] <- list(started = now(), seen = now(), hidden = FALSE)
     state$open <- length(state$sessions)
     record("start")
     log_ev("page_start", open_sessions = state$open)
@@ -385,15 +395,42 @@
     target
   }
 
-  note_ping <- function(id) {
-    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+  # 0.5.8.9045: a page taken for silent that is heard from again is still there:
+  # stop asking (logged), so the run does not hang. Before, ask() returned quietly
+  # when it found the page live, the run stayed set, no later ask was planned and
+  # no new departure could start (Job log 2026-12-15 10:59, 11:26, 11:44: try 1 and
+  # 2, then nothing). A request already written stays: the next page still gets
+  # the restore target.
+  heard_from <- function(id) {
     state$sessions[[id]]$seen <- now()
+    if (is.list(state$run) && live_count() > 0L) {
+      stop_run("page_alive", "The addin page answered again. Stopped asking.")
+    }
     arm_silent_check()
     invisible(NULL)
   }
 
+  note_ping <- function(id) {
+    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+    heard_from(id)
+  }
+
+  # 0.5.8.9045: the page's visibility (from `<id>_page_state`). A report also
+  # shows the page is there.
+  note_state <- function(id, visibility) {
+    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+    if (!is.character(visibility) || length(visibility) != 1L || is.na(visibility) ||
+        !visibility %in% c("visible", "hidden")) return(invisible(NULL))
+    state$sessions[[id]]$hidden <- identical(visibility, "hidden")
+    heard_from(id)
+  }
+
+  # `at` (epoch seconds) lets the page pick the newer of this target and the one it
+  # saved itself before a reload (0.5.8.9045).
   note_view <- function(view) {
-    state$view <- .viewer_restore_clean_view(view)
+    view <- .viewer_restore_clean_view(view)
+    if (is.list(view)) view$at <- now()
+    state$view <- view
     invisible(NULL)
   }
 
@@ -444,7 +481,8 @@
   ask <- function() {
     state$cancel <- NULL
     run <- state$run
-    if (!is.list(run) || state$disabled || live_count() > 0L) return(invisible(NULL))
+    if (!is.list(run) || state$disabled) return(invisible(NULL))
+    if (live_count() > 0L) return(stop_run("page_alive", "The addin page answered again. Stopped asking."))
     if (run$attempt == 0) {
       # Plan 210: the package was reinstalled and this Job cannot render its page.
       if (!isTRUE(tryCatch(allow(), error = function(e) TRUE))) {
@@ -505,6 +543,7 @@
     session_started = session_started,
     session_ended = session_ended,
     note_ping = note_ping,
+    note_state = note_state,
     note_view = note_view,
     restore_pending = restore_pending,
     disable = disable,
@@ -530,6 +569,7 @@
   state_name <- paste0(as.character(input_id)[[1L]], "_page_state")
   page_state <- new.env(parent = emptyenv())
   page_state$value <- NULL
+  sid <- paste0("p", as.character(session$token %||% "")[[1L]], "-", format(now(), nsmall = 3))
   shiny::observeEvent(session$input[[state_name]], {
     msg <- session$input[[state_name]]
     if (!is.list(msg)) return(invisible(NULL))
@@ -538,6 +578,7 @@
     ago <- suppressWarnings(as.numeric(msg$lastActivityAgoMs))
     if (length(ago) != 1L || is.na(ago) || !is.finite(ago) || ago < 0) ago <- 0
     page_state$value <- list(visibility = visibility, last_activity_at = now() - ago / 1000)
+    if (is.function(restore$note_state)) restore$note_state(sid, visibility)
     invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = FALSE)
   # Plan 211: `<id>_page_view` = list(threadId, project, draft), sent when the page
@@ -548,7 +589,6 @@
     invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = FALSE)
   # 0.5.8.9039: the page's heartbeat keeps this session counted as open.
-  sid <- paste0("p", as.character(session$token %||% "")[[1L]], "-", format(now(), nsmall = 3))
   ping_name <- paste0(as.character(input_id)[[1L]], "_page_ping")
   shiny::observeEvent(session$input[[ping_name]], {
     if (is.function(restore$note_ping)) restore$note_ping(sid)
@@ -565,7 +605,8 @@
       restore$session_ended(reason, page_state$value, net, id = sid)
     } else restore$session_ended(reason, page_state$value, net)
   })
-  if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target)
+  # `now` (epoch seconds) lets the page compare the target's `at` with its own clock.
+  if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target, now = now())
   else list(version = 1L)
 }
 

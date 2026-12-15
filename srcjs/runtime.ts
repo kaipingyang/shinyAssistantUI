@@ -114,7 +114,7 @@ import { createProjectTreeClient, type ProjectTreeClient } from "./project-tree"
 import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
 import { agentLogFiles, createTurnFilesStore, turnEditPaths, turnSummaries, type TurnFilesStore } from "./turn-files";
 import { createFileOpenClient } from "./file-open";
-import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
+import { initialRestoreTarget, type PageView } from "./viewer-restore";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
 import {
   AppMessageRepository,
@@ -920,7 +920,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // Plan 211: the conversation to reopen when the Job brought this page back into
   // the Viewer (read once; applied when the first catalog arrives).
   const restoreTargetRef = useRef<PageView | null | undefined>(undefined);
-  if (restoreTargetRef.current === undefined) restoreTargetRef.current = parseViewerRestoreTarget(config);
+  // 0.5.8.9045: or the view this page saved before it reloaded itself (the newer one).
+  if (restoreTargetRef.current === undefined) restoreTargetRef.current = initialRestoreTarget(config, inputId);
   const [pendingRestore, setPendingRestore] = useState<(PageView & { switchTo: boolean }) | null>(null);
   // 每次 render 更新 ref，让注册一次的回调（onSessions 等）始终读到最新值
   currentThreadIdRef.current = currentThreadId;

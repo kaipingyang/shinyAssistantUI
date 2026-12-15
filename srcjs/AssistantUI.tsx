@@ -31,7 +31,7 @@ import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
-import { parseViewerRestoreTarget, useViewerRestore, usePageViewReport } from "./viewer-restore";
+import { initialRestoreTarget, parseViewerRestoreAddon, reloadViewScope, saveReloadView, useViewerRestore, usePageViewReport } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
 import { usePackageWatch } from "./package-watch-addon";
@@ -104,7 +104,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   usePageViewReport(inputId, config, rt.runtime.thread.composer, rt.currentThreadId, rt.currentProject);
   // LOCAL-010: remove the addin page's boot screen once mounted (after the restored
   // conversation's history when this page came back through the Viewer restore).
-  const restoreThreadId = useMemo(() => parseViewerRestoreTarget(config)?.threadId ?? null, [config]);
+  const restoreThreadId = useMemo(() => initialRestoreTarget(config, inputId)?.threadId ?? null, [config, inputId]);
   const messageCount = useSyncExternalStore(
     useCallback((notify: () => void) => rt.runtime.thread.subscribe(notify), [rt.runtime]),
     () => rt.runtime.thread.getState().messages.length,
@@ -177,8 +177,20 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   // A different conversation starts with an empty Files tab.
   useEffect(() => { resetFilePreview(); }, [rt.currentThreadId, resetFilePreview]);
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
+  // 0.5.8.9045: Reconnect (and the automatic reload) reopen the conversation shown now.
+  const viewRef = useRef({ threadId: rt.currentThreadId, project: rt.currentProject });
+  viewRef.current = { threadId: rt.currentThreadId, project: rt.currentProject };
   const connection = useConnectionRecovery(
     config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
+    {
+      beforeReload: () => {
+        if (!parseViewerRestoreAddon(config)) return;
+        const { threadId, project } = viewRef.current;
+        saveReloadView(reloadViewScope(config, inputId), {
+          threadId, project, draft: rt.runtime.thread.composer.getState().text,
+        });
+      },
+    },
   );
   // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
   const [jumpStore] = useState(createMessageJumpStore);

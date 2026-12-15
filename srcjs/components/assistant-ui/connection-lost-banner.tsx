@@ -2,14 +2,16 @@
 
 import { useState, type FC } from "react";
 import { WifiOffIcon } from "lucide-react";
-import type { ConnectionRecovery } from "../../connection-recovery";
+import { PROBE_TIMEOUT_MS, type ConnectionRecovery } from "../../connection-recovery";
 
 const TEXT: Record<Exclude<ConnectionRecovery["phase"], "connected">, string> = {
   lost: "Connection to the addin was lost. It reconnects when you come back to this page.",
   checking: "Reconnecting to the addin…",
   unreachable: "The addin is not responding. If it stopped, reopen it from the RStudio Addins menu.",
   paused: "Connection was lost several times. Click Reconnect to continue.",
-  not_responding: "The addin is not responding. Its R process may be busy with a long task; this page recovers by itself when it answers again.",
+  // 0.5.8.9045: says what was seen (no answer within the heartbeat / probe limit),
+  // not why: a hidden page's throttled timers once looked like a busy Job.
+  not_responding: `The addin did not answer within ${Math.round(PROBE_TIMEOUT_MS / 1000)} s. This page recovers by itself when it answers again.`,
 };
 
 // 0.5.8.9039: a busy or stuck Job cannot act on Quit, so Restart explains the
@@ -57,7 +59,7 @@ export const ConnectionLostBanner: FC<{ recovery: ConnectionRecovery | undefined
       )}
       {stuck && help && (
         <div data-slot="aui_connection_restart_help" className="basis-full text-xs leading-5">
-          Quit addin cannot reach a busy addin. In the RStudio Console run{" "}
+          Quit addin cannot reach an addin that does not answer. In the RStudio Console run{" "}
           <code className="rounded bg-white px-1">{STATUS_COMMAND}</code>{" "}
           <button
             type="button"

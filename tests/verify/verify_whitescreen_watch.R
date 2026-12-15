@@ -14,6 +14,15 @@
 #      page again (page_left reason last_page).
 #   4. Stable network-watch key: a new Job on the same address (same browser storage
 #      origin) reports what the previous Job's page left (previous_page rows).
+# 0.5.8.9045 (after the 2026-12-15 10:47 and 10:51 reports):
+#   2b. Hidden page: the frame says it is hidden (visibilityState overridden in the
+#      page, the visibilitychange event fired; headless Chromium never hides a frame
+#      by itself) and its heartbeat is throttled to one ping a minute, answered 6 s
+#      late (what Chrome does to a hidden tab). For AUI_HIDDEN_SECS (300) the Job
+#      writes no restore request and the page never shows "not responding"; shown
+#      again, it pings at once and stays connected.
+#   2c. Reconnect while the Job is stuck: the reloaded page reopens the conversation.
+#   2d. Viewer restore: the page the Job brings back reopens the conversation.
 # The app runs the way the Background Job runs it (.claude_run_in_job) with a
 # temporary HOME and storage. Run on a Workbench Pod with a temporary library:
 #   AUI_SOURCE_ROOT=<tree> R_LIBS=<lib with this build> Rscript tests/verify/verify_whitescreen_watch.R
@@ -27,6 +36,7 @@ suppressPackageStartupMessages({ library(chromote); library(callr); library(json
 ns <- asNamespace("shinyAssistantUI")
 HEARTBEAT <- 5
 STUCK_SECS <- 20
+HIDDEN_SECS <- as.numeric(Sys.getenv("AUI_HIDDEN_SECS", "300"))
 
 real_home <- Sys.getenv("AUI_REAL_HOME", path.expand("~"))
 real_home_dirs <- file.path(real_home, c(".shinyassistantui/logs/jobs", ".shinyassistantui/diagnostics", ".shinyassistantui/logs"))
@@ -41,6 +51,19 @@ writeLines(c(
   "</body></html>"
 ), file.path(work, "gate", "ide.html"))
 project <- file.path(work, "project"); dir.create(project)
+# A saved conversation for the sidebar (read from the temporary HOME).
+sessions_dir <- file.path(work, "home", ".claude", "projects", gsub("[^a-zA-Z0-9]", "-", normalizePath(project)))
+dir.create(sessions_dir, recursive = TRUE)
+local({
+  id <- "22222222-2222-4222-8222-222222222222"
+  rec <- function(role, content, uuid, parent) as.character(jsonlite::toJSON(list(
+    type = role, uuid = uuid, parentUuid = parent, sessionId = id, cwd = normalizePath(project),
+    timestamp = "2026-12-02T00:00:00Z", message = list(role = role, content = content)
+  ), auto_unbox = TRUE, null = "null"))
+  writeLines(c(rec("user", "SECOND_QUESTION", paste0(id, "-u"), NULL),
+               rec("assistant", list(list(type = "text", text = "SECOND_REPLY")), paste0(id, "-a"), paste0(id, "-u"))),
+             file.path(sessions_dir, paste0(id, ".jsonl")))
+})
 
 storage_of <- function(tag) file.path(work, paste0("storage-", tag))
 log_of <- function(tag) file.path(work, paste0("job-", tag, ".log"))
@@ -188,8 +211,9 @@ chk("page: 'not responding' while the Job is stuck",
 seen_after <- as.numeric(difftime(Sys.time(), stuck_at, units = "secs"))
 chk("page: shown only after the 5 s pong timeout (not before)", seen_after >= 5, sprintf("%.1f s after the stall began", seen_after))
 banner <- ev("(()=>{try{return document.getElementById('viewer').contentDocument.querySelector('[data-slot=aui_connection_lost]').textContent}catch(e){return ''}})()") %||% ""
-chk("page: the banner says the addin is not responding and offers Restart",
-    grepl("The addin is not responding", banner, fixed = TRUE) && grepl("Restart", banner, fixed = TRUE))
+chk("page: the banner says the addin did not answer (no cause) and offers Restart",
+    grepl("The addin did not answer within 5 s.", banner, fixed = TRUE) && !grepl("long task", banner, fixed = TRUE) &&
+      grepl("Restart", banner, fixed = TRUE), banner)
 t <- stuck_at + STUCK_SECS
 while (Sys.time() < t && !length(notes)) pump(0.5)
 chk("watchdog: Console message while the Job is stuck", length(notes) == 1, if (length(notes)) substr(notes[[1]], 1, 120) else "none")
@@ -216,6 +240,73 @@ while (Sys.time() < t) {
 chk("network-watch records not_responding and responding", all(c("not_responding", "responding") %in% net_kinds),
     paste(unique(net_kinds), collapse = ","))
 rm(list = paste0(request_path, ".gate"), envir = ns$.viewer_restore_watchers)
+
+in_frame <- function(js) ev(paste0("(()=>{try{const w=document.getElementById('viewer').contentWindow;const d=w.document;", js, "}catch(e){return null}})()"))
+frame_text_has <- function(text) isTRUE(in_frame(sprintf("return d.body.textContent.includes(%s)", toJSON(text, auto_unbox = TRUE))))
+open_thread <- function(title) isTRUE(in_frame(sprintf(
+  "const e=[...d.querySelectorAll('[data-slot=aui_thread-list-item]')].find(e=>(e.querySelector('[data-slot=aui_thread-list-item-title]')?.textContent||'').includes(%s));if(!e)return false;(e.querySelector('[data-slot=aui_thread-list-item-trigger]')||e.querySelector('button')||e).click();return true",
+  toJSON(title, auto_unbox = TRUE))))
+reopens <- function() if (file.exists(app$reopen_log)) length(readLines(app$reopen_log)) else 0L
+page_lefts <- function() sum(events_of(app$log) == "page_left")
+not_resp_rows <- function() sum(vapply(Filter(function(r) identical(r$event, "network_event"), diag_rows("a")),
+                                       function(r) identical(r$metrics$kind, "not_responding"), TRUE))
+
+# 2b. A hidden page with a throttled heartbeat (one ping a minute, answered 6 s late).
+reopens_before <- reopens(); lefts_before <- page_lefts(); nr_before <- not_resp_rows()
+chk("hidden: the page is hidden and its heartbeat throttled", isTRUE(in_frame(paste0(
+  "Object.defineProperty(d,'visibilityState',{value:'hidden',configurable:true});",
+  "Object.defineProperty(d,'hidden',{value:true,configurable:true});",
+  "d.dispatchEvent(new Event('visibilitychange'));",
+  "const S=w.Shiny;const o=S.setInputValue.bind(S);w.__gateSet=S.setInputValue;let last=0;",
+  "S.setInputValue=(n,v,p)=>{if(String(n).endsWith('_page_ping')){const t=Date.now();if(t-last<60000)return;last=t;",
+  "w.setTimeout(()=>o(n,v,p),6000);return}return o(n,v,p)};return true"))))
+phases <- character()
+t <- Sys.time() + HIDDEN_SECS
+while (Sys.time() < t) { phases <- c(phases, ev(frame_phase) %||% "error"); pump(1) }
+chk(sprintf("hidden: no restore request in %d s", as.integer(HIDDEN_SECS)), reopens() == reopens_before && page_lefts() == lefts_before,
+    sprintf("requests %d -> %d, page_left %d -> %d", reopens_before, reopens(), lefts_before, page_lefts()))
+chk("hidden: the page never showed 'not responding'", !any(phases == "not_responding"),
+    paste(names(table(phases)), table(phases), sep = "=", collapse = " "))
+in_frame(paste0("w.Shiny.setInputValue=w.__gateSet;",
+                "Object.defineProperty(d,'visibilityState',{value:'visible',configurable:true});",
+                "Object.defineProperty(d,'hidden',{value:false,configurable:true});",
+                "d.dispatchEvent(new Event('visibilitychange'));return true"))
+phases <- character()
+t <- Sys.time() + 2 * HEARTBEAT + 3
+while (Sys.time() < t) { phases <- c(phases, ev(frame_phase) %||% "error"); pump(0.5) }
+chk("visible again: connected, no 'not responding', no restore request",
+    all(phases == "none") && reopens() == reopens_before && page_lefts() == lefts_before && not_resp_rows() == nr_before,
+    paste(unique(phases), collapse = ","))
+
+# 2c. Reconnect while the Job is stuck: the reloaded page reopens the conversation.
+chk("the sidebar lists the saved conversation", waitf("(()=>{try{return document.getElementById('viewer').contentDocument.body.textContent.includes('SECOND_QUESTION')}catch(e){return false}})()", 30))
+chk("open the saved conversation", open_thread("SECOND_QUESTION") &&
+      waitf("(()=>{try{return document.getElementById('viewer').contentDocument.body.textContent.includes('SECOND_REPLY')}catch(e){return false}})()", 30))
+in_frame("w.__gateMarker=1;return true")
+writeLines("go", app$trigger)
+stuck_at <- Sys.time()
+chk("retry: the banner shows while the Job is stuck", waitf(sprintf("%s==='not_responding'", frame_phase), STUCK_SECS - 2))
+# Click Reconnect so that its probe is still waiting when the Job answers again.
+while (as.numeric(difftime(Sys.time(), stuck_at, units = "secs")) < STUCK_SECS - 3) pump(0.2)
+clicked <- isTRUE(in_frame("const b=d.querySelector('[data-slot=aui_connection_reconnect]');if(!b||b.disabled)return false;b.click();return true"))
+chk("retry: Reconnect clicked", clicked)
+reloaded <- waitf("(()=>{try{const w=document.getElementById('viewer').contentWindow;return w.__gateMarker!==1&&!!w.document.querySelector('.aui-lexical-input[contenteditable=true]')}catch(e){return false}})()", 40)
+chk("retry: the page reloaded after the Job answered", reloaded)
+chk("retry: the reloaded page reopens the conversation it showed",
+    waitf("(()=>{try{return document.getElementById('viewer').contentDocument.body.textContent.includes('SECOND_REPLY')}catch(e){return false}})()", 30))
+
+# 2d. Viewer restore: the frame is cleared; the Job asks, the gate shows the page.
+pump(2 * HEARTBEAT)
+asked <- reopens()
+invisible(ev("document.getElementById('viewer').src='about:blank';true"))
+t <- Sys.time() + 20
+while (Sys.time() < t && reopens() <= asked) pump(0.5)
+chk("restore: the Job asks for its page again", reopens() > asked, sprintf("requests %d -> %d", asked, reopens()))
+invisible(ev("document.getElementById('viewer').src='/';true"))
+chk("restore: the page mounts again", waitf(frame_mounted, 60))
+chk("restore: the page the Job brought back reopens the conversation",
+    waitf("(()=>{try{return document.getElementById('viewer').contentDocument.body.textContent.includes('SECOND_REPLY')}catch(e){return false}})()", 30))
+pump(3)
 
 # 3. Ghost session: a second page with its heartbeat switched off.
 b2 <- ChromoteSession$new(width = 900, height = 640)
