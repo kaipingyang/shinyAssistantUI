@@ -194,13 +194,24 @@
   } else {
     "failed"
   }
+  # 0.5.8.9039: a started writer that later stopped is "failed", one waiting for
+  # the retention lock is "busy"; `writerReason` says why (category).
+  scalar <- function(x) if (is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)) x else NULL
+  writer_reason <- NULL
   writer_startup <- if (!launch_enabled) {
     "off"
   } else if (identical(service_state, "started")) {
-    "started"
+    stopped <- scalar(service_snapshot$disabled_category) %||%
+      (if (isFALSE(service_snapshot$enabled)) scalar(service_snapshot$category) %||% "closed")
+    if (!is.null(stopped)) {
+      writer_reason <- stopped; "failed"
+    } else if (identical(service_snapshot$category, "busy")) {
+      writer_reason <- "busy"; "busy"
+    } else "started"
   } else if (identical(service_state, "pending")) {
     "pending"
   } else {
+    writer_reason <- scalar(service_snapshot$start_category) %||% "start_failed"
     "failed"
   }
   environment_override <- if (identical(captured_diagnostics$source, "env")) {
@@ -208,13 +219,15 @@
   } else {
     "none"
   }
-  list(
+  out <- list(
     version = 2L,
     launchEnabled = launch_enabled,
     environmentOverride = environment_override,
     launchKind = launch_kind,
     writerStartup = writer_startup
   )
+  if (!is.null(writer_reason)) out$writerReason <- writer_reason
+  out
 }
 
 .claude_chat_app <- function(project, ctx = NULL, options = NULL,

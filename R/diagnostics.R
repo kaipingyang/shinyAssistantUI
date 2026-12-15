@@ -409,7 +409,10 @@
                                     now = Sys.time, pid = Sys.getpid(),
                                     dependency_available = function() requireNamespace("jsonlite", quietly = TRUE),
                                     chmod_file = Sys.chmod,
-                                    elapsed = function() proc.time()[["elapsed"]]) {
+                                    elapsed = function() proc.time()[["elapsed"]],
+                                    retry_clock = function() proc.time()[["elapsed"]],
+                                    retry_limit = 60,
+                                    on_status = NULL) {
   normalized <- if (is.list(config) && isTRUE(config$sampled)) config else
     .normalize_diagnostics_config(config, sample_uniform = function() 0)
   state <- new.env(parent = emptyenv())
@@ -418,6 +421,17 @@
   state$path <- NULL; state$lease <- NULL; state$active_bytes <- 0
   state$written_events <- 0; state$dropped_events <- 0; state$rotation_count <- 0
   state$retention <- NULL; state$warned <- FALSE; state$rotate_requested <- FALSE
+  # 0.5.8.9039: a held retention lock (another Job pruning) is waited out with
+  # backoff (0.25 s doubling to 8 s) for up to `retry_limit` seconds; rows stay
+  # queued meanwhile. Before, the first busy lock turned the writer off for good.
+  state$busy_since <- NULL; state$retry_at <- NULL; state$retry_attempt <- 0L
+  state$status <- "ok"
+  set_status <- function(status) {
+    if (identical(state$status, status)) return(invisible(NULL))
+    state$status <- status
+    if (is.function(on_status)) tryCatch(on_status(status), error = function(e) NULL)
+    invisible(NULL)
+  }
   warn_once <- function(category) if (!state$warned) {
     state$warned <- TRUE; tryCatch(warn(category), error = function(e) NULL)
   }
@@ -437,8 +451,26 @@
     snapshot <- if (is.null(storage)) NULL else tryCatch(
       storage$snapshot(), error = function(error) NULL
     )
+    if (!is.null(snapshot) && identical(snapshot$category, "busy") && !isTRUE(snapshot$active)) {
+      t <- retry_clock()
+      if (is.null(state$busy_since)) state$busy_since <- t
+      if (t - state$busy_since >= retry_limit) {
+        state$retry_at <- NULL
+        return(disable("busy"))
+      }
+      state$retry_attempt <- state$retry_attempt + 1L
+      delay <- min(8, 0.25 * 2^(state$retry_attempt - 1L))
+      state$retry_at <- min(t + delay, state$busy_since + retry_limit)
+      set_status("busy")
+      if (is.function(schedule)) {
+        state$timer_cancel <- tryCatch(schedule(flush, state$retry_at - t), error = function(e) NULL)
+      }
+      return("retry")
+    }
     if (is.null(snapshot) || !isTRUE(snapshot$active))
       return(disable(snapshot$category %||% "io_error"))
+    state$busy_since <- NULL; state$retry_at <- NULL; state$retry_attempt <- 0L
+    set_status("ok")
     state$storage <- storage
     state$path <- file.path(normalized$directory, snapshot$basename)
     state$lease <- file.path(normalized$directory, snapshot$lease_basename)
@@ -459,9 +491,18 @@
   flush <- function() {
     state$timer_cancel <- NULL
     if (!state$enabled || state$closed) return(invisible(FALSE))
+    if (is.numeric(state$retry_at) && retry_clock() < state$retry_at) {
+      if (is.function(schedule) && is.null(state$timer_cancel))
+        state$timer_cancel <- tryCatch(schedule(flush, state$retry_at - retry_clock()),
+                                       error = function(e) NULL)
+      return(invisible(FALSE))
+    }
+    if (!length(state$queue)) return(invisible(TRUE))
+    if (is.null(state$storage)) {
+      opened <- open_file()
+      if (!isTRUE(opened)) return(invisible(FALSE))   # "retry": rows stay queued
+    }
     rows <- state$queue; state$queue <- list()
-    if (!length(rows)) return(invisible(TRUE))
-    if (is.null(state$storage) && !open_file()) return(invisible(FALSE))
     started <- elapsed()
     native_lines <- .native_encode_validated_rows(rows)
     encoded <- if (!is.null(native_lines)) {
@@ -514,6 +555,7 @@
   }
   arm <- function() {
     if (!state$enabled || state$closed || !length(state$queue) || !is.null(state$timer_cancel) || !is.function(schedule)) return(invisible(NULL))
+    if (is.numeric(state$retry_at)) return(invisible(NULL))   # the retry timer flushes
     state$timer_cancel <- tryCatch(schedule(flush, 0), error = function(e) NULL)
     invisible(NULL)
   }
@@ -571,7 +613,7 @@
     buffered_events = length(state$queue), written_events = state$written_events,
     dropped_events = state$dropped_events, pending_drops = 0,
     rotation_count = state$rotation_count, active_bytes = state$active_bytes,
-    retention = state$retention
+    retention = state$retention, status = state$status
   )
   request_rotation <- function() {
     if (!state$enabled || state$closed) return(FALSE)
@@ -580,7 +622,8 @@
   }
   list(write_event = enqueue, ingest_frontend_batch = ingest, flush = flush,
        request_rotation = request_rotation, stop_timer = stop_timer,
-       snapshot = snapshot, close = close_writer)
+       snapshot = snapshot, close = close_writer,
+       retry_at = function() state$retry_at)
 }
 
 .diagnostics_nearest_rank <- function(values, probability) {
@@ -836,8 +879,16 @@
 }
 
 # 0.5.8.9039: one lifecycle-log line per diagnostics writer start and disable.
-.diagnostics_lifecycle_note <- function(log_path, event, category) {
+.diagnostics_lifecycle_note <- function(log_path, event, category, notify = message) {
   .claude_bg_log_event(log_path, event, category = category)
+  clock <- format(Sys.time(), "%H:%M:%S", tz = "UTC")
+  text <- if (identical(event, "diagnostics_disabled")) {
+    sprintf("[ADDIN] %s Diagnostic logging stopped (%s). The addin keeps running; restart it to log again.",
+            clock, category)
+  } else if (identical(event, "diagnostics_start") && !category %in% c("ok", "off")) {
+    sprintf("[ADDIN] %s Diagnostic logging could not start (%s). The addin runs without it.", clock, category)
+  } else NULL
+  if (!is.null(text)) tryCatch(notify(text), error = function(e) NULL)
   invisible(NULL)
 }
 

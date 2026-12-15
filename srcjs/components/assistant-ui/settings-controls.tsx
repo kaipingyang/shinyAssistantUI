@@ -447,6 +447,8 @@ function DiagnosticsControls() {
   const restartNeeded = diagnosticsLogging && diagnosticsLogging.desired !== diagnosticsLogging.launchEnabled;
   const logStatus = diagnosticsLogging && (
     diagnosticsLogging.saving ? "Saving…" : diagnosticsLogging.saveFailed ? "Setting was not saved." :
+      startup === "busy" ? `Logging is waiting for another addin to finish pruning old logs (${diagnosticsLogging.writerReason ?? "busy"}).` :
+      startup === "failed" && diagnosticsLogging.writerReason ? `Logging stopped or could not start (${diagnosticsLogging.writerReason}). Restart the addin to log again.` :
       startup === "failed" ? "Logging could not start for this browser session." :
       restartNeeded && diagnosticsLogging.environmentOverride === "none" ? `Restart ${diagnosticsLogging.launchKind === "job" ? "Background Job" : "the addin"} to apply this change.` :
       diagnosticsLogging.launchEnabled ? "Logging started for this process." : "Logging was not requested for this process.");

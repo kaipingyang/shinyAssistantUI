@@ -61,7 +61,9 @@ export type DiagnosticsLaunchConfig = {
   launchEnabled: boolean;
   environmentOverride: "none" | "on" | "off";
   launchKind: "job" | "foreground";
-  writerStartup: "pending" | "started" | "off" | "failed";
+  writerStartup: "pending" | "started" | "off" | "failed" | "busy";
+  /** 0.5.8.9039: why a writer is busy or failed (a short category). */
+  writerReason?: string;
 };
 export type DiagnosticsSettingsSnapshot = {
   ownerId: number;
@@ -149,12 +151,14 @@ export function parseDiagnosticsLaunchConfig(
 ): DiagnosticsLaunchConfig | undefined {
   if (!isRecord(config?.addons)) return undefined;
   const value = config.addons.diagnosticsLaunch;
-  if (!isRecord(value) || !exactKeys(value, [
-    "version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup",
-  ]) || value.version !== 2 || typeof value.launchEnabled !== "boolean" ||
+  const keys = ["version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup"];
+  if (isRecord(value) && "writerReason" in value) keys.push("writerReason");
+  if (!isRecord(value) || !exactKeys(value, keys) || value.version !== 2 || typeof value.launchEnabled !== "boolean" ||
       !["none", "on", "off"].includes(value.environmentOverride as string) ||
       !["job", "foreground"].includes(value.launchKind as string) ||
-      !["pending", "started", "off", "failed"].includes(value.writerStartup as string)) {
+      !["pending", "started", "off", "failed", "busy"].includes(value.writerStartup as string) ||
+      ("writerReason" in value && (typeof value.writerReason !== "string" ||
+        !/^[a-z_]{1,32}$/.test(value.writerReason)))) {
     return undefined;
   }
   return value as DiagnosticsLaunchConfig;

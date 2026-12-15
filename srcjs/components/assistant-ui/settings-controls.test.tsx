@@ -266,6 +266,26 @@ describe("SidebarSettings", () => {
     expect(screen.getByText(/SHINYASSISTANTUI_DIAGNOSTICS controls startup/)).toBeTruthy();
     expect(screen.queryByText(/Restart Background Job/)).toBeNull();
   });
+
+  it("shows a busy or stopped writer with its reason (0.5.8.9039)", () => {
+    const logging = {
+      desired: true, launchEnabled: true, environmentOverride: "none" as const,
+      launchKind: "job" as const, saving: false, saveFailed: false, setEnabled: vi.fn(),
+    };
+    const rendered = render(
+      <ShinyConfigContext.Provider value={ctxWith({ diagnosticsLogging: {
+        ...logging, writerStartup: "busy", writerReason: "busy",
+      } })}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText(/Logging is waiting for another addin to finish pruning old logs \(busy\)/)).toBeTruthy();
+    rendered.rerender(
+      <ShinyConfigContext.Provider value={ctxWith({ diagnosticsLogging: {
+        ...logging, writerStartup: "failed", writerReason: "closed",
+      } })}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    expect(screen.getByText(/Logging stopped or could not start \(closed\)/)).toBeTruthy();
+  });
 });
 
 describe("ThinkingControl", () => {
