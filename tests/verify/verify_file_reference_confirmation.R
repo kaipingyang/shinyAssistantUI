@@ -227,8 +227,18 @@ main <- function() {
     }
     checks <<- checks + 1L
   }
+  # A confirmed reference shows a hover/focus card (file name, Preview, Open in RStudio;
+  # 0.5.8.9020 NEWS "files touched in a turn"). It is fixed-position and can cover the next
+  # reference, so move the pointer away as a user would; the card must close on its own.
+  dismiss_ref_card <- function() {
+    if (!isTRUE(value("!!document.querySelector('[data-slot=aui_file_ref_card]')"))) return(invisible())
+    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = 2, y = 2)
+    check("file reference card closes when the pointer leaves",
+          wait_js("!document.querySelector('[data-slot=aui_file_ref_card]')", 3))
+  }
   click <- function(selector) {
     stopifnot(wait_js(paste0("!!document.querySelector(", quoted(selector), ")")))
+    dismiss_ref_card()
     value(paste0("document.querySelector(", quoted(selector), ").scrollIntoView({block:'center',behavior:'instant'});true"))
     Sys.sleep(0.1)
     point <- value(paste0(

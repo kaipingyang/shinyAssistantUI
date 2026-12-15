@@ -31,7 +31,10 @@ history_messages <- list(
       type = "tool-call",
       toolCallId = "RAW_TOOL_ID_PRIVACY_SENTINEL",
       toolName = "Read",
-      args = list(file_path = "/private/HISTORY_PATH_PRIVACY_SENTINEL.txt"),
+      # args and argsText carry the same input, as real transcripts do: since 0.5.8.9012 a
+      # tool without a dedicated view renders its parsed args as fields (resolveToolView).
+      args = list(file_path = "/private/HISTORY_PATH_PRIVACY_SENTINEL.txt",
+                  token = "HISTORY_TOOL_ARGS_PRIVACY_SENTINEL"),
       argsText = '{"file_path":"/private/HISTORY_PATH_PRIVACY_SENTINEL.txt","token":"HISTORY_TOOL_ARGS_PRIVACY_SENTINEL"}',
       result = "HISTORY_TOOL_RESULT_PRIVACY_SENTINEL",
       isError = FALSE

@@ -44,10 +44,14 @@ project <- file.path(work, "project"); dir.create(project)
 
 storage_of <- function(tag) file.path(work, paste0("storage-", tag))
 log_of <- function(tag) file.path(work, paste0("job-", tag, ".log"))
+# Resolve with the Job's HOME as well as its storage: when the storage sits under the
+# gate's own HOME (AUI_GATE_TMP under ~), .aui_storage_ctx() keeps the legacy layout
+# of that HOME (Plan 195) and this pointed at the real ~/.claude_addin/diagnostics,
+# not the directory the Job writes to (state "none").
 diag_dir_of <- function(tag) {
-  old <- Sys.getenv("SHINYASSISTANTUI_HOME")
-  Sys.setenv(SHINYASSISTANTUI_HOME = storage_of(tag))
-  on.exit(Sys.setenv(SHINYASSISTANTUI_HOME = old))
+  old <- Sys.getenv(c("SHINYASSISTANTUI_HOME", "HOME"))
+  Sys.setenv(SHINYASSISTANTUI_HOME = storage_of(tag), HOME = file.path(work, "home"))
+  on.exit(do.call(Sys.setenv, as.list(old)))
   ns$.aui_storage_path("diagnostics")
 }
 
