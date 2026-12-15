@@ -346,6 +346,8 @@
       allow = function() .aui_package_watch_allows_restore(package_watch),
       retry_max = .viewer_restore_retry_max_secs(),
       skipped = function() .viewer_restore_read_skip(viewer_restore_request),
+      # 0.5.8.9039: same heartbeat as the network watch below (0 = off).
+      heartbeat_secs = .network_heartbeat_secs(),
       log_event = function(event, ...) .claude_bg_log_event(lifecycle_log, event, ...)
     )
   } else NULL
