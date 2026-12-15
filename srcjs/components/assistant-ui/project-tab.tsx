@@ -49,9 +49,9 @@ const fileTitle = (entry: { path: string; sensitive?: boolean }, outside?: boole
       : broken ? `${entry.path}: broken link` : entry.path;
 
 const EntryRow: FC<{
-  row: Extract<TreeRow, { kind: "entry" }>; root: string;
+  row: Extract<TreeRow, { kind: "entry" }>; root: string; revealed?: boolean;
   onToggle: (path: string) => void; onPreview: (path: string) => void;
-}> = memo(({ row, root, onToggle, onPreview }) => {
+}> = memo(({ row, root, revealed, onToggle, onPreview }) => {
   const { entry, depth, expanded } = row;
   const dir = entry.type === "dir";
   const absolute = joinProjectPath(root, entry.path);
@@ -63,12 +63,14 @@ const EntryRow: FC<{
       data-slot="aui_project_row" data-path={entry.path} data-type={entry.type}
       data-sensitive={entry.sensitive ? "true" : undefined} data-outside={entry.outside ? "true" : undefined}
       data-ignored={entry.ignored ? "true" : undefined}
+      data-revealed={revealed ? "true" : undefined}
       tabIndex={0} title={fileTitle(entry, entry.outside, entry.broken)}
       onClick={activate}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
       style={{ height: PROJECT_ROW_HEIGHT, paddingInlineStart: 6 + depth * INDENT }}
       className={cn("group hover:bg-muted/60 focus-visible:bg-muted flex cursor-pointer items-center gap-1.5 pe-2 text-[13px] outline-none",
-        (entry.hidden || entry.ignored) && "opacity-60", !dir && !previewable && "cursor-default")}>
+        (entry.hidden || entry.ignored) && "opacity-60", !dir && !previewable && "cursor-default",
+        revealed && "bg-blue-500/10 shadow-[inset_3px_0_0_var(--aui-link-color)]")}>
       <span className="text-muted-foreground flex size-3.5 shrink-0 items-center justify-center">
         {dir ? (expanded ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />) : null}
       </span>
@@ -184,6 +186,28 @@ export const ProjectTab: FC<{
   const onToggle = useCallback((path: string) => store.toggle(scopeRef.current, path), [store]);
   const onMore = useCallback((dir: string) => store.loadMore(scopeRef.current, dir), [store]);
   const showHidden = useCallback(() => store.setShowHidden(scopeRef.current, true), [store]);
+  // 0.5.8.9046: a folder reference asked for `state.focus`: leave the filter, then scroll
+  // to its row once the listings reach it (each request scrolls once).
+  const focus = state.focus;
+  const scrolledSeq = useRef(0);
+  const [revealed, setRevealed] = useState<string | null>(null);
+  useEffect(() => { if (focus) { setQuery(""); setRevealed(focus.path); } }, [focus]);
+  useEffect(() => {
+    const element = ref.current;
+    if (!focus || !element || scrolledSeq.current === focus.seq) return;
+    const index = focus.path === "" ? 0 : rows.findIndex((row) => row.kind === "entry" && row.entry.path === focus.path);
+    if (index < 0) {
+      // Not in a fully listed parent: it is git-ignored, so show hidden & ignored items once.
+      const parent = state.dirs.get(focus.path.split("/").slice(0, -1).join("/"));
+      if (!state.showHidden && parent?.status === "ready" && parent.nextCursor === null) {
+        store.setShowHidden(scopeRef.current, true);
+      }
+      return;
+    }
+    scrolledSeq.current = focus.seq;
+    element.scrollTop = Math.max(0, index * PROJECT_ROW_HEIGHT - Math.floor((element.clientHeight || 600) / 3));
+    onScroll();
+  }, [focus, rows, ref, onScroll, state, store]);
   if (!project) {
     return <p data-slot="aui_project_empty" className="text-muted-foreground p-3 text-sm">This conversation has no project folder.</p>;
   }
@@ -226,7 +250,8 @@ export const ProjectTab: FC<{
             style={{ height: rows.length * PROJECT_ROW_HEIGHT, position: "relative" }}>
             <div style={{ position: "absolute", insetInline: 0, top: range.start * PROJECT_ROW_HEIGHT }}>
               {rows.slice(range.start, range.end).map((row) => row.kind === "entry"
-                ? <EntryRow key={row.key} row={row} root={root ?? project} onToggle={onToggle} onPreview={onPreview} />
+                ? <EntryRow key={row.key} row={row} root={root ?? project} revealed={revealed === row.entry.path}
+                    onToggle={onToggle} onPreview={onPreview} />
                 : <StatusRow key={row.key} row={row} onMore={onMore} onShowHidden={showHidden} />)}
             </div>
           </div>

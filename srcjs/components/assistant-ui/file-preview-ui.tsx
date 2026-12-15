@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import {
-  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { PrismLight } from "react-syntax-highlighter";
@@ -18,7 +18,8 @@ import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import "./syntax-highlighter"; // registers the Prism languages
 import { cn } from "@/lib/utils";
 import { useShinyConfig } from "@/shiny-config-context";
-import { useResolvedFileReference } from "@/file-reference";
+import { useResolvedFileReference, type DirReference } from "@/file-reference";
+import type { DirReferenceAction } from "@/dir-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { isPreviewImagePath } from "@/helpers";
 import {
@@ -422,6 +423,27 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
 const CARD_OPEN_DELAY = 400;
 const CARD_CLOSE_DELAY = 200;
 
+/** Hover / focus card anchored under (or above) an inline reference; portals into `.aui-root`. */
+function useRefHoverCard() {
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const [card, setCard] = useState<{ top: number; left: number; above: boolean } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
+  useEffect(() => clear, []);
+  const show = (delay: number) => {
+    clear();
+    timer.current = setTimeout(() => {
+      const rect = wrapRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const above = rect.bottom + 150 > window.innerHeight && rect.top > 160;
+      setCard({ top: above ? rect.top - 6 : rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 316)), above });
+    }, delay);
+  };
+  const hide = (delay: number) => { clear(); timer.current = setTimeout(() => setCard(null), delay); };
+  const portalRoot = wrapRef.current?.closest(".aui-root") ?? null;
+  return { wrapRef, card, setCard, clear, show, hide, portalRoot };
+}
+
 /**
  * Wraps a confirmed inline reference (the `<code>` keeps its click = open in
  * RStudio). The eye button shows on hover / keyboard focus and opens the Files
@@ -440,22 +462,7 @@ export const InlineFileRef: FC<{
   const { open: openFile } = useOpeningFile(onOpenFile);
   const changed = refs ? changedRowFor(refs.rows, resolved, path, refs.project) : undefined;
   const canPreview = !!api?.enabled && !!api.project && !isSensitivePath(resolved);
-  const wrapRef = useRef<HTMLSpanElement>(null);
-  const [card, setCard] = useState<{ top: number; left: number; above: boolean } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
-  useEffect(() => clear, []);
-  const show = (delay: number) => {
-    clear();
-    timer.current = setTimeout(() => {
-      const rect = wrapRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const above = rect.bottom + 150 > window.innerHeight && rect.top > 160;
-      setCard({ top: above ? rect.top - 6 : rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 316)), above });
-    }, delay);
-  };
-  const hide = (delay: number) => { clear(); timer.current = setTimeout(() => setCard(null), delay); };
-  const portalRoot = wrapRef.current?.closest(".aui-root") ?? null;
+  const { wrapRef, card, setCard, clear, show, hide, portalRoot } = useRefHoverCard();
   const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "changes", change: changed.change, line } : { line }); };
   const imagePreview = canPreview && isPreviewImagePath(resolved) ? preview : undefined;
   const status = !refs ? null : changed
@@ -498,6 +505,60 @@ export const InlineFileRef: FC<{
               <button type="button" data-slot="aui_file_ref_card_reveal" onClick={() => { setCard(null); onRevealFile(resolved); }}
                 className="aui-web-link-color text-[12.5px] font-medium hover:underline">Show in Files pane</button>
             )}
+          </span>
+        </span>,
+        portalRoot,
+      )}
+    </span>
+  );
+};
+
+/**
+ * 0.5.8.9046: a confirmed inline folder reference. Inside the project the click
+ * opens the Project tab unfolded at the folder; elsewhere it shows the folder in
+ * RStudio's Files pane. The hover card names the folder and says which one.
+ */
+export const InlineDirRef: FC<{
+  path: string; dir: DirReference; action: DirReferenceAction; className?: string; children: ReactNode;
+}> = ({ path, dir, action, className, children }) => {
+  const { onShowProjectDir, onRevealFile } = useShinyConfig();
+  const { wrapRef, card, setCard, clear, show, hide, portalRoot } = useRefHoverCard();
+  const label = action.kind === "project" ? "Show in Project tab" : "Show in Files pane";
+  const go = () => {
+    setCard(null);
+    if (action.kind === "project") onShowProjectDir?.(action.projectPath);
+    else onRevealFile?.(action.path);
+  };
+  const name = fileBaseName(dir.path.replace(/\/+$/, "")) || dir.path;
+  return (
+    <span ref={wrapRef} data-slot="aui_dir_ref" className="aui-file-ref-wrap relative inline"
+      onMouseEnter={() => show(CARD_OPEN_DELAY)} onMouseLeave={() => hide(CARD_CLOSE_DELAY)}
+      onFocus={() => show(0)}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(CARD_CLOSE_DELAY); }}
+      onKeyDown={(event) => { if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); } }}>
+      <code role="button" tabIndex={0} data-dir-ref={path} data-dir-ref-action={action.kind} data-resolved-dir={dir.path}
+        aria-label={`${label}: ${dir.path}`} title={`${label}: ${dir.path}`}
+        onClick={go}
+        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); } }}
+        className={cn(
+          "aui-md-inline-code aui-file-ref aui-dir-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
+          className,
+        )}>
+        <FolderIcon data-slot="aui_dir_ref_icon" aria-hidden="true" className="me-1 inline size-3 align-[-2px]" />
+        {children}
+      </code>
+      {card && portalRoot && createPortal(
+        <span role="dialog" aria-label="Folder reference" data-slot="aui_dir_ref_card"
+          onMouseEnter={clear} onMouseLeave={() => hide(CARD_CLOSE_DELAY)}
+          style={{ position: "fixed", top: card.top, left: card.left, transform: card.above ? "translateY(-100%)" : undefined }}
+          className="bg-background border-border z-50 grid w-[min(300px,78vw)] gap-1.5 rounded-[10px] border px-3 py-2.5 text-[12.5px] shadow-lg">
+          <b className="font-semibold">{name}/</b>
+          <span className="text-muted-foreground font-mono text-xs [overflow-wrap:anywhere]">
+            {dir.path}{action.kind === "files-pane" && dir.projectPath === undefined && <> · outside the project</>}
+          </span>
+          <span className="flex flex-wrap items-center gap-2">
+            <button type="button" data-slot="aui_dir_ref_card_go" onClick={go}
+              className="aui-web-link-color text-[12.5px] font-medium hover:underline">{label}</button>
           </span>
         </span>,
         portalRoot,

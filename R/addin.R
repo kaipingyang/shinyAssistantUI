@@ -54,6 +54,9 @@
 # a file there (filesPaneNavigate() on a file also goes to its folder).
 .addin_reveal_file <- function(path, project = NULL, workspace_index_peek = NULL,
                                navigate = .addin_files_pane_navigate) {
+  # 0.5.8.9046: a folder reference outside the project shows the folder itself.
+  folder <- .addin_resolve_dir_path(path, project)
+  if (!is.null(folder)) return(invisible(isTRUE(navigate(folder))))
   resolved <- .addin_resolve_file_path(path, project, workspace_index_peek)
   if (is.null(resolved) || !isTRUE(file_test("-f", resolved))) return(invisible(FALSE))
   invisible(isTRUE(navigate(dirname(resolved))))
@@ -1056,7 +1059,7 @@
           peek <- if (isTRUE(workspace)) {
             function() workspace_index_peek(target)
           } else workspace_index_peek
-          .addin_resolve_file_path(path, target, peek)
+          .addin_resolve_reference(path, target, peek)
         }
       } else NULL,
       # 0.5.8.9003 (LOCAL-016): the inspector's Files tab reads project files only.

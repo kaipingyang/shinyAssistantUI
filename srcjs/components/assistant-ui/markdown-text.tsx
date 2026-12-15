@@ -20,11 +20,12 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { SyntaxHighlighter, resolveCodeLanguage } from "@/components/assistant-ui/syntax-highlighter";
 import { DiffCodeBlock } from "@/components/assistant-ui/diff-viewer";
 import { cn } from "@/lib/utils";
-import { safeUrl, parseFileRef } from "@/helpers";
+import { safeUrl, parseFileRef, parseDirRef } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
 import { useOpeningFile } from "@/hooks/use-opening-file";
-import { useResolvedFileReference } from "@/file-reference";
-import { InlineFileRef } from "./file-preview-ui";
+import { useResolvedDirReference, useResolvedFileReference } from "@/file-reference";
+import { dirReferenceAction } from "@/dir-reference";
+import { InlineDirRef, InlineFileRef } from "./file-preview-ui";
 
 export const preprocessLatexMarkdown = (text: string): string =>
   escapeCurrencyDollars(normalizeMathDelimiters(text));
@@ -324,13 +325,23 @@ const defaultComponents = memoizeMarkdownComponents({
   ),
   code: function Code({ className, children, ...props }) {
     const isCodeBlock = useIsMarkdownCodeBlock();
-    const { onOpenFile, fileReferences } = useShinyConfig();
+    const { onOpenFile, fileReferences, dirReferences, onShowProjectDir, onRevealFile } = useShinyConfig();
     const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
     const text = typeof children === "string"
       ? children
       : Array.isArray(children) ? children.filter((c) => typeof c === "string").join("") : "";
-    const fileRef = !isCodeBlock ? parseFileRef(text) : null;
-    const confirmedPath = useResolvedFileReference(onOpenFile ? fileReferences : undefined, fileRef?.path);
+    const namedFile = !isCodeBlock ? parseFileRef(text) : null;
+    // 0.5.8.9046: inline code only; R decides whether the candidate is a folder or a file.
+    const dirRef = !isCodeBlock && !namedFile && dirReferences ? parseDirRef(text) : null;
+    const references = onOpenFile ? fileReferences : undefined;
+    const confirmedPath = useResolvedFileReference(references, namedFile?.path ?? dirRef?.path);
+    const confirmedDir = useResolvedDirReference(dirRef ? references : undefined, dirRef?.path);
+    // An extensionless absolute path R found to be a file (`~/bin/run`) opens like any file.
+    const fileRef = namedFile ?? (dirRef && confirmedPath ? { path: dirRef.path, line: undefined } : null);
+    const dirAction = dirRef ? dirReferenceAction(confirmedDir, { projectTab: !!onShowProjectDir, filesPane: !!onRevealFile }) : null;
+    if (dirRef && confirmedDir && dirAction) {
+      return <InlineDirRef path={dirRef.path} dir={confirmedDir} action={dirAction} className={className}>{children}</InlineDirRef>;
+    }
     if (fileRef && confirmedPath && onOpenFile) {
       // 0.5.8.9020: the wrapper adds the preview eye, the changed-this-turn dot and the hover card.
       return (
@@ -399,10 +410,11 @@ const defaultComponents = memoizeMarkdownComponents({
     return (
       <code
         data-file-ref-candidate={fileRef?.path}
+        data-dir-ref-candidate={dirRef && !fileRef ? dirRef.path : undefined}
         className={cn(
           !isCodeBlock &&
             "aui-md-inline-code rounded-md px-1.5 py-0.5 font-mono text-[0.85em]",
-          !isCodeBlock && (fileRef ? "bg-muted text-foreground" : "bg-blue-500/10 text-blue-700 dark:text-blue-300"),
+          !isCodeBlock && (fileRef || dirRef ? "bg-muted text-foreground" : "bg-blue-500/10 text-blue-700 dark:text-blue-300"),
           className,
         )}
         {...props}

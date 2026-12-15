@@ -144,9 +144,13 @@ export type ProjectState = {
   expanded: ReadonlySet<string>;
   showHidden: boolean;
   search: SearchState | null;
+  /** 0.5.8.9046: the folder a reference asked to show; `seq` changes on every request. */
+  focus?: { path: string; seq: number };
 };
 
 const EMPTY_PROJECT: ProjectState = { root: null, dirs: new Map(), expanded: new Set(), showHidden: false, search: null };
+/** Deepest folder a reference may unfold (one list request per level not yet loaded). */
+export const REVEAL_MAX_DEPTH = 32;
 
 export type ProjectTreeStore = ReturnType<typeof createProjectTreeStore>;
 
@@ -156,6 +160,7 @@ export function createProjectTreeStore(client: Pick<ProjectTreeClient, "request"
   // Replies for a directory request that has since been replaced are dropped.
   const tickets = new Map<string, number>();
   let ticketSequence = 0;
+  let focusSequence = 0;
   const key = (scope: ProjectTreeScope) => scope.project ?? "";
   const get = (project: string | undefined) => projects.get(project ?? "") ?? EMPTY_PROJECT;
   const set = (project: string, update: (state: ProjectState) => ProjectState) => {
@@ -240,6 +245,35 @@ export function createProjectTreeStore(client: Pick<ProjectTreeClient, "request"
       if (open && !state.dirs.has(path)) load(scope, path);
     },
     loadMore(scope: ProjectTreeScope, path: string) { load(scope, path, true); },
+    /**
+     * 0.5.8.9046: unfold the tree down to `relPath` (project-relative, "" = root) and
+     * ask the tab to scroll to it. Each level not loaded yet is listed once, all at
+     * once (at most REVEAL_MAX_DEPTH). A dot folder turns on "Show hidden". False when
+     * the path is not a project folder path.
+     */
+    reveal(scope: ProjectTreeScope, relPath: string): boolean {
+      if (!scope.project) return false;
+      const rel = relPath.replace(/\/+$/, "");
+      if (rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) return false;
+      const parts = rel ? rel.split("/") : [];
+      if (parts.length > REVEAL_MAX_DEPTH || parts.some((part) => !part || part === "." || part === "..")) return false;
+      const project = key(scope);
+      if (parts.some((part) => part.startsWith(".")) && !get(project).showHidden) {
+        set(project, (s) => ({ ...s, showHidden: true, dirs: new Map() }));
+      }
+      const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+      set(project, (s) => {
+        const expanded = new Set(s.expanded);
+        for (const prefix of prefixes) expanded.add(prefix);
+        return { ...s, expanded, search: null, focus: { path: rel, seq: ++focusSequence } };
+      });
+      // Also relists folders that were open before "Show hidden" cleared the cache.
+      const state = get(project);
+      for (const path of ["", ...state.expanded]) {
+        if (!state.dirs.has(path) && (path === "" || reachable(state, path))) load(scope, path);
+      }
+      return true;
+    },
     /** Reloads `paths` (default: every loaded directory still reachable from the root). */
     refresh(scope: ProjectTreeScope, paths?: Iterable<string>) {
       const state = get(scope.project);

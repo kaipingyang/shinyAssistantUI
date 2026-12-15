@@ -158,6 +158,53 @@ describe("project tree store", () => {
   });
 });
 
+describe("reveal a folder (0.5.8.9046)", () => {
+  it("expands every ancestor, loads them in one go and records the focus", async () => {
+    const server = fakeServer({
+      "": [entry("a", "dir")], a: [entry("a/b", "dir")], "a/b": [entry("a/b/c", "dir")], "a/b/c": [entry("a/b/c/x.R")],
+    });
+    const store = createProjectTreeStore(server.client);
+    expect(store.reveal(scope, "a/b/c")).toBe(true);
+    await flush();
+    expect(server.requests.map((r) => r.path)).toEqual(["", "a", "a/b", "a/b/c"]);
+    const state = store.get("/p");
+    expect([...state.expanded]).toEqual(["a", "a/b", "a/b/c"]);
+    expect(state.focus).toEqual({ path: "a/b/c", seq: 1 });
+    const rows = flattenTree(state).filter((r) => r.kind === "entry").map((r) => r.kind === "entry" && r.entry.path);
+    expect(rows).toEqual(["a", "a/b", "a/b/c", "a/b/c/x.R"]);
+    // Revealing again asks for nothing already loaded and bumps the focus.
+    store.reveal(scope, "a/b/");
+    await flush();
+    expect(server.requests).toHaveLength(4);
+    expect(store.get("/p").focus).toEqual({ path: "a/b", seq: 2 });
+  });
+  it("the project root only scrolls to the top", async () => {
+    const server = fakeServer({ "": [entry("a", "dir")] });
+    const store = createProjectTreeStore(server.client);
+    expect(store.reveal(scope, "")).toBe(true);
+    await flush();
+    expect(server.requests.map((r) => r.path)).toEqual([""]);
+    expect(store.get("/p").focus).toEqual({ path: "", seq: 1 });
+  });
+  it("turns on hidden items for a dot folder", async () => {
+    const server = fakeServer({ "": [entry(".github", "dir")], ".github": [entry(".github/workflows", "dir")], ".github/workflows": [] });
+    const store = createProjectTreeStore(server.client);
+    store.reveal(scope, ".github/workflows");
+    await flush();
+    expect(store.get("/p").showHidden).toBe(true);
+    expect(server.requests.every((r) => r.showHidden === true)).toBe(true);
+  });
+  it("refuses paths outside the project, with .. or deeper than the cap", () => {
+    const server = fakeServer({ "": [] });
+    const store = createProjectTreeStore(server.client);
+    expect(store.reveal(scope, "../x")).toBe(false);
+    expect(store.reveal(scope, "/abs")).toBe(false);
+    expect(store.reveal(scope, Array.from({ length: 33 }, (_, i) => `d${i}`).join("/"))).toBe(false);
+    expect(store.reveal({ threadId: "t1" }, "a")).toBe(false);
+    expect(server.requests).toHaveLength(0);
+  });
+});
+
 describe("windowing", () => {
   it("renders only the rows in view plus overscan", () => {
     expect(visibleRange(5000, 26, 0, 520, 8)).toEqual({ start: 0, end: 29 });

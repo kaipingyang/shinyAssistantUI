@@ -4,7 +4,7 @@ import {
   countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
   mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
-  extractAttachments, expandSlashCommands, safeUrl, parseFileRef, isPreviewImagePath,
+  extractAttachments, expandSlashCommands, safeUrl, parseFileRef, parseDirRef, isPreviewImagePath,
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
   matchSlashAction, mergeSlashCommands, rankMentionItems, mentionInsertText,
@@ -110,6 +110,39 @@ describe("parseFileRef", () => {
     expect(parseFileRef("report.pdf")).toBeNull();
     expect(isPreviewImagePath("plots/a.PNG")).toBe(true);
     expect(isPreviewImagePath("R/app.R")).toBe(false);
+  });
+});
+
+describe("parseDirRef (0.5.8.9046)", () => {
+  it("takes a path ending in / as a folder candidate", () => {
+    expect(parseDirRef("~/pwb_runs/home_swap/old_20261215T104442Z/"))
+      .toEqual({ path: "~/pwb_runs/home_swap/old_20261215T104442Z/" });
+    expect(parseDirRef("R/")).toEqual({ path: "R/" });
+    expect(parseDirRef("tests/testthat/")).toEqual({ path: "tests/testthat/" });
+    expect(parseDirRef("/usr/lib/R/")).toEqual({ path: "/usr/lib/R/" });
+    expect(parseDirRef("docs/v1.2/")).toEqual({ path: "docs/v1.2/" });
+  });
+  it("takes an absolute or ~/ path without an extension as a folder candidate", () => {
+    expect(parseDirRef("/tmp/build")).toEqual({ path: "/tmp/build" });
+    expect(parseDirRef("~/pwb_runs")).toEqual({ path: "~/pwb_runs" });
+    expect(parseDirRef("~/.config")).toEqual({ path: "~/.config" });
+    expect(parseDirRef("~/")).toEqual({ path: "~/" });
+  });
+  it("rejects numbers, abbreviations, prose and code", () => {
+    for (const text of ["1.5", "e.g", "e.g.", "i.e.", "and/or", "yes/no", "input/output", "R", "foo",
+      "a/b/c", "plyr::rbind.fill", "run()", "x <- 1", "a b/", "'dir/'", "\"dir/\"", "(dir/)", "<dir>/"]) {
+      expect(parseDirRef(text), text).toBeNull();
+    }
+  });
+  it("rejects files, URLs, globs, variables, bare roots and over-long input", () => {
+    for (const text of ["/tmp/a.R", "~/notes.txt", "R/app.R", "R/app.R:12", "/x/y.tar.gz", "https://example.com/",
+      "//server/share/", "src/*/", "~/{a,b}/", "$HOME/dir/", "/", "./", "../", "...", "//",
+      "~", "/a//b/", `/${"x".repeat(200)}/`, "", "  "]) {
+      expect(parseDirRef(text), text).toBeNull();
+    }
+  });
+  it("trims surrounding space like parseFileRef", () => {
+    expect(parseDirRef(" R/ ")).toEqual({ path: "R/" });
   });
 });
 

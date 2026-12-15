@@ -4521,6 +4521,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,
     fileOpeningEnabled, fileReferences, fileRevealEnabled, revealFile,
+    // 0.5.8.9046: R also confirms inline folder candidates.
+    dirReferencesEnabled: !!fileReferences && config?.dir_reference === true,
     filePreviewEnabled: config?.file_preview_protocol === 1,
     filePreviewClient: filePreviewClient.current,
     projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,

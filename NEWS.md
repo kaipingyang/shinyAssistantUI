@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9046
+
+- **回复里的文件夹路径也能点开**。行内代码里以 `/` 结尾的路径（`R/`、`~/pwb_runs/home_swap/old_20261215T104442Z/`），或绝对路径 / `~/` 开头、末段没有扩展名的路径（`/tmp/build`、`~/.config`），作为文件夹候选（`parseDirRef()`，`srcjs/helpers.ts`）。正文不识别；相对路径必须以 `/` 结尾，所以 `and/or`、`1.5`、`e.g` 不受影响；通配符、`$`、`..`、`//`、URL 与单独的 `/`、`./` 都不算。
+  - 复用文件引用的批量确认（25 ms 合批、每批 ≤ 32 条、缓存不变，不新增轮询）。R 端先按原规则当文件确认，不是文件再按文件夹确认（`.addin_resolve_reference()` / `.addin_resolve_dir_path()`，`R/addin-context.R`）：只做 stat、不列目录；`~/` 展开；相对路径规范化后必须在项目内；`.ssh`、`.gnupg` 等（`.file_preview_sensitive()` 的目录规则）确认为不可打开。回执 `<id>:file-references` 的文件夹条目带 `kind = "dir"`，在项目内时另带 `projectPath`（相对路径，项目本身为 `""`）；文件条目不变。末段无扩展名但实际是文件的绝对路径（`~/bin/run`）照文件打开。
+  - 点击：项目内的文件夹打开右侧抽屉的 Project 标签，逐级展开到该文件夹并滚动、高亮（`store.reveal()`，最多 32 层，只请求尚未加载的层；点文件夹会打开 “Show hidden”，被 git 忽略的文件夹同样处理）；项目外的文件夹在 RStudio Files 面板打开（复用 `<id>_reveal_file` → `on_reveal_file`，`.addin_reveal_file()` 对文件夹直接导航）。悬停卡片写明 “Show in Project tab” 或 “Show in Files pane”。文件夹引用带文件夹图标；确认前保持灰色，与文件一致。
+  - 仅当 Files 面板（`on_reveal_file`）或 Project 标签可用时开启（config `dir_reference`），否则页面不发文件夹候选，R 也不确认文件夹。
+- 测试：`srcjs/helpers.test.ts`（识别规则与反例）、`srcjs/file-reference.test.ts`（文件夹与文件分开缓存、非法 kind / projectPath）、`srcjs/dir-reference.test.ts`（点击去向）、`srcjs/project-tree.test.ts`（逐级展开、隐藏目录、上限）、`srcjs/components/assistant-ui/dir-reference-ui.test.tsx`（渲染与点击）、`tests/testthat/test-dir-reference.R`；门禁 `verify_project_tab.R` 新增文件夹场景（回复里一个项目内、一个项目外的文件夹都变蓝，`~/.ssh/` 保持灰色、`and/or` 不识别；点项目内的展开 Project 标签并滚到该行；点项目外的经记录器走 Files 面板）。
+
 # shinyAssistantUI 0.5.8.9045
 
 - **隐藏的页面不再被当成离开或“没有响应”**。浏览器会限流隐藏标签页（或隐藏的 Viewer）的计时器，Chrome 最慢一分钟一次，心跳因此变稀。2026-12-15 10:47 一个仍在线的隐藏页面 31 s 没有心跳，被 9039 的幽灵会话规则判为 `silent`，Job 开始请求重显 Viewer，用户回来时页面被刷新。现在页面最后一次 `page_state` 为 hidden 的会话按 max(2 个心跳, 10 分钟) 计算静默（`.new_viewer_restore()` 的 `note_state`，`page_state` 报告也算一次心跳）；完全不发心跳的幽灵会话仍会在 10 分钟后被识别。

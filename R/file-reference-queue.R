@@ -49,7 +49,9 @@
         NULL
       })
       if (closed || token != generation || !identical(job, current)) return(invisible(NULL))
-      job$files[[job$index]] <- list(path = path, resolvedPath = resolved)
+      # 0.5.8.9046: a resolver may return list(resolvedPath, kind, projectPath) for a folder.
+      job$files[[job$index]] <- if (is.list(resolved)) c(list(path = path), resolved)
+        else list(path = path, resolvedPath = resolved)
       job$index <- job$index + 1L
       count <- count + 1L
       if (count >= 4L || now() - started >= 0.008) break

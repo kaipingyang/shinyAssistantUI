@@ -174,6 +174,10 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
       if (openFilesPreview) openFilesPreview(); else openInspectorTab("files");
     }
   });
+  // 0.5.8.9046: a folder reference in the project opens the Project tab unfolded at it.
+  const showProjectDir = useCallback((projectPath: string) => {
+    if (projectTree.reveal(projectScopeRef.current, projectPath)) openInspectorTab("project");
+  }, [projectTree, openInspectorTab]);
   // A different conversation starts with an empty Files tab.
   useEffect(() => { resetFilePreview(); }, [rt.currentThreadId, resetFilePreview]);
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
@@ -254,6 +258,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     onOpenFile: rt.fileOpeningEnabled ? rt.openFile : undefined,
     onRevealFile: rt.fileRevealEnabled ? rt.revealFile : undefined,
     fileReferences: rt.fileReferences,
+    dirReferences: rt.dirReferencesEnabled,
+    onShowProjectDir: rt.projectTreeEnabled ? showProjectDir : undefined,
     turnFiles: turnFilesView,
     onRunInConsole: rt.consoleRunEnabled ? rt.runInConsole : undefined,
     blockingAction: rt.blockingAction,
