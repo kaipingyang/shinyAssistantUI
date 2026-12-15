@@ -2878,6 +2878,37 @@ make_ellmer_session_loader <- function(store) {
 # Re-read the complete authoritative transcript until one full snapshot is
 # quiet. Snapshot identity includes content, not merely message ids, and the
 # project is part of the key because Claude session ids are not project-global.
+# The reconciler's snapshot when the transcript index cannot be used: the SDK
+# full parse. 0.5.8.9042: a large transcript is parsed in a worker; until it
+# ends the read is "index pending" (the reconciler retries on its own schedule,
+# up to its index timeout), and a failed parse is an error. Only the newest
+# `.history_fallback_limit()` messages come back from the worker.
+.claude_snapshot_fallback <- function(thread_id, session_id, project,
+                                      decisions = list(), metadata = list()) {
+  directory <- project
+  if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
+      !nzchar(as.character(directory[[1L]]))) {
+    directory <- NULL
+  } else {
+    directory <- as.character(directory[[1L]])
+  }
+  if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
+    requested <- .history_sdk_request(
+      paste("reconcile", thread_id, session_id, directory %||% "", sep = "\034"),
+      session_id, directory = directory, decisions = decisions, metadata = metadata
+    )
+    if (identical(requested$state, "ready")) return(requested$messages)
+    if (identical(requested$state, "failed")) {
+      stop(simpleError(paste0(
+        "Reading the conversation history failed (", requested$error, ")."
+      )))
+    }
+    stop(.claude_history_index_pending_error())
+  }
+  messages <- .get_claude_session_messages(session_id, directory = directory)
+  .claude_msgs_to_thread(messages, decisions = decisions, metadata = metadata)
+}
+
 .new_claude_transcript_reconciler <- function(
     read_snapshot,
     publish,
@@ -4769,34 +4800,11 @@ make_claude_handler <- function(options       = NULL,
           decisions_path, .claude_tool_metadata_path(session_map_path)
         ),
         fallback = function(thread_id, session_id, project) {
-          directory <- project
-          if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
-              !nzchar(as.character(directory[[1L]]))) {
-            directory <- NULL
-          } else {
-            directory <- as.character(directory[[1L]])
-          }
-          decisions <- .read_tool_decisions(decisions_path)
-          metadata <- .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
-          # 0.5.8.9042: a large transcript is parsed in a worker; until it ends
-          # the read is "index pending" (the reconciler retries on its own
-          # schedule, up to its index timeout), and a failed parse is an error.
-          # Only the newest `.history_fallback_limit()` messages come back.
-          if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
-            requested <- .history_sdk_request(
-              paste("reconcile", thread_id, session_id, directory %||% "", sep = "\034"),
-              session_id, directory = directory, decisions = decisions, metadata = metadata
-            )
-            if (identical(requested$state, "ready")) return(requested$messages)
-            if (identical(requested$state, "failed")) {
-              stop(simpleError(paste0(
-                "Reading the conversation history failed (", requested$error, ")."
-              )))
-            }
-            stop(.claude_history_index_pending_error())
-          }
-          messages <- .get_claude_session_messages(session_id, directory = directory)
-          .claude_msgs_to_thread(messages, decisions = decisions, metadata = metadata)
+          .claude_snapshot_fallback(
+            thread_id, session_id, project,
+            decisions = .read_tool_decisions(decisions_path),
+            metadata = .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
+          )
         }
       ),
       publish = publish_persistent_messages,

@@ -328,6 +328,8 @@
   .aui_worker_wait(job, timeout, function() {
     if (fired) return(invisible(NULL))
     fired <<- TRUE
+    # The poll connection is ready just before the child is reaped.
+    tryCatch(job$wait(1000L), error = function(e) NULL)
     callback()
   })
   TRUE

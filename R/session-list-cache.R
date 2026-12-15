@@ -62,7 +62,8 @@
 .session_list_out_of_time <- function() {
   state <- .session_list_budget
   if (!isTRUE(state$active)) return(FALSE)
-  # Every step reads at least one transcript, so a scan always progresses.
+  # Every step reads at least one transcript or starts one git child, so a
+  # scan always progresses.
   if (as.numeric(Sys.time()) < state$deadline || !isTRUE(state$reads > 0L)) {
     state$reads <- state$reads + 1L
     return(FALSE)
@@ -101,6 +102,9 @@
   jobs <- .session_list_cache$worktree_jobs
   job <- get0(canonical, envir = jobs, inherits = FALSE)
   if (is.null(job)) {
+    # Starting a child costs 10-30 ms; past the step's deadline the next step
+    # starts it instead (each step does at least one unit of work).
+    if (.session_list_out_of_time()) return(NULL)
     git <- Sys.which("git")
     if (!nzchar(git) || !requireNamespace("processx", quietly = TRUE)) return(character(0))
     process <- tryCatch(processx::process$new(

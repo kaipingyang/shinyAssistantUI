@@ -355,3 +355,29 @@ test_that("@ results marked indexing are sent again for the same request when re
     expect_identical(results[[2L]]$message$items[[1L]]$path, "R/app.R")
   })
 })
+
+test_that("reconciler fallback: a large transcript is index-pending until the worker answers", {
+  path <- tempfile(fileext = ".jsonl")
+  writeLines(strrep("x", 100), path)
+  outcome <- list(ok = TRUE, value = list(list(id = "m1")))
+  local_mocked_bindings(
+    .find_claude_session_file = function(...) path,
+    .aui_worker_available = function() TRUE,
+    .get_claude_session_messages = function(...) stop("SDK parse on the main loop"),
+    .aui_worker_run = function(fn, args, on_done, timeout = 300, start = NULL) {
+      later::later(function() on_done(outcome), 0)
+      function() invisible(NULL)
+    }
+  )
+  withr::local_options(shinyAssistantUI.history_sdk_background_bytes = 10)
+  thread <- paste0("t-", .history_hash_text(format(Sys.time(), digits = 17)))
+  first <- tryCatch(.claude_snapshot_fallback(thread, "sid", NULL), error = function(e) e)
+  expect_s3_class(first, "claude_history_index_pending")
+  later::run_now(0.1)
+  expect_identical(.claude_snapshot_fallback(thread, "sid", NULL), list(list(id = "m1")))
+  outcome <- list(ok = FALSE, error = "boom")
+  expect_s3_class(tryCatch(.claude_snapshot_fallback(thread, "sid", NULL), error = function(e) e),
+                  "claude_history_index_pending")
+  later::run_now(0.1)
+  expect_error(.claude_snapshot_fallback(thread, "sid", NULL), "boom")
+})
