@@ -196,8 +196,13 @@ value("(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Ap
 # task-read 的真实 terminal 只移除自己；task-tests 继续运行。
 chk("one terminal event removes only its own active task", wait_for(panel_js(paste0(
   active_cards, ".length===1&&", active_cards, "[0].getAttribute('data-task-id')==='task-tests'")), 8))
-chk("the finished task is listed under recently finished", wait_for(panel_js(
-  "!!document.querySelector('[data-slot=aui_task_recent][data-task-id=task-read]')"), 4))
+# 0.5.8.9017: the popover folds Recently finished into "N finished · Show"; open it first
+# (same as verify_background_activity.R).
+recent_js <- paste0(
+  "(()=>{const t=document.querySelector('[data-slot=aui_background_panel] [data-slot=aui_task_recent_toggle]');",
+  "if(t&&t.getAttribute('aria-expanded')==='false')t.click();",
+  "return !!document.querySelector('[data-slot=aui_background_panel] [data-slot=aui_task_recent][data-task-id=task-read]')})()")
+chk("the finished task is listed under recently finished", wait_for(panel_js(recent_js), 4))
 chk("background turn completes", wait_for("document.body.innerText.includes('background turn done')", 8))
 # on_done 不得伪完成仍为 running 的 background task。
 chk("non-terminal background task remains active after done", wait_for(panel_js(paste0(
