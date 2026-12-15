@@ -4,7 +4,7 @@ import {
   countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
   mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
-  extractAttachments, expandSlashCommands, safeUrl, parseFileRef,
+  extractAttachments, expandSlashCommands, safeUrl, parseFileRef, isPreviewImagePath,
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
   matchSlashAction, mergeSlashCommands, rankMentionItems, mentionInsertText,
@@ -102,6 +102,14 @@ describe("parseFileRef", () => {
     expect(parseFileRef("a file.R")).toBeNull();
     expect(parseFileRef("'foo.R'")).toBeNull();
     expect(parseFileRef("x".repeat(201) + ".R")).toBeNull();
+  });
+  it("recognizes images the Files tab can preview (0.5.8.9040)", () => {
+    expect(parseFileRef("docs/report/20261215_filter_right/2_right_collapsed.png"))
+      .toEqual({ path: "docs/report/20261215_filter_right/2_right_collapsed.png" });
+    for (const name of ["a.jpg", "a.JPEG", "a.gif", "a.webp", "a.svg"]) expect(parseFileRef(name)).toEqual({ path: name });
+    expect(parseFileRef("report.pdf")).toBeNull();
+    expect(isPreviewImagePath("plots/a.PNG")).toBe(true);
+    expect(isPreviewImagePath("R/app.R")).toBe(false);
   });
 });
 

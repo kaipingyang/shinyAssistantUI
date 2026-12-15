@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.8.9040
+
+- **回复里的图片路径也成为文件引用**。行内代码 `docs/report/x.png` 原来不变蓝、没有眼睛按钮：`parseFileRef()` 的扩展名白名单（`srcjs/helpers.ts`）没有图片。现在加上 png、jpg/jpeg、gif、webp、svg（与 Files 标签能预览的图片类型 `.file_preview_image_types` 一致）。pdf 不加：Files 标签没有 PDF 视图，只会显示 binary。R 端确认（`.addin_resolve_file_path()`）本来就不看扩展名，只查是不是可读的普通文件（`file_test("-f")` + `file.access()`），不读内容，未改。
+  - 点图片名打开 Files 标签预览（与眼睛按钮相同），不再调 `rstudioapi::navigateToFile()`：RStudio 的 `documentOpen` 走源码编辑器，服务端 `openDocument` 遇到非文本文件直接报错 “File is binary rather than text so cannot be opened by the source editor”（`SessionSource.cpp`），SVG 则作为 XML 源码打开。图片的悬停卡片不再显示 “Open in RStudio”。不能预览时（没有 Files 标签、项目未知、敏感文件）仍走原来的打开方式。文本文件点击照旧在编辑器打开。
+- 测试：`srcjs/helpers.test.ts`、`srcjs/file-preview-ui.test.tsx`；`tests/testthat/test-open-file.R`；门禁 `verify_file_preview_render.R` 增加回复里的 PNG 行内引用（变蓝、有眼睛、点名字后 Files 标签显示该图片且未调用 navigateToFile；Markdown 引用仍在 RStudio 打开）。
+
 # shinyAssistantUI 0.5.8.9038
 
 - **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。

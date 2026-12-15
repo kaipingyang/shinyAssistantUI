@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { useShinyConfig } from "@/shiny-config-context";
 import { useResolvedFileReference } from "@/file-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
+import { isPreviewImagePath } from "@/helpers";
 import {
   changedLineNumbers, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
   previewLanguage, previewViews, resolvePreviewView,
@@ -398,7 +399,9 @@ const CARD_CLOSE_DELAY = 200;
  */
 export const InlineFileRef: FC<{
   path: string; resolved: string; line?: number;
-  render: (changed: TurnFileRow | undefined) => ReactNode;
+  /** `previewImage` is set for an image the Files tab can show (0.5.8.9040): the
+   *  name's click should call it instead of opening RStudio, which refuses binary files. */
+  render: (changed: TurnFileRow | undefined, previewImage: (() => void) | undefined) => ReactNode;
 }> = ({ path, resolved, line, render }) => {
   const api = useFilePreview();
   const refs = useContext(TurnRefsContext);
@@ -423,6 +426,7 @@ export const InlineFileRef: FC<{
   const hide = (delay: number) => { clear(); timer.current = setTimeout(() => setCard(null), delay); };
   const portalRoot = wrapRef.current?.closest(".aui-root") ?? null;
   const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "changes", change: changed.change, line } : { line }); };
+  const imagePreview = canPreview && isPreviewImagePath(resolved) ? preview : undefined;
   const status = !refs ? null : changed
     ? <>{changed.added != null && <span className="text-green-700">+{changed.added}</span>} {changed.removed != null && changed.removed > 0 && <span className="text-red-700">−{changed.removed}</span>} · changed this turn</>
     : "not changed this turn";
@@ -433,7 +437,7 @@ export const InlineFileRef: FC<{
       onFocus={() => show(0)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(CARD_CLOSE_DELAY); }}
       onKeyDown={(event) => { if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); } }}>
-      {render(changed)}
+      {render(changed, imagePreview)}
       {canPreview && (
         <button type="button" data-slot="aui_file_ref_eye" aria-label={`Preview ${resolved}`} title={`Preview ${resolved}`}
           onClick={preview}
@@ -455,7 +459,7 @@ export const InlineFileRef: FC<{
               <button type="button" data-slot="aui_file_ref_card_preview" onClick={preview}
                 className="aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold">Preview ↗</button>
             )}
-            {onOpenFile && (
+            {onOpenFile && !imagePreview && (
               <button type="button" data-slot="aui_file_ref_card_open" onClick={() => { setCard(null); openFile(resolved, line); }}
                 className="aui-web-link-color text-[12.5px] font-medium hover:underline">Open in RStudio</button>
             )}

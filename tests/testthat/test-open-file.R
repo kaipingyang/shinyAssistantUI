@@ -384,3 +384,23 @@ test_that("a file removed after resolving is not sent to RStudio", {
   expect_length(notices, 1L)
   expect_match(notices[[1L]], "Unable to locate file", fixed = TRUE)
 })
+
+test_that("image references resolve from metadata only (0.5.8.9040)", {
+  project <- withr::local_tempdir()
+  dir.create(file.path(project, "docs", "report"), recursive = TRUE)
+  png <- file.path(project, "docs", "report", "shot.png")
+  writeBin(as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff)), png)
+  svg <- file.path(project, "plot.svg")
+  writeLines("<svg xmlns='http://www.w3.org/2000/svg'/>", svg)
+  read_calls <- 0L
+  testthat::local_mocked_bindings(
+    readBin = function(...) { read_calls <<- read_calls + 1L; base::readBin(...) },
+    readLines = function(...) { read_calls <<- read_calls + 1L; base::readLines(...) },
+    .package = "base"
+  )
+  expect_identical(.addin_resolve_file_path("docs/report/shot.png", project),
+                   normalizePath(png, winslash = "/"))
+  expect_identical(.addin_resolve_file_path("plot.svg", project), normalizePath(svg, winslash = "/"))
+  expect_null(.addin_resolve_file_path("docs/report/missing.png", project))
+  expect_identical(read_calls, 0L)
+})

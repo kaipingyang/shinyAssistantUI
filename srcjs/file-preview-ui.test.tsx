@@ -264,6 +264,37 @@ describe("InlineFileRef", () => {
     expect(card?.textContent).toContain("Open in RStudio");
     vi.useRealTimers();
   });
+  it("clicking an image name opens the Files preview, not RStudio (0.5.8.9040)", () => {
+    vi.useFakeTimers();
+    const openFile = vi.fn();
+    const preview = vi.fn();
+    const view = render(
+      <div className="aui-root">
+        {withConfig(
+          <InlineFileRef path="docs/shot.png" resolved="/p/docs/shot.png"
+            render={(_changed, previewImage) => (
+              <code data-testid="img-ref" onClick={previewImage ?? (() => openFile("/p/docs/shot.png"))}>docs/shot.png</code>
+            )} />,
+          { onOpenFile: openFile }, { open: preview, project: "/p" },
+        )}
+      </div>);
+    fireEvent.click(view.getByTestId("img-ref"));
+    expect(preview).toHaveBeenCalledWith("/p/docs/shot.png", expect.anything());
+    expect(openFile).not.toHaveBeenCalled();
+    expect(view.getByRole("button", { name: "Preview /p/docs/shot.png" })).toBeTruthy();
+    fireEvent.focus(view.getByTestId("img-ref"));
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(document.querySelector("[data-slot=aui_file_ref_card_open]")).toBeNull();
+    vi.useRealTimers();
+  });
+  it("a text file keeps its click and gets no preview override", () => {
+    const seen: unknown[] = [];
+    refView("/p/R/summary.R", false);
+    render(withConfig(<InlineFileRef path="R/a.R" resolved="/p/R/a.R"
+      render={(_c, previewImage) => { seen.push(previewImage); return <code>R/a.R</code>; }} />,
+      { onOpenFile: () => {} }, { open: () => {}, project: "/p" }));
+    expect(seen.every((x) => x === undefined)).toBe(true);
+  });
   it("never offers a preview of a credentials file", () => {
     const view = refView("/p/.Renviron", true);
     expect(view.queryByRole("button", { name: /^Preview/ })).toBeNull();
