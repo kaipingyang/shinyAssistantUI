@@ -3,7 +3,7 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUTO_RELOAD_LIMIT, allowAutoReload, parseConnectionRecoveryAddon, rememberDisconnect,
-  takeConnectionGap, useConnectionRecovery,
+  takeConnectionGap, useConnectionRecovery, probeAddin, reportJobResponsive, PROBE_TIMEOUT_MS,
 } from "./connection-recovery";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { sanitizeDiagnosticsEvent } from "./diagnostics";
@@ -166,5 +166,56 @@ describe("Shiny connection events arrive through jQuery (Plan 194)", () => {
     } finally {
       delete (globalThis as { jQuery?: unknown }).jQuery;
     }
+  });
+});
+
+describe("not responding (0.5.8.9039)", () => {
+  it("the page probe gives up after 5 s and says it timed out", async () => {
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+    expect(PROBE_TIMEOUT_MS).toBe(5_000);
+    const pending = probeAddin(fetchImpl as unknown as typeof fetch, "http://x/");
+    await vi.advanceTimersByTimeAsync(4_999);
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBe("timeout");
+    await expect(probeAddin((async () => ({ ok: true }) as Response) as typeof fetch, "http://x/")).resolves.toBe(true);
+    await expect(probeAddin((async () => { throw new TypeError("net"); }) as typeof fetch, "http://x/")).resolves.toBe(false);
+  });
+
+  it("a timed-out probe after a disconnect shows not responding, not unreachable", async () => {
+    const reload = vi.fn();
+    const { result } = renderHook(() => useConnectionRecovery(config, false, {
+      probe: async () => "timeout", reload, storage: memoryStore(),
+    }));
+    act(() => { document.dispatchEvent(new Event("shiny:disconnected")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(result.current!.phase).toBe("not_responding");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("follows the heartbeat while connected: silent Job, then back", () => {
+    const reload = vi.fn();
+    const probe = vi.fn(async () => true);
+    const { result } = renderHook(() => useConnectionRecovery(config, false, { probe, reload, storage: memoryStore() }));
+    act(() => { reportJobResponsive(false); });
+    expect(result.current!.phase).toBe("not_responding");
+    act(() => { reportJobResponsive(true); });
+    expect(result.current!.phase).toBe("connected");
+    expect(probe).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("the banner explains how to restart a stuck addin", () => {
+    const r = render(<ConnectionLostBanner recovery={{ phase: "not_responding", reconnect: vi.fn() }} />);
+    expect(r.container.textContent).toContain("The addin is not responding");
+    expect(r.container.textContent).not.toContain("addin_status");
+    act(() => (r.container.querySelector('[data-slot="aui_connection_restart"]') as HTMLButtonElement).click());
+    expect(r.container.textContent).toContain("shinyAssistantUI::addin_status()");
+    expect(r.container.textContent).toContain("Addins menu");
   });
 });
