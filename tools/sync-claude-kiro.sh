@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Keep inst/claude-kiro/setup-claude-kiro in step with the team's installer.
 #
+#   export CLAUDE_KIRO_SOURCE=<team checkout>/Rspace/setup-claude-kiro
 #   bash tools/sync-claude-kiro.sh check   # exit 1 and list files if the team copy changed
 #   bash tools/sync-claude-kiro.sh sync    # copy the team folder in and rewrite SOURCE.json
 #
 # The team folder is not readable by every user, so the package ships this copy;
-# tests/testthat/test-claude-kiro-copy.R fails while the two differ.
+# tests/testthat/test-claude-kiro-copy.R fails while the two differ. Its location is
+# internal and is not written in this repository: set CLAUDE_KIRO_SOURCE.
 set -euo pipefail
 
 source_dir=${CLAUDE_KIRO_SOURCE:-}
+if [[ -z $source_dir ]]; then
+  echo "CLAUDE_KIRO_SOURCE is not set. Point it at the team's setup-claude-kiro folder, e.g." >&2
+  echo "  CLAUDE_KIRO_SOURCE=<team checkout>/Rspace/setup-claude-kiro bash tools/sync-claude-kiro.sh ${1:-check}" >&2
+  exit 2
+fi
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 dest_root=$repo_root/inst/claude-kiro
 dest=$dest_root/setup-claude-kiro

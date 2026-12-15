@@ -1,3 +1,9 @@
+# shinyAssistantUI 0.5.8.9049
+
+- **`SHINYASSISTANTUI_HOME` 指向 HOME 下的新目录、旧 `~/.claude_addin` 已有 `MIGRATED.txt` 时，直接用新布局**。原来 `.aui_layout_effective()` 只要旧目录存在、新目录还没有完成的 `layout.json`，就按旧布局解析，诊断等目录仍写进 `~/.claude_addin`，可那里的数据早已复制到另一个根目录。现在 `.aui_storage_ctx()` 带 `override`（根目录不是该 HOME 的 `.shinyassistantui`），`override` 且旧目录有 `MIGRATED.txt` 时视为新布局。默认根目录（未设置，或等于 `~/.shinyassistantui`）不变，仍只看 `layout.json`；HOME 之外的根目录仍用私有的旧目录（Plan 195）。
+- 公开仓库清理：`srcjs/file-preview-render.test.ts` 的样例路径改为 `/data/project/...`；`tools/sync-claude-kiro.sh` 不再写死团队目录，从环境变量 `CLAUDE_KIRO_SOURCE` 读取，未设置时给出提示并以 2 退出（`check` / `sync` 用法不变）。
+- 测试：`tests/testthat/test-storage-layout.R`（HOME 下新根目录 + 已迁移的旧目录走新布局；未迁移的旧目录仍共用；默认根目录只看 `layout.json`）。
+
 # shinyAssistantUI 0.5.8.9048
 
 - **主循环卡顿记录**（`R/stall-recorder.R`，仅 Background Job）。可能阻塞主线程的同步调用（git 子进程、session map / tool decisions / tool metadata / 历史 sidecar 的 readRDS 与 saveRDS、转录来源采样、历史索引请求、reconcile 读取与发布、实例文件刷新与安装检查、文件引用确认、Project 标签的 `git check-ignore`、workspace 的 `git diff`）用 `.aui_timed()` / `.aui_stall_enter()` 计时，最近 64 次（固定标签、开始时间、耗时，不含路径或用户内容）放在环形缓冲区。memory guard 已有的 tick 偏差达到 `shinyAssistantUI.stall_threshold_secs`（2 s）时，把缓冲区与仍在进行的调用追加到 `<生命周期日志>.stall`（超过 1 MB 轮换为 `.stall.1`），生命周期日志记一条 `main_loop_stall`（`duration_ms`、`category` = 卡顿窗口内最长的调用）。不新增定时器。

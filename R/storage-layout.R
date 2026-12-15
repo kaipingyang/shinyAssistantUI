@@ -88,8 +88,13 @@
       if (!.aui_path_within(root, home)) old <- file.path(root, ".legacy-claude_addin")
     }
   }
-  list(home = home, root = root, old = old)
+  # `override`: the root is not this home's default folder (9049, see
+  # .aui_layout_effective()).
+  override <- !identical(.aui_path_norm(root), .aui_path_norm(file.path(home, ".shinyassistantui")))
+  list(home = home, root = root, old = old, override = override)
 }
+
+.aui_path_norm <- function(p) sub("/+$", "", normalizePath(path.expand(p), winslash = "/", mustWork = FALSE))
 
 .aui_path_within <- function(path, parent) {
   norm <- function(p) sub("/+$", "", normalizePath(path.expand(p), winslash = "/", mustWork = FALSE))
@@ -172,8 +177,18 @@
 # (and never creates ~/.claude_addin). The background migration still writes
 # layout.json, so a legacy folder created later by an old version cannot flip
 # the layout back.
+#
+# 0.5.8.9049: a SHINYASSISTANTUI_HOME under HOME (not the default root) next to a
+# legacy folder that carries MIGRATED.txt also starts on the new layout. That
+# folder's data was already copied to another root, so there is nothing to share
+# with it; before, diagnostics and the rest kept landing in ~/.claude_addin. The
+# default root is unchanged: there layout.json alone decides.
 .aui_layout_effective <- function(ctx) {
-  .aui_layout_complete_on_disk(ctx) || !dir.exists(ctx$old)
+  .aui_layout_complete_on_disk(ctx) || !dir.exists(ctx$old) || .aui_legacy_migrated_elsewhere(ctx)
+}
+
+.aui_legacy_migrated_elsewhere <- function(ctx) {
+  isTRUE(ctx$override) && file.exists(file.path(ctx$old, "MIGRATED.txt"))
 }
 
 .aui_layout_complete <- function(home = NULL) .aui_layout_complete_ctx(.aui_storage_ctx(home))

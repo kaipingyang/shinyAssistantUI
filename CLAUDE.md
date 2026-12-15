@@ -181,6 +181,29 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `.gwt-SplitLayoutPanel-Workbench`（宽 ≥ 95 % 且高 ≥ 98 % 为放大），IDE 窗口的 ResizeObserver 触发，不轮询；不用 `windowframe-*` 类（会残留）。
   跨源时退回本地状态。门禁 `verify_viewer_zoom_sync.R`；真实 RStudio 用例 `case_viewer_zoom_sync.R`（实测尺寸见 NEWS 9037）。
 
+- **隐藏页面不算离开（0.5.8.9045，`R/addin-viewer-restore.R`、`srcjs/network-watch.ts`、`srcjs/viewer-restore.ts`）**：浏览器限流隐藏标签页/Viewer 的计时器（Chrome 最慢 1 分钟一次），
+  心跳变稀。`.new_viewer_restore()` 的 `note_state` 记最后一次 `page_state`；为 hidden 的会话按 max(2 个心跳, 10 分钟) 判静默，`page_state` 报告也算一次心跳；
+  不发心跳的幽灵会话仍在 10 分钟后识别。页面隐藏时不启动 5 s 无 pong 计时器，隐藏期间到期的忽略，重新可见时立即补一次心跳；横幅文案 “The addin did not answer within 5 s.”。
+  被判 silent 的页面再来心跳时 Job 停止重显并记 `viewer_restore_stop reason=page_alive`（原来 `ask()` 静默返回，重试链停在 try 2，之后不会再开新一轮）。
+  Reconnect/自动重连刷新前把对话、项目、草稿写进 sessionStorage `aui-reload-view:v1:<key>`（2 分钟有效、按插件区分），新页面挂载时读一次；
+  Job 恢复目标带 `at`（按 addon 的 `now` 换算到页面时钟），两者都有取较新的。门禁 `verify_whitescreen_watch.R` 新增隐藏页面场景。
+
+- **文件夹引用（0.5.8.9046，`parseDirRef()`、`srcjs/dir-reference.ts`、`R/addin-context.R`）**：行内代码里以 `/` 结尾的路径，或绝对/`~/` 开头且末段无扩展名的路径算文件夹候选；
+  正文不识别，相对路径必须以 `/` 结尾（`and/or`、`1.5` 不受影响），通配符、`$`、`..`、`//`、URL、单独 `/`、`./` 都不算。复用文件引用的批量确认（不新增轮询）：
+  R 先按文件确认，不是文件再按文件夹（`.addin_resolve_reference()` / `.addin_resolve_dir_path()`，只 stat 不列目录，相对路径须在项目内，`.file_preview_sensitive()` 的目录确认为不可打开）。
+  回执 `<id>:file-references` 的文件夹条目带 `kind = "dir"`，项目内另带 `projectPath`（项目本身为 `""`）；文件条目不变。点击：项目内 → 抽屉 Project 标签逐级展开并高亮
+  （`store.reveal()`，≤ 32 层，只请求未加载的层，必要时打开 Show hidden）；项目外 → Files 面板（`<id>_reveal_file` → `on_reveal_file`）。仅当 `on_reveal_file` 或 Project 标签可用时开启
+  （config `dir_reference`），否则页面不发候选、R 不确认文件夹。门禁 `verify_project_tab.R` 的文件夹场景。
+
+- **主循环卡顿记录、异步 git、保留正在看的 CLI（0.5.8.9048）**：`R/stall-recorder.R`（仅 Job）用 `.aui_timed()` / `.aui_stall_enter()` 给可能阻塞主线程的同步调用计时
+  （git、session map / tool decisions / tool metadata / sidecar 的 RDS 读写、历史索引请求、reconcile、实例刷新、文件引用确认、`git check-ignore`、`git diff` 等），最近 64 次进环形缓冲区
+  （只有固定标签与时间，不含路径或用户内容）。memory guard 已有 tick 偏差 ≥ `shinyAssistantUI.stall_threshold_secs`（2 s）时追加到 `<生命周期日志>.stall`（> 1 MB 轮换 `.stall.1`），
+  生命周期日志记 `main_loop_stall`（duration_ms、category = 窗口内最长调用）；不新增定时器。`shinyAssistantUI.stall_profile = TRUE` 另跑 `Rprof(event = "elapsed")`，第一次卡顿留下
+  `.stall.prof`（每 Job 一次）。新的可能阻塞调用要包进 `.aui_timed()`。`.addin_git_branch()` / `.addin_git_head()` 改为 processx 子进程，最多等 `git_wait_secs`（0.25 s），
+  未结束先用缓存值，结束经 `later::later_fd()` 更新，`git_timeout_secs`（10 s）杀掉；每项目同时一个子进程；rebuild worker 里同步等。
+  `R/cli-idle-viewing.R`：最近 max(60 s, 3 × 心跳) 有心跳、正显示某对话、且未隐藏满 `cli_idle_minutes` 的页面，其 CLI 空闲也不回收（`shinyAssistantUI.cli_idle_keep_viewed = FALSE` 关闭）；
+  回收的 `[CLAUDE]` 行写项目名、对话标题（≤ 40 字符）、空闲分钟数与 RSS，诊断 `cli_idle_close` 只记 `projectKey` / `sessionKey` 哈希。门禁 `verify_main_loop_nonblocking.R`。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

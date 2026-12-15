@@ -509,3 +509,46 @@ test_that("a fresh install uses the new layout at once and never creates ~/.clau
   expect_true(isTRUE(jsonlite::fromJSON(file.path(fx$root, "layout.json"))$complete))
   expect_false(dir.exists(fx$old))
 })
+
+# ── 0.5.8.9049: an override inside HOME next to an already migrated legacy folder ──
+
+test_that("an override inside HOME skips a legacy folder that was already migrated", {
+  # The legacy folder carries MIGRATED.txt: its data now lives in another root.
+  # A new SHINYASSISTANTUI_HOME under HOME must not keep writing diagnostics and
+  # the rest into ~/.claude_addin just because that folder still exists.
+  fx <- storage_fixture()
+  dir.create(fx$old)
+  writeLines("copied elsewhere", file.path(fx$old, "MIGRATED.txt"))
+  root <- file.path(fx$home, "aui-storage-new")
+  withr::local_envvar(SHINYASSISTANTUI_HOME = root)
+  .aui_storage_reset()
+  ctx <- .aui_storage_ctx()
+  expect_identical(ctx$old, fx$old)
+  expect_true(.aui_layout_complete())
+  expect_identical(.aui_storage_path("diagnostics"), file.path(root, "diagnostics"))
+  expect_identical(.aui_storage_path("session_map"), file.path(root, "claude", "session_map.rds"))
+  expect_false(dir.exists(file.path(fx$old, "diagnostics")))
+})
+
+test_that("an override inside HOME keeps sharing a legacy folder that is not migrated", {
+  fx <- storage_fixture()
+  dir.create(fx$old)
+  root <- file.path(fx$home, "aui-storage-new")
+  withr::local_envvar(SHINYASSISTANTUI_HOME = root)
+  .aui_storage_reset()
+  expect_false(.aui_layout_complete())
+  expect_identical(.aui_storage_path("diagnostics"), file.path(fx$old, "diagnostics"))
+})
+
+test_that("the default root still reads MIGRATED.txt alone as nothing (layout.json decides)", {
+  fx <- storage_fixture()
+  dir.create(fx$old)
+  writeLines("note", file.path(fx$old, "MIGRATED.txt"))
+  for (value in list(NA, fx$root)) {
+    withr::local_envvar(SHINYASSISTANTUI_HOME = value)
+    .aui_storage_reset()
+    expect_false(isTRUE(.aui_storage_ctx()$override))
+    expect_false(.aui_layout_complete())
+    expect_identical(.aui_storage_path("diagnostics"), file.path(fx$old, "diagnostics"))
+  }
+})
