@@ -161,10 +161,38 @@ describe("folder reference eye", () => {
     expect(preview.textContent).toContain("Preview");
     fireEvent.click(preview);
     expect(openDir).toHaveBeenCalledTimes(2);
-    // The name still goes to the Files pane.
-    fireEvent.click(code());
-    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/data/outside");
     root.remove();
+  });
+  it("an outside folder's name lists it in the Files tab; only the card moves the Files pane", () => {
+    fixture.text = "/data/outside/";
+    const openDir = vi.fn();
+    const { view, code, ui } = mount({ resolvedPath: "/data/outside", kind: "dir" }, { openDir });
+    expect(code().getAttribute("data-dir-ref-action")).toBe("files-tab");
+    expect(code().getAttribute("aria-label")).toBe("Preview in Files tab: /data/outside");
+    fireEvent.click(code());
+    expect(openDir).toHaveBeenCalledExactlyOnceWith("/data/outside");
+    fireEvent.keyDown(code(), { key: "Enter" });
+    expect(openDir).toHaveBeenCalledTimes(2);
+    expect(fixture.reveal).not.toHaveBeenCalled();
+    const root = withRoot(view);
+    view.rerender(ui());
+    act(() => { fireEvent.focus(code()); vi.advanceTimersByTime(10); });
+    const go = document.querySelector("[data-slot=aui_dir_ref_card_go]")!;
+    expect(go.textContent).toBe("Show in Files pane");
+    fireEvent.click(go);
+    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/data/outside");
+    expect(openDir).toHaveBeenCalledTimes(2);
+    root.remove();
+  });
+  it("a credential folder outside the project still goes to the Files pane", () => {
+    fixture.text = "/data/u/.aws/";
+    const openDir = vi.fn();
+    const { view, code } = mount({ resolvedPath: "/data/u/.aws", kind: "dir" }, { openDir });
+    expect(view.container.querySelector("[data-slot=aui_dir_ref_eye]")).toBeNull();
+    expect(code().getAttribute("data-dir-ref-action")).toBe("files-pane");
+    fireEvent.click(code());
+    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/data/u/.aws");
+    expect(openDir).not.toHaveBeenCalled();
   });
   it("no eye for an outside folder when the Files tab cannot list folders", () => {
     fixture.text = "/data/outside/";

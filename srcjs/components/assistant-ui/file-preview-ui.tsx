@@ -538,8 +538,9 @@ export const InlineFileRef: FC<{
 
 /**
  * 0.5.8.9046: a confirmed inline folder reference. Inside the project the click
- * opens the Project tab unfolded at the folder; elsewhere it shows the folder in
- * RStudio's Files pane. The hover card names the folder and says which one.
+ * opens the Project tab unfolded at the folder; elsewhere (0.5.8.9050) it lists the
+ * folder in the Files tab, and the hover card's "Show in Files pane" moves RStudio's
+ * Files pane to it. The hover card names the folder and says where it is.
  */
 export const InlineDirRef: FC<{
   path: string; dir: DirReference; action: DirReferenceAction; className?: string; children: ReactNode;
@@ -562,6 +563,14 @@ export const InlineDirRef: FC<{
     if (projectPath !== undefined) onShowProjectDir?.(projectPath);
     else api?.openDir?.(dir.path);
   };
+  // 0.5.8.9050: a folder the Files tab can list opens there when its name is clicked, so
+  // the addin stays in front. Moving RStudio's Files pane (which hides the addin behind
+  // the Files tab) is only the hover card's "Show in Files pane". A folder the Files tab
+  // cannot list (credential folders, no folder listing) still goes to the Files pane.
+  const nameInFilesTab = action.kind === "files-pane" && canPreview;
+  const nameAction = nameInFilesTab ? "files-tab" : action.kind;
+  const nameLabel = nameInFilesTab ? "Preview in Files tab" : label;
+  const onName = nameInFilesTab ? preview : go;
   const name = fileBaseName(dir.path.replace(/\/+$/, "")) || dir.path;
   return (
     <span ref={wrapRef} data-slot="aui_dir_ref" className="aui-file-ref-wrap relative inline"
@@ -569,10 +578,10 @@ export const InlineDirRef: FC<{
       onFocus={() => show(0)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(CARD_CLOSE_DELAY); }}
       onKeyDown={(event) => { if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); } }}>
-      <code role="button" tabIndex={0} data-dir-ref={path} data-dir-ref-action={action.kind} data-resolved-dir={dir.path}
-        aria-label={`${label}: ${dir.path}`} title={`${label}: ${dir.path}`}
-        onClick={go}
-        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); } }}
+      <code role="button" tabIndex={0} data-dir-ref={path} data-dir-ref-action={nameAction} data-resolved-dir={dir.path}
+        aria-label={`${nameLabel}: ${dir.path}`} title={`${nameLabel}: ${dir.path}`}
+        onClick={onName}
+        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onName(); } }}
         className={cn(
           "aui-md-inline-code aui-file-ref aui-dir-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
           className,
