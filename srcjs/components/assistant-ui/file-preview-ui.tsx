@@ -33,6 +33,7 @@ import {
   CSV_FILTER_DEBOUNCE_MS, CSV_MAX_ROWS, CSV_ROW_HEIGHT, createCsvPager, csvNearBottom, csvRowsLabel, csvWindow, filterCsvRows,
   type CsvPageResult, type CsvPagerState,
 } from "@/csv-preview";
+import { stopViewportFollowing } from "@/viewport-bottom";
 
 export type { FilePreviewView } from "@/file-preview";
 export type FilePreviewOpenOptions = { view?: FilePreviewView; change?: FileChange; line?: number };
@@ -295,6 +296,7 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
   const api = useFilePreview();
   const { rows, check, project } = useTurnFiles(summary);
   const [expanded, setExpanded] = useState(false);
+  const watchWidth = useWidthWatch();
   if (!api?.enabled || !summary) return null;
   const layout = layoutTurnFiles(rows);
   const totals = turnTotals(rows);
@@ -347,7 +349,12 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
         <>
           {shown.map((row) => <TurnFileLine key={row.path} row={row} tagged />)}
           <div className="border-border flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs">
-            <button type="button" data-slot="aui_turn_files_more" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}
+            <button type="button" data-slot="aui_turn_files_more" aria-expanded={expanded} onClick={(event) => {
+              // 0.5.8.9038: opening the rows keeps the card where it is (no follow to the new bottom).
+              const viewport = event.currentTarget.closest<HTMLElement>("[data-slot=aui_thread-viewport]");
+              if (!expanded && viewport) stopViewportFollowing(viewport);
+              setExpanded((value) => !value);
+            }}
               className="aui-web-link-color font-medium hover:underline">
               {expanded ? "Show fewer" : `Show ${layout.hidden.length} more`}
             </button>
@@ -365,6 +372,7 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
     );
   }
   return (
+    <WidthWatchContext.Provider value={watchWidth}>
     <section data-slot="aui_turn_files" data-layout={layout.mode} aria-label="Files changed in this turn" className="my-3 grid gap-2">
       {body}
       {mentions.length > 0 && (
@@ -374,6 +382,7 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
         </div>
       )}
     </section>
+    </WidthWatchContext.Provider>
   );
 };
 
@@ -814,27 +823,73 @@ function measurer(font: string): (text: string) => number {
   return (text) => { context.font = font; return context.measureText(text).width; };
 }
 
+/** Calls `onWidth` with an element's content-box width (px, floored) when it changes. */
+type WidthWatch = (element: Element, onWidth: (width: number) => void) => () => void;
+// 0.5.8.9038: one ResizeObserver per end-of-turn card for all its rows (not one per row).
+const WidthWatchContext = createContext<WidthWatch | null>(null);
+
+/** A WidthWatch backed by one ResizeObserver, created on first use, disconnected on unmount. */
+function useWidthWatch(): WidthWatch {
+  const state = useRef<{ observer: ResizeObserver; callbacks: Map<Element, (width: number) => void> } | null>(null);
+  useLayoutEffect(() => () => {
+    state.current?.observer.disconnect();
+    state.current = null;
+  }, []);
+  return useCallback((element, onWidth) => {
+    if (typeof ResizeObserver === "undefined") return () => {};
+    if (!state.current) {
+      const callbacks = new Map<Element, (width: number) => void>();
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) callbacks.get(entry.target)?.(Math.floor(entry.contentRect.width));
+      });
+      state.current = { observer, callbacks };
+    }
+    const current = state.current;
+    current.callbacks.set(element, onWidth);
+    current.observer.observe(element);
+    return () => {
+      if (current.callbacks.get(element) === onWidth) current.callbacks.delete(element);
+      current.observer.unobserve(element);
+    };
+  }, []);
+}
+
+/** Content-box width, as ResizeObserver's contentRect reports it (floored the same way). */
+function contentWidth(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  return Math.floor(element.getBoundingClientRect().width - px(style.paddingLeft) - px(style.paddingRight)
+    - px(style.borderLeftWidth) - px(style.borderRightWidth));
+}
+
 /**
  * `path` shortened in the middle to the width of the box (`boxRef`), measured with
- * the font of `textRef`. A ResizeObserver measures only when the width changes, never
- * on each render. The box must get its width from its container (flex-1 / grid
+ * the font of `textRef`. It is measured once before the first paint, then only when
+ * the width changes (a ResizeObserver, shared by the rows of an end-of-turn card),
+ * never on each render. The box must get its width from its container (flex-1 / grid
  * cell), not from the text, or each shortening would shrink it again.
+ * 0.5.8.9038: a row shown by "Show N more" painted the end-truncated path for one
+ * frame (the observer's first callback renders after the paint), then the shortened one.
  */
 function useMiddleEllipsis<B extends HTMLElement, T extends HTMLElement>(path: string, enabled = true) {
   const boxRef = useRef<B>(null);
   const textRef = useRef<T>(null);
   const [fit, setFit] = useState<{ width: number; font: string } | null>(null);
+  const shared = useContext(WidthWatchContext);
+  const own = useWidthWatch();
+  const watch = shared ?? own;
   useLayoutEffect(() => {
     const box = boxRef.current;
-    if (!box || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.floor(entries[0]?.contentRect.width ?? box.clientWidth);
+    if (!box) return undefined;
+    const measure = (width: number) => {
       const font = getComputedStyle(textRef.current ?? box).font;
       setFit((previous) => (previous && previous.width === width && previous.font === font ? previous : { width, font }));
-    });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
+    };
+    // Before paint: a state update in a layout effect renders again synchronously.
+    const width = contentWidth(box);
+    if (width > 0) measure(width);
+    return watch(box, measure);
+  }, [watch]);
   const shown = useMemo(() => (enabled && fit && fit.width > 0
     ? middleEllipsis(path, fit.width, measurer(fit.font)) : path), [path, fit, enabled]);
   return { boxRef, textRef, shown };

@@ -16,7 +16,10 @@
 # budget, then Check now finds the change; narrow layout; 0.5.8.9033: a file outside
 # the project with a long absolute path keeps +N −N and Preview ↗ inside the card and
 # on the file name's line, with the drawer open (chat ~700 px) and closed, the path
-# shortened in the middle (file name kept, full path on hover); 0 page exceptions.
+# shortened in the middle (file name kept, full path on hover); 0.5.8.9038: "Show N
+# more" at the bottom of the chat (1440 px and a width that shortens the new row),
+# logged frame by frame: the new rows' text is final from the first frame and the card
+# top moves at most 1 px; 0 page exceptions.
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -221,6 +224,77 @@ chk("4 files fold: top 3 + Show 1 more", waitf(sprintf("%s?.dataset.layout==='fo
     paste(unlist(rows()), collapse = ","))
 chk("folded: header totals name the agent and command shares",
     isTRUE(ev(sprintf("%s.innerText.includes('4 files changed')&&%s.innerText.includes('1 by agent')&&%s.innerText.includes('1 by commands')", card, card, card))))
+# 0.5.8.9038: Show N more paints each new row once and the card stays where it is.
+# Frame log, with the chat scrolled to the bottom (the thread follows the bottom there):
+# one snapshot before the click, then 10 animation frames after it. Each snapshot has
+# the card top (window px), the viewport scrollTop and every new row's name text and
+# width. "Show fewer" is logged the same way for comparison.
+ev_await <- function(js) tryCatch(b$Runtime$evaluate(js, returnByValue = TRUE, awaitPromise = TRUE)$result$value,
+                                  error = function(e) NULL)
+to_bottom <- function() {
+  ev("(()=>{const v=document.querySelector('[data-slot=aui_thread-viewport]');v.scrollTo({top:v.scrollHeight,behavior:'instant'});return true})()")
+  Sys.sleep(0.8)
+  ev("(()=>{const v=document.querySelector('[data-slot=aui_thread-viewport]');return {overflow:v.scrollHeight-v.clientHeight,gap:v.scrollHeight-v.clientHeight-v.scrollTop}})()")
+}
+record_frames <- function() ev_await(sprintf("new Promise(done=>{const card=%s,v=document.querySelector('[data-slot=aui_thread-viewport]');
+  const btn=card.querySelector('[data-slot=aui_turn_files_more]');
+  const seen=new Set([...card.querySelectorAll('[data-slot=aui_turn_file]')].map(r=>r.dataset.path));
+  const snap=()=>({top:+card.getBoundingClientRect().top.toFixed(1),scrollTop:+v.scrollTop.toFixed(1),
+    rows:[...card.querySelectorAll('[data-slot=aui_turn_file]')].filter(r=>!seen.has(r.dataset.path)).map(r=>{
+      const n=r.querySelector('[data-slot=aui_turn_file_name]');
+      return {file:r.dataset.path.split('/').pop(),text:n?n.textContent:null,w:n?+n.getBoundingClientRect().width.toFixed(1):null}})});
+  const frames=[snap()];btn.click();
+  const tick=()=>{frames.push(snap());if(frames.length<11)requestAnimationFrame(tick);else done(frames)};
+  requestAnimationFrame(tick)})", card))
+print_frames <- function(label, frames, bottom) {
+  cat(sprintf("frames %s (overflow=%s gap=%s):\n", label, bottom$overflow %||% NA, bottom$gap %||% NA))
+  for (i in seq_along(frames)) {
+    f <- frames[[i]]
+    rows_txt <- vapply(f$rows, function(r) sprintf("%s=\"%s\"(%s)", r$file, r$text %||% "", r$w %||% NA), "")
+    cat(sprintf("  %-6s top=%7.1f scrollTop=%7.1f %s\n", if (i == 1L) "before" else sprintf("f%d", i - 1L),
+                f$top, f$scrollTop, paste(rows_txt, collapse = " ")))
+  }
+}
+check_expand_frames <- function(label, frames) {
+  after <- frames[-1L]
+  ok_frames <- length(after) >= 5L
+  texts <- lapply(after, function(f) vapply(f$rows, function(r) paste(r$file, r$text %||% ""), ""))
+  stable <- ok_frames && length(texts[[1L]]) > 0L && all(vapply(texts, identical, TRUE, texts[[1L]]))
+  chk(sprintf("%s: new rows' text does not change after frame 1", label), stable,
+      paste(unique(unlist(texts)), collapse = " | "))
+  moved <- if (ok_frames) max(abs(vapply(after, function(f) f$top, 0) - frames[[1L]]$top)) else NA
+  chk(sprintf("%s: card top moves at most 1 px", label), ok_frames && moved <= 1, sprintf("max move %s px", moved))
+}
+set_frame_width <- function(w) { b$Emulation$setDeviceMetricsOverride(width = as.integer(w), height = 960L, deviceScaleFactor = 1, mobile = FALSE); Sys.sleep(1) }
+# A tight width: the agent row's name column about 10 px, so the hidden command row
+# (shorter tag, ~22 px wider) has to shorten R/utils.R. Found from the visible rows
+# before the click.
+agent_name_w <- function() ev(sprintf("%s.querySelector('[data-slot=aui_turn_file][data-source=agent] [data-open-file]')?.getBoundingClientRect().width", card))
+tight_width <- function() {
+  lo <- 320; hi <- 1440  # the name column narrows with the page once the chat column does
+  for (i in 1:8) {
+    w <- round((lo + hi) / 2)
+    set_frame_width(w)
+    nw <- agent_name_w()
+    if (!is.numeric(nw)) break
+    if (abs(nw - 10) <= 4) break
+    if (nw > 10) hi <- w else lo <- w
+  }
+  cat(sprintf("tight width %s px: agent name column %s px\n", w, agent_name_w() %||% NA))
+  w
+}
+for (w in c(1440L, -1L)) {
+  if (w < 0) w <- tight_width() else set_frame_width(w)
+  bottom <- to_bottom()
+  expand_frames <- record_frames()
+  print_frames(sprintf("Show more @%dpx", w), expand_frames, bottom)
+  check_expand_frames(sprintf("Show more @%dpx", w), expand_frames)
+  Sys.sleep(0.8)
+  bottom <- to_bottom()
+  print_frames(sprintf("Show fewer @%dpx", w), record_frames(), bottom)
+  Sys.sleep(0.8)
+}
+set_frame_width(1440L)  # clearDeviceMetricsOverride() would return to chromote's default window
 click_sel("[data-slot=aui_turn_files_more]")
 chk("expanded: 4 rows, agent tagged test-writer", waitf(sprintf("%s.querySelectorAll('[data-slot=aui_turn_file]').length===4", card), 5) &&
       isTRUE(ev(sprintf("%s.querySelector('[data-slot=aui_turn_file][data-source=agent] [data-slot=aui_turn_file_tag]')?.innerText==='test-writer'", card))))
