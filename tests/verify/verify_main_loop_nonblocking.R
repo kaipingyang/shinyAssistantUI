@@ -14,6 +14,7 @@
 #
 #   HOME=<temp> AUI_GATE_LIB=<temp lib> AUI_GATE_OUT=<dir> AUI_GATE_LABEL=after \
 #     AUI_SOURCE_ROOT=<tree> Rscript tests/verify/verify_main_loop_nonblocking.R
+# 0.5.8.9044 adds reconcile_after_8MB_append_<size> (worker extension).
 # Optional: AUI_GATE_SIZES="80,150" (MB), AUI_GATE_ONLY=<regex of scenario names>.
 `%||%` <- function(a, b) if (is.null(a)) b else a
 lib <- Sys.getenv("AUI_GATE_LIB")
@@ -233,6 +234,25 @@ transcript_scenarios <- function(mb) {
   append_mb(1)
   measure(paste0("reconcile_after_1MB_append_", tag),
           function(st) reader("thread-gate", sid, project))
+  # 3b. 0.5.8.9044: an 8 MiB append is over the 4 MiB main-loop limit, so the
+  #     extension runs in the worker; reconcile asks again (at most 1 s apart,
+  #     as the reconciler does) until the snapshot arrives.
+  drain_jobs()
+  append_mb(8)
+  measure(paste0("reconcile_after_8MB_append_", tag), function(st) {
+    ask <- function() {
+      value <- tryCatch(reader("thread-gate", sid, project), error = function(e) e)
+      if (inherits(value, "claude_history_index_pending")) {
+        st$pending <- (st$pending %||% 0L) + 1L
+        return(later::later(ask, 1))
+      }
+      if (inherits(value, "error")) return(st$error <- conditionMessage(value))
+      st$messages <- value
+    }
+    ask()
+  }, function(st) !is.null(st$messages),
+  note = function(st) sprintf("msgs=%d pending=%d", length(st$messages), st$pending %||% 0L))
+  drain_jobs()
   # 4. sidecar prefix rewritten + small append: old code rebuilt synchronously
   build_sidecar()
   idx <- readRDS(sidecar)

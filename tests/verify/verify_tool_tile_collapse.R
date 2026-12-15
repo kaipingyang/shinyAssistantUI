@@ -92,7 +92,7 @@ tones <- ev(sprintf("JSON.stringify(%s.map(l=>{const t=%s;return t?[t.dataset.to
 tones <- jsonlite::fromJSON(tones)
 if (!is.matrix(tones)) tones <- matrix(NA_character_, 8, 3)
 cat("tiles:", apply(tones, 1, paste, collapse = " "), sep = "\n  ")
-chk("each kind has its tone", identical(tones[, 1], c("shell", "read", "edit", "web", "agent", "mcp", "other", "read")))
+chk("each kind has its tone", identical(tones[, 1], c("shell", "read", "edit", "web", "agent", "mcp", "plan", "read")))
 chk("tile is 24px with a non-transparent background", all(tones[, 3] == "24px") && !any(tones[, 2] %in% c("rgba(0, 0, 0, 0)", "transparent")))
 chk("the six coloured tones differ", length(unique(tones[1:6, 2])) == 6)
 # LOCAL-012 (0.5.7.9055): Edit / Write indigo; Agent a different purple.

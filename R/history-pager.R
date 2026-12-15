@@ -707,10 +707,23 @@
   record
 }
 
+# Unparsed bytes above which an index build or extension runs in a worker
+# (`shinyAssistantUI.history_index_background_bytes`). 0.5.8.9044: default
+# 4 MiB, the same as the SDK parse limit used by the delete path
+# (`.history_sdk_background_bytes()`); at 16 MiB a turn-end reconcile after a
+# large append parsed up to 16 MiB on the main loop.
+.history_index_background_bytes <- function() {
+  value <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_index_background_bytes", 4 * 1024^2
+  ))[[1L]])
+  if (is.na(value) || value < 0) value <- 4 * 1024^2
+  value
+}
+
 # Non-blocking index request. Returns list(state = "ready", index = ...) or
 # list(state = "pending") while a background worker builds a large index.
-# Work below `shinyAssistantUI.history_index_background_bytes` (default 16 MiB
-# of unparsed bytes) stays synchronous. Larger work only runs in a worker: a
+# Work below `.history_index_background_bytes()` (default 4 MiB of unparsed
+# bytes) stays synchronous. Larger work only runs in a worker: a
 # worker that fails or cannot start is retried with backoff (state "pending",
 # `retry_at`), never replaced by a synchronous full build. Only a process with
 # neither callr nor processx (or `background = FALSE`) builds synchronously.
@@ -743,10 +756,7 @@
   plan <- .history_index_plan(source$path, cache_root, cached = cached, source = source)
   cached <- plan$cached
   pending_bytes <- plan$pending_bytes
-  threshold <- suppressWarnings(as.numeric(getOption(
-    "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
-  ))[[1L]])
-  if (is.na(threshold) || threshold < 0) threshold <- 16 * 1024^2
+  threshold <- .history_index_background_bytes()
   if (isTRUE(background) && pending_bytes > threshold &&
       isTRUE(.history_background_available())) {
     if (is.list(failure) && as.numeric(Sys.time()) < failure$next_at) {

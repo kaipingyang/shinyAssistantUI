@@ -9,7 +9,7 @@ import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/
 import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
 import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
 import { SendMessageResult, ShinyToolResult } from "@/shiny-tool-result";
-import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary } from "@/helpers";
+import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary, isPreviewImagePath } from "@/helpers";
 import { hasDedicatedToolView, resolveToolView } from "@/tool-views/resolve";
 import { ToolArgsView } from "@/tool-views/ToolArgsView";
 import { useShinyConfig } from "@/shiny-config-context";
@@ -52,9 +52,6 @@ const parseArgsObject = (text: string | null): Record<string, unknown> | undefin
     return undefined;
   }
 };
-
-// Images the Files tab shows (R `.file_preview_image_types`; helpers' isPreviewImagePath in 0.5.8.9040).
-const TOOL_IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
 
 // annotations.icon(lucide 名)→ 组件,对齐 v0.1.0 的 per-tool 图标。
 const TOOL_ICONS: Record<string, LucideIcon> = {
@@ -299,7 +296,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
   // An image the Files tab can show previews instead (RStudio's editor refuses binary
   // files; same rule as the inline references in 0.5.8.9040).
   const previewable = usePreviewableFile(filePath ?? "");
-  const imagePreview = !!filePath && previewable && TOOL_IMAGE_EXT.test(filePath);
+  const imagePreview = !!filePath && previewable && isPreviewImagePath(filePath);
   const headerFile = filePath && onOpenFile ? {
     path: filePath,
     onOpen: imagePreview

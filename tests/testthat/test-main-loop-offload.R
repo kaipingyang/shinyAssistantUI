@@ -381,3 +381,41 @@ test_that("reconciler fallback: a large transcript is index-pending until the wo
   later::run_now(0.1)
   expect_error(.claude_snapshot_fallback(thread, "sid", NULL), "boom")
 })
+
+test_that("0.5.8.9044: an append over 4 MiB is extended in the worker, a smaller one here", {
+  withr::local_options(shinyAssistantUI.history_index_background_bytes = NULL)
+  expect_identical(.history_index_background_bytes(), 4 * 1024^2)
+  path <- tempfile(fileext = ".jsonl")
+  line <- function(n, pad = "") sprintf(
+    '{"type":"user","uuid":"u%d","parentUuid":null,"sessionId":"s","message":{"role":"user","content":"q%d%s"}}',
+    n, n, pad)
+  writeLines(vapply(1:20, line, character(1)), path)
+  root <- tempfile("idx-")
+  .load_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  started <- 0L
+  local_mocked_bindings(
+    .start_history_index_worker = function(path, cache_root, sdk_version) {
+      started <<- started + 1L
+      list(is_alive = function() TRUE)
+    },
+    .history_background_available = function() TRUE
+  )
+  on.exit(rm(list = ls(.history_index_jobs, all.names = TRUE), envir = .history_index_jobs), add = TRUE)
+  # 3 MiB append: below the threshold, extended synchronously.
+  pad <- strrep("p", 1024 * 1024)
+  cat(vapply(21:23, line, character(1), pad = pad), file = path, append = TRUE, sep = "\n")
+  cat("\n", file = path, append = TRUE)
+  small <- .request_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  expect_identical(small$state, "ready")
+  expect_identical(started, 0L)
+  # 8 MiB append (the 9042 delete-path limit is 4 MiB): handed to the worker.
+  cat(vapply(24:31, line, character(1), pad = pad), file = path, append = TRUE, sep = "\n")
+  cat("\n", file = path, append = TRUE)
+  plan <- .history_index_plan(path, root)
+  expect_true(plan$extendable)
+  expect_gt(plan$pending_bytes, 4 * 1024^2)
+  expect_lt(plan$pending_bytes, 16 * 1024^2)
+  large <- .request_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  expect_identical(large$state, "pending")
+  expect_identical(started, 1L)
+})
