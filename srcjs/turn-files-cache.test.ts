@@ -202,8 +202,14 @@ describe("turn caches: invalidation", () => {
   });
 });
 
+// Under the full suite (many workers on a 4-CPU container) one sample can stall for
+// reasons unrelated to the cache, and the uncached reference alone takes ~1.3 s per
+// run. So: the gate is the median of 15 cached samples against a looser 40 ms bound
+// (the cached path takes ~2.6 ms when idle; the uncached one ~1300 ms), the reference
+// runs once and is only logged, and the test has its own 60 s timeout instead of
+// vitest's default 5 s.
 describe("turn caches: performance gate", () => {
-  it("1000 loaded messages: recomputing after one chunk takes < 20 ms", () => {
+  it("1000 loaded messages: recomputing after one chunk takes < 40 ms (median of 15)", () => {
     const base = history(200); // 1000 messages
     expect(base.length).toBe(1000);
     const time = (fn: () => void) => { const s = performance.now(); fn(); return performance.now() - s; };
@@ -218,19 +224,19 @@ describe("turn caches: performance gate", () => {
     let current = base;
     recompute(cached, exported(current));
     const after: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 15; i++) {
       current = appendChunk(current, ` chunk ${i}`);
       const view = exported(current);
       after.push(time(() => recompute(cached, view)));
     }
     const before: number[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 1; i++) {
       current = appendChunk(current, ` chunk r${i}`);
       const view = exported(current);
       before.push(time(() => recompute(ref, view)));
     }
     const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
     console.info(`[turn-files perf] 1000 msgs, one chunk: 0.5.8.9021 ${median(before).toFixed(1)} ms, cached ${median(after).toFixed(2)} ms`);
-    expect(median(after)).toBeLessThan(20);
-  });
+    expect(median(after)).toBeLessThan(40);
+  }, 60_000);
 });
