@@ -203,6 +203,16 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   未结束先用缓存值，结束经 `later::later_fd()` 更新，`git_timeout_secs`（10 s）杀掉；每项目同时一个子进程；rebuild worker 里同步等。
   `R/cli-idle-viewing.R`：最近 max(60 s, 3 × 心跳) 有心跳、正显示某对话、且未隐藏满 `cli_idle_minutes` 的页面，其 CLI 空闲也不回收（`shinyAssistantUI.cli_idle_keep_viewed = FALSE` 关闭）；
   回收的 `[CLAUDE]` 行写项目名、对话标题（≤ 40 字符）、空闲分钟数与 RSS，诊断 `cli_idle_close` 只记 `projectKey` / `sessionKey` 哈希。门禁 `verify_main_loop_nonblocking.R`。
+- **Show in Files pane 与文件夹预览（0.5.8.9050，`R/dir-list.R`、`InlineDirRef`）**：RStudio 把 Files 与 Viewer 放在同一窗格，只 `filesPaneNavigate()` 时
+  Files 标签留在插件后面；`.addin_reveal_file()` 导航成功后再执行 `activateFiles`（`.addin_files_pane_navigate(activate = FALSE)` 默认不切，跟随工作目录不挤走插件）。
+  项目外文件夹引用点名字（及眼睛、卡片 Preview）在抽屉 Files 标签列一层（`data-dir-ref-action = "files-tab"`，插件留在前面）；只有悬停卡片的
+  “Show in Files pane”（文件夹、图片）才动 RStudio 的 Files 面板；Files 标签列不了的（凭据目录、无 `dir_list_protocol`）点名字仍走 Files 面板。
+  项目内文件夹仍开 Project 标签。列表复用 `<id>_file_preview` 的 `op = "list"`（只 stat、≤ 500 项、敏感目录拒绝、敏感文件标记）。
+  门禁 `verify_project_tab.R`；真实 RStudio 用例 `case_folder_reveal.R`（窄 Viewer 里抽屉是覆盖模式会盖住回复，用例点完名字先关抽屉）。
+- **抽屉按标签的默认宽度（0.5.8.9051，`srcjs/inspector.tsx`）**：Activity/Context/MCP/Performance 360 px（`INSPECTOR_WIDTH`），Project 320 px（`PROJECT_WIDTH`），
+  Files 按 9035 计算，Artifacts `clamp(360px, 45%, 720px)`；push 模式按根宽与侧栏实测（`drawerDefaultWidth()` / `useDrawerRow()`，聊天列 ≥ 480 px、抽屉 ≤ 60%）。
+  拖动只在当前标签这一次打开有效，切标签/关闭重开/双击回默认；抽屉不写 localStorage，挂载时删旧键 `aui-panel-width:v1:inspector` / `inspector-wide`。
+  push 模式宽度变化统一 180 ms 过渡（拖动与 reduced-motion 不过渡）。门禁 `verify_drawer_tab_widths.R`、`verify_panel_resize.R`。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
