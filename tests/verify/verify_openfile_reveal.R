@@ -181,6 +181,10 @@ main <- function() {
   check("only R and Rscript expose console actions", isTRUE(value(
     "document.querySelectorAll('#chat [data-run-in-console]').length===2&&[...document.querySelectorAll('#chat .aui-code-header-language')].some(e=>e.textContent==='markdown')"
   )))
+  # 0.5.8.9043: the tool card's Open button sits in its title row (no separate path row).
+  check("tool path button is in the card's title row", isTRUE(value(
+    "(()=>{const b=document.querySelector(\"#chat [data-open-file='R/server.R']\");return !!b&&!!b.closest('[data-slot=tool-fallback-header-row]')&&!document.querySelector('#chat .aui-tool-file-path')})()"
+  )))
   click("#chat [data-open-file='R/server.R']")
   check("tool path reaches current-thread callback", wait_for(probe(
     "p.chat.opened.length===2&&p.chat.opened[1].path==='R/server.R'&&p.chat.opened[1].thread===p.chat.messages[0].thread"

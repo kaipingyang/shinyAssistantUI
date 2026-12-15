@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9043
+
+- **文件类工具卡（Write、Edit、MultiEdit、NotebookEdit、Read 等）不再单独一行显示路径**。原来卡片上方有一行 “↗ 完整路径 👁”，下面才是标题 “Write(rewrite.R) +150 19s >”，两行讲的是同一个文件。现在 “Open in RStudio” 与眼睛（Preview）两个图标按钮放进标题行，在 +N / 耗时与展开箭头之间；完整路径是标题里文件名的悬停提示，点文件名与原来点链接一样打开文件。两个按钮不在展开按钮里面（避免按钮嵌套），点它们不会展开或收起卡片；展开箭头是第二个触发器（不进 Tab 顺序）。窄宽度下文件名先 `truncate`，按钮、+N 与耗时 `shrink-0`、不换行。审批中与失败的卡片同样处理，审批区不变。aria-label 与 `data-open-file`、`data-slot=aui_file_preview_button` 不变。
+  - 眼睛的条件不变（后端已确认的文件、有项目、非敏感路径），条件抽成 `usePreviewableFile()`（`file-preview-ui.tsx`），`PreviewFileButton` 与工具卡共用。
+  - 图片（png/jpg/jpeg/gif/webp/svg）在可预览时按 0.5.8.9040 的规则改走预览：不显示 Open 按钮，点文件名打开 Files 预览（RStudio 编辑器拒绝二进制文件）；不可预览时仍按原来的方式打开。
+  - NotebookEdit 的 `notebook_path` 也算文件路径（`toolFilePath()`），标题显示 notebook 文件名（`toolCallSummary()`）。
+- 测试：`srcjs/tool-card-file-inline.test.tsx`；门禁 `verify_tool_card_fixes.R`（完整路径改查文件名的 title；420 px 与 1200 px 下按钮与标题同一行；夹具开启文件确认与预览，点 Open / 文件名 / 眼睛都不切换展开）；`verify_openfile_reveal.R`、`verify_file_preview.R` 选择器不变，各加一项“按钮在标题行里”的检查。
+
 # shinyAssistantUI 0.5.8.9042
 
 - **大会话的删除与历史兜底不再卡住插件主循环**。Job 主循环一卡，Viewer 白屏恢复、心跳、页面服务都会停。此前删除一个没有可用 sidecar 的会话，要先在主线程跑一遍 ClaudeAgentSDK 全量解析收集 tool_use id（84 MB 转录卡 22 s，149 MB 卡 45 s）。
