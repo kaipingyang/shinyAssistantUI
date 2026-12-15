@@ -327,7 +327,9 @@ export const InspectorDrawer: FC<{
           current={() => panelRef.current?.getBoundingClientRect().width ?? DRAWER_MIN_WIDTH}
           range={drawerRange} onResize={setDragWidth} value={dragWidth} />
       )}
-      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Inspector tabs">
+      {/* 0.5.8.9051: the tabs wrap; at the 320 px default the labels are wider than the
+          drawer and pushed the close button out of view (verify_memory_guard_browser). */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5" role="tablist" aria-label="Inspector tabs">
         {api.available.map((tab) => (
           <button
             key={tab}
@@ -350,7 +352,7 @@ export const InspectorDrawer: FC<{
           aria-label="Close inspector"
           data-slot="aui_inspector_close"
           onClick={api.close}
-          className="text-muted-foreground hover:bg-muted ms-auto rounded-md p-1"
+          className="text-muted-foreground hover:bg-muted ms-auto shrink-0 rounded-md p-1"
         >
           <XIcon className="size-4" />
         </button>

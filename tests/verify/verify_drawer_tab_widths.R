@@ -174,6 +174,9 @@ tab("activity")
 chk("switching to Activity: its 360 px default", near(layout()$drawer, 360), fmt(layout(0)))
 tab("project")
 chk("back on Project: its 320 px default (the drag is gone)", near(layout()$drawer, 320), fmt(layout(0)))
+# At 320 px the tab labels are wider than the drawer; the close button must stay in it.
+close_in_view <- function() isTRUE(ev("(()=>{const d=document.querySelector('[data-slot=aui_inspector]').getBoundingClientRect();const c=document.querySelector('[data-slot=aui_inspector_close]').getBoundingClientRect();const h=document.elementFromPoint(c.left+c.width/2,c.top+c.height/2);return c.left>=d.left&&c.right<=d.right+0.5&&!!h&&!!h.closest('[data-slot=aui_inspector_close]')})()"))
+chk("Project at 320 px: the close button is inside the drawer and clickable", close_in_view())
 tab("performance")
 drag(-80)
 chk("Performance dragged to about 440 px", near(layout(0.1)$drawer, 440, 3), fmt(layout(0)))
@@ -217,6 +220,7 @@ chk(sprintf("Files opens at the computed %d px, chat >= 480", files_want), near(
 shot("03-files")
 tab("project")
 chk("Project after Files: 320 px", near(layout()$drawer, 320), fmt(layout(0)))
+chk("with the Files tab too: the close button is inside the drawer", close_in_view())
 
 # ── overlay ──────────────────────────────────────────────────────────────────
 size(760, 760)

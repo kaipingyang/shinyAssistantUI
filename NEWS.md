@@ -4,6 +4,7 @@
   - 原来 Project 与 Artifacts/Files 共用 45% 的宽档和 localStorage 键 `inspector-wide`：1270 px、侧栏 240 px 时默认就是 572 px（聊天列只剩 459 px），拖过的宽度长期沿用；状态标签共用键 `inspector`。
   - 拖出的宽度只在当前标签、这一次打开期间有效：切换标签、关掉再打开、双击分隔条都回到该标签的默认宽度。抽屉不再写 localStorage，旧键 `aui-panel-width:v1:inspector` / `inspector-wide` 在挂载时删除（`clearPanelWidth()`）；侧栏宽度仍记住。
   - 宽度变化在 push 模式下统一 180 ms 过渡（原来只有 Files），拖动时与 `prefers-reduced-motion` 下不过渡。
+  - 抽屉标签栏可以换行，关闭按钮不收缩：320 px 时五个标签（Activity、Context、MCP、Performance、Project）已比抽屉宽（344 px），关闭按钮被挤到窗口外、点不到（合并检查时 `verify_memory_guard_browser.R` 发现；900 px 窗口实测关闭按钮在 x = 901–925）。`verify_drawer_tab_widths.R` 新增检查：Project 320 px、加上 Files 标签后，关闭按钮都在抽屉内且能点中。
 - 测试：`srcjs/drawer-tab-widths.test.tsx`；`files-preview-width.test.tsx` 更新；门禁新增 `tests/verify/verify_drawer_tab_widths.R`（真实插件页面、临时 HOME），`verify_panel_resize.R`、`verify_project_tab.R` 按新规则更新。
 
 # shinyAssistantUI 0.5.8.9050
