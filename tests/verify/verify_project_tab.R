@@ -236,8 +236,11 @@ chk("Show more shows 1,000 left", waitf("document.querySelector('[data-slot=aui_
     ev("document.querySelector('[data-slot=aui_project_more]')?.innerText") %||% "")
 click_sel("[data-slot=aui_project_more]")
 chk("second page loaded", waitf("!document.querySelector('[data-slot=aui_project_more]')&&+document.querySelector('[data-slot=aui_project_tree]').dataset.rows>3000", 10))
-ev("(()=>{const b=document.querySelector('[data-slot=aui_project_body]');b.scrollTop=b.scrollHeight;return true})()")
-chk("scrolled to the end: f2999 rendered", waitrow("big/f2999.txt", 5))
+# Scroll to the bottom on every poll: the second page's rows can grow the tree after a single
+# scroll, and reveal() steps from the top and cannot reach the end of a 3000-row folder.
+chk("scrolled to the end: f2999 rendered",
+    waitf(sprintf("(()=>{const b=document.querySelector('[data-slot=aui_project_body]');b.scrollTop=b.scrollHeight;return !!document.querySelector(%s)})()",
+                  q(row("big/f2999.txt"))), 10))
 chk("still windowed after paging", isTRUE(ev("document.querySelectorAll('[data-slot=aui_project_row]').length<100")))
 more_req <- Filter(function(x) identical(x$path, "big") && identical(x$cursor, 2000L), probe()$lists)
 chk("Show more asks with cursor 2000", length(more_req) == 1L)
@@ -332,6 +335,11 @@ send("FILE_TURN")
 chk("the turn finishes", waitf("document.querySelector('[data-slot=aui_thread-viewport]')?.innerText.includes('FILE_TURN_DONE')", 60) &&
       waitf("!document.querySelector('.aui-composer-cancel:not([disabled])')", 15))
 chk("helpers.R shows without Refresh", waitrow("R/helpers.R", 10))
+# The page sends one request per changed folder; helpers.R can show (R reloaded) before R has
+# answered the root request. Wait for both, then settle so that an extra folder would still show.
+turn_paths_now <- function() unique(vapply(probe()$lists[-seq_len(turn_before)], function(x) as.character(x$path), character(1)))
+waitf_r <- function(f, secs = 10) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(f())) return(TRUE); Sys.sleep(0.2) }; FALSE }
+waitf_r(function() all(c("R", "") %in% turn_paths_now()), 10); Sys.sleep(1)
 turn_lists <- probe()$lists[-seq_len(turn_before)]
 turn_paths <- unique(vapply(turn_lists, function(x) as.character(x$path), character(1)))
 chk("only the changed folders reloaded (R, and root for www)", setequal(turn_paths, c("R", "")), paste(turn_paths, collapse = ","))
