@@ -1,7 +1,7 @@
 # shinyAssistantUI 0.5.8.9038
 
 - **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。
-  - 路径中间省略在首次绘制前就算好：`useMiddleEllipsis()` 在 `useLayoutEffect` 里同步测一次内容宽度（与 ResizeObserver 的 contentRect 同一口径）；原来只等 ResizeObserver 的首次回调，其中的 setState 在绘制之后才渲染，新行第一帧显示末尾截断的路径。同一张卡的所有行共用一个 ResizeObserver（`WidthWatchContext`），之后只在宽度变化时重新测量。文字本身仍有 `truncate` 兜底，不会撑开或换行。
+  - 路径中间省略在首次绘制前就算好：`useMiddleEllipsis()` 在 `useLayoutEffect` 里同步测一次内容宽度（与 ResizeObserver 的 contentRect 同一口径）；原来只等 ResizeObserver 的首次回调，其中的 setState 在绘制之后才渲染，新行第一帧显示原路径、第二帧才换成省略后的（窄宽度实测 f1 `R/utils.R` → f2 `…/utils.R`）。同一张卡的所有行共用一个 ResizeObserver（`WidthWatchContext`），之后只在宽度变化时重新测量。文字本身仍有 `truncate` 兜底，不会撑开或换行。
 - 测试：`srcjs/file-preview-ui.test.tsx`；门禁 `verify_turn_files.R` 在 1440 px 和一个让新行需要缩短的窄宽度下，点击前后逐帧记录（点击前 + 10 帧）卡片顶部、`scrollTop` 和新行文字/宽度。
 
 # shinyAssistantUI 0.5.8.9035
