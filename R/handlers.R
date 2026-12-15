@@ -371,7 +371,7 @@
 
 .read_claude_session_map <- function(path) {
   if (!file.exists(path)) return(list())
-  value <- tryCatch(readRDS(path), error = function(e) list())
+  value <- tryCatch(.aui_timed("read_session_map", readRDS(path)), error = function(e) list())
   if (is.list(value)) value else list()
 }
 
@@ -382,8 +382,8 @@
     path, ".tmp-", Sys.getpid(), "-", sample.int(.Machine$integer.max, 1L)
   )
   on.exit(unlink(temporary), add = TRUE)
-  saveRDS(value, temporary)
-  if (!file.rename(temporary, path)) {
+  .aui_timed("save_rds", saveRDS(value, temporary))
+  if (!.aui_timed("rename_rds", file.rename(temporary, path))) {
     stop("Could not atomically replace session map: ", path, call. = FALSE)
   }
   invisible(value)
@@ -427,7 +427,8 @@
 }
 .read_tool_decisions <- function(path) {
   if (is.null(path) || !nzchar(path %||% "") || !file.exists(path)) return(list())
-  tryCatch({ v <- readRDS(path); if (is.list(v)) v else list() }, error = function(e) list())
+  tryCatch({ v <- .aui_timed("read_tool_decisions", readRDS(path)); if (is.list(v)) v else list() },
+           error = function(e) list())
 }
 .record_tool_decision <- function(path, tool_call_id, decision) {
   if (is.null(path) || is.null(tool_call_id) || !nzchar(tool_call_id %||% "")) return(invisible(NULL))
@@ -458,7 +459,7 @@
 .read_tool_metadata <- function(path) {
   if (is.null(path) || !nzchar(path %||% "") || !file.exists(path)) return(list())
   tryCatch({
-    value <- readRDS(path)
+    value <- .aui_timed("read_tool_metadata", readRDS(path))
     if (is.list(value)) value else list()
   }, error = function(e) list())
 }
@@ -3120,7 +3121,7 @@ make_ellmer_session_loader <- function(store) {
 
       attempt_count <<- attempt_count + 1
       snapshot <- tryCatch(
-        read_snapshot(thread_id, session_id, project) %||% list(),
+        .aui_timed("reconcile_read", read_snapshot(thread_id, session_id, project)) %||% list(),
         error = function(error) error
       )
       if (inherits(snapshot, "error")) {
@@ -3162,7 +3163,7 @@ make_ellmer_session_loader <- function(store) {
           }
           revision <- as.integer(state$revision %||% 0L) + 1L
           publish_error <- tryCatch({
-            publish(thread_id, snapshot, revision, after_run_id)
+            .aui_timed("reconcile_publish", publish(thread_id, snapshot, revision, after_run_id))
             NULL
           }, error = function(error) error)
           if (inherits(publish_error, "error")) {
@@ -4240,6 +4241,8 @@ make_claude_handler <- function(options       = NULL,
     }
     invisible(NULL)
   }
+  # 0.5.8.9048: conversations shown by a live page (R/cli-idle-viewing.R).
+  view_registry <- .new_claude_view_registry()
   reap_idle_clients <- function(now = Sys.time()) {
     minutes <- .claude_cli_idle_minutes()
     if (is.na(minutes)) return(invisible(character(0)))
@@ -4257,12 +4260,31 @@ make_claude_handler <- function(options       = NULL,
       }
       idle <- as.numeric(difftime(now, last, units = "mins"))
       if (idle < minutes) next
+      if (.claude_cli_idle_keep_viewed() &&
+          isTRUE(view_registry$viewed(thread_id, minutes, now = as.numeric(now)))) next
+      # What the log names: project folder, title (from the in-memory session
+      # list), the CLI's resident memory. Read before the client is retired.
+      project <- tryCatch(persistent_routes[[thread_id]]$project %||%
+                            consumer_records[[thread_id]]$project, error = function(error) NULL)
+      sid <- tryCatch(as.character(session_map[[thread_id]] %||% read_session_id(thread_id) %||% "")[1L],
+                      error = function(error) "")
+      rss <- tryCatch(.read_process_tree_rss(.claude_client_pid(clients[[thread_id]]))$bytes,
+                      error = function(error) NULL)
+      title <- tryCatch(.claude_cached_session_title(sid), error = function(error) NULL)
       client_activity[[thread_id]] <<- NULL
       retire_threads(thread_id, async = TRUE)
       closed <- c(closed, thread_id)
-      message("[CLAUDE] closed an idle Claude Code process (", round(idle),
-              " min idle); the next message resumes the conversation")
-      emit_handler_diagnostics("cli_idle_close", list(idle_minutes = round(idle)))
+      message(.claude_idle_close_line(project, title, sid, idle, rss, at = now))
+      project_key <- .claude_short_key(project)
+      session_key <- .claude_short_key(sid)
+      emit_handler_diagnostics("cli_idle_close", list(
+        idle_minutes = round(idle), project_key = project_key, session_key = session_key
+      ))
+      log_path <- .aui_stall_state$log_path
+      if (!is.null(log_path)) tryCatch(.claude_bg_log_event(
+        log_path, "cli_idle_close", duration_ms = round(idle * 60000),
+        project_key = project_key, session_key = session_key
+      ), error = function(error) NULL)
     }
     invisible(closed)
   }
@@ -7573,6 +7595,8 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "cleanup") <- cleanup
   # Plan 204 test hooks.
   attr(handler_fn, ".reap_idle_clients") <- reap_idle_clients
+  # 0.5.8.9048: pages report the conversation they show (`.bind_cli_viewing()`).
+  attr(handler_fn, "note_viewing") <- view_registry$note
   attr(handler_fn, ".touch_client") <- function(thread_id, at = Sys.time()) {
     client_activity[[as.character(thread_id)[[1L]]]] <<- at
     invisible(TRUE)

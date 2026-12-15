@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.8.9048
+
+- **主循环卡顿记录**（`R/stall-recorder.R`，仅 Background Job）。可能阻塞主线程的同步调用（git 子进程、session map / tool decisions / tool metadata / 历史 sidecar 的 readRDS 与 saveRDS、转录来源采样、历史索引请求、reconcile 读取与发布、实例文件刷新与安装检查、文件引用确认、Project 标签的 `git check-ignore`、workspace 的 `git diff`）用 `.aui_timed()` / `.aui_stall_enter()` 计时，最近 64 次（固定标签、开始时间、耗时，不含路径或用户内容）放在环形缓冲区。memory guard 已有的 tick 偏差达到 `shinyAssistantUI.stall_threshold_secs`（2 s）时，把缓冲区与仍在进行的调用追加到 `<生命周期日志>.stall`（超过 1 MB 轮换为 `.stall.1`），生命周期日志记一条 `main_loop_stall`（`duration_ms`、`category` = 卡顿窗口内最长的调用）。不新增定时器。
+  - option `shinyAssistantUI.stall_profile = TRUE`：同时运行 `Rprof(event = "elapsed")`，每个 guard tick 重新开始，第一次卡顿时保留为 `<生命周期日志>.stall.prof`，之后停止（每个 Job 一次）。默认 Rprof 按 CPU 时间采样，阻塞等待不会出现。
+  - 起因：2026-12-15 一个 Job 在流式输出时主线程停了约 21 s；RSS 前后不变（不是大块解析），本地与 Pod 复现（同样的两个 90–105 MB 转录并发）都没出现，需要现场数据。
+- **状态行的 Git 分支与 workspace 索引的 HEAD 不再在主线程同步跑 git**。`.addin_git_branch()` / `.addin_git_head()` 用 processx 子进程（只传 argv），最多等 `shinyAssistantUI.git_wait_secs`（0.25 s）；还没结束就先用缓存值（分支：首次为空；HEAD：`NA` = 未知，workspace 索引保留缓存的列表），子进程结束时由 `later::later_fd()` 更新缓存，超过 `shinyAssistantUI.git_timeout_secs`（10 s）杀掉并保留旧值。同一项目同时只有一个子进程。rebuild worker 里同步等到超时。git 命令可用 `shinyAssistantUI.git_command` 指定。
+- **空闲回收不关正在看的对话**（`R/cli-idle-viewing.R`）。页面经 `<id>_page_view`（threadId）、`<id>_page_state`（可见性）、`<id>_page_ping`（心跳）报告；最近 max(60 s, 3 × 心跳周期) 内有心跳、显示着某对话且没有隐藏满 `cli_idle_minutes` 的页面，它的 CLI 即使空闲超时也保留。其余对话照旧回收。`shinyAssistantUI.cli_idle_keep_viewed = FALSE` 关掉这个豁免。
+- **回收日志写明对话**：`[CLAUDE] 11:23 closed the idle Claude Code process for "MY_PROJECT · Beta branch deploy…" (31 min idle, 180 MB). The next message resumes it.`（项目文件夹名、对话标题最多 40 字符、空闲分钟数、CLI 进程树 RSS；标题取内存里的会话列表，没有时用会话 id 前 8 位；RSS 读不到时省略）。生命周期日志新增 `cli_idle_close` 行，诊断 `cli_idle_close` 新增 `projectKey` / `sessionKey`（项目路径与会话 id 的 32 位哈希，不写标题）。
+- 测试：`tests/testthat/test-stall-recorder.R`、`test-git-async.R`（假 git `sleep 10` 时主循环心跳间隔 ≤ 1 s、缓存值、超时）、`test-cli-idle-viewing.R`；门禁 `verify_main_loop_nonblocking.R` 新增 `git_branch_slow_git_10s` 与 `stall_log_names_blocking_call`。
+
 # shinyAssistantUI 0.5.8.9046
 
 - **回复里的文件夹路径也能点开**。行内代码里以 `/` 结尾的路径（`R/`、`~/pwb_runs/home_swap/old_20261215T104442Z/`），或绝对路径 / `~/` 开头、末段没有扩展名的路径（`/tmp/build`、`~/.config`），作为文件夹候选（`parseDirRef()`，`srcjs/helpers.ts`）。正文不识别；相对路径必须以 `/` 结尾，所以 `and/or`、`1.5`、`e.g` 不受影响；通配符、`$`、`..`、`//`、URL 与单独的 `/`、`./` 都不算。

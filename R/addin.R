@@ -879,6 +879,8 @@
         network = if (!is.null(network_binding)) network_binding$stats else NULL
       )
     }
+    # 0.5.8.9048: idle CLI reclaim keeps the conversation this page shows.
+    if (is_claude) tryCatch(.bind_cli_viewing(handler, session, "chat_input"), error = function(e) NULL)
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.
     ui_addons$connectionRecovery <- list(version = 1L)
@@ -1635,7 +1637,8 @@
                                  reason = NULL, exit_code = NULL, signal = NULL,
                                  attempt = NULL, next_secs = NULL,
                                  open_sessions = NULL, category = NULL,
-                                 last_refresh = NULL) {
+                                 last_refresh = NULL, project_key = NULL,
+                                 session_key = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1672,7 +1675,10 @@
       # result or disable category; a vanished Job's last instance refresh.
       open_sessions = open_sessions,
       category = category,
-      last_refresh = last_refresh
+      last_refresh = last_refresh,
+      # 0.5.8.9048: cli_idle_close names the conversation by hashes only.
+      project_key = project_key,
+      session_key = session_key
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -2035,6 +2041,12 @@
       package_watch = package_watch
     ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
+    # 0.5.8.9048: main-loop stalls of 2 s or more go to `<log>.stall`
+    # (R/stall-recorder.R) plus a `main_loop_stall` row in this log.
+    tryCatch(.aui_stall_configure(log_path, on_stall = function(duration_ms, category) {
+      .claude_bg_log_event(log_path, "main_loop_stall", mode = mode, port = port,
+                           duration_ms = duration_ms, category = category)
+    }), error = function(e) NULL)
     # Plan 204: what addin_status() reads; refreshed every minute, removed at exit.
     stop_instance <- .aui_instance_start_writer(.aui_instance_path(log_path), list(
       version = 1L, pid = Sys.getpid(), start_token = .aui_process_token(Sys.getpid()),

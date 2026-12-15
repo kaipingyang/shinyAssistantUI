@@ -147,6 +147,8 @@
 }
 
 .claude_history_source <- function(path) {
+  token <- .aui_stall_enter("history_source")
+  on.exit(.aui_stall_leave(token), add = TRUE)
   path <- normalizePath(path, winslash = "/", mustWork = TRUE)
   info <- file.info(path)
   if (is.na(info$size) || info$size < 0) stop("Claude transcript is unavailable")
@@ -579,7 +581,7 @@
 
 .read_history_sidecar <- function(sidecar) {
   if (!file.exists(sidecar)) return(NULL)
-  tryCatch(readRDS(sidecar), error = function(error) NULL)
+  tryCatch(.aui_timed("read_history_sidecar", readRDS(sidecar)), error = function(error) NULL)
 }
 
 # Returns the index for the current transcript: the cached sidecar when it is
@@ -747,6 +749,8 @@
 .request_claude_history_index <- function(
     path, cache_root = .claude_history_cache_root(), sdk_version = NULL,
     background = TRUE, cached = NULL) {
+  token <- .aui_stall_enter("history_index_request")
+  on.exit(.aui_stall_leave(token), add = TRUE)
   sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
   source <- .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)

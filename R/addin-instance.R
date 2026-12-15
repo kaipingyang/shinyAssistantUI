@@ -174,9 +174,9 @@
   state$active <- TRUE
   tick <- function() {
     if (!isTRUE(state$active)) return(invisible(NULL))
-    .aui_instance_write_json(path, .aui_instance_record(info))
+    .aui_timed("instance_refresh", .aui_instance_write_json(path, .aui_instance_record(info)))
     # Plan 210: the package watch rides on this timer.
-    if (is.function(on_tick)) tryCatch(on_tick(), error = function(e) NULL)
+    if (is.function(on_tick)) tryCatch(.aui_timed("package_watch", on_tick()), error = function(e) NULL)
     schedule(tick, interval)
     invisible(NULL)
   }
