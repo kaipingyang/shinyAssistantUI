@@ -132,12 +132,19 @@ const OpenInRStudio: FC<{ path: string; line?: number; label?: string; className
   );
 };
 
-/** Eye button beside a tool card's file path; only for file references the backend confirmed. */
-export const PreviewFileButton: FC<{ path: string; change?: FileChange }> = ({ path, change }) => {
+/** Whether the Files tab can preview `path`: the backend confirmed it (the eye's condition). */
+export function usePreviewableFile(path: string): boolean {
   const api = useFilePreview();
   const { onOpenFile, fileReferences } = useShinyConfig();
   const confirmed = useResolvedFileReference(api?.enabled && onOpenFile ? fileReferences : undefined, path);
-  if (!api?.enabled || !confirmed || !api.project || isSensitivePath(confirmed)) return null;
+  return !!(api?.enabled && confirmed && api.project && !isSensitivePath(confirmed));
+}
+
+/** Eye button beside a tool card's file path; only for file references the backend confirmed. */
+export const PreviewFileButton: FC<{ path: string; change?: FileChange }> = ({ path, change }) => {
+  const api = useFilePreview();
+  const previewable = usePreviewableFile(path);
+  if (!api || !previewable) return null;
   return (
     <button type="button" data-slot="aui_file_preview_button" aria-label={`Preview ${path}`} title={`Preview ${path}`}
       onClick={() => api.open(path, { change })}

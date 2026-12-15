@@ -712,7 +712,7 @@ export function toolCallSummary(
   }
   const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-  const file = str(a.file_path) ?? str(a.path);
+  const file = str(a.file_path) ?? str(a.notebook_path) ?? str(a.path);
   if (file) return clipSummary(basename(file));
 
   const primary =

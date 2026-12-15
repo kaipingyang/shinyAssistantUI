@@ -307,11 +307,16 @@ function ToolFallbackDuration({
   );
 }
 
+/** 0.5.8.9043: the file a tool card works on, shown in its title (name opens it). */
+export type ToolHeaderFile = { path: string; onOpen: () => void };
+
 function ToolFallbackTrigger({
   toolName,
   status,
   timing,
   header,
+  file,
+  actions,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
@@ -319,6 +324,10 @@ function ToolFallbackTrigger({
   status?: ToolCallMessagePartStatus;
   timing?: ToolCallMessagePart["timing"];
   header?: ToolHeader;
+  /** The args show this file's name; its title is the full path and a click opens it. */
+  file?: ToolHeaderFile;
+  /** Buttons after the summary / duration and before the chevron, outside the toggle button. */
+  actions?: React.ReactNode;
 }) {
   const statusType = status?.type ?? "complete";
   const isRunning = statusType === "running";
@@ -334,7 +343,14 @@ function ToolFallbackTrigger({
       ? isAgent ? "Agent working" : "Running tool"
       : "Used tool";
 
-  return (
+  const chevronClass = cn(
+    "aui-tool-fallback-trigger-chevron size-4 shrink-0",
+    "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+    "-rotate-90",
+    "group-data-open/trigger:rotate-0",
+    "group-data-panel-open/trigger:rotate-0",
+  );
+  const trigger = (
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
       data-status={statusType}
@@ -369,7 +385,7 @@ function ToolFallbackTrigger({
           isCancelled && "text-muted-foreground line-through",
         )}
       >
-        {header ? <ToolHeaderText header={header} /> : (
+        {header ? <ToolHeaderText header={header} file={file} /> : (
           <span>
             {label}: <b>{toolName}</b>
           </span>
@@ -396,30 +412,48 @@ function ToolFallbackTrigger({
           {header.summary.text}
         </span>
       )}
-      <ToolFallbackDuration timing={timing} running={isRunning} />
-      <ChevronDownIcon
-        data-slot="tool-fallback-trigger-chevron"
-        className={cn(
-          "aui-tool-fallback-trigger-chevron size-4 shrink-0",
-          "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
-          "-rotate-90",
-          "group-data-open/trigger:rotate-0",
-          "group-data-panel-open/trigger:rotate-0",
-        )}
-      />
+      <ToolFallbackDuration timing={timing} running={isRunning} className="shrink-0" />
+      {actions ? null : <ChevronDownIcon data-slot="tool-fallback-trigger-chevron" className={chevronClass} />}
     </CollapsibleTrigger>
+  );
+  if (!actions) return trigger;
+  // 0.5.8.9043: buttons can't nest in the toggle button, so the row is
+  // [toggle: tile, title, summary, duration] [actions] [chevron toggle].
+  // The chevron is a second trigger, kept out of the tab order (the first one is the control).
+  return (
+    <div data-slot="tool-fallback-header-row" className="flex w-fit max-w-full min-w-0 flex-nowrap items-center gap-1.5">
+      {trigger}
+      <span data-slot="tool-file-actions" className="inline-flex shrink-0 items-center gap-1"
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}>
+        {actions}
+      </span>
+      <CollapsibleTrigger
+        data-slot="tool-fallback-chevron-trigger"
+        aria-hidden="true"
+        tabIndex={-1}
+        className="group/trigger text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center py-1"
+      >
+        <ChevronDownIcon data-slot="tool-fallback-trigger-chevron" className={chevronClass} />
+      </CollapsibleTrigger>
+    </div>
   );
 }
 
-function ToolHeaderText({ header }: { header: ToolHeader }) {
+function ToolHeaderText({ header, file }: { header: ToolHeader; file?: ToolHeaderFile }) {
   return (
     <span data-slot="tool-fallback-title" className="flex min-w-0 items-baseline">
       <span data-slot="tool-fallback-name" className="text-foreground shrink-0 font-semibold">{header.name}</span>
       {header.args ? (
         <span
           data-slot="tool-fallback-args"
-          title={header.args}
-          className="text-muted-foreground min-w-0 truncate font-mono text-[0.85em]"
+          title={file ? file.path : header.args}
+          data-tool-file={file ? file.path : undefined}
+          onClick={file ? (event) => { event.stopPropagation(); event.preventDefault(); file.onOpen(); } : undefined}
+          className={cn(
+            "text-muted-foreground min-w-0 truncate font-mono text-[0.85em]",
+            file && "cursor-pointer hover:text-foreground hover:underline",
+          )}
         >
           ({header.args})
         </span>

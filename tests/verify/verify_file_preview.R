@@ -209,6 +209,8 @@ shot("01-wide-turn-card")
 # Eye on the Read card opens the Files tab with numbered lines and highlighted edits.
 expand_tools(); Sys.sleep(0.5); expand_tools(); Sys.sleep(0.5)
 chk("the eye shows for app.R", waitf(sprintf("!!document.querySelector(%s)", q(eye(app_r))), 15))
+# 0.5.8.9043: the eye and Open in RStudio sit in the tool card's title row.
+chk("the eye and Open share the card's title row", isTRUE(ev(sprintf("(()=>{const e=document.querySelector(%s);const r=e?.closest('[data-slot=tool-fallback-header-row]');return !!r&&!!r.querySelector('[data-open-file]')&&!document.querySelector('.aui-tool-file-path')})()", q(eye(app_r))))))
 chk("eye for the outside-project file (Workspace)", isTRUE(ev(sprintf("!!document.querySelector(%s)", q(eye(outside))))))
 chk("click the eye", click_sel(eye(app_r)))
 chk("Files tab opens", waitf(files_tab_on, 10))

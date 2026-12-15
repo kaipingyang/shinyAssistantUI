@@ -26,13 +26,29 @@ handler <- function(message, on_chunk, on_done, on_tool_call, on_tool_result, ..
   on_done()
 }
 
+# 0.5.8.9043: the width follows the window (capped at 1200 px) so the gate can check
+# the title row at 420 px and 1200 px. tempdir() is the project, so the backend
+# confirms the file and the Preview eye shows next to Open in RStudio.
 ui <- assistantUIPage(
-  div(style = "width: 660px;", assistantUIOutput("chat", height = "82vh"))
+  div(style = "width: 100%; max-width: 1200px;", assistantUIOutput("chat", height = "82vh")),
+  div(style = "display:none", textOutput("opened"))
 )
 server <- function(input, output, session) {
+  opened <- reactiveVal(character())
+  output$opened <- renderText(paste(opened(), collapse = "\n"))
+  outputOptions(output, "opened", suspendWhenHidden = FALSE)
   # OPT-009: the file-path button renders only when the host can open files
   # (by design); the fixture records the request instead of opening anything.
-  assistantUIServer("chat", handler = handler,
-                    on_open_file = function(path, line = NULL, ...) invisible(TRUE))
+  assistantUIServer("chat", handler = handler, working_dir = normalizePath(tempdir()),
+                    on_open_file = function(path, line = NULL, ...) {
+                      opened(c(isolate(opened()), path))
+                      invisible(TRUE)
+                    },
+                    file_reference_resolver = function(path, thread_id = NULL, project = NULL, ...) {
+                      if (file.exists(path)) normalizePath(path) else NULL
+                    },
+                    file_preview_reader = function(path, thread_id = NULL, project = NULL, ...) {
+                      shinyAssistantUI:::.file_preview_read(path, if (is.null(project)) normalizePath(tempdir()) else project)
+                    })
 }
 shinyApp(ui, server)

@@ -3,8 +3,8 @@
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
-import { PreviewFileButton } from "@/components/assistant-ui/file-preview-ui";
-import { PREVIEW_TOOLS, fileChangesFromParts } from "@/file-preview";
+import { PreviewFileButton, useFilePreview, usePreviewableFile } from "@/components/assistant-ui/file-preview-ui";
+import { fileChangesFromParts, toolFilePath } from "@/file-preview";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
 import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
@@ -52,6 +52,9 @@ const parseArgsObject = (text: string | null): Record<string, unknown> | undefin
     return undefined;
   }
 };
+
+// Images the Files tab shows (R `.file_preview_image_types`; helpers' isPreviewImagePath in 0.5.8.9040).
+const TOOL_IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
 
 // annotations.icon(lucide 名)→ 组件,对齐 v0.1.0 的 per-tool 图标。
 const TOOL_ICONS: Record<string, LucideIcon> = {
@@ -226,13 +229,8 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     return computeToolDepth(toolCallId, scoped);
   })();
 
-  const fileArg = args as { file_path?: unknown; path?: unknown } | undefined;
-  const filePath =
-    typeof fileArg?.file_path === "string" && fileArg.file_path
-      ? fileArg.file_path
-      : typeof fileArg?.path === "string" && fileArg.path
-        ? fileArg.path
-        : undefined;
+  // file_path, then notebook_path (0.5.8.9043: NotebookEdit), then path.
+  const filePath = toolFilePath(args) ?? undefined;
 
   const decide = (approved: boolean, opts?: ToolDecideOpts) => {
     // Persist before dispatch: the message update can remount this card.
@@ -266,6 +264,7 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approvalBody?: ReactNode }) {
   const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
   const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
+  const filePreview = useFilePreview();
   const {
     toolName, displayArgs, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, depth, open, setOpen,
@@ -295,6 +294,40 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     result.toolCallId === `${card.toolCallId}::full`
     ? result
     : undefined;
+  // 0.5.8.9043: the file's Open / Preview buttons sit in the title row (the separate
+  // path row is gone); the full path is the name's tooltip and clicking the name opens it.
+  // An image the Files tab can show previews instead (RStudio's editor refuses binary
+  // files; same rule as the inline references in 0.5.8.9040).
+  const previewable = usePreviewableFile(filePath ?? "");
+  const imagePreview = !!filePath && previewable && TOOL_IMAGE_EXT.test(filePath);
+  const headerFile = filePath && onOpenFile ? {
+    path: filePath,
+    onOpen: imagePreview
+      ? () => filePreview?.open(filePath, previewChange ? { change: previewChange } : {})
+      : () => openFile(filePath),
+  } : undefined;
+  const fileActions = headerFile ? (
+    <>
+      {!imagePreview && (
+        <button
+          type="button"
+          data-open-file={filePath}
+          data-file-open-state={opening ? "opening" : failed ? "failed" : "idle"}
+          aria-busy={opening}
+          aria-label={opening ? `Opening ${filePath}` : failed ? `Could not open ${filePath}. Retry` : `Open ${filePath} in RStudio`}
+          title={opening ? `Opening ${filePath}…` : failed ? `Could not open ${filePath}. Click to retry.` : `Open ${filePath} in RStudio`}
+          onClick={(event) => { event.stopPropagation(); openFile(filePath!); }}
+          className={"border-border bg-background hover:text-foreground hover:border-[var(--aui-link-color)] inline-flex h-[22px] w-6 shrink-0 items-center justify-center rounded-md border transition-colors " +
+            (failed ? "text-destructive" : "text-muted-foreground")}
+        >
+          {opening
+            ? <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />
+            : <ExternalLinkIcon aria-hidden="true" className="size-3.5" />}
+        </button>
+      )}
+      <PreviewFileButton path={filePath!} change={previewChange} />
+    </>
+  ) : undefined;
   const nearViewport = useNearViewport(rootRef, !!(lazyArgsDescriptor || fullResultDescriptor));
   const lazyArgs = useLazyFullText(lazyFullText, lazyArgsDescriptor, open && nearViewport);
   const fullResult = useLazyFullText(lazyFullText, fullResultDescriptor, open && nearViewport);
@@ -480,7 +513,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       // 0.5.8.9005: indentation and the rails are drawn in CSS from --aui-tool-depth.
       style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
     >
-      {(isServerTool || ToolIcon || (filePath && onOpenFile)) && (
+      {(isServerTool || ToolIcon) && (
         <div className="mb-1 flex items-center gap-1.5">
           {ToolIcon && <ToolIcon className="text-muted-foreground size-3.5 shrink-0" data-tool-icon={iconName} />}
           {isServerTool && (
@@ -491,31 +524,11 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
               🌐 server tool
             </span>
           )}
-          {filePath && onOpenFile && (
-            <button
-              type="button"
-              data-open-file={filePath}
-              data-file-open-state={opening ? "opening" : failed ? "failed" : "idle"}
-              aria-busy={opening}
-              aria-label={opening ? `Opening ${filePath}` : failed ? `Could not open ${filePath}. Retry` : `Open ${filePath} in RStudio`}
-              title={opening ? `Opening ${filePath}…` : failed ? `Could not open ${filePath}. Click to retry.` : `Open ${filePath} in RStudio`}
-              onClick={() => openFile(filePath)}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-[11px] transition-colors"
-            >
-              {opening ? (
-                <><LoaderCircleIcon aria-hidden="true" className="size-3 shrink-0 animate-spin" /><span>Opening…</span></>
-              ) : (
-                <><ExternalLinkIcon className="size-3 shrink-0" /><span className="aui-tool-file-path break-all text-start">{filePath}</span></>
-              )}
-            </button>
-          )}
-          {filePath && onOpenFile && PREVIEW_TOOLS.has(toolName) && (
-            <PreviewFileButton path={filePath} change={previewChange} />
-          )}
         </div>
       )}
       <ToolFallback.Root open={open} onOpenChange={setOpen}>
-        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header} />
+        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header}
+          file={headerFile} actions={fileActions} />
         <ToolFallback.Content>
           {lazyArgsDescriptor && argsPending && (
             <p
