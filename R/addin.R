@@ -352,7 +352,10 @@
     )
   } else NULL
   # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
-  network_watch <- if (!is.null(viewer_restore)) .new_network_watch() else NULL
+  # 0.5.8.9039: storage key fixed per addin mode and user (see .network_watch_key()).
+  network_watch <- if (!is.null(viewer_restore))
+    .new_network_watch(mode = paste(backend, if (isTRUE(workspace)) "workspace" else "chat", sep = "-"))
+  else NULL
   # Plan 210: package-change events go to diagnostics too.
   if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
     package_watch$set_emit(diagnostics_service$emit)
