@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFileReferenceClient, type FileReferenceRequest, type FileReferenceView } from "@/file-reference";
 import { MarkdownText } from "./markdown-text";
+import { FilePreviewContext, type FilePreviewApi } from "./file-preview-ui";
 
 const fixture = vi.hoisted(() => ({
   text: "R/", block: false, dirs: true, open: vi.fn(), reveal: vi.fn(), showProject: vi.fn(),
@@ -37,12 +38,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(reply: Record<string, unknown>) {
+function mount(reply: Record<string, unknown>, api?: Partial<FilePreviewApi>) {
   vi.useFakeTimers();
   const requests: FileReferenceRequest[] = [];
   const client = createFileReferenceClient((request) => requests.push(request));
   fixture.references = { client, threadId: "t", project: "/project", candidate: (path) => path };
-  const view = render(<MarkdownText />);
+  const ui = () => api
+    ? <FilePreviewContext.Provider value={{ enabled: true, project: "/project", open: () => {}, ...api } as FilePreviewApi}><MarkdownText /></FilePreviewContext.Provider>
+    : <MarkdownText />;
+  const view = render(ui());
   const code = () => view.container.querySelector("code")!;
   expect(code().getAttribute("role")).toBeNull();
   expect(code().className).toContain("bg-muted");
@@ -50,7 +54,7 @@ function mount(reply: Record<string, unknown>) {
   expect(requests[0]?.paths).toEqual([fixture.text]);
   act(() => client.accept({ version: 1, requestId: requests[0].requestId, threadId: "t",
     files: [{ path: fixture.text, ...reply }] }));
-  return { view, code, requests };
+  return { view, code, requests, ui };
 }
 
 describe("inline folder references", () => {
@@ -123,5 +127,76 @@ describe("inline folder references", () => {
     render(<MarkdownText />);
     act(() => vi.advanceTimersByTime(30));
     expect(requests).toHaveLength(0);
+  });
+});
+
+// 0.5.8.9050: folders get the same eye as files (and "Preview" in the hover card).
+describe("folder reference eye", () => {
+  const withRoot = (view: ReturnType<typeof render>) => {
+    const root = document.createElement("div");
+    root.className = "aui-root";
+    document.body.appendChild(root);
+    root.appendChild(view.container);
+    return root;
+  };
+  it("a project folder's eye opens the Project tab at it, like its name", () => {
+    const { view } = mount({ resolvedPath: "/project/R", kind: "dir", projectPath: "R" }, { openDir: vi.fn() });
+    const eye = view.container.querySelector("[data-slot=aui_dir_ref_eye]")!;
+    expect(eye.getAttribute("aria-label")).toBe("Preview /project/R");
+    expect(eye.querySelector("svg")?.getAttribute("class")).toContain("lucide-eye");
+    fireEvent.click(eye);
+    expect(fixture.showProject).toHaveBeenCalledExactlyOnceWith("R");
+  });
+  it("an outside folder's eye and the card's Preview list it in the Files tab", () => {
+    fixture.text = "/data/outside/";
+    const openDir = vi.fn();
+    const { view, code, ui } = mount({ resolvedPath: "/data/outside", kind: "dir" }, { openDir });
+    fireEvent.click(view.container.querySelector("[data-slot=aui_dir_ref_eye]")!);
+    expect(openDir).toHaveBeenCalledExactlyOnceWith("/data/outside");
+    expect(fixture.reveal).not.toHaveBeenCalled();
+    const root = withRoot(view);
+    view.rerender(ui());
+    act(() => { fireEvent.focus(code()); vi.advanceTimersByTime(10); });
+    const preview = document.querySelector("[data-slot=aui_dir_ref_card_preview]")!;
+    expect(preview.textContent).toContain("Preview");
+    fireEvent.click(preview);
+    expect(openDir).toHaveBeenCalledTimes(2);
+    root.remove();
+  });
+  it("an outside folder's name lists it in the Files tab; only the card moves the Files pane", () => {
+    fixture.text = "/data/outside/";
+    const openDir = vi.fn();
+    const { view, code, ui } = mount({ resolvedPath: "/data/outside", kind: "dir" }, { openDir });
+    expect(code().getAttribute("data-dir-ref-action")).toBe("files-tab");
+    expect(code().getAttribute("aria-label")).toBe("Preview in Files tab: /data/outside");
+    fireEvent.click(code());
+    expect(openDir).toHaveBeenCalledExactlyOnceWith("/data/outside");
+    fireEvent.keyDown(code(), { key: "Enter" });
+    expect(openDir).toHaveBeenCalledTimes(2);
+    expect(fixture.reveal).not.toHaveBeenCalled();
+    const root = withRoot(view);
+    view.rerender(ui());
+    act(() => { fireEvent.focus(code()); vi.advanceTimersByTime(10); });
+    const go = document.querySelector("[data-slot=aui_dir_ref_card_go]")!;
+    expect(go.textContent).toBe("Show in Files pane");
+    fireEvent.click(go);
+    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/data/outside");
+    expect(openDir).toHaveBeenCalledTimes(2);
+    root.remove();
+  });
+  it("a credential folder outside the project still goes to the Files pane", () => {
+    fixture.text = "/data/u/.aws/";
+    const openDir = vi.fn();
+    const { view, code } = mount({ resolvedPath: "/data/u/.aws", kind: "dir" }, { openDir });
+    expect(view.container.querySelector("[data-slot=aui_dir_ref_eye]")).toBeNull();
+    expect(code().getAttribute("data-dir-ref-action")).toBe("files-pane");
+    fireEvent.click(code());
+    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/data/u/.aws");
+    expect(openDir).not.toHaveBeenCalled();
+  });
+  it("no eye for an outside folder when the Files tab cannot list folders", () => {
+    fixture.text = "/data/outside/";
+    const { view } = mount({ resolvedPath: "/data/outside", kind: "dir" }, {});
+    expect(view.container.querySelector("[data-slot=aui_dir_ref_eye]")).toBeNull();
   });
 });

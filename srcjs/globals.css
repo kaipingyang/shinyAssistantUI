@@ -572,6 +572,9 @@
 }
 .aui-root .aui-file-ref-wrap:hover .aui-file-ref-eye,
 .aui-root .aui-file-ref-wrap:focus-within .aui-file-ref-eye { opacity: 1; pointer-events: auto; }
+/* 0.5.8.9050: folder references put the eye after the last line of a wrapped path. */
+.aui-root .aui-ref-eye-anchor { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: middle; }
+.aui-root .aui-ref-eye-anchor > .aui-file-ref-eye { left: 2px; }
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aui-root .aui-activity-sep { display: none; }

@@ -2,6 +2,8 @@
 // the project opens the inspector's Project tab at it; the Project tab only covers the
 // project, so any other folder (or every folder when there is no Project tab) goes to
 // RStudio's Files pane. Null: nothing can show it, so the reference stays plain.
+// 0.5.8.9050: InlineDirRef sends a "files-pane" name click to the Files tab instead
+// when the Files tab can list the folder; the hover card keeps "Show in Files pane".
 import type { DirReference } from "./file-reference";
 
 export type DirReferenceAction =

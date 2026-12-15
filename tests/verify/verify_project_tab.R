@@ -370,8 +370,8 @@ dir_code <- function(path) sprintf("document.querySelector('code[data-dir-ref=%s
 chk("project folder reference is a link (Project tab)", waitf(sprintf(
   "(()=>{const c=%s;return !!c&&c.getAttribute('role')==='button'&&c.dataset.dirRefAction==='project'&&c.className.includes('bg-blue-500/10')&&!!c.querySelector('[data-slot=aui_dir_ref_icon]')})()",
   dir_code("data/d07/")), 15))
-chk("outside folder reference is a link (Files pane)", waitf(sprintf(
-  "(()=>{const c=%s;return !!c&&c.getAttribute('role')==='button'&&c.dataset.dirRefAction==='files-pane'&&c.className.includes('bg-blue-500/10')})()",
+chk("outside folder reference is a link (Files tab)", waitf(sprintf(
+  "(()=>{const c=%s;return !!c&&c.getAttribute('role')==='button'&&c.dataset.dirRefAction==='files-tab'&&c.className.includes('bg-blue-500/10')})()",
   dir_code(paste0(outside_dir, "/"))), 15))
 chk("~/.ssh/ stays gray, and/or stays plain", isTRUE(ev(
   "(()=>{const cs=[...document.querySelectorAll('[data-slot=aui_thread-viewport] code')];const s=cs.find(c=>c.textContent==='~/.ssh/');const p=cs.find(c=>c.textContent==='and/or');return !!s&&s.getAttribute('role')===null&&s.dataset.dirRefCandidate==='~/.ssh/'&&!!p&&!p.hasAttribute('data-dir-ref-candidate')&&!p.hasAttribute('data-dir-ref')})()")))
@@ -385,10 +385,22 @@ chk("the tree is unfolded and scrolled to data/d07", waitf(sprintf(
 chk("data/d07 children listed", waitrow("data/d07/row000.csv", 10))
 chk("the project folder did not go to the Files pane", length(probe()$panes) == 0L)
 shot("05-dir-ref-project")
+# 0.5.8.9050: the outside folder's name lists it in the Files tab; RStudio's Files pane
+# moves only from the hover card's "Show in Files pane".
 ev(sprintf("%s.click(); true", dir_code(paste0(outside_dir, "/"))))
-chk("clicking the outside folder goes to the Files pane",
+chk("clicking the outside folder lists it in the Files tab", waitf(tab_on("files"), 10) &&
+      waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 10))
+chk("clicking the outside folder name did not move the Files pane", length(probe()$panes) == 0L,
+    paste(unlist(probe()$panes), collapse = ","))
+ev(sprintf("%s.focus(); true", dir_code(paste0(outside_dir, "/"))))
+chk("the hover card offers Show in Files pane", waitf(
+  "document.querySelector('[data-slot=aui_dir_ref_card_go]')?.textContent==='Show in Files pane'", 5))
+click_sel("[data-slot=aui_dir_ref_card_go]")
+chk("Show in Files pane goes to the Files pane",
     waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).panes?.[0]===%s", q(normalizePath(outside_dir))), 10),
     paste(unlist(probe()$panes), collapse = ","))
+click_sel("[data-slot=aui_inspector_tab][data-tab=project]")
+chk("back on the Project tab", waitf(tab_on("project"), 5))
 chk("nothing opened in the editor for folders", !any(vapply(probe()$opened, function(x) grepl("d07|outside", x$path), logical(1))))
 
 # Narrow layout (< 520 px: the drawer covers the conversation).
