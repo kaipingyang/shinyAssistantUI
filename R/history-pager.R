@@ -431,12 +431,19 @@
                                 cached = NULL, source = NULL) {
   source <- source %||% .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
-  if (!is.list(cached) || !identical(cached$source$path, source$path)) {
-    cached <- .read_history_sidecar(sidecar)
+  memory <- if (is.list(cached) && identical(cached$source$path, source$path)) {
+    .history_index_upgrade(cached)
+  } else NULL
+  valid <- isTRUE(.history_index_valid(memory, source))
+  extendable <- !valid && isTRUE(.history_index_extendable(memory, source))
+  cached <- memory
+  if (!valid && !extendable) {
+    # A caller's copy that no longer fits: the sidecar may be newer (written by
+    # the background worker), so it is read instead.
+    cached <- .history_index_upgrade(.read_history_sidecar(sidecar))
+    valid <- isTRUE(.history_index_valid(cached, source))
+    extendable <- !valid && isTRUE(.history_index_extendable(cached, source))
   }
-  cached <- .history_index_upgrade(cached)
-  valid <- isTRUE(.history_index_valid(cached, source))
-  extendable <- !valid && isTRUE(.history_index_extendable(cached, source))
   pending <- if (valid) 0 else if (extendable) {
     source$complete_end - as.numeric(cached$source$complete_end)
   } else {

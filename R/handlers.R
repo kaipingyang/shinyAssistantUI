@@ -7860,6 +7860,22 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   # for an index build stays silent once a newer one arrives.
   older_requests <- new.env(parent = emptyenv())
   older_serial <- 0L
+  # 0.5.8.9042: the index this loader read last (one transcript). It is only a
+  # base for `.request_claude_history_index(cached =)`, which validates it
+  # against the transcript like the sidecar copy, so "Load older" no longer
+  # reads the sidecar (readRDS, 0.2-0.5 s for 9-16 MB) for every page.
+  last_index <- NULL
+  remember_index <- function(index) {
+    if (is.list(index) && is.list(index$source)) {
+      index$sidecar_path <- NULL
+      last_index <<- index
+    }
+    invisible(index)
+  }
+  request_index <- function(path, ...) {
+    .call_compatible_callback(.request_claude_history_index,
+                              list(path, ..., cached = last_index))
+  }
   finish_page <- function(page, session_key, traversal_id, send_thread) {
     if (!isTRUE(page$has_more)) release_traversal(session_key, traversal_id)
     args <- list(
@@ -7936,7 +7952,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (identical(state$backend, "index")) {
         capability <- .claude_history_index_capability()
         requested <- if (isTRUE(capability$ok) && file.exists(state$path)) tryCatch(
-          .request_claude_history_index(
+          request_index(
             state$path, cache_root = .claude_history_cache_root(),
             sdk_version = capability$version, background = TRUE
           ),
@@ -7945,7 +7961,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         if (identical(requested$state, "pending")) {
           return(list(pending = TRUE, retry_at = requested$retry_at))
         }
-        index <- if (identical(requested$state, "ready")) requested$index else NULL
+        index <- if (identical(requested$state, "ready")) remember_index(requested$index) else NULL
         # 0.5.8.9036: a grown transcript has a new revision; the anchored
         # cursor still finds its place in it (`.claude_index_page()`).
         if (is.null(index) || !identical(index$source$path, state$path)) {
@@ -8029,6 +8045,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     )
 
     serve_indexed <- function(indexed) {
+      remember_index(indexed)
       page <- .claude_index_page(
         indexed, limit = limit, traversal_id = traversal_id,
         decisions = decisions, metadata = metadata
@@ -8155,7 +8172,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         if (!is_current_request()) return(invisible(NULL))
         waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
         requested <- tryCatch(
-          .request_claude_history_index(
+          request_index(
             transcript_path, cache_root = .claude_history_cache_root(),
             sdk_version = sdk_version, background = TRUE
           ),
@@ -8201,7 +8218,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           report_status("history-reading", "Reading a large conversation history\u2026")
         }
         requested <- tryCatch(
-          .request_claude_history_index(
+          request_index(
             transcript_path, cache_root = .claude_history_cache_root(),
             sdk_version = capability$version, background = TRUE
           ),
