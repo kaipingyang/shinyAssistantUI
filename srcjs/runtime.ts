@@ -4121,6 +4121,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         });
       }, DELETE_FAILED_SHOWN_MS);
     });
+    const requests = deleteRequestsRef.current;
+    return () => {
+      for (const request of requests.values()) window.clearTimeout(request.timer);
+      requests.clear();
+    };
   }, []);
 
   // ── threadList adapter ───────────────────────────────────────────────────
