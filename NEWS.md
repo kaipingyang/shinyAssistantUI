@@ -45,6 +45,17 @@
   - 点图片名打开 Files 标签预览（与眼睛按钮相同），不再调 `rstudioapi::navigateToFile()`：RStudio 的 `documentOpen` 走源码编辑器，服务端 `openDocument` 遇到非文本文件直接报错 “File is binary rather than text so cannot be opened by the source editor”（`SessionSource.cpp`），SVG 则作为 XML 源码打开。图片的悬停卡片不再显示 “Open in RStudio”。不能预览时（没有 Files 标签、项目未知、敏感文件）仍走原来的打开方式。文本文件点击照旧在编辑器打开。
 - 测试：`srcjs/helpers.test.ts`、`srcjs/file-preview-ui.test.tsx`；`tests/testthat/test-open-file.R`；门禁 `verify_file_preview_render.R` 增加回复里的 PNG 行内引用（变蓝、有眼睛、点名字后 Files 标签显示该图片且未调用 navigateToFile；Markdown 引用仍在 RStudio 打开）。
 
+# shinyAssistantUI 0.5.8.9039
+
+- **诊断日志的租约与关闭标记按数值读取版本**。严格 JSON 把版本读回成 double，`identical(version, 1L)` 于是拒绝每个租约和关闭标记：过期租约从不回收，它们的日志一直受保护，目录一直超过 50 MB 上限，每个正在关闭的 Job 反而删掉自己的日志。现在按数值比较；日志和租约都已不在的 `.closed` 标记一并清理。
+- **诊断写入器遇到保留锁被占用时退避重试，每次停止都报告原因**。保留锁忙不再让写入器永久关闭：行继续排队，按 0.25 s 起翻倍到 8 s 退避，最多重试 60 s。worker 经 `.writer-<token>.state` 报告 busy / failed=<类别>，放弃时退出；主进程据此按对应类别关闭诊断，写一行生命周期日志并打一行 `[ADDIN]`，Settings 显示 busy 或 failed 及原因（`diagnosticsLaunch.writerReason`）。启动失败同样带类别。日志 schema 不变。
+- **Job 生命周期日志记录页面、诊断写入器和最后一次刷新**。纯文本生命周期日志新增 page_start / page_end（带打开的页面数）、page_left（带重新显示的延迟和原因）、diagnostics_start（写入器启动结果）与 diagnostics_disabled（每个关闭类别）；消失的 Job 的记录带实例文件最后一次刷新时间（`updated_at`）。`addin_status()` 的近期摘要不列页面行。
+- **Job 卡住时页面会说明**。断线后的探测 fetch 5 s 超时（AbortController）后进入新的连接状态 `not_responding`，不再算作 unreachable；WebSocket 仍连着时，心跳 ping 5 s 内没有 pong 也进入该状态（每个 ping 一个一次性计时器，不新建周期计时器），第一个 pong 回来即恢复。横幅的 Restart… 只给说明：卡住的 Job 收不到 Quit，请在 Console 运行 `shinyAssistantUI::addin_status()`、在 Background Jobs 面板停掉该 Job，再从 Addins 菜单重新打开。network-watch 记录 `not_responding` / `responding`（诊断 schema 的 `network_event` 枚举已加）。
+- **主会话的看门狗能发现不再应答的 Job**。Viewer 恢复的看门（每 1 s）新增看门狗 `.new_job_watchdog()`（`R/addin-job-watchdog.R`），每 15 s 检查一次：实例文件超过 max(180 s, 3 × 刷新周期) 未刷新，或 Job 自己的 `127.0.0.1` 端口 3 s 内对只有 R 才回答的路径没有应答（非阻塞 socket，在后续 tick 里读取）。判为不应答的 Job 在 Console 只提示一次（附 `addin_status()` 与重启方法），每次状态变化写一条生命周期事件（`job_not_responding` / `job_responding`）；从不停止 Job。进程仍在的卡住 Job 不再让看门结束，页面之后仍能回来。
+- **最近没有心跳的页面会话不再挡住 Viewer 恢复**。打开网络心跳时，页面会话只有在 2 个心跳周期内有过 start 或 page_ping 才算打开。最后一个有心跳的页面离开（`page_left` reason `last_page`），或剩下的页面全部静默（`silent`），就像最后一个页面离开一样开始恢复。静默检查是一个待执行的一次性计时器，每次 ping 重新排期，不是周期计时器。`network_heartbeat_secs = 0` 时照旧计数。最后一个有心跳的页面结束时，即使还有已静默的旧会话，reason 也记为 `last_page`（原来记成 `silent`）。
+- **network-watch 的存储键按插件模式和用户固定**。键改为插件模式（backend-chat 或 backend-workspace）与用户的哈希（`.network_watch_key()`），新 Job 的页面因此能补报上一个 Job 的页面留下的记录。页面 id 仍随机，每个键的大小上限不变；旧的按进程随机键存的记录不再读取。
+- 测试：`tests/testthat/test-diagnostics-lease-version.R`、`tests/testthat/test-diagnostics-writer-retry.R`、`tests/testthat/test-addin-job-lifecycle-log.R`、`tests/testthat/test-addin-job-watchdog.R`、`tests/testthat/test-addin-viewer-restore-ghost.R`、`tests/testthat/test-addin-network-watch.R`、`tests/testthat/test-addin.R`；`srcjs/connection-recovery.test.tsx`、`srcjs/network-watch.test.ts`、`srcjs/diagnostics-settings-addon.test.ts`、`srcjs/components/assistant-ui/settings-controls.test.tsx`；门禁 `verify_whitescreen_watch.R`（Workbench Pod，临时库和 HOME）：保留锁被占用、Job 主循环卡住 20 s（5 s pong 超时后页面显示不应答，看门狗只提示一次，Job 自行恢复）、幽灵会话、固定的 network-watch 键。
+
 # shinyAssistantUI 0.5.8.9038
 
 - **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。
