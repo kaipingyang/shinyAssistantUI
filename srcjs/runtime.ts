@@ -3024,6 +3024,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
                 threadId, bashKey: summary.bashKey, startedAt, bashCount: summary.bashCount,
                 project: projectForThreadId(threadId) || workingDirRef.current || undefined,
                 exclude: turnEditPaths(summary, agentLogFiles(tasks)),
+                candidates: summary.candidates,
               });
             }
           }
@@ -3941,6 +3942,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     );
   }, [messages, projectForThreadId, config?.file_open_protocol]);
   const fileOpeningEnabled = config?.file_open === true;
+  // 0.5.8.9041: "Show in Files pane" for images (R `on_reveal_file`).
+  const fileRevealEnabled = config?.file_reveal === true;
+  const revealFile = useCallback((path: string) => {
+    if (!path) return;
+    const threadId = currentThreadIdRef.current;
+    bridge.current.sendRevealFile(path, threadId, projectForThreadId(threadId));
+  }, [projectForThreadId]);
   const fileReferenceCandidate = useCallback((path: string) =>
     resolveToolFileReference(path, messages), [messages]);
   const fileReferences: FileReferenceView | undefined = fileOpeningEnabled && config?.file_reference_protocol === 1
@@ -4411,7 +4419,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     dispatchA2uiAction,
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,
-    fileOpeningEnabled, fileReferences,
+    fileOpeningEnabled, fileReferences, fileRevealEnabled, revealFile,
     filePreviewEnabled: config?.file_preview_protocol === 1,
     filePreviewClient: filePreviewClient.current,
     projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,

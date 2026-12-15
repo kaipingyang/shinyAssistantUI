@@ -240,6 +240,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     onRename: rt.renameThread,
     onInvokeAction: rt.invokeAction,
     onOpenFile: rt.fileOpeningEnabled ? rt.openFile : undefined,
+    onRevealFile: rt.fileRevealEnabled ? rt.revealFile : undefined,
     fileReferences: rt.fileReferences,
     turnFiles: turnFilesView,
     onRunInConsole: rt.consoleRunEnabled ? rt.runInConsole : undefined,

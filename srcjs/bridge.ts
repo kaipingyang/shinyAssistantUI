@@ -212,6 +212,8 @@ export interface ShinyBridge {
   sendAction: (actionId: string, threadId: string, options?: ActionRequestOptions, project?: string) => void;
   sendRename: (threadId: string, title: string, project?: string) => void;
   sendOpenFile: (path: string, line?: number, threadId?: string, project?: string, requestId?: string) => void;
+  /** 0.5.8.9041: show a file in the IDE's Files pane (images, which the editor refuses). */
+  sendRevealFile: (path: string, threadId?: string, project?: string) => void;
   onFileOpenResult: (handler: (data: unknown) => void) => void;
   resolveFiles: (request: FileReferenceRequest) => void;
   onFileReferences: (handler: (data: unknown) => void) => void;
@@ -575,6 +577,13 @@ export function createShinyBridge(inputId: string): ShinyBridge {
         `${inputId}_open_file`,
         { path, line: line ?? null, ...(threadId && { threadId }), ...(project && { project }),
           ...(requestId && { version: 1, requestId }), ts: Date.now() },
+        { priority: "event" }
+      );
+    },
+    sendRevealFile(path, threadId, project) {
+      Shiny.setInputValue(
+        `${inputId}_reveal_file`,
+        { path, ...(threadId && { threadId }), ...(project && { project }), ts: Date.now() },
         { priority: "event" }
       );
     },

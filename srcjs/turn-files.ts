@@ -36,6 +36,9 @@ export type TurnSummary = {
   bashKey: string | null;
   /** Inline code spans of the reply that look like file references. */
   mentions: string[];
+  /** 0.5.8.9041: paths the turn named (tool arguments, file names in Bash commands,
+   *  mentions), at most `CANDIDATES_MAX`: R finds the ones changed by mtime. */
+  candidates: string[];
 };
 export type AgentLogFile = { id: string; path: string; added: number; removed: number; created: boolean };
 
@@ -47,7 +50,35 @@ type Part = { type?: unknown; toolName?: unknown; toolCallId?: unknown; args?: u
 
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
 const MENTIONS_MAX = 24;
+export const CANDIDATES_MAX = 200;
+const PATH_ARG_KEYS = ["file_path", "path", "notebook_path", "filePath", "filename", "output", "out"];
 
+/** File names in a shell command: tokens with a known file extension (never run). */
+export function commandFileTokens(command: string): string[] {
+  const out: string[] = [];
+  for (const raw of command.split(/[\s;|&<>()'"`,=\[\]{}]+/)) {
+    const token = raw.replace(/^[-+]+(?=[^-+])/, "").replace(/[:.]+$/, "");
+    if (!token || token.length > 300 || /^[a-z][a-z0-9+.-]*:\/\//i.test(token)) continue;
+    const ref = parseFileRef(token);
+    if (ref && !out.includes(ref.path)) out.push(ref.path);
+  }
+  return out;
+}
+
+/** Paths a tool call names: its path arguments, and for Bash the command's file names. */
+export function toolCallPaths(toolName: unknown, args: unknown): string[] {
+  if (!record(args)) return [];
+  const out: string[] = [];
+  for (const key of PATH_ARG_KEYS) {
+    const value = str(args[key]);
+    if (value && value.length <= 4096 && !/[\r\n]/.test(value)) out.push(value);
+  }
+  if (toolName === "Bash") {
+    const command = str(args.command);
+    if (command) out.push(...commandFileTokens(command));
+  }
+  return out;
+}
 /** The label of an Agent/Task call: its subagent type, else its description. */
 export function agentLabel(args: unknown): string {
   if (!record(args)) return "agent";
@@ -86,6 +117,13 @@ function summarize(endId: string, parts: Part[], texts: string[]): TurnSummary {
     if (tool && AGENT_TOOLS.has(tool) && id) agents.push({ id, label: agentLabel(part.args) });
     if (tool === "Bash") { bashCount++; if (!bashKey && id) bashKey = id; }
   }
+  const candidates: string[] = [];
+  const addCandidate = (path: string) => {
+    if (candidates.length < CANDIDATES_MAX && !candidates.includes(path)) candidates.push(path);
+  };
+  for (const part of parts) {
+    if (part.type === "tool-call") for (const path of toolCallPaths(part.toolName, part.args)) addCandidate(path);
+  }
   const agentIds = new Set(agents.map((agent) => agent.id));
   // Nearest Agent call above a parented tool call (bounded walk, cycle-safe).
   const agentFor = (part: Part): string | undefined => {
@@ -123,7 +161,8 @@ function summarize(endId: string, parts: Part[], texts: string[]): TurnSummary {
       if (!mentions.includes(path) && mentions.length < MENTIONS_MAX) mentions.push(path);
     }
   }
-  return { endId, changes, agents, toolCallIds, bashCount, bashKey, mentions };
+  for (const path of mentions) addCandidate(path);
+  return { endId, changes, agents, toolCallIds, bashCount, bashKey, mentions, candidates };
 }
 
 // 0.5.8.9024: a summary per turn content (turn-segments.ts), so a new messages array
@@ -202,7 +241,11 @@ export function isSensitivePath(path: string): boolean {
 }
 
 // ── rows ────────────────────────────────────────────────────────────────────
-export type CommandFile = { path: string; added?: number | null; removed?: number | null; created?: boolean; binary?: boolean };
+export type CommandFile = {
+  path: string; added?: number | null; removed?: number | null; created?: boolean; binary?: boolean;
+  /** 0.5.8.9041: "mtime" when found from a named path's modification time, not git. */
+  via?: string;
+};
 
 /** All files of a turn: the reply's edits, then each agent's, then command changes. */
 export function buildTurnRows(
@@ -323,7 +366,8 @@ export function mentionedNotChanged(summary: TurnSummary | null | undefined, row
 }
 
 // ── command check store ─────────────────────────────────────────────────────
-export type CommandCheckStatus = "pending" | "ok" | "timeout" | "error" | "not_git";
+/** 0.5.8.9041: "retrying" = git timed out once and runs again; files found by mtime so far are listed. */
+export type CommandCheckStatus = "pending" | "retrying" | "ok" | "timeout" | "error" | "not_git";
 export type CommandCheck = {
   status: CommandCheckStatus;
   files: CommandFile[];
@@ -332,8 +376,9 @@ export type CommandCheck = {
 };
 export type TurnFilesRequest = {
   version: 1; requestId: string; threadId: string; project?: string; elapsedMs: number; exclude: string[];
+  candidates: string[];
 };
-type CheckEntry = CommandCheck & { threadId: string; project?: string; startedAt: number; exclude: string[]; requestId?: string; timer?: ReturnType<typeof setTimeout> };
+type CheckEntry = CommandCheck & { threadId: string; project?: string; startedAt: number; exclude: string[]; candidates: string[]; requestId?: string; timer?: ReturnType<typeof setTimeout> };
 export type TurnFilesStore = ReturnType<typeof createTurnFilesStore>;
 
 const CHECKS_MAX = 64;
@@ -342,7 +387,8 @@ let storeSequence = 0;
 
 export function createTurnFilesStore(send: (request: TurnFilesRequest) => void, options: { now?: () => number; timeoutMs?: number } = {}) {
   const now = options.now ?? (() => Date.now());
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  // 0.5.8.9041: R gives git 10 s, then one more try 2 s later.
+  const timeoutMs = options.timeoutMs ?? 45_000;
   const storeId = ++storeSequence;
   let sequence = 0;
   const checks = new Map<string, CheckEntry>();
@@ -371,7 +417,7 @@ export function createTurnFilesStore(send: (request: TurnFilesRequest) => void, 
     publish(key, entry);
     try {
       send({ version: 1, requestId, threadId: entry.threadId, ...(entry.project ? { project: entry.project } : {}),
-        elapsedMs: Math.max(0, now() - entry.startedAt), exclude: entry.exclude });
+        elapsedMs: Math.max(0, now() - entry.startedAt), exclude: entry.exclude, candidates: entry.candidates });
     } catch {
       clearTimeout(entry.timer);
       byRequest.delete(requestId);
@@ -388,11 +434,12 @@ export function createTurnFilesStore(send: (request: TurnFilesRequest) => void, 
       return threadId && bashKey ? snapshots.get(keyOf(threadId, bashKey)) : undefined;
     },
     /** Once per turn: a second call for the same turn is ignored. */
-    start(input: { threadId: string; bashKey: string; project?: string; startedAt: number; exclude: string[]; bashCount: number }) {
+    start(input: { threadId: string; bashKey: string; project?: string; startedAt: number; exclude: string[]; bashCount: number; candidates?: string[] }) {
       const key = keyOf(input.threadId, input.bashKey);
       if (checks.has(key)) return false;
       const entry: CheckEntry = { status: "pending", files: [], bashCount: input.bashCount, threadId: input.threadId,
-        project: input.project, startedAt: input.startedAt, exclude: [...new Set(input.exclude)].slice(0, EXCLUDE_MAX) };
+        project: input.project, startedAt: input.startedAt, exclude: [...new Set(input.exclude)].slice(0, EXCLUDE_MAX),
+        candidates: [...new Set(input.candidates ?? [])].slice(0, CANDIDATES_MAX) };
       checks.set(key, entry);
       if (checks.size > CHECKS_MAX) {
         const oldest = checks.keys().next().value as string;
@@ -408,7 +455,7 @@ export function createTurnFilesStore(send: (request: TurnFilesRequest) => void, 
     recheck(threadId: string, bashKey: string) {
       const key = keyOf(threadId, bashKey);
       const entry = checks.get(key);
-      if (!entry || entry.status === "pending") return false;
+      if (!entry || entry.status === "pending" || entry.status === "retrying") return false;
       ask(key, entry);
       return true;
     },
@@ -416,15 +463,20 @@ export function createTurnFilesStore(send: (request: TurnFilesRequest) => void, 
       if (!record(data) || typeof data.requestId !== "string") return;
       const key = byRequest.get(data.requestId);
       if (!key) return;
-      byRequest.delete(data.requestId);
       const entry = checks.get(key);
       if (!entry || entry.requestId !== data.requestId) return;
-      if (entry.timer) clearTimeout(entry.timer);
       const status = data.status;
-      entry.status = data.ok === true ? "ok"
+      // A partial answer (git's second try still runs) keeps the request open.
+      const partial = data.partial === true;
+      if (!partial) {
+        byRequest.delete(data.requestId);
+        if (entry.timer) clearTimeout(entry.timer);
+      }
+      entry.status = partial ? "retrying" : data.ok === true ? "ok"
         : status === "timeout" || status === "not_git" ? status : "error";
       entry.elapsedMs = typeof data.elapsedMs === "number" ? data.elapsedMs : undefined;
-      entry.files = data.ok === true && Array.isArray(data.files)
+      // On a git timeout the files found by mtime still count.
+      entry.files = (data.ok === true || entry.status === "timeout" || partial) && Array.isArray(data.files)
         ? data.files.filter((file): file is CommandFile => record(file) && typeof file.path === "string" && !!file.path)
           .slice(0, 500)
         : [];

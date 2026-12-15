@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  agentLogFiles, buildTurnRows, changedRowFor, createTurnFilesStore, inlineFileMentions, isSensitivePath,
+  agentLogFiles, buildTurnRows, changedRowFor, commandFileTokens, createTurnFilesStore, inlineFileMentions, isSensitivePath,
   layoutTurnFiles, mentionedNotChanged, samePath, turnEditPaths, turnSummaryFor, turnTotals, type TurnFileRow,
 } from "./turn-files";
 
@@ -43,6 +43,24 @@ describe("turnSummaryFor", () => {
     expect(summary.bashCount).toBe(2);
     expect(summary.bashKey).toBe("b1");
     expect(summary.mentions).toEqual(["R/summary.R", "data/spec.csv", "DESCRIPTION.md"]);
+    // 0.5.8.9041: tool path arguments, then mentions.
+    expect(summary.candidates).toEqual([`${P}/R/summary.R`, `${P}/tests/test-summary.R`,
+      "R/summary.R", "data/spec.csv", "DESCRIPTION.md"]);
+  });
+  it("collects file names from Bash commands without running them (0.5.8.9041)", () => {
+    expect(commandFileTokens(`Rscript -e 'ggsave("docs/x.png", p)' && cp a.R "out dir/b.R"; ls -la docs/`))
+      .toEqual(["docs/x.png", "a.R", "dir/b.R"]);
+    expect(commandFileTokens("curl https://example.com/a.json -o data/a.json --out=log.txt."))
+      .toEqual(["data/a.json", "log.txt"]);
+    expect(commandFileTokens("make all")).toEqual([]);
+    const bash = [{ id: "u", role: "user", content: [{ type: "text", text: "go" }] },
+      { id: "a", role: "assistant", content: [tool("b", "Bash", { command: "python plot.py > docs/x.png" }),
+        tool("r", "Read", { file_path: `${P}/R/a.R` })] }];
+    const many = [{ id: "u", role: "user", content: [{ type: "text", text: "go" }] },
+      { id: "a", role: "assistant", content: [tool("b", "Bash", {
+        command: Array.from({ length: 250 }, (_, i) => `f${i}.R`).join(" ") })] }];
+    expect(turnSummaryFor(bash, "a", false)!.candidates).toEqual(["plot.py", "docs/x.png", `${P}/R/a.R`]);
+    expect(turnSummaryFor(many, "a", false)!.candidates).toHaveLength(200);
   });
   it("is null for the running last turn", () => {
     expect(turnSummaryFor(turn, "a2", true)).toBeNull();
@@ -125,7 +143,7 @@ describe("createTurnFilesStore", () => {
     store.subscribe(listener);
     expect(store.start({ threadId: "t", bashKey: "b1", project: P, startedAt: 4_000, exclude: ["a", "a"], bashCount: 2 })).toBe(true);
     expect(store.start({ threadId: "t", bashKey: "b1", startedAt: 0, exclude: [], bashCount: 1 })).toBe(false);
-    expect(sent).toEqual([{ version: 1, requestId: expect.any(String), threadId: "t", project: P, elapsedMs: 6_000, exclude: ["a"] }]);
+    expect(sent).toEqual([{ version: 1, requestId: expect.any(String), threadId: "t", project: P, elapsedMs: 6_000, exclude: ["a"], candidates: [] }]);
     expect(store.get("t", "b1")?.status).toBe("pending");
     const requestId = (sent[0] as { requestId: string }).requestId;
     store.accept({ requestId, ok: false, status: "timeout", elapsedMs: 3001 });
@@ -139,6 +157,21 @@ describe("createTurnFilesStore", () => {
       files: [{ path: "R/utils.R", added: 3, removed: 5 }, { bad: 1 }] });
     expect(store.get("t", "b1")).toMatchObject({ status: "ok", files: [{ path: "R/utils.R", added: 3, removed: 5 }] });
     expect(listener).toHaveBeenCalled();
+  });
+  it("shows mtime files while git tries again, and keeps them on a git timeout (0.5.8.9041)", () => {
+    const sent: Array<{ requestId: string; candidates: string[] }> = [];
+    const store = createTurnFilesStore((request) => sent.push(request));
+    store.start({ threadId: "t", bashKey: "b", startedAt: 0, exclude: [], bashCount: 1, candidates: ["docs/x.png", "docs/x.png"] });
+    expect(sent[0].candidates).toEqual(["docs/x.png"]);
+    const file = { path: "docs/x.png", binary: true, via: "mtime" };
+    store.accept({ requestId: sent[0].requestId, ok: false, partial: true, status: "retrying", files: [file] });
+    expect(store.get("t", "b")).toMatchObject({ status: "retrying", files: [file] });
+    expect(store.recheck("t", "b")).toBe(false);
+    store.accept({ requestId: sent[0].requestId, ok: false, status: "timeout", files: [file], elapsedMs: 22_000 });
+    expect(store.get("t", "b")).toMatchObject({ status: "timeout", files: [file] });
+    store.accept({ requestId: sent[0].requestId, ok: true, files: [] });
+    expect(store.get("t", "b")?.status).toBe("timeout");
+    store.clear();
   });
   it("treats a missing reply as not checked", () => {
     vi.useFakeTimers();

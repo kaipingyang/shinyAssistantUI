@@ -49,6 +49,16 @@
   .addin_rstudio_dialog(select, timeout = timeout)
 }
 
+# 0.5.8.9041: "Show in Files pane" for a file (images, which the editor refuses):
+# the Files pane goes to the file's folder. rstudioapi 0.19 has no call that selects
+# a file there (filesPaneNavigate() on a file also goes to its folder).
+.addin_reveal_file <- function(path, project = NULL, workspace_index_peek = NULL,
+                               navigate = .addin_files_pane_navigate) {
+  resolved <- .addin_resolve_file_path(path, project, workspace_index_peek)
+  if (is.null(resolved) || !isTRUE(file_test("-f", resolved))) return(invisible(FALSE))
+  invisible(isTRUE(navigate(dirname(resolved))))
+}
+
 # 延迟一拍再导航 Files 面板：修复"selectDirectory 模态返回后紧跟 filesPaneNavigate 被吞"
 # (background job 里两个子进程 rstudioapi 调用相邻时,第二个不被主会话处理)。用 later 在
 # 下一个事件循环 tick 执行,让模态的 RPC 上下文完全退出;收藏/手输路径(无模态)也照常工作。
@@ -1006,6 +1016,17 @@
           .addin_open_file(path, line, target, peek, focus = focus)
         }
       } else NULL,
+      # 0.5.8.9041: images: show the file's folder in RStudio's Files pane
+      # (rstudioapi has no call that selects a file there).
+      on_reveal_file = if (native_picker) {
+        function(path, thread_id = NULL, project = NULL) {
+          target <- project_for(thread_id, project)
+          peek <- if (isTRUE(workspace)) {
+            function() workspace_index_peek(target)
+          } else workspace_index_peek
+          .addin_reveal_file(path, target, peek)
+        }
+      } else NULL,
       file_reference_resolver = if (native_picker) {
         function(path, thread_id = NULL, project = NULL) {
           target <- project_for(thread_id, project)
@@ -1044,10 +1065,13 @@
         .project_tree_list(target, path, cursor = cursor, show_hidden = show_hidden)
       },
       # 0.5.8.9020: files commands (Bash) changed in a turn, from git in child processes.
+      # 0.5.8.9041: plus the paths the turn named, found by mtime when git does not list them.
       turn_files_checker = function(since, exclude = character(), thread_id = NULL,
-                                    project = NULL, on_done) {
+                                    project = NULL, on_done, candidates = character(),
+                                    on_partial = NULL) {
         .turn_files_check(project_for(thread_id, project), since = since,
-                          exclude = exclude, on_done = on_done)
+                          exclude = exclude, on_done = on_done, candidates = candidates,
+                          on_partial = on_partial)
       },
       on_run_in_console =if (requireNamespace("rstudioapi", quietly = TRUE) &&
                               isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),

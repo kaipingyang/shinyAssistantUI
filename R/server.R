@@ -239,7 +239,15 @@
 #'   `path` relative to the project, `added`, `removed`, `created`, `binary`) and
 #'   `elapsedMs`, and returns a function that cancels the check. The page asks once
 #'   when a turn that used Bash ends (and again on "Check now"). The Claude addin
-#'   runs `git status` in a child process with a 3 s budget.
+#'   runs `git status` in a child process with a 10 s budget and one retry. When the
+#'   checker also declares `candidates` it receives the paths the turn named (at most
+#'   200); when it declares `on_partial` it may call that before `on_done` with
+#'   `partial = TRUE` and the files found so far (the page shows them while it waits).
+#' @param on_reveal_file Optional `function(path, thread_id = NULL, project = NULL)`
+#'   called when the user asks to show a file in the IDE's file browser (the Files
+#'   preview offers it for images, which an editor cannot open). The Claude addin
+#'   navigates RStudio's Files pane to the file's folder. Return `FALSE` to report
+#'   failure.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -441,7 +449,8 @@ assistantUIServer <- function(id, handler,
                               keep_runs_on_disconnect = FALSE,
                               file_preview_reader = NULL,
                               project_tree_reader = NULL,
-                              turn_files_checker = NULL) {
+                              turn_files_checker = NULL,
+                              on_reveal_file = NULL) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -473,6 +482,10 @@ assistantUIServer <- function(id, handler,
     stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
   }
   force(turn_files_checker)
+  force(on_reveal_file)
+  if (!is.null(on_reveal_file) && !is.function(on_reveal_file)) {
+    stop("`on_reveal_file` must be a function or NULL.", call. = FALSE)
+  }
   if (!is.null(turn_files_checker) && !is.function(turn_files_checker)) {
     stop("`turn_files_checker` must be a function or NULL.", call. = FALSE)
   }
@@ -756,6 +769,8 @@ assistantUIServer <- function(id, handler,
     config$file_open_protocol <- 1L
     config$file_reference_protocol <- 1L
   }
+  # 0.5.8.9041: images in the Files preview offer "Show in Files pane" instead of an editor.
+  if (is.function(on_reveal_file)) config$file_reveal <- TRUE
   # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
@@ -1566,6 +1581,32 @@ assistantUIServer <- function(id, handler,
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
+  # 0.5.8.9041: "Show in Files pane" (images): `<id>_reveal_file` -> on_reveal_file.
+  if (is.function(on_reveal_file)) {
+    shiny::observeEvent(session$input[[paste0(input_id, "_reveal_file")]], {
+      msg <- session$input[[paste0(input_id, "_reveal_file")]]
+      ok_string <- function(value) {
+        is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+          nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
+      }
+      if (!is.list(msg) || !ok_string(msg$path) ||
+          (!is.null(msg$threadId) && !ok_string(msg$threadId)) ||
+          (!is.null(msg$project) && !ok_string(msg$project))) {
+        warning("Invalid reveal-file request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        .call_compatible_callback(on_reveal_file, list(
+          path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir)),
+        error = function(e) FALSE)
+      if (identical(result, FALSE) && !session_finalized) {
+        shiny::showNotification(paste0("Unable to show ", basename(msg$path), " in the Files pane."),
+                                type = "warning", session = session)
+      }
+      invisible(NULL)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+
   # 点击文件引用 → on_open_file 回调（addin 用 rstudioapi::navigateToFile 在编辑器打开）。
   file_reference_queue <- NULL
   if (is.function(on_open_file)) {
@@ -1754,12 +1795,15 @@ assistantUIServer <- function(id, handler,
     shiny::observeEvent(session$input[[paste0(input_id, "_turn_files")]], {
       msg <- session$input[[paste0(input_id, "_turn_files")]]
       exclude <- if (is.list(msg) && !is.null(msg$exclude)) msg$exclude else list()
+      candidates <- if (is.list(msg) && !is.null(msg$candidates)) msg$candidates else list()
       if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
           !turn_string(msg$requestId, 256L) || !turn_string(msg$threadId, 256L) ||
           !(is.numeric(msg$elapsedMs) && length(msg$elapsedMs) == 1L &&
             is.finite(msg$elapsedMs) && msg$elapsedMs >= 0 && msg$elapsedMs <= 7 * 86400000) ||
           !(is.list(exclude) || is.character(exclude)) || length(exclude) > 200L ||
           !all(vapply(exclude, turn_string, logical(1))) ||
+          !(is.list(candidates) || is.character(candidates)) || length(candidates) > 200L ||
+          !all(vapply(candidates, turn_string, logical(1))) ||
           (!is.null(msg$project) && !turn_string(msg$project))) {
         warning("Invalid turn-files request.", call. = FALSE)
         return()
@@ -1770,7 +1814,10 @@ assistantUIServer <- function(id, handler,
       if (is.function(previous)) tryCatch(previous(), error = function(e) NULL)
       since <- as.numeric(Sys.time()) - msg$elapsedMs / 1000
       send <- function(result) {
-        if (identical(turn_files_cancels[[thread_id]], cancel)) rm(list = thread_id, envir = turn_files_cancels)
+        partial <- is.list(result) && isTRUE(result$partial)
+        if (!partial && exists(thread_id, envir = turn_files_cancels, inherits = FALSE) &&
+            identical(turn_files_cancels[[thread_id]], cancel)) rm(list = thread_id, envir = turn_files_cancels)
+        if (partial && !identical(turn_files_cancels[[thread_id]], cancel)) return(invisible(NULL))
         if (session_finalized) return(invisible(NULL))
         if (!is.list(result)) result <- list(ok = FALSE, status = "error", detail = "Invalid checker result.")
         session$sendCustomMessage(paste0(input_id, ":turn-files"), c(
@@ -1780,10 +1827,19 @@ assistantUIServer <- function(id, handler,
         invisible(NULL)
       }
       cancel <- NULL
+      # 0.5.8.9041: the turn's named paths and the partial callback go only to a
+      # checker that declares them.
+      checker_formals <- names(formals(turn_files_checker))
+      extra <- list()
+      if (any(c("candidates", "...") %in% checker_formals)) extra$candidates <- as.character(unlist(candidates))
+      if (any(c("on_partial", "...") %in% checker_formals)) extra$on_partial <- function(result) {
+        send(c(result, list(partial = TRUE)))
+      }
       cancel <- tryCatch(
-        turn_files_checker(since = since, exclude = as.character(unlist(exclude)),
-                           thread_id = thread_id, project = msg$project %||% working_dir,
-                           on_done = send),
+        do.call(turn_files_checker, c(list(
+          since = since, exclude = as.character(unlist(exclude)),
+          thread_id = thread_id, project = msg$project %||% working_dir,
+          on_done = send), extra)),
         error = function(e) {
           send(list(ok = FALSE, status = "error", detail = conditionMessage(e)))
           NULL

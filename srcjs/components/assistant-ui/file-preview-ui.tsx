@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import {
-  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { PrismLight } from "react-syntax-highlighter";
@@ -119,9 +119,24 @@ export const FileTypeTile: FC<{ path: string; tone?: "edit" | "read" | "other" |
   );
 };
 
+/** 0.5.8.9041: images go to the Files pane (the RStudio editor refuses binary files). */
+const ShowInFilesPane: FC<{ path: string; className?: string }> = ({ path, className }) => {
+  const { onRevealFile } = useShinyConfig();
+  if (!onRevealFile) return null;
+  return (
+    <button type="button" data-slot="aui_file_reveal" aria-label={`Show ${path} in the Files pane`}
+      title="Shows the file's folder in RStudio's Files pane"
+      onClick={() => onRevealFile(path)}
+      className={cn("text-[12.5px] font-medium aui-web-link-color hover:underline inline-flex items-center gap-1", className)}>
+      Show in Files pane <FolderOpenIcon className="size-3" aria-hidden="true" />
+    </button>
+  );
+};
+
 const OpenInRStudio: FC<{ path: string; line?: number; label?: string; className?: string }> = ({ path, line, label, className }) => {
   const { onOpenFile } = useShinyConfig();
   const { opening, failed, open } = useOpeningFile(onOpenFile);
+  if (isPreviewImagePath(path)) return <ShowInFilesPane path={path} className={className} />;
   if (!onOpenFile) return null;
   return (
     <button type="button" data-slot="aui_file_open_rstudio" aria-label={`Open ${path} in RStudio`}
@@ -168,9 +183,12 @@ export function useTurnFiles(summary: TurnSummary | null | undefined) {
   const check = useSyncExternalStore(subscribe, snapshot, snapshot);
   const agentFiles = turnFiles?.agentFiles;
   const project = api?.project;
+  // 0.5.8.9041: on a git timeout (or while git runs again) the files found by mtime count.
+  const commandFiles = check && (check.status === "ok" || check.status === "timeout" || check.status === "retrying")
+    ? check.files : undefined;
   const rows = useMemo(
-    () => (summary ? buildTurnRows(summary, agentFiles, check?.status === "ok" ? check.files : undefined, project) : []),
-    [summary, agentFiles, check, project],
+    () => (summary ? buildTurnRows(summary, agentFiles, commandFiles, project) : []),
+    [summary, agentFiles, commandFiles, project],
   );
   return { rows, check, project };
 }
@@ -257,6 +275,8 @@ const CommandFoot: FC<{ summary: TurnSummary; check: CommandCheck | undefined; c
   if (!check || check.status === "not_git") return null;
   if (check.status === "ok" && !commandRows) return null;
   const ran = `Bash ran ${check.bashCount} ${check.bashCount === 1 ? "command" : "commands"}.`;
+  const byMtime = check.files.some((file) => file.via === "mtime");
+  const named = commandRows > 0 ? " Files listed above were found from the paths the turn named, by modification time." : "";
   const recheck = () => {
     if (currentThreadId && summary.bashKey) turnFiles?.store.recheck(currentThreadId, summary.bashKey);
   };
@@ -264,11 +284,13 @@ const CommandFoot: FC<{ summary: TurnSummary; check: CommandCheck | undefined; c
     <div data-slot="aui_turn_files_foot" data-check={check.status}
       className="text-muted-foreground bg-muted/30 border-border border-t px-3 py-2 text-xs">
       {check.status === "pending" ? <span className="inline-flex items-center gap-1.5"><LoaderCircleIcon className="size-3 animate-spin" aria-hidden="true" />Checking files changed by commands…</span>
-        : check.status === "ok" ? <>Command changes found with git status at the end of the turn{secs(check.elapsedMs)}. Counts are against the last commit.</>
+        : check.status === "retrying" ? <span className="inline-flex items-center gap-1.5"><LoaderCircleIcon className="size-3 animate-spin" aria-hidden="true" />git status is still running (trying again).{named}</span>
+        : check.status === "ok" ? <>Command changes found with git status at the end of the turn{secs(check.elapsedMs)}. Counts are against the last commit.{byMtime && " Files git ignores were found by modification time."}</>
         : (
           <>
-            {ran} Changes made by commands were not checked{check.status === "timeout"
-              ? ": git status took longer than 3 s in this project." : " (git failed)."}{" "}
+            {ran} {check.status === "timeout"
+              ? <>git status timed out twice{secs(check.elapsedMs)}, so other changes made by commands were not checked.{named}</>
+              : "Changes made by commands were not checked (git failed)."}{" "}
             <button type="button" data-slot="aui_turn_files_check_now" onClick={recheck}
               className="aui-web-link-color font-medium hover:underline">Check now</button>
           </>
@@ -301,10 +323,12 @@ export const TurnFilesCard: FC<{ summary: TurnSummary | null | undefined }> = ({
   if (!api?.enabled || !summary) return null;
   const layout = layoutTurnFiles(rows);
   const totals = turnTotals(rows);
-  const failedCheck = check?.status === "timeout" || check?.status === "error";
+  const failedCheck = check?.status === "timeout" || check?.status === "error" || check?.status === "retrying";
   if (layout.mode === "none" && !failedCheck) return null;
   const foot = <CommandFoot summary={summary} check={check} commandRows={totals.byCommands} />;
-  const mentions = mentionedNotChanged(summary, rows, project).slice(0, MENTION_CHIPS_MAX);
+  // 0.5.8.9041: not while the command check runs (a mention may still turn out changed).
+  const checking = check?.status === "pending" || check?.status === "retrying";
+  const mentions = checking ? [] : mentionedNotChanged(summary, rows, project).slice(0, MENTION_CHIPS_MAX);
   const header = layout.mode === "none" ? null : (
     <div className="border-border flex flex-wrap items-center gap-2.5 border-b px-3 py-2">
       <span className="text-[13px] font-semibold">{totals.files} {totals.files === 1 ? "file" : "files"} changed</span>
@@ -405,7 +429,7 @@ export const InlineFileRef: FC<{
 }> = ({ path, resolved, line, render }) => {
   const api = useFilePreview();
   const refs = useContext(TurnRefsContext);
-  const { onOpenFile } = useShinyConfig();
+  const { onOpenFile, onRevealFile } = useShinyConfig();
   const { open: openFile } = useOpeningFile(onOpenFile);
   const changed = refs ? changedRowFor(refs.rows, resolved, path, refs.project) : undefined;
   const canPreview = !!api?.enabled && !!api.project && !isSensitivePath(resolved);
@@ -459,9 +483,13 @@ export const InlineFileRef: FC<{
               <button type="button" data-slot="aui_file_ref_card_preview" onClick={preview}
                 className="aui-open-panel-chip rounded-full px-3 py-0.5 text-[12.5px] font-semibold">Preview ↗</button>
             )}
-            {onOpenFile && !imagePreview && (
+            {onOpenFile && !isPreviewImagePath(resolved) && (
               <button type="button" data-slot="aui_file_ref_card_open" onClick={() => { setCard(null); openFile(resolved, line); }}
                 className="aui-web-link-color text-[12.5px] font-medium hover:underline">Open in RStudio</button>
+            )}
+            {isPreviewImagePath(resolved) && onRevealFile && (
+              <button type="button" data-slot="aui_file_ref_card_reveal" onClick={() => { setCard(null); onRevealFile(resolved); }}
+                className="aui-web-link-color text-[12.5px] font-medium hover:underline">Show in Files pane</button>
             )}
           </span>
         </span>,

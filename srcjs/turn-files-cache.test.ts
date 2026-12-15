@@ -58,16 +58,23 @@ function appendChunk(messages: readonly Msg[], chunk: string): Msg[] {
 const assistantIds = (messages: readonly { id: string; role: string }[]) =>
   messages.filter((m) => m.role === "assistant").map((m) => m.id);
 
+// 0.5.8.9041: `candidates` is newer than the oracle (turn-files.test.ts covers it).
+const withoutCandidates = <T,>(summary: T): T => {
+  if (!summary || typeof summary !== "object") return summary;
+  const { candidates: _candidates, ...rest } = summary as Record<string, unknown>;
+  return rest as T;
+};
+
 function expectSameAsReference(messages: readonly unknown[]) {
   const got = turnSummaries(messages);
   const want = ref.turnSummaries(messages);
   expect([...got.keys()]).toEqual([...want.keys()]);
-  for (const [id, summary] of want) expect(got.get(id)).toEqual(summary);
+  for (const [id, summary] of want) expect(withoutCandidates(got.get(id))).toEqual(summary);
   const ids = assistantIds(messages as Array<{ id: string; role: string }>);
   for (const id of [...ids, "missing"]) {
     for (const running of [false, true]) {
       expect(turnFileChanges(messages, id, running)).toEqual(ref.turnFileChanges(messages, id, running));
-      expect(turnSummaryFor(messages, id, running)).toEqual(ref.turnSummaryFor(messages, id, running));
+      expect(withoutCandidates(turnSummaryFor(messages, id, running))).toEqual(ref.turnSummaryFor(messages, id, running));
     }
   }
 }
