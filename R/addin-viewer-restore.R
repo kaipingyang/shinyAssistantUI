@@ -214,7 +214,8 @@
 
 .watch_viewer_restore <- function(request_path, url, show, alive,
                                   interval = 1, alive_every = 20,
-                                  schedule = function(callback, delay) later::later(callback, delay = delay)) {
+                                  schedule = function(callback, delay) later::later(callback, delay = delay),
+                                  watchdog = NULL) {
   if (is.null(request_path) || !is.function(show) || !is.function(alive)) return(invisible(FALSE))
   key <- request_path
   existing <- .viewer_restore_watchers[[key]]
@@ -227,6 +228,7 @@
   state$url <- url; state$show <- show; state$tick <- 0L; state$failures <- 0L
   assign(key, state, envir = .viewer_restore_watchers)
   stop_watch <- function() {
+    if (is.list(watchdog) && is.function(watchdog$stop)) tryCatch(watchdog$stop(), error = function(e) NULL)
     if (identical(.viewer_restore_watchers[[key]], state)) rm(list = key, envir = .viewer_restore_watchers)
     .viewer_restore_seen$shown[[key]] <- NULL
     unlink(c(request_path, .viewer_restore_skip_path(request_path)), force = TRUE)
@@ -252,10 +254,19 @@
                  error = function(e) NULL)
       }
     }
+    # 0.5.8.9039: the watchdog (R/addin-job-watchdog.R) notices a Job that stopped
+    # answering; its own heavy checks run every 15 s.
+    if (is.list(watchdog)) tryCatch(watchdog$tick(), error = function(e) NULL)
     if (state$tick %% alive_every == 0L) {
-      ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
-      state$failures <- if (ok) 0L else state$failures + 1L
-      if (state$failures >= 2L) return(stop_watch())  # the Job has ended (Quit, crash)
+      # A Job whose process still runs but does not answer is busy, not ended: keep
+      # watching (and skip the blocking identity probe) so its page can come back.
+      stuck <- is.list(watchdog) && isTRUE(tryCatch(watchdog$unresponsive() && watchdog$running(),
+                                                     error = function(e) FALSE))
+      if (!stuck) {
+        ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
+        state$failures <- if (ok) 0L else state$failures + 1L
+        if (state$failures >= 2L) return(stop_watch())  # the Job has ended (Quit, crash)
+      }
     }
     schedule(tick, interval)
     invisible(NULL)
@@ -274,10 +285,19 @@
                                 retry_delays = c(15, 30, 60),
                                 retry_max = .viewer_restore_retry_max_secs(),
                                 skipped = function() NULL,
-                                log_event = function(event, ...) NULL) {
+                                log_event = function(event, ...) NULL,
+                                heartbeat_secs = 0) {
   state <- new.env(parent = emptyenv())
   state$open <- 0L
-  state$started_at <- list()
+  # 0.5.8.9039: open sessions by id: list(started, seen) (seen = start or last
+  # page_ping). With the heartbeat on (`heartbeat_secs` > 0) only sessions seen
+  # within 2 heartbeat periods count as open: a session whose page is gone but
+  # whose end never arrived (a "ghost") no longer blocks the restore.
+  state$sessions <- list()
+  state$serial <- 0L
+  state$silent_cancel <- NULL
+  silent_secs <- if (is.numeric(heartbeat_secs) && length(heartbeat_secs) == 1L &&
+                     is.finite(heartbeat_secs) && heartbeat_secs > 0) 2 * heartbeat_secs else 0
   state$cancel <- NULL
   state$disabled <- FALSE
   # Plan 211: the conversation the pages last showed, and when the restore asked
@@ -319,10 +339,30 @@
     if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
     invisible(NULL)
   }
+  live_count <- function() {
+    if (silent_secs <= 0) return(length(state$sessions))
+    t <- now()
+    sum(vapply(state$sessions, function(x) t - x$seen <= silent_secs, logical(1)))
+  }
+  # One pending check at a time, re-armed by each start or ping (not a repeating
+  # timer): when it fires, no page was heard from for 2 heartbeat periods.
+  arm_silent_check <- function() {
+    if (silent_secs <= 0) return(invisible(NULL))
+    cancel <- state$silent_cancel
+    state$silent_cancel <- NULL
+    if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
+    state$silent_cancel <- schedule(function() {
+      state$silent_cancel <- NULL
+      if (state$disabled || is.list(state$run) || !length(state$sessions)) return(invisible(NULL))
+      if (live_count() == 0L) depart("silent")
+      invisible(NULL)
+    }, silent_secs + 1)
+    invisible(NULL)
+  }
 
   # Returns the conversation to reopen when this page is the one the restore
   # brought back (within `target_ttl` seconds), else NULL.
-  session_started <- function() {
+  session_started <- function(id = NULL) {
     cancel_pending()
     run <- state$run
     state$run <- NULL
@@ -335,10 +375,21 @@
     if (is.numeric(state$restore_at) && !state$disabled &&
         now() - state$restore_at <= target_ttl && is.list(state$view)) target <- state$view
     state$restore_at <- NULL
-    state$open <- state$open + 1L
-    state$started_at[[length(state$started_at) + 1L]] <- now()
+    state$serial <- state$serial + 1L
+    if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id)) id <- paste0("s", state$serial)
+    state$sessions[[id]] <- list(started = now(), seen = now())
+    state$open <- length(state$sessions)
     record("start")
+    log_ev("page_start", open_sessions = state$open)
+    arm_silent_check()
     target
+  }
+
+  note_ping <- function(id) {
+    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+    state$sessions[[id]]$seen <- now()
+    arm_silent_check()
+    invisible(NULL)
   }
 
   note_view <- function(view) {
@@ -346,23 +397,35 @@
     invisible(NULL)
   }
 
-  session_ended <- function(reason = NULL, page_state = NULL, network = NULL) {
-    if (state$open < 1L) return(invisible(NULL))  # unmatched end: nothing was open
-    started <- if (length(state$started_at)) state$started_at[[1L]] else now()
-    if (length(state$started_at)) state$started_at[[1L]] <- NULL
-    state$open <- max(0L, state$open - 1L)
+  session_ended <- function(reason = NULL, page_state = NULL, network = NULL, id = NULL) {
+    if (!length(state$sessions)) return(invisible(NULL))  # unmatched end: nothing was open
+    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]]))
+      id <- names(state$sessions)[[1L]]
+    started <- state$sessions[[id]]$started
+    state$sessions[[id]] <- NULL
+    state$open <- length(state$sessions)
     ide_unload <- identical(reason, "ide_unload")
     visibility <- if (is.list(page_state)) page_state$visibility %||% "unknown" else "unknown"
     idle_ms <- if (is.list(page_state) && is.numeric(page_state$last_activity_at))
       (now() - page_state$last_activity_at) * 1000 else 0
     record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none",
            visibility = visibility, idle_ms = idle_ms, network = network)
-    if (state$open > 0L || state$disabled) return(invisible(NULL))
+    log_ev("page_end", open_sessions = state$open, reason = if (ide_unload) "ide_unload" else "none",
+           duration_ms = max(0, round((now() - started) * 1000)))
+    if (live_count() > 0L || state$disabled) return(invisible(NULL))
+    depart("last_page")
+  }
+
+  # The last page with a heartbeat went away (`reason` last_page), or every page
+  # still counted fell silent (`silent`): show the page again after `grace`.
+  depart <- function(reason) {
+    if (is.list(state$run)) return(invisible(NULL))
     cancel_pending()
     tryCatch(skipped(), error = function(e) NULL)   # drop a receipt left from an earlier run
     state$run <- list(left_at = now(), first_at = NA_real_, attempt = 0)
     say_at(sprintf("The addin page went away. Showing it again in %s. Use Quit addin to close it for good.",
                    .viewer_restore_duration(grace)))
+    log_ev("page_left", next_secs = grace, reason = reason, open_sessions = state$open)
     state$cancel <- schedule(ask, grace)
     invisible(NULL)
   }
@@ -381,7 +444,7 @@
   ask <- function() {
     state$cancel <- NULL
     run <- state$run
-    if (!is.list(run) || state$disabled || state$open > 0L) return(invisible(NULL))
+    if (!is.list(run) || state$disabled || live_count() > 0L) return(invisible(NULL))
     if (run$attempt == 0) {
       # Plan 210: the package was reinstalled and this Job cannot render its page.
       if (!isTRUE(tryCatch(allow(), error = function(e) TRUE))) {
@@ -425,6 +488,9 @@
 
   disable <- function() {
     state$disabled <- TRUE
+    cancel <- state$silent_cancel
+    state$silent_cancel <- NULL
+    if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
     if (is.list(state$run)) stop_run("quit", "Stopped asking: the addin was closed with Quit.")
     cancel_pending()
   }
@@ -438,10 +504,12 @@
   list(
     session_started = session_started,
     session_ended = session_ended,
+    note_ping = note_ping,
     note_view = note_view,
     restore_pending = restore_pending,
     disable = disable,
-    snapshot = function() list(open_sessions = state$open, pending = is.function(state$cancel),
+    snapshot = function() list(open_sessions = state$open, live_sessions = live_count(),
+                               pending = is.function(state$cancel),
                                disabled = state$disabled,
                                attempt = if (is.list(state$run)) state$run$attempt else 0)
   )
@@ -479,14 +547,23 @@
     if (is.function(restore$note_view)) restore$note_view(session$input[[view_name]])
     invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = FALSE)
-  target <- restore$session_started()
+  # 0.5.8.9039: the page's heartbeat keeps this session counted as open.
+  sid <- paste0("p", as.character(session$token %||% "")[[1L]], "-", format(now(), nsmall = 3))
+  ping_name <- paste0(as.character(input_id)[[1L]], "_page_ping")
+  shiny::observeEvent(session$input[[ping_name]], {
+    if (is.function(restore$note_ping)) restore$note_ping(sid)
+    invisible(NULL)
+  }, ignoreNULL = TRUE, ignoreInit = FALSE)
+  target <- .call_compatible_callback(restore$session_started, list(id = sid))
   session$onSessionEnded(function() {
     msg <- tryCatch(shiny::isolate(session$input[[input_name]]), error = function(e) NULL)
     reason <- if (is.list(msg) && is.character(msg$reason) && length(msg$reason) == 1L)
       msg$reason else NULL
     # Plan 212: the page's last network report, read when the page goes away.
     net <- if (is.function(network)) tryCatch(network(), error = function(e) NULL) else NULL
-    restore$session_ended(reason, page_state$value, net)
+    if ("id" %in% names(formals(restore$session_ended))) {
+      restore$session_ended(reason, page_state$value, net, id = sid)
+    } else restore$session_ended(reason, page_state$value, net)
   })
   if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target)
   else list(version = 1L)

@@ -88,6 +88,18 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
   真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
   诊断写入器就绪等待 10 s（option `shinyAssistantUI.diagnostics_ready_timeout`）；原 2 s 在高负载下使诊断静默关闭。
+  **0.5.8.9039（白屏排查补强）**：Job 卡住（事件循环被同步大读取阻塞）时页面心跳 5 s 无 pong（`network-watch.ts` 每个 ping 一个一次性计时器）
+  或断线后探测 fetch（AbortController 5 s）超时 → 连接状态 `not_responding`，横幅 Restart… 只给说明（Quit 到不了卡住的 Job：Console 跑
+  `addin_status()`、Background Jobs 面板停掉、Addins 菜单重开），pong 回来自动恢复；network-watch 记 `not_responding/responding`（schema 枚举已加）。
+  主会话 `.watch_viewer_restore(watchdog=)` 的 `.new_job_watchdog()`（`R/addin-job-watchdog.R`）每 15 s 查实例文件刷新（> max(180 s, 3×刷新周期)）
+  或对 `127.0.0.1:port` 发只有 R 才回的请求（非阻塞 socket，后续 tick 读，3 s 判失败）；同一 Job 只 message 一次、写 `job_not_responding/job_responding`，
+  从不停 Job；判为卡住且 pid 还在时 watcher 不再因 alive 失败而停止。幽灵会话：`.new_viewer_restore(heartbeat_secs=)` 按会话 id 记最后一次
+  start/page_ping，只有 2 个心跳周期内的算 open；最后一个有心跳的页面离开（`page_left reason=last_page`）或全部静默（一次性检查，每次 ping 重排，`silent`）
+  即排恢复；心跳 0 照旧计数。生命周期日志（纯文本）加 page_start/page_end（open_sessions）、page_left（next_secs/reason）、
+  diagnostics_start/diagnostics_disabled（category）、vanished 的 last_refresh。诊断：lease/closed 的 version 按数值比较（JSON 读回是 double），
+  无 lease 且无日志的 .closed 清理；worker 遇 retention lock 忙退避（0.25 s 翻倍到 8 s）重试 ≤ 60 s，经 `.writer-<token>.state` 报 busy/failed=<类别>
+  后退出，主进程据此 disable、打一行 `[ADDIN]`、Settings 显示 `writerStartup` busy/failed + `writerReason`。network-watch key = 插件模式+用户的哈希
+  （`.network_watch_key()`），新 Job 的页面补报旧 Job 页面的记录（门禁要同一端口才同源）。门禁 `verify_whitescreen_watch.R`（Pod）。
 - **页面断开后台不停（Plan 203，9044）**：`assistantUIServer(keep_runs_on_disconnect=)`，插件仅 Job 方式传 TRUE；需 handler 声明
   `attr(,"keep_runs_on_disconnect")` 且 `detach_ui_owner(ui_owner, keep_active=)`（Claude 有，Kiro 无 → 旧行为）。teardown 不取消、
   待审批 resolver 交给 `adopt_pending_approval`。handler 的 `kept_turns`：前台回调绑定的 owner/generation 失配但匹配 kept 时走

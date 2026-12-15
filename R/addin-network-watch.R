@@ -23,10 +23,24 @@
   max(5, value)
 }
 
-# One per Job process. `key` names the page's browser storage: random, so the Job's
-# nonce never reaches the page.
-.new_network_watch <- function(heartbeat_secs = .network_heartbeat_secs(),
-                               key = .diagnostics_hex_token(n = 8L)) {
+# 0.5.8.9039: the storage key for an addin mode (e.g. "claude-chat") and user: a
+# hash, so neither the user name nor the Job nonce reaches the page. Fixed across
+# Jobs, so the page of a new Job reports what the previous Job's page left (each
+# page keeps its own random id; the per-key size limits are unchanged). Records
+# left under the earlier random per-process keys are simply not read.
+.network_watch_key <- function(mode, user = Sys.info()[["user"]]) {
+  user <- as.character(user %||% "")[1L]
+  if (is.na(user)) user <- ""
+  hash <- .aui_raw_hash(charToRaw(paste("shinyAssistantUI-network-watch", user, mode, sep = "\n")))
+  if (!is.character(hash) || is.na(hash) || nchar(hash) < 16L) return(NULL)
+  substr(hash, 1L, 16L)
+}
+
+# One per Job process. `key` names the page's browser storage. Without a `mode` it
+# is random per process (the Job's nonce never reaches the page).
+.new_network_watch <- function(heartbeat_secs = .network_heartbeat_secs(), mode = NULL,
+                               key = if (is.null(mode)) .diagnostics_hex_token(n = 8L) else .network_watch_key(mode)) {
+  if (is.null(key)) key <- .diagnostics_hex_token(n = 8L)
   if (is.null(key)) key <- format(as.hexmode(sample.int(2^30, 2L)), width = 8L)
   list(key = paste(key, collapse = ""), heartbeat_secs = heartbeat_secs)
 }

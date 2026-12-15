@@ -4,7 +4,7 @@ export const DIAGNOSTICS_EVENT_SPEC = {
   frontend_mount: {}, frontend_unmount: {}, shiny_connected: {}, shiny_disconnected: {},
   connection_gap: { durationMs: "safe-int", visibility: ["visible", "hidden", "unknown"], recovery: ["auto_reload", "manual_reload", "page_reload"] },
   page_session: { phase: ["start", "end", "restore"], openSessions: "safe-int", durationMs: "safe-int", unload: ["ide_unload", "none"], visibility: ["visible", "hidden", "unknown"], idleMs: "safe-int", pings: "safe-int", pingAgoMs: "safe-int", rttP50Ms: "safe-int", rttMaxMs: "safe-int", offlineCount: "safe-int", offlineAgoMs: "safe-int" },
-  network_event: { kind: ["offline", "online", "ws_closed", "ws_open", "page_left"], closeCode: "safe-int", downMs: "safe-int", delayMs: "safe-int", replay: ["live", "previous_page"] },
+  network_event: { kind: ["offline", "online", "ws_closed", "ws_open", "page_left", "not_responding", "responding"], closeCode: "safe-int", downMs: "safe-int", delayMs: "safe-int", replay: ["live", "previous_page"] },
   heartbeat_summary: { pings: "safe-int", rttP50Ms: "safe-int", rttMaxMs: "safe-int", lastOkAgoMs: "safe-int", offlineCount: "safe-int", delayMs: "safe-int", replay: ["live", "previous_page"] },
   cli_idle_close: { idleMinutes: "safe-int" },
   package_changed: { state: ["unchanged", "updated", "reinstalling"] },

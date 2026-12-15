@@ -194,13 +194,24 @@
   } else {
     "failed"
   }
+  # 0.5.8.9039: a started writer that later stopped is "failed", one waiting for
+  # the retention lock is "busy"; `writerReason` says why (category).
+  scalar <- function(x) if (is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)) x else NULL
+  writer_reason <- NULL
   writer_startup <- if (!launch_enabled) {
     "off"
   } else if (identical(service_state, "started")) {
-    "started"
+    stopped <- scalar(service_snapshot$disabled_category) %||%
+      (if (isFALSE(service_snapshot$enabled)) scalar(service_snapshot$category) %||% "closed")
+    if (!is.null(stopped)) {
+      writer_reason <- stopped; "failed"
+    } else if (identical(service_snapshot$category, "busy")) {
+      writer_reason <- "busy"; "busy"
+    } else "started"
   } else if (identical(service_state, "pending")) {
     "pending"
   } else {
+    writer_reason <- scalar(service_snapshot$start_category) %||% "start_failed"
     "failed"
   }
   environment_override <- if (identical(captured_diagnostics$source, "env")) {
@@ -208,13 +219,15 @@
   } else {
     "none"
   }
-  list(
+  out <- list(
     version = 2L,
     launchEnabled = launch_enabled,
     environmentOverride = environment_override,
     launchKind = launch_kind,
     writerStartup = writer_startup
   )
+  if (!is.null(writer_reason)) out$writerReason <- writer_reason
+  out
 }
 
 .claude_chat_app <- function(project, ctx = NULL, options = NULL,
@@ -306,9 +319,17 @@
     }
   )
   diagnostics_config <- if (!is.null(diagnostics)) diagnostics else launch_values$diagnostics
+  # 0.5.8.9039: the Job's lifecycle log (next to the Viewer request file); NULL
+  # outside a Background Job.
+  lifecycle_log <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
+                       !is.na(viewer_restore_request) && nzchar(viewer_restore_request))
+    sub("\\.viewer-request$", "", viewer_restore_request) else NULL
   diagnostics_service <- if (isTRUE(diagnostics_config) ||
       (is.list(diagnostics_config) && isTRUE(diagnostics_config$enabled))) {
-    tryCatch(.new_diagnostics_service(diagnostics_config), error = function(error) NULL)
+    tryCatch(.new_diagnostics_service(
+      diagnostics_config,
+      on_event = function(event, category) .diagnostics_lifecycle_note(lifecycle_log, event, category)
+    ), error = function(error) NULL)
   } else NULL
   # Plan 201: one restorer per Job app (process), shared by all of its pages.
   # `viewer_restore_request`: the Job's request file (see .viewer_restore_request_path);
@@ -318,7 +339,6 @@
     grace <- .viewer_restore_grace_secs()
     # 0.5.8.9002: each ask, the page coming back and why the asks stopped go to the
     # Job's lifecycle log (the request file sits next to it).
-    lifecycle_log <- sub("\\.viewer-request$", "", viewer_restore_request)
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
@@ -326,13 +346,16 @@
       allow = function() .aui_package_watch_allows_restore(package_watch),
       retry_max = .viewer_restore_retry_max_secs(),
       skipped = function() .viewer_restore_read_skip(viewer_restore_request),
-      log_event = function(event, attempt = NULL, next_secs = NULL, reason = NULL, duration_ms = NULL)
-        .claude_bg_log_event(lifecycle_log, event, attempt = attempt, next_secs = next_secs,
-                             reason = reason, duration_ms = duration_ms)
+      # 0.5.8.9039: same heartbeat as the network watch below (0 = off).
+      heartbeat_secs = .network_heartbeat_secs(),
+      log_event = function(event, ...) .claude_bg_log_event(lifecycle_log, event, ...)
     )
   } else NULL
   # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
-  network_watch <- if (!is.null(viewer_restore)) .new_network_watch() else NULL
+  # 0.5.8.9039: storage key fixed per addin mode and user (see .network_watch_key()).
+  network_watch <- if (!is.null(viewer_restore))
+    .new_network_watch(mode = paste(backend, if (isTRUE(workspace)) "workspace" else "chat", sep = "-"))
+  else NULL
   # Plan 210: package-change events go to diagnostics too.
   if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
     package_watch$set_emit(diagnostics_service$emit)
@@ -1530,7 +1553,9 @@
                                  nonce = NULL, port = NULL, condition = NULL,
                                  duration_ms = NULL, summary = NULL,
                                  reason = NULL, exit_code = NULL, signal = NULL,
-                                 attempt = NULL, next_secs = NULL) {
+                                 attempt = NULL, next_secs = NULL,
+                                 open_sessions = NULL, category = NULL,
+                                 last_refresh = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1562,7 +1587,12 @@
       signal = signal,
       # 0.5.8.9002: Viewer restore asks (try number, seconds to the next ask).
       attempt = attempt,
-      next_secs = next_secs
+      next_secs = next_secs,
+      # 0.5.8.9039: pages open after a page start/end; diagnostics writer start
+      # result or disable category; a vanished Job's last instance refresh.
+      open_sessions = open_sessions,
+      category = category,
+      last_refresh = last_refresh
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -2037,7 +2067,12 @@
       tryCatch(.watch_viewer_restore(
         .viewer_restore_request_path(record$log_path), record$url,
         show = function(u) .call_compatible_callback(show_viewer, list(u = u)),
-        alive = function() probe_record(record)
+        alive = function() probe_record(record),
+        # 0.5.8.9039: say so (once) when this Job stops answering.
+        watchdog = .new_job_watchdog(
+          read_record = function() .aui_instance_read_json(.aui_instance_path(record$log_path)),
+          log_event = function(event, ...) .claude_bg_log_event(record$log_path, event, ...)
+        )
       ), error = function(e) NULL)
     }
     invisible(NULL)

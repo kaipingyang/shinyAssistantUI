@@ -263,13 +263,14 @@ test_that("Background Job memory guard exposes the addin monitor without diagnos
     }, logical(1))))
     launch_addon <- attr(server_args$handler, "ui_addons")$diagnosticsLaunch
     expect_named(launch_addon, c(
-      "version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup"
+      "version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup",
+      if (!is.null(launch_addon$writerReason)) "writerReason"
     ))
     expect_identical(launch_addon$version, 2L)
     expect_true(is.logical(launch_addon$launchEnabled) && length(launch_addon$launchEnabled) == 1L)
     expect_true(launch_addon$environmentOverride %in% c("none", "on", "off"))
     expect_true(launch_addon$launchKind %in% c("job", "foreground"))
-    expect_true(launch_addon$writerStartup %in% c("pending", "started", "off", "failed"))
+    expect_true(launch_addon$writerStartup %in% c("pending", "started", "off", "failed", "busy"))
     expect_null(attr(server_args$handler, "ui_addons")$settings)
     expect_null(attr(server_args$handler, "ui_addons")$performanceOrb)
     expect_named(sent[[1L]]$message$sample, c(

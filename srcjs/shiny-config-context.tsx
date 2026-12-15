@@ -180,7 +180,8 @@ export interface ShinyConfigCtx {
     launchEnabled: boolean;
     environmentOverride: "none" | "on" | "off";
     launchKind: "job" | "foreground";
-    writerStartup: "pending" | "started" | "off" | "failed";
+    writerStartup: "pending" | "started" | "off" | "failed" | "busy";
+    writerReason?: string;
     saving: boolean;
     saveFailed: boolean;
     category?: DiagnosticsSettingsCategory;

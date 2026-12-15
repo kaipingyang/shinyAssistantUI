@@ -177,3 +177,67 @@ describe("a page destroyed by a cleared Viewer", () => {
     expect(m).toEqual({ pings: 0, rttP50Ms: 0, rttMaxMs: 0, lastOkAgoMs: 0, offlineCount: 0, delayMs: 3_000, replay: "previous_page" });
   });
 });
+
+describe("Job responsiveness from the heartbeat (0.5.8.9039)", () => {
+  function timed() {
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const storage = new MemoryStorage();
+    const clock = { t: 1_000_000 };
+    const now = () => clock.t;
+    const rows: Array<{ event: string; metrics: Record<string, number | string> }> = [];
+    const pings: Array<Record<string, number>> = [];
+    const states: boolean[] = [];
+    const log = createNetworkLog({ storage, key: KEY, pageId: "page-a", now });
+    const watch = createNetworkWatch({
+      log, now, heartbeatMs: 5_000, record: () => (event, metrics) => rows.push({ event, metrics }),
+      sendPing: (p) => pings.push(p),
+      onResponsive: (ok) => states.push(ok),
+      setTimer: (fn, ms) => { timers.push({ at: clock.t + ms, fn }); },
+    });
+    const advance = (ms: number) => {
+      clock.t += ms;
+      for (const timer of timers.splice(0).filter((x) => {
+        if (x.at <= clock.t) return true; timers.push(x); return false;
+      })) timer.fn();
+    };
+    return { watch, rows, pings, states, advance, log };
+  }
+
+  it("marks the Job not responding when a ping has no pong within 5 s, once", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(4_999);
+    expect(h.states).toEqual([]);
+    h.advance(1);
+    expect(h.states).toEqual([false]);
+    h.watch.tick();
+    h.advance(5_000);
+    expect(h.states).toEqual([false]);
+    const kinds = h.rows.filter((r) => r.event === "network_event").map((r) => r.metrics.kind);
+    expect(kinds).toContain("not_responding");
+  });
+
+  it("reports the Job back with how long it was silent when a pong arrives", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(5_000);
+    h.advance(7_000);
+    h.watch.onPong({ seq: h.pings[0].seq });
+    expect(h.states).toEqual([false, true]);
+    h.watch.flush();
+    const back = h.rows.find((r) => r.event === "network_event" && r.metrics.kind === "responding");
+    expect(back?.metrics.downMs).toBe(12_000);
+  });
+
+  it("a pong in time keeps it quiet", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(300);
+    h.watch.onPong({ seq: h.pings[0].seq });
+    h.advance(10_000);
+    expect(h.states).toEqual([]);
+  });
+});

@@ -4531,6 +4531,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       environmentOverride: diagnosticsLaunchConfig?.environmentOverride ?? "none",
       launchKind: diagnosticsLaunchConfig?.launchKind ?? (config?.modal === true ? "foreground" : "job"),
       writerStartup: diagnosticsLaunchConfig?.writerStartup ?? (diagnosticsLaunchEnabled ? "started" : "off"),
+      writerReason: diagnosticsLaunchConfig?.writerReason,
       saving: diagnosticsSettingsSnapshot?.fields.diagnosticsEnabled.pending === true,
       saveFailed: !!diagnosticsSettingsSnapshot?.fields.diagnosticsEnabled.category &&
         diagnosticsSettingsSnapshot.fields.diagnosticsEnabled.category !== "ok",

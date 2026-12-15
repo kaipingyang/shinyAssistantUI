@@ -66,6 +66,17 @@ describe("diagnostics settings exact v2 bridge", () => {
     expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: { ...launch, path: "/secret" } } })).toBeUndefined();
     expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: { ...launch, launchEnabled: 1 } } })).toBeUndefined();
   });
+  it("accepts a busy writer and an optional short reason (0.5.8.9039)", () => {
+    const base = {
+      version: 2, launchEnabled: true, environmentOverride: "none", launchKind: "job",
+    } as const;
+    const busy = { ...base, writerStartup: "busy", writerReason: "busy" } as const;
+    expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: busy } })).toEqual(busy);
+    const failed = { ...base, writerStartup: "failed", writerReason: "ready_timeout" } as const;
+    expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: failed } })).toEqual(failed);
+    expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: { ...failed, writerReason: "Bad reason!" } } })).toBeUndefined();
+    expect(parseDiagnosticsLaunchConfig({ addons: { diagnosticsLaunch: { ...failed, writerReason: 3 } } })).toBeUndefined();
+  });
   it("strictly enforces result boolean/category iff and canonical envelopes", () => {
     const ok = {
       version: 2, kind: "settings_result", field: "diagnosticsEnabled", ownerId: 41,

@@ -14,12 +14,16 @@
 // Only times, counts and close codes are kept. Every storage access is guarded.
 import { useEffect, useMemo, useRef } from "react";
 import { onShinyEvent } from "./shiny-events";
+import { reportJobResponsive } from "./connection-recovery";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 declare const Shiny: any;
 
 export type NetworkWatchConfig = { key: string; heartbeatMs: number };
-export type NetKind = "offline" | "online" | "ws_closed" | "ws_open" | "page_left";
+// 0.5.8.9039: not_responding / responding = a heartbeat went unanswered for
+// PONG_TIMEOUT_MS while the WebSocket stayed open (the Job's R loop is busy), and
+// the first pong after that (`down` = ms since the unanswered ping).
+export type NetKind = "offline" | "online" | "ws_closed" | "ws_open" | "page_left" | "not_responding" | "responding";
 export type NetEvent = { k: NetKind; t: number; code?: number; down?: number };
 export type HeartbeatState = {
   pings: number;
@@ -38,7 +42,8 @@ export const MAX_EVENTS = 50;
 export const MAX_PAGES = 4;
 export const MAX_BYTES = 32_000;
 const RTT_WINDOW_MS = 60_000;
-const KINDS: NetKind[] = ["offline", "online", "ws_closed", "ws_open", "page_left"];
+const KINDS: NetKind[] = ["offline", "online", "ws_closed", "ws_open", "page_left", "not_responding", "responding"];
+export const PONG_TIMEOUT_MS = 5_000;
 
 const clampMs = (value: number) =>
   Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), 2 ** 40) : 0;
@@ -186,11 +191,19 @@ export type NetworkWatchDeps = {
   record: () => RecordFn | undefined;   // the diagnostics monitor, when there is one
   heartbeatMs: number;
   now?: () => number;
+  /** Called with false when the Job stops answering the heartbeat, true when it is back. */
+  onResponsive?: (ok: boolean) => void;
+  /** One-shot timer (default window.setTimeout); one per ping, never a new interval. */
+  setTimer?: (fn: () => void, ms: number) => void;
 };
 
 /** The watcher's logic, without timers or DOM (tests drive it directly). */
-export function createNetworkWatch({ log, sendPing, record, heartbeatMs, now = Date.now }: NetworkWatchDeps) {
+export function createNetworkWatch({
+  log, sendPing, record, heartbeatMs, now = Date.now, onResponsive = () => {},
+  setTimer = (fn, ms) => { setTimeout(fn, ms); },
+}: NetworkWatchDeps) {
   let connected = false;
+  let silentSince = 0;   // > 0 while the Job does not answer
   let seq = 0;
   const pending = new Map<number, number>();
   let closedAt = 0;
@@ -239,6 +252,15 @@ export function createNetworkWatch({ log, sendPing, record, heartbeatMs, now = D
       };
       if (s.offlineAgoMs !== undefined) ping.offlineAgoMs = s.offlineAgoMs;
       try { sendPing(ping); } catch { /* best effort */ }
+      const mine = seq;
+      const sentAt = now();
+      setTimer(() => {
+        if (!connected || silentSince > 0 || !pending.has(mine)) return;
+        silentSince = sentAt;
+        log.note("not_responding");
+        try { onResponsive(false); } catch { /* best effort */ }
+        flush();
+      }, PONG_TIMEOUT_MS);
       log.touch();
       flush();
     },
@@ -248,6 +270,14 @@ export function createNetworkWatch({ log, sendPing, record, heartbeatMs, now = D
       if (sent === undefined) return;
       pending.delete(n);
       log.roundTrip(now() - sent);
+      if (silentSince > 0) {
+        // Older pings answered late are not round trips worth keeping as pending.
+        pending.clear();
+        log.note("responding", { down: now() - silentSince });
+        silentSince = 0;
+        try { onResponsive(true); } catch { /* best effort */ }
+        flush();
+      }
     },
   };
 }
@@ -286,6 +316,7 @@ export function useNetworkWatch(
       heartbeatMs,
       record: () => recordLatest.current.current(),
       sendPing: (ping) => Shiny.setInputValue(`${inputId}_page_ping`, ping, { priority: "event" }),
+      onResponsive: reportJobResponsive,
     });
     const hadHandler = pongHandlers.has(inputId);
     pongHandlers.set(inputId, (data) => watch.onPong(data));

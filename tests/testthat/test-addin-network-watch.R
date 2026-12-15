@@ -162,3 +162,19 @@ test_that("the network report lists events around the last page departure", {
   empty <- shinyAssistantUI:::.addin_network_report(dir = withr::local_tempdir())
   expect_identical(nrow(empty), 0L)
 })
+
+# 0.5.8.9039: the browser-storage key is fixed per addin mode and user (a hash; the
+# user name never reaches the page), so a new page of a new Job can report what
+# the previous Job's page left. Each page still has its own random id.
+test_that("the network-watch key is stable per mode and user", {
+  key <- shinyAssistantUI:::.network_watch_key
+  a <- key("claude-chat", user = "alice")
+  expect_match(a, "^[0-9a-f]{16}$")
+  expect_identical(key("claude-chat", user = "alice"), a)
+  expect_false(identical(key("claude-workspace", user = "alice"), a))
+  expect_false(identical(key("claude-chat", user = "bob"), a))
+  expect_false(grepl("alice", a, fixed = TRUE))
+  watch <- shinyAssistantUI:::.new_network_watch(mode = "claude-chat")
+  expect_identical(watch$key, key("claude-chat"))
+  expect_identical(shinyAssistantUI:::.new_network_watch(mode = "claude-chat")$key, watch$key)
+})
