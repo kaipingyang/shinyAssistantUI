@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9042
+
+- **大会话的删除与历史兜底不再卡住插件主循环**。Job 主循环一卡，Viewer 白屏恢复、心跳、页面服务都会停。此前删除一个没有可用 sidecar 的会话，要先在主线程跑一遍 ClaudeAgentSDK 全量解析收集 tool_use id（84 MB 转录卡 22 s，149 MB 卡 45 s）。
+  - 新增 `R/async-worker.R`：`.aui_worker_run()` 在 callr 子进程里运行包内函数，子进程退出时经 poll 连接 + `later::later_fd()` 唤醒主循环（不轮询），超时（默认 180 s，`shinyAssistantUI.history_sdk_max_wait`）杀掉子进程并报告。
+  - 删除：sidecar 有效或只需解析不超过 4 MiB 的追加时仍在主线程取 id（约 0.3 s）；否则大于 4 MiB（`shinyAssistantUI.history_sdk_background_bytes`）的转录交给 worker（`.session_tool_use_ids_full()`：在内存里建索引，不写 sidecar；再不行才用 SDK）。删除流程改为异步：`assistantUIServer(on_delete_session=)` 的回调可带 `on_done`，结果经新消息 `<id>:delete-session-result`（`{sessionId, requestId, ok}`）回给页面；config `delete_session_protocol = 1` 时，侧栏该行显示 “Deleting…”（不可点击），确认后才移除，失败时该行恢复并显示 “Delete failed”。不带 `on_done` 的回调照旧同步，返回 `FALSE` 视为失败。
+  - 加载器与对账器的 SDK 兜底（索引请求出错、无 finder）：大于 4 MiB 的转录在 worker 里解析，只回最新 200 条（`shinyAssistantUI.history_fallback_messages`）。加载器先发 “history-reading”，worker 结束时由 worker 唤醒并发页面；失败或超时发新状态 “history-read-failed”，页面显示 “Could not read this conversation's history.” 与 Retry。对账器把运行中的 worker 当作索引 pending，失败作为错误（30 s 内不重启）。
+- 测试：`tests/testthat/test-main-loop-offload.R`；`srcjs/runtime.test.tsx`（删除结果协议）。
+
 # shinyAssistantUI 0.5.8.9038
 
 - **每轮文件卡点 “Show N more” 不再闪**。聊天停在底部时 thread 会跟随底部：卡片变高后，下一次高度校正（ResizeObserver → requestAnimationFrame → `correctScroll()`）把视口滚到新的底部，卡片在长高后约两帧又整体上移（1440 px 实测上移 41 px）。“Show fewer” 收起时浏览器在同一帧内收回滚动范围，所以不闪。现在点 “Show N more” 时停止跟随底部（与向上滚动相同，`stopViewportFollowing()`，`srcjs/viewport-bottom.ts`），卡片顶部位置不变；下一次发送或滚回底部即恢复跟随。

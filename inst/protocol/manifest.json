@@ -114,6 +114,13 @@
       ],
       "note": ""
     },
+    "delete-session-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Answer to a delete request: {sessionId, requestId, ok}; the page removes the row after it (0.5.8.9042)."
+    },
     "diagnostics-settings-bind": {
       "direction": "r_to_js",
       "js": [

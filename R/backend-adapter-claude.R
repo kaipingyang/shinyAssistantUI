@@ -98,12 +98,15 @@ claude_adapter <- function(handler, session_map_path = NULL, archived_path = NUL
     },
     delete_session = if (has_map && has_archive) {
       function(session_id, project = NULL, on_reappear = function() invisible(NULL),
-               diagnostics_service = NULL) {
-        .claude_delete_session(session_id, project, handler,
-                               archived_path = archived_path,
-                               session_map_path = session_map_path,
-                               on_reappear = on_reappear,
-                               diagnostics_service = diagnostics_service)
+               diagnostics_service = NULL, on_done = NULL) {
+        args <- list(session_id, project, handler,
+                     archived_path = archived_path,
+                     session_map_path = session_map_path,
+                     on_reappear = on_reappear,
+                     diagnostics_service = diagnostics_service)
+        # 0.5.8.9042: `on_done` makes the delete report later (off the main loop).
+        if (is.function(on_done)) args$on_done <- on_done
+        do.call(.claude_delete_session, args)
       }
     },
     rename_session = if (has_map) {

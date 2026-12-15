@@ -276,6 +276,10 @@ const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
 // reports a background index build (server cap: history_index_max_wait, 600 s).
 const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
 const HISTORY_INDEXING_TIMEOUT_MS = 660_000;
+// 0.5.8.9042: a delete waits for the server's result at most this long
+// (server cap for reading a large transcript: history_sdk_max_wait, 180 s).
+const DELETE_RESULT_TIMEOUT_MS = 240_000;
+const DELETE_FAILED_SHOWN_MS = 6_000;
 
 const isCompactPhase = (value: unknown): value is CompactPhase =>
   value === "starting" || value === "compacting" || value === "complete" || value === "error";
@@ -290,6 +294,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     ? configuredPersistence
     : "client";
   const usesClientPersistence = persistence === "client";
+  const deleteProtocol = config?.delete_session_protocol === 1;
   const workspaceMode = config?.workspace_mode === true;
   const initialSelectedProject = typeof config?.working_dir === "string" ? config.working_dir : "";
   const workingDirRef = useRef(initialSelectedProject);
@@ -501,13 +506,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // Plan 193: the initial request outlived its 15 s wait; the late reply is
     // still accepted and the user can retry.
     stalled?: boolean;
+    // 0.5.8.9042: R could not read the history ("history-read-failed").
+    readFailed?: boolean;
     // 0.5.8.9036: the older-page request outlived its 15 s wait (its late reply
     // is still accepted), or R said why it could not read the page.
     olderStalled?: boolean;
     olderError?: string;
   };
   const emptyHistoryPage: HistoryPageState = {
-    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false,
+    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false, readFailed: false,
   };
   const [historyPageStates, setHistoryPageStates] = useState<Record<string, HistoryPageState>>({});
   const historyPageStatesRef = useRef<Record<string, HistoryPageState>>({});
@@ -527,6 +534,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // Protect live in-memory turns from an older transcript snapshot.
   const activeRunsRef = useRef<Set<string>>(new Set());
   const deletedThreadIdsRef = useRef<Set<string>>(new Set());
+  // 0.5.8.9042: conversations whose delete the server has not answered yet
+  // ("deleting") or refused ("failed", shown for a few seconds). The row stays
+  // in the list until the answer (`<id>:delete-session-result`).
+  const [deletingThreads, setDeletingThreads] = useState<Record<string, "deleting" | "failed">>({});
+  const deleteRequestsRef = useRef<Map<string, { threadId: string; timer: number }>>(new Map());
   const activeTaskRunIdsRef = useRef<Record<string, string>>({});
   const settledRunIdsRef = useRef<Record<string, string>>({});
   const cancelledRunIdsRef = useRef<Record<string, string>>({});
@@ -639,7 +651,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
     updateHistoryPage(threadId, (previous) => ({
       ...previous, reading: true, hasMore: false, cursor: null, loadingOlder: false,
-      indexing: false, stalled: false,
+      indexing: false, stalled: false, readFailed: false,
     }));
     bridge.current.sendLoadSession(threadId, threadId, requestId, projectForThreadId(threadId));
     armInitialHistoryTimeout(threadId, requestId, HISTORY_REQUEST_TIMEOUT_MS);
@@ -2022,19 +2034,24 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // status line) and extends that request's timeout; the server delivers
       // the page when the build finishes. Without a pending request it is stale.
       if (d.status === "history-indexing" || d.status === "history-index-timeout" ||
-          d.status === "history-reading") {
+          d.status === "history-reading" || d.status === "history-read-failed") {
         // Plan 193: the indexing status of a request whose 15 s wait already
         // expired (R was busy) puts that request back to waiting.
         const late = d.threadId ? historyLateRequestsRef.current.get(d.threadId) : undefined;
-        if (late && d.status !== "history-index-timeout" && d.threadId &&
+        if (late && d.status !== "history-index-timeout" &&
+            d.status !== "history-read-failed" && d.threadId &&
             !historyReplaceRequestsRef.current.has(d.threadId) &&
             sessionLoadStates.current.get(d.threadId) === "unloaded") {
           historyLateRequestsRef.current.delete(d.threadId);
           historyReplaceRequestsRef.current.set(d.threadId, late);
           sessionLoadStates.current.set(d.threadId, "loading");
-          updateHistoryPage(d.threadId, (previous) => ({ ...previous, reading: true, stalled: false }));
+          updateHistoryPage(d.threadId, (previous) => ({ ...previous, reading: true, stalled: false, readFailed: false }));
         }
         const pending = d.threadId ? historyReplaceRequestsRef.current.get(d.threadId) : undefined;
+        if (!pending && late && d.threadId && d.status === "history-read-failed") {
+          updateHistoryPage(d.threadId, (previous) => ({ ...previous, readFailed: true }));
+          return;
+        }
         if (!pending) return;
         if (d.status === "history-indexing") {
           updateHistoryPage(tid, (previous) => ({ ...previous, indexing: true }));
@@ -2048,6 +2065,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           return;
         }
         expireInitialHistoryRequest(tid, pending.requestId);
+        // 0.5.8.9042: say that reading failed (Retry stays), not "taking longer".
+        if (d.status === "history-read-failed") {
+          updateHistoryPage(tid, (previous) => ({ ...previous, readFailed: true }));
+          return;
+        }
       }
       // Run-scoped statuses can arrive late from the CLI after done. Never let
       // them resurrect a terminal thread's status line; persistent statuses
@@ -2577,7 +2599,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
       updateHistoryPage(threadId, () => ({
         reading: false,
-        stalled: false,
+        stalled: false, readFailed: false,
         hasMore: data.hasMore === true && !browserWindowTruncated,
         cursor: browserWindowTruncated ? null : (data.cursor ?? null),
         loadingOlder: false,
@@ -4040,6 +4062,64 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
   }, [setBlockingActionForThread, setThreadRunning]);
 
+  // Remove a deleted conversation's row from the active and archived lists.
+  const removeThreadRows = useCallback((threadId: string) => {
+    setThreads((prev) => {
+      const inActive = prev.some((t) => t.id === threadId);
+      if (!inActive) return prev;
+      const next = prev.filter((t) => t.id !== threadId);
+      saveThreads(inputId, usesClientPersistence, next);
+      deleteMessages(inputId, usesClientPersistence, threadId);
+      if (threadId === currentThreadIdRef.current) {
+
+        switchAwayFrom(threadId, prev, false);
+      }
+      return next;
+    });
+    setArchivedThreads((prev) => {
+      const inArchived = prev.some((t) => t.id === threadId);
+      if (!inArchived) return prev;
+      const next = prev.filter((t) => t.id !== threadId);
+      saveArchivedThreads(inputId, usesClientPersistence, next);
+      deleteMessages(inputId, usesClientPersistence, threadId);
+      return next;
+    });
+  }, [inputId, usesClientPersistence, switchAwayFrom]);
+  const removeThreadRowsRef = useRef(removeThreadRows);
+  removeThreadRowsRef.current = removeThreadRows;
+
+  // 0.5.8.9042: the server's answer to a delete. Done: the row goes. Failed:
+  // the row comes back (the server also re-sends the catalog) and says so.
+  useEffect(() => {
+    bridge.current.onDeleteSessionResult((data) => {
+      const request = data.requestId ? deleteRequestsRef.current.get(data.requestId) : undefined;
+      if (!request || !data.requestId) return;
+      deleteRequestsRef.current.delete(data.requestId);
+      window.clearTimeout(request.timer);
+      const threadId = request.threadId;
+      if (data.ok) {
+        removeThreadRowsRef.current(threadId);
+        setDeletingThreads((previous) => {
+          const next = { ...previous };
+          delete next[threadId];
+          return next;
+        });
+        return;
+      }
+      deletedThreadIdsRef.current.delete(threadId);
+      knownThreadIdsRef.current.add(threadId);
+      setDeletingThreads((previous) => ({ ...previous, [threadId]: "failed" }));
+      window.setTimeout(() => {
+        setDeletingThreads((previous) => {
+          if (previous[threadId] !== "failed") return previous;
+          const next = { ...previous };
+          delete next[threadId];
+          return next;
+        });
+      }, DELETE_FAILED_SHOWN_MS);
+    });
+  }, []);
+
   // ── threadList adapter ───────────────────────────────────────────────────
   const threadListThreads = useMemo(() => threads.map((thread) => {
     const phase = runPhaseMap[thread.id];
@@ -4047,18 +4127,27 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     const custom = { ...(thread.custom ?? {}) };
     if (activePhase) custom.runPhase = phase;
     else delete custom.runPhase;
+    const deleting = deletingThreads[thread.id];
+    if (deleting) custom.deleting = deleting;
+    else delete custom.deleting;
     if (workspaceMode) {
       const taskCount = selectThreadTaskMonitor(taskMonitorState, thread.id).active.length;
       if (taskCount > 0) custom.activeTaskCount = taskCount;
       else delete custom.activeTaskCount;
     }
     return { ...thread, custom };
-  }), [threads, runPhaseMap, taskMonitorState, workspaceMode]);
+  }), [threads, runPhaseMap, taskMonitorState, workspaceMode, deletingThreads]);
+  const archivedListThreads = useMemo(() => {
+    if (!Object.keys(deletingThreads).length) return archivedThreads;
+    return archivedThreads.map((thread) => deletingThreads[thread.id]
+      ? { ...thread, custom: { ...(thread.custom ?? {}), deleting: deletingThreads[thread.id] } }
+      : thread);
+  }, [archivedThreads, deletingThreads]);
   const threadListAdapter = useMemo(
     () => ({
       threadId: currentThreadId,
       threads: threadListThreads,
-      archivedThreads,
+      archivedThreads: archivedListThreads,
       onSwitchToNewThread: switchToNewThread,
       onSwitchToThread: (threadId: string) => {
         // Plan 209: leaving a blank new chat drops its row.
@@ -4142,6 +4231,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (activeRunsRef.current.has(threadId)) {
           bridge.current.sendCancel(threadId, activeTaskRunIdsRef.current[threadId]);
         }
+        // 0.5.8.9042: with the result protocol the row stays (marked "Deleting…")
+        // until the server confirms; the rest of the thread state goes now.
+        const awaitResult = deleteProtocol && wasServerSession;
+        if (awaitResult && deletingThreads[threadId] === "deleting") return;
         deletedThreadIdsRef.current.add(threadId);
         knownThreadIdsRef.current.delete(threadId);
         clearProactiveThreadTracking(threadId);
@@ -4149,27 +4242,25 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         cancelPendingSubmissions(threadId);
         clearThreadRuntimeState(threadId);
         clearThreadHistoryTracking(threadId);
-        // 从活跃或归档列表中删除
-        setThreads((prev) => {
-          const inActive = prev.some((t) => t.id === threadId);
-          if (!inActive) return prev;
-          const next = prev.filter((t) => t.id !== threadId);
-          saveThreads(inputId, usesClientPersistence, next);
-          deleteMessages(inputId, usesClientPersistence, threadId);
-          if (threadId === currentThreadId) {
-
-            switchAwayFrom(threadId, prev, false);
-          }
-          return next;
-        });
-        setArchivedThreads((prev) => {
-          const inArchived = prev.some((t) => t.id === threadId);
-          if (!inArchived) return prev;
-          const next = prev.filter((t) => t.id !== threadId);
-          saveArchivedThreads(inputId, usesClientPersistence, next);
-          deleteMessages(inputId, usesClientPersistence, threadId);
-          return next;
-        });
+        if (awaitResult) {
+          if (threadId === currentThreadId) switchAwayFrom(threadId, threads, false);
+          const requestId = `delete-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          const timer = window.setTimeout(() => {
+            // No answer at all (R gone): give the row back; nothing was confirmed.
+            if (!deleteRequestsRef.current.delete(requestId)) return;
+            deletedThreadIdsRef.current.delete(threadId);
+            setDeletingThreads((previous) => {
+              const next = { ...previous };
+              delete next[threadId];
+              return next;
+            });
+          }, DELETE_RESULT_TIMEOUT_MS);
+          deleteRequestsRef.current.set(requestId, { threadId, timer });
+          setDeletingThreads((previous) => ({ ...previous, [threadId]: "deleting" }));
+          bridge.current.sendDeleteSession(threadId, projectForThreadId(threadId), requestId);
+          return;
+        }
+        removeThreadRows(threadId);
         // 方案B：server 上真实存在的 session 才通知后端真删磁盘 transcript（不可逆）。
         // 本次新建、从未上传 server 的空白线程只在本地移除。
         if (wasServerSession) {
@@ -4179,7 +4270,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }),
     [inputId, currentThreadId, threads, threadListThreads, archivedThreads, switchAwayFrom,
       cancelPendingSubmissions, clearThreadHistoryTracking, clearThreadRuntimeState,
-      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId, dropBlankLocalThreads]
+      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId, dropBlankLocalThreads,
+      archivedListThreads, deleteProtocol, deletingThreads, removeThreadRows]
   );
 
   const sendToolApproval = useCallback(
@@ -4548,6 +4640,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     readingHistory: historyPageStates[currentThreadId]?.reading ?? false,
     historyIndexing: historyPageStates[currentThreadId]?.indexing ?? false,
     historyStalled: historyPageStates[currentThreadId]?.stalled ?? false,
+    historyReadFailed: historyPageStates[currentThreadId]?.readFailed ?? false,
     retryHistory: () => requestSessionLoad(currentThreadIdRef.current),
     historyHasMore: historyPageStates[currentThreadId]?.hasMore ?? false,
     historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,

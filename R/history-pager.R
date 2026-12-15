@@ -383,24 +383,32 @@
   )
 }
 
+# TRUE when `cached` can be extended to `source`: same path, parser and schema,
+# the transcript did not shrink, and the head/tail sample and prefix probe of the
+# indexed prefix are unchanged (so only appended lines need parsing).
+.history_index_extendable <- function(cached, source) {
+  if (!is.list(cached) || !identical(cached$schema, 3L) ||
+      !identical(cached$parser, .history_index_parser_schema) ||
+      !is.list(cached$entries) || !is.list(cached$source) ||
+      !identical(cached$source$path, source$path)) return(FALSE)
+  previous_end <- suppressWarnings(as.numeric(cached$source$complete_end))
+  if (length(previous_end) != 1L || !is.finite(previous_end) || previous_end < 0 ||
+      source$complete_end < previous_end || source$size < previous_end) return(FALSE)
+  if (!is.character(cached$source$sample_hash) || !is.character(cached$source$prefix_probe)) {
+    return(FALSE)
+  }
+  identical(.history_source_sample_hash(source$path, previous_end),
+            cached$source$sample_hash) &&
+    identical(.history_prefix_probe(source$path, previous_end),
+              cached$source$prefix_probe)
+}
+
 # Extend a schema-3 index whose indexed prefix is unchanged. Returns NULL when
 # the cached index cannot be extended (other path/SDK/schema, shrink, rewrite).
 .extend_claude_history_index <- function(cached, source, sdk_version = NULL) {
   cached <- .history_index_upgrade(cached)
-  if (!is.list(cached) || !identical(cached$schema, 3L) ||
-      !identical(cached$parser, .history_index_parser_schema) ||
-      !is.list(cached$entries) || !is.list(cached$source) ||
-      !identical(cached$source$path, source$path)) return(NULL)
-  previous_end <- suppressWarnings(as.numeric(cached$source$complete_end))
-  if (length(previous_end) != 1L || !is.finite(previous_end) || previous_end < 0 ||
-      source$complete_end < previous_end || source$size < previous_end) return(NULL)
-  if (!is.character(cached$source$sample_hash) || !is.character(cached$source$prefix_probe)) {
-    return(NULL)
-  }
-  if (!identical(.history_source_sample_hash(source$path, previous_end),
-                 cached$source$sample_hash) ||
-      !identical(.history_prefix_probe(source$path, previous_end),
-                 cached$source$prefix_probe)) return(NULL)
+  if (!isTRUE(.history_index_extendable(cached, source))) return(NULL)
+  previous_end <- as.numeric(cached$source$complete_end)
   appended <- .history_parse_index_range(source$path, previous_end, source$complete_end)
   list(
     schema = 3L,
@@ -413,6 +421,29 @@
       .history_index_columns_for(cached), .history_index_columns(appended)
     )
   )
+}
+
+# 0.5.8.9042: what serving the index of `path` would cost, without parsing.
+# `valid`: the cached index (sidecar, or `cached` from the caller) is current;
+# `extendable`: only appended lines need parsing; `pending_bytes`: bytes still
+# to parse (the whole transcript when the cached index cannot be extended).
+.history_index_plan <- function(path, cache_root = .claude_history_cache_root(),
+                                cached = NULL, source = NULL) {
+  source <- source %||% .claude_history_source(path)
+  sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  if (!is.list(cached) || !identical(cached$source$path, source$path)) {
+    cached <- .read_history_sidecar(sidecar)
+  }
+  cached <- .history_index_upgrade(cached)
+  valid <- isTRUE(.history_index_valid(cached, source))
+  extendable <- !valid && isTRUE(.history_index_extendable(cached, source))
+  pending <- if (valid) 0 else if (extendable) {
+    source$complete_end - as.numeric(cached$source$complete_end)
+  } else {
+    source$complete_end
+  }
+  list(source = source, sidecar = sidecar, cached = cached, valid = valid,
+       extendable = extendable, pending_bytes = as.numeric(pending))
 }
 
 .claude_history_cache_root <- function() {

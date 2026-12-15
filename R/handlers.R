@@ -501,6 +501,10 @@
   indexed <- tryCatch(.session_tool_use_ids_indexed(session_id, directory),
                       error = function(e) NULL)
   if (is.character(indexed)) return(indexed)
+  .session_tool_use_ids_sdk(session_id, directory)
+}
+
+.session_tool_use_ids_sdk <- function(session_id, directory = NULL) {
   msgs <- tryCatch(
     .get_claude_session_messages(session_id, directory = directory),
     error = function(e) list()
@@ -519,8 +523,11 @@
   unique(ids)
 }
 
+# `build = TRUE` (workers only) parses the whole transcript when no sidecar can
+# be used, instead of returning NULL.
 .session_tool_use_ids_indexed <- function(session_id, directory = NULL,
-                                          cache_root = .claude_history_cache_root()) {
+                                          cache_root = .claude_history_cache_root(),
+                                          build = FALSE) {
   capability <- .claude_history_index_capability()
   if (!isTRUE(capability$ok)) return(NULL)
   path <- capability$finder(session_id, directory)
@@ -530,13 +537,79 @@
   cached <- .history_index_upgrade(.read_history_sidecar(sidecar))
   index <- if (.history_index_valid(cached, source)) cached else
     .extend_claude_history_index(cached, source, capability$version)
+  if (!is.list(index) && isTRUE(build)) {
+    index <- .build_claude_history_index(source$path, sdk_version = capability$version,
+                                         source = source)
+  }
   if (!is.list(index)) return(NULL)
+  .history_index_tool_use_ids(index)
+}
+
+.history_index_tool_use_ids <- function(index) {
   # Same records as the SDK's messages: the chain of the latest leaf.
   chain <- index$entries[.claude_index_chain_positions(.history_index_columns_for(index))]
   ids <- unlist(lapply(chain, function(entry) {
     if (identical(entry$type, "assistant")) entry$tool_uses else NULL
   }), use.names = FALSE)
   unique(as.character(ids %||% character(0)))
+}
+
+# Worker body (0.5.8.9042): the index (built in memory when needed), else the SDK.
+.session_tool_use_ids_full <- function(session_id, directory = NULL,
+                                       cache_root = .claude_history_cache_root()) {
+  ids <- tryCatch(.session_tool_use_ids_indexed(session_id, directory, cache_root,
+                                                build = TRUE),
+                  error = function(e) NULL)
+  if (is.character(ids)) return(ids)
+  .session_tool_use_ids_sdk(session_id, directory)
+}
+
+# 0.5.8.9042: the ids for a delete without blocking the main loop.
+# `on_done(ids)` is called once from the later loop. A valid sidecar or a small
+# append (at most `.history_sdk_background_bytes()` unparsed) is read here
+# (about 0.3 s for a 150 MB transcript). Otherwise a transcript above that size
+# is read in a worker (`.session_tool_use_ids_full()`: index built in memory,
+# else the SDK parse). Small or unknown transcripts keep the synchronous path. Failure gives no ids (the
+# session is still deleted; only the prune of stored decisions is skipped).
+.session_tool_use_ids_async <- function(session_id, directory = NULL, on_done,
+                                        cache_root = .claude_history_cache_root(),
+                                        timeout = .history_sdk_max_wait()) {
+  deliver <- function(ids) {
+    later::later(function() on_done(ids), 0)
+    invisible(function() invisible(NULL))
+  }
+  capability <- tryCatch(.claude_history_index_capability(), error = function(e) list(ok = FALSE))
+  path <- if (isTRUE(capability$ok)) tryCatch(capability$finder(session_id, directory),
+                                               error = function(e) NULL) else
+    .find_claude_session_file(session_id, directory)
+  known <- is.character(path) && length(path) == 1L && !is.na(path) && file.exists(path)
+  if (known && isTRUE(capability$ok)) {
+    plan <- tryCatch(.history_index_plan(path, cache_root), error = function(e) NULL)
+    if (is.list(plan) && (isTRUE(plan$valid) || (isTRUE(plan$extendable) &&
+        plan$pending_bytes <= .history_sdk_background_bytes()))) {
+      ids <- tryCatch({
+        index <- if (isTRUE(plan$valid)) plan$cached else
+          .extend_claude_history_index(plan$cached, plan$source, capability$version)
+        if (is.list(index)) .history_index_tool_use_ids(index) else NULL
+      }, error = function(e) NULL)
+      if (is.character(ids)) return(deliver(ids))
+    }
+  }
+  in_worker <- known && isTRUE(.aui_worker_available()) &&
+    isTRUE(file.size(path) > .history_sdk_background_bytes())
+  if (!in_worker) {
+    return(deliver(tryCatch(.session_tool_use_ids(session_id, directory),
+                            error = function(e) character(0))))
+  }
+  .aui_worker_run(
+    ".session_tool_use_ids_full",
+    list(session_id = session_id, directory = directory, cache_root = cache_root),
+    on_done = function(result) {
+      ids <- if (isTRUE(result$ok) && is.character(result$value)) result$value else character(0)
+      on_done(ids)
+    },
+    timeout = timeout
+  )
 }
 
 # ── 权限模式切换策略 ─────────────────────────────────────────────────────────
@@ -4703,12 +4776,27 @@ make_claude_handler <- function(options       = NULL,
           } else {
             directory <- as.character(directory[[1L]])
           }
+          decisions <- .read_tool_decisions(decisions_path)
+          metadata <- .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
+          # 0.5.8.9042: a large transcript is parsed in a worker; until it ends
+          # the read is "index pending" (the reconciler retries on its own
+          # schedule, up to its index timeout), and a failed parse is an error.
+          # Only the newest `.history_fallback_limit()` messages come back.
+          if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
+            requested <- .history_sdk_request(
+              paste("reconcile", thread_id, session_id, directory %||% "", sep = "\034"),
+              session_id, directory = directory, decisions = decisions, metadata = metadata
+            )
+            if (identical(requested$state, "ready")) return(requested$messages)
+            if (identical(requested$state, "failed")) {
+              stop(simpleError(paste0(
+                "Reading the conversation history failed (", requested$error, ")."
+              )))
+            }
+            stop(.claude_history_index_pending_error())
+          }
           messages <- .get_claude_session_messages(session_id, directory = directory)
-          .claude_msgs_to_thread(
-            messages,
-            decisions = .read_tool_decisions(decisions_path),
-            metadata = .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
-          )
+          .claude_msgs_to_thread(messages, decisions = decisions, metadata = metadata)
         }
       ),
       publish = publish_persistent_messages,
@@ -7960,30 +8048,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       finish_page(page, session_key, traversal_id, send_thread)
     }
 
-    serve_fallback <- function() {
-      # Compatibility fallback: exactly one public SDK full parse for this new
-      # traversal, then retain only a capped converted tail in the byte-bounded LRU.
-      loaded <- tryCatch(
-        list(ok = TRUE, messages = .get_claude_session_messages(
-          session_id, directory = directory
-        )),
-        error = function(error) list(ok = FALSE)
-      )
-      messages <- if (isTRUE(loaded$ok)) {
-        converted <- .claude_msgs_to_thread(
-          loaded$messages, decisions = decisions, metadata = metadata
-        )
-        fallback_limit <- suppressWarnings(as.integer(
-          getOption("shinyAssistantUI.history_fallback_messages", 200L)
-        )[[1L]])
-        if (is.na(fallback_limit) || fallback_limit < 1L) fallback_limit <- 200L
-        fallback_limit <- min(fallback_limit, 1000L)
-        utils::tail(converted, fallback_limit)
-      } else if (identical(previous_state$backend, "fallback")) {
-        previous_state$messages
-      } else {
-        list()
-      }
+    serve_fallback_messages <- function(messages) {
       revision <- .history_hash_text(c(
         "fallback", traversal_id, length(messages),
         if (length(messages)) messages[[length(messages)]]$id %||% "" else ""
@@ -8002,6 +8067,65 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         page$cursor <- NULL
       }
       finish_page(page, session_key, traversal_id, send_thread)
+    }
+
+    # 0.5.8.9042: the SDK full parse of a large transcript (above
+    # `.history_sdk_background_bytes()`) runs in a worker. The page waits in
+    # "Loading history…" ("history-reading") and is served when the worker
+    # ends (woken by the worker, no polling); a failed or timed-out parse
+    # (`shinyAssistantUI.history_sdk_max_wait`, default 180 s) sends
+    # "history-read-failed", which the page shows with Retry.
+    serve_fallback_in_worker <- function() {
+      report_status("history-reading", "Reading a large conversation history\u2026")
+      key <- paste("loader", session_key, sep = "\034")
+      attempt <- function() {
+        if (!is_current_request()) return(invisible(NULL))
+        requested <- .history_sdk_request(
+          key, session_id, directory = directory, decisions = decisions,
+          metadata = metadata, on_ready = attempt
+        )
+        if (identical(requested$state, "pending")) return(invisible(NULL))
+        previous_id <<- get0(session_key, envir = active_traversals, inherits = FALSE)
+        if (identical(requested$state, "ready")) {
+          serve_fallback_messages(requested$messages)
+          report_status("idle")
+        } else if (identical(previous_state$backend, "fallback")) {
+          serve_fallback_messages(previous_state$messages)
+          report_status("idle")
+        } else {
+          report_status(
+            "history-read-failed",
+            "Could not read this conversation's history. Retry to read it again."
+          )
+        }
+        invisible(NULL)
+      }
+      attempt()
+    }
+
+    serve_fallback <- function() {
+      if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
+        return(serve_fallback_in_worker())
+      }
+      # Compatibility fallback: exactly one public SDK full parse for this new
+      # traversal, then retain only a capped converted tail in the byte-bounded LRU.
+      loaded <- tryCatch(
+        list(ok = TRUE, messages = .get_claude_session_messages(
+          session_id, directory = directory
+        )),
+        error = function(error) list(ok = FALSE)
+      )
+      messages <- if (isTRUE(loaded$ok)) {
+        converted <- .claude_msgs_to_thread(
+          loaded$messages, decisions = decisions, metadata = metadata
+        )
+        utils::tail(converted, .history_fallback_limit())
+      } else if (identical(previous_state$backend, "fallback")) {
+        previous_state$messages
+      } else {
+        list()
+      }
+      serve_fallback_messages(messages)
     }
 
     report_status <- function(status, text = NULL) {

@@ -3366,6 +3366,53 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     expect(del).toBeTruthy();
     expect(del!.value).toMatchObject({ sessionId: "active-2" });
   });
+
+  it("0.5.8.9042: with the result protocol the row says Deleting… until R confirms", async () => {
+    const { result } = setup({ persistence: "server", delete_session_protocol: 1 });
+    await fireR("sessions", {
+      sessions: [
+        { id: "active-1", title: "One", createdAt: "2026-07-01T00:00:00Z" },
+        { id: "active-2", title: "Two", createdAt: "2026-07-02T00:00:00Z" },
+      ],
+    });
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-2").delete();
+    });
+    const del = inputs.find((i) => i.id === "test_delete_session");
+    const requestId = (del!.value as { requestId?: string }).requestId;
+    expect(requestId).toMatch(/^delete-/);
+    const item = () => result.current.runtime.threads.getItemById("active-2").getState();
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-2");
+    expect((item() as { custom?: { deleting?: string } }).custom?.deleting).toBe("deleting");
+    // A second click while deleting sends nothing.
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-2").delete();
+    });
+    expect(inputs.filter((i) => i.id === "test_delete_session")).toHaveLength(0);
+    await fireR("delete-session-result", { sessionId: "active-2", requestId, ok: true });
+    expect(result.current.runtime.threads.getState().threadIds).not.toContain("active-2");
+  });
+
+  it("0.5.8.9042: a refused delete brings the row back and says it failed", async () => {
+    const { result } = setup({ persistence: "server", delete_session_protocol: 1 });
+    await fireR("sessions", {
+      sessions: [{ id: "active-1", title: "One", createdAt: "2026-07-01T00:00:00Z" },
+        { id: "active-2", title: "Two", createdAt: "2026-07-02T00:00:00Z" }],
+    });
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-1").delete();
+    });
+    const requestId = (inputs.find((i) => i.id === "test_delete_session")!.value as { requestId: string }).requestId;
+    await fireR("delete-session-result", { sessionId: "active-1", requestId: "other", ok: true });
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-1");
+    await fireR("delete-session-result", { sessionId: "active-1", requestId, ok: false });
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-1");
+    const custom = (result.current.runtime.threads.getItemById("active-1").getState() as { custom?: { deleting?: string } }).custom;
+    expect(custom?.deleting).toBe("failed");
+  });
 });
 
 
