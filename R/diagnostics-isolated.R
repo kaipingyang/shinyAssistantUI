@@ -260,41 +260,52 @@
     supervision_probe = .worker_supervision_capability,
     worker_factory = .default_isolated_worker_factory,
     sender = NULL,
-    ready_wait = .wait_for_isolated_ready) {
+    ready_wait = .wait_for_isolated_ready,
+    on_fail = NULL, on_disable = NULL) {
+  # 0.5.8.9039: why the writer did not start, and each later disable, for the
+  # Job's lifecycle log and Settings (callbacks never affect the writer).
+  fail <- function(category) {
+    if (is.function(on_fail)) tryCatch(on_fail(category), error = function(e) NULL)
+    NULL
+  }
   normalized <- if (is.list(config) && isTRUE(config$sampled)) config else
     .normalize_diagnostics_config(config, sample_uniform = function() 0)
   capability <- tryCatch(supervision_probe(), error = function(error)
     list(category = "unsupported"))
-  if (!isTRUE(normalized$enabled) || !identical(capability$category, "ok")) return(NULL)
+  if (!isTRUE(normalized$enabled)) return(NULL)
+  if (!identical(capability$category, "ok")) return(fail("unsupported"))
   root_path <- normalizePath(path.expand(normalized$directory), winslash = "/",
                              mustWork = FALSE)
   if (!dir.exists(root_path) &&
-      !dir.create(root_path, recursive = TRUE, mode = "0700", showWarnings = FALSE)) return(NULL)
+      !dir.create(root_path, recursive = TRUE, mode = "0700", showWarnings = FALSE)) return(fail("io_error"))
   token <- .diagnostics_hex_token()
-  if (is.null(token)) return(NULL)
+  if (is.null(token)) return(fail("dependency"))
   native <- .native_secure_capabilities()
   socket_path <- if (identical(native$platform, "linux")) {
     paste0("@saui-", token)
   } else {
     file.path(root_path, paste0(".writer-", token, ".sock"))
   }
-  if (nchar(socket_path, type = "bytes") >= 104L) return(NULL)
+  if (nchar(socket_path, type = "bytes") >= 104L) return(fail("unsupported"))
   ready_name <- paste0(".writer-", token, ".ready")
   ready_tmp <- paste0(".writer-", token, ".ready-tmp")
   ready_path <- file.path(root_path, ready_name)
   parent_pid <- Sys.getpid(); parent_start <- .native_process_start_token(parent_pid)
-  if (!.diagnostics_scalar_character(parent_start)) return(NULL)
+  if (!.diagnostics_scalar_character(parent_start)) return(fail("unsupported"))
   descendants_before <- .owned_descendant_pids(Sys.getpid())
   process <- tryCatch(worker_factory(
     normalized, socket_path, ready_name, ready_tmp, parent_pid, parent_start
   ), error = function(error) NULL)
   owned_processes <- .capture_owned_processes(descendants_before)
-  if (is.null(process) || !isTRUE(tryCatch(
-      ready_wait(ready_path, process), error = function(error) FALSE
-    ))) {
+  if (is.null(process)) {
+    .shutdown_isolated_startup(process, descendants_before)
+    return(fail("worker_start"))
+  }
+  if (!isTRUE(tryCatch(ready_wait(ready_path, process), error = function(error) FALSE))) {
+    gone <- !isTRUE(tryCatch(process$is_alive(), error = function(error) FALSE))
     .shutdown_isolated_startup(process, descendants_before)
     unlink(c(ready_path, socket_path), force = TRUE)
-    return(NULL)
+    return(fail(if (gone) "worker_exit" else "ready_timeout"))
   }
   unlink(ready_path, force = TRUE)
   if (is.null(sender)) {
@@ -306,7 +317,7 @@
   }
   if (is.null(sender_target)) {
     .shutdown_isolated_startup(process, descendants_before)
-    return(NULL)
+    return(fail("socket"))
   }
   .diagnostics_callr_supervisor$references <-
     .diagnostics_callr_supervisor$references + 1L
@@ -321,7 +332,10 @@
   worker_alive <- function() isTRUE(tryCatch(state$process$is_alive(),
                                               error = function(error) FALSE))
   disable <- function(category) {
+    was <- state$enabled
     state$enabled <- FALSE; state$category <- category
+    if (isTRUE(was) && is.function(on_disable))
+      tryCatch(on_disable(category), error = function(e) NULL)
     state$dropped_events <- .diagnostics_saturating_add(
       state$dropped_events, length(state$ring)
     )

@@ -765,23 +765,47 @@
 .start_diagnostics_writer <- function(config, context_factory = .new_diagnostics_context,
                                       writer_factory = .new_isolated_diagnostics_writer,
                                       warn = function(category) warning(paste0("Diagnostics disabled: ", category), call. = FALSE),
-                                      schedule = .diagnostics_default_schedule) {
+                                      schedule = .diagnostics_default_schedule,
+                                      on_disable = NULL) {
   normalized <- if (is.list(config) && isTRUE(config$sampled)) config else
     .normalize_diagnostics_config(config, sample_uniform = function() 0)
-  if (!isTRUE(normalized$enabled)) return(list(state = "off", context = NULL, writer = NULL))
+  if (!isTRUE(normalized$enabled)) return(list(state = "off", context = NULL, writer = NULL, category = "off"))
   context <- tryCatch(context_factory(), error = function(e) NULL)
-  if (is.null(context)) return(list(state = "failed", context = NULL, writer = NULL))
-  writer <- tryCatch(writer_factory(normalized, context, schedule = schedule), error = function(e) NULL)
+  if (is.null(context)) return(list(state = "failed", context = NULL, writer = NULL, category = "context"))
+  # 0.5.8.9039: the factory reports why it could not start (`on_fail`) and, later,
+  # each disable (`on_disable`), when it takes those arguments.
+  failure <- NULL
+  extra <- list(on_fail = function(category) failure <<- category, on_disable = on_disable)
+  accepted <- names(formals(writer_factory))
+  if (!"..." %in% accepted) extra <- extra[intersect(names(extra), accepted)]
+  writer <- tryCatch(do.call(writer_factory, c(list(normalized, context, schedule = schedule), extra)),
+                     error = function(e) NULL)
   if (is.null(writer) || !isTRUE(tryCatch(writer$snapshot()$enabled, error = function(e) FALSE)))
-    return(list(state = "failed", context = NULL, writer = NULL))
-  list(state = "started", context = context, writer = writer)
+    return(list(state = "failed", context = NULL, writer = NULL,
+                category = if (.diagnostics_scalar_character(failure)) failure else "start_failed"))
+  list(state = "started", context = context, writer = writer, category = "ok")
 }
 
+# `on_event(event, category)`: "diagnostics_start" once (ok / off / why it failed),
+# then "diagnostics_disabled" each time the writer turns itself off (0.5.8.9039).
 .new_diagnostics_service <- function(config, schedule = .diagnostics_default_schedule,
-                                     writer_factory = .new_isolated_diagnostics_writer) {
+                                     writer_factory = .new_isolated_diagnostics_writer,
+                                     on_event = NULL) {
   normalized <- .normalize_diagnostics_config(config, sample_uniform = function() 0)
-  started <- .start_diagnostics_writer(normalized, writer_factory = writer_factory, schedule = schedule)
   state <- new.env(parent = emptyenv()); state$closed <- FALSE; state$bindings <- 0L
+  state$disabled_category <- NULL
+  note <- function(event, category) {
+    if (is.function(on_event)) tryCatch(on_event(event, category), error = function(e) NULL)
+    invisible(NULL)
+  }
+  on_disable <- function(category) {
+    if (state$closed) return(invisible(NULL))
+    state$disabled_category <- category
+    note("diagnostics_disabled", category)
+  }
+  started <- .start_diagnostics_writer(normalized, writer_factory = writer_factory, schedule = schedule,
+                                       on_disable = on_disable)
+  note("diagnostics_start", started$category %||% "start_failed")
   emit <- function(event, metrics = list()) {
     if (state$closed || !identical(started$state, "started")) return(FALSE)
     isTRUE(tryCatch(started$writer$write_event("backend", event, metrics), error = function(e) FALSE))
@@ -802,11 +826,19 @@
     TRUE
   }
   snapshot <- function() c(list(state = started$state, active_bindings = state$bindings,
-                                closed = state$closed),
+                                closed = state$closed,
+                                start_category = started$category %||% NA_character_,
+                                disabled_category = state$disabled_category),
                            if (!is.null(started$writer)) started$writer$snapshot() else list())
   list(emit = emit, ingest_frontend_batch = ingest, bind_session = bind_session,
        close = close, snapshot = snapshot,
        config = function() list(enabled = identical(started$state, "started"), schema = 1L))
+}
+
+# 0.5.8.9039: one lifecycle-log line per diagnostics writer start and disable.
+.diagnostics_lifecycle_note <- function(log_path, event, category) {
+  .claude_bg_log_event(log_path, event, category = category)
+  invisible(NULL)
 }
 
 .benchmark_isolated_diagnostics_writer <- function(directory, ...) {

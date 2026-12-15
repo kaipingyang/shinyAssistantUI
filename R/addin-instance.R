@@ -225,7 +225,9 @@
       ran_ms <- if (length(started) == 1L && !is.na(started))
         round(max(0, as.numeric(difftime(Sys.time(), started, units = "secs"))) * 1000) else NULL
       .claude_bg_log_event(log, "vanished", mode = record$mode, port = record$port,
-                           reason = "vanished", duration_ms = ran_ms)
+                           reason = "vanished", duration_ms = ran_ms,
+                           # 0.5.8.9039: when the Job last refreshed its instance file.
+                           last_refresh = if (is.list(record)) record$updated_at else NULL)
     }
     unlink(file, force = TRUE)
     swept <- c(swept, file)
@@ -288,13 +290,17 @@
   out
 }
 
-.aui_recent_lifecycle <- function(directory, n = 12L, files = 6L) {
+# 0.5.8.9039: page start/end rows are in the log but not in this summary (one per
+# page; they would push the Job start/exit records out).
+.aui_recent_lifecycle <- function(directory, n = 12L, files = 6L,
+                                  exclude = c("page_start", "page_end")) {
   logs <- list.files(directory, pattern = "\\.log$", full.names = TRUE)
   if (!length(logs)) return(data.frame())
   logs <- logs[order(file.info(logs, extra_cols = FALSE)$mtime, decreasing = TRUE)]
   rows <- list()
   for (log in utils::head(logs, files)) {
     for (row in .aui_lifecycle_rows(log)) {
+      if ((row$event %||% "") %in% exclude) next
       rows[[length(rows) + 1L]] <- data.frame(
         time = row$timestamp %||% NA_character_, event = row$event %||% NA_character_,
         mode = row$mode %||% NA_character_, port = row$port %||% NA_character_,

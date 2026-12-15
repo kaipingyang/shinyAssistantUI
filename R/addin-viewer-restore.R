@@ -338,6 +338,7 @@
     state$open <- state$open + 1L
     state$started_at[[length(state$started_at) + 1L]] <- now()
     record("start")
+    log_ev("page_start", open_sessions = state$open)
     target
   }
 
@@ -357,12 +358,15 @@
       (now() - page_state$last_activity_at) * 1000 else 0
     record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none",
            visibility = visibility, idle_ms = idle_ms, network = network)
+    log_ev("page_end", open_sessions = state$open, reason = if (ide_unload) "ide_unload" else "none",
+           duration_ms = max(0, round((now() - started) * 1000)))
     if (state$open > 0L || state$disabled) return(invisible(NULL))
     cancel_pending()
     tryCatch(skipped(), error = function(e) NULL)   # drop a receipt left from an earlier run
     state$run <- list(left_at = now(), first_at = NA_real_, attempt = 0)
     say_at(sprintf("The addin page went away. Showing it again in %s. Use Quit addin to close it for good.",
                    .viewer_restore_duration(grace)))
+    log_ev("page_left", next_secs = grace)
     state$cancel <- schedule(ask, grace)
     invisible(NULL)
   }

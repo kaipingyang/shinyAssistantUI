@@ -306,9 +306,17 @@
     }
   )
   diagnostics_config <- if (!is.null(diagnostics)) diagnostics else launch_values$diagnostics
+  # 0.5.8.9039: the Job's lifecycle log (next to the Viewer request file); NULL
+  # outside a Background Job.
+  lifecycle_log <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
+                       !is.na(viewer_restore_request) && nzchar(viewer_restore_request))
+    sub("\\.viewer-request$", "", viewer_restore_request) else NULL
   diagnostics_service <- if (isTRUE(diagnostics_config) ||
       (is.list(diagnostics_config) && isTRUE(diagnostics_config$enabled))) {
-    tryCatch(.new_diagnostics_service(diagnostics_config), error = function(error) NULL)
+    tryCatch(.new_diagnostics_service(
+      diagnostics_config,
+      on_event = function(event, category) .diagnostics_lifecycle_note(lifecycle_log, event, category)
+    ), error = function(error) NULL)
   } else NULL
   # Plan 201: one restorer per Job app (process), shared by all of its pages.
   # `viewer_restore_request`: the Job's request file (see .viewer_restore_request_path);
@@ -318,7 +326,6 @@
     grace <- .viewer_restore_grace_secs()
     # 0.5.8.9002: each ask, the page coming back and why the asks stopped go to the
     # Job's lifecycle log (the request file sits next to it).
-    lifecycle_log <- sub("\\.viewer-request$", "", viewer_restore_request)
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
@@ -326,9 +333,7 @@
       allow = function() .aui_package_watch_allows_restore(package_watch),
       retry_max = .viewer_restore_retry_max_secs(),
       skipped = function() .viewer_restore_read_skip(viewer_restore_request),
-      log_event = function(event, attempt = NULL, next_secs = NULL, reason = NULL, duration_ms = NULL)
-        .claude_bg_log_event(lifecycle_log, event, attempt = attempt, next_secs = next_secs,
-                             reason = reason, duration_ms = duration_ms)
+      log_event = function(event, ...) .claude_bg_log_event(lifecycle_log, event, ...)
     )
   } else NULL
   # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
@@ -1530,7 +1535,9 @@
                                  nonce = NULL, port = NULL, condition = NULL,
                                  duration_ms = NULL, summary = NULL,
                                  reason = NULL, exit_code = NULL, signal = NULL,
-                                 attempt = NULL, next_secs = NULL) {
+                                 attempt = NULL, next_secs = NULL,
+                                 open_sessions = NULL, category = NULL,
+                                 last_refresh = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1562,7 +1569,12 @@
       signal = signal,
       # 0.5.8.9002: Viewer restore asks (try number, seconds to the next ask).
       attempt = attempt,
-      next_secs = next_secs
+      next_secs = next_secs,
+      # 0.5.8.9039: pages open after a page start/end; diagnostics writer start
+      # result or disable category; a vanished Job's last instance refresh.
+      open_sessions = open_sessions,
+      category = category,
+      last_refresh = last_refresh
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
