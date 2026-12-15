@@ -166,7 +166,8 @@ test_that("background worker writes the entry a later lookup picks up", {
   cache_dir <- tempfile("wsidx")
   file <- shinyAssistantUI:::.addin_workspace_cache_file(
     cache_dir, shinyAssistantUI:::.addin_workspace_key(repo))
-  shinyAssistantUI:::.addin_workspace_index_cached(repo, cache_dir)
+  # 0.5.8.9042: a cold first build runs in the worker unless background = FALSE.
+  shinyAssistantUI:::.addin_workspace_index_cached(repo, cache_dir, background = FALSE)
   writeLines("u", file.path(repo, "untracked.R"))   # only a full rebuild sees it
   writeLines("b", file.path(repo, "two.R")); q("add", "two.R"); q("commit", "-qm", "two")
 
