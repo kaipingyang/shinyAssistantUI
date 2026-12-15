@@ -419,3 +419,34 @@ test_that("0.5.8.9044: an append over 4 MiB is extended in the worker, a smaller
   expect_identical(large$state, "pending")
   expect_identical(started, 1L)
 })
+
+test_that("0.5.8.9044: a stale in-memory index uses the sidecar the worker wrote", {
+  withr::local_options(shinyAssistantUI.history_index_background_bytes = NULL)
+  path <- tempfile(fileext = ".jsonl")
+  line <- function(n, pad = "") sprintf(
+    '{"type":"user","uuid":"u%d","parentUuid":null,"sessionId":"s","message":{"role":"user","content":"q%d%s"}}',
+    n, n, pad)
+  writeLines(vapply(1:20, line, character(1)), path)
+  root <- tempfile("idx-")
+  memory <- .load_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  pad <- strrep("p", 1024 * 1024)
+  cat(vapply(21:28, line, character(1), pad = pad), file = path, append = TRUE, sep = "\n")
+  cat("\n", file = path, append = TRUE)
+  # What the worker does: extend the index and write the sidecar.
+  .load_claude_history_index(path, cache_root = root, sdk_version = "0.3.1")
+  started <- 0L
+  local_mocked_bindings(
+    .start_history_index_worker = function(path, cache_root, sdk_version) {
+      started <<- started + 1L
+      list(is_alive = function() TRUE)
+    },
+    .history_background_available = function() TRUE,
+    .history_parse_index_range = function(...) stop("parsed the append on the main loop")
+  )
+  on.exit(rm(list = ls(.history_index_jobs, all.names = TRUE), envir = .history_index_jobs), add = TRUE)
+  result <- .request_claude_history_index(path, cache_root = root, sdk_version = "0.3.1",
+                                          cached = memory)
+  expect_identical(result$state, "ready")
+  expect_identical(started, 0L)
+  expect_length(result$index$entries, 28L)
+})

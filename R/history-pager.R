@@ -427,8 +427,13 @@
 # `valid`: the cached index (sidecar, or `cached` from the caller) is current;
 # `extendable`: only appended lines need parsing; `pending_bytes`: bytes still
 # to parse (the whole transcript when the cached index cannot be extended).
+# 0.5.8.9044: when the caller's copy is extendable but more than
+# `sidecar_above` bytes behind, the sidecar is read too and used when it is
+# closer. A background worker writes the extended index only to the sidecar;
+# without this check the caller's stale copy kept counting the same append as
+# pending and every request started another worker.
 .history_index_plan <- function(path, cache_root = .claude_history_cache_root(),
-                                cached = NULL, source = NULL) {
+                                cached = NULL, source = NULL, sidecar_above = Inf) {
   source <- source %||% .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
   memory <- if (is.list(cached) && identical(cached$source$path, source$path)) {
@@ -437,6 +442,18 @@
   valid <- isTRUE(.history_index_valid(memory, source))
   extendable <- !valid && isTRUE(.history_index_extendable(memory, source))
   cached <- memory
+  if (extendable &&
+      source$complete_end - as.numeric(memory$source$complete_end) > sidecar_above) {
+    disk <- .history_index_upgrade(.read_history_sidecar(sidecar))
+    if (isTRUE(.history_index_valid(disk, source))) {
+      cached <- disk
+      valid <- TRUE
+      extendable <- FALSE
+    } else if (isTRUE(.history_index_extendable(disk, source)) &&
+               as.numeric(disk$source$complete_end) > as.numeric(memory$source$complete_end)) {
+      cached <- disk
+    }
+  }
   if (!valid && !extendable) {
     # A caller's copy that no longer fits: the sidecar may be newer (written by
     # the background worker), so it is read instead.
@@ -753,12 +770,13 @@
   # the full rebuild then ran here on the main loop (8.6-13.6 s for 85-150 MB);
   # now all `complete_end` bytes are pending and a large rebuild goes to the
   # background worker.
-  plan <- .history_index_plan(source$path, cache_root, cached = cached, source = source)
+  threshold <- .history_index_background_bytes()
+  offload <- isTRUE(background) && isTRUE(.history_background_available())
+  plan <- .history_index_plan(source$path, cache_root, cached = cached, source = source,
+                              sidecar_above = if (offload) threshold else Inf)
   cached <- plan$cached
   pending_bytes <- plan$pending_bytes
-  threshold <- .history_index_background_bytes()
-  if (isTRUE(background) && pending_bytes > threshold &&
-      isTRUE(.history_background_available())) {
+  if (offload && pending_bytes > threshold) {
     if (is.list(failure) && as.numeric(Sys.time()) < failure$next_at) {
       return(list(state = "pending", sidecar = sidecar, retry_at = failure$next_at,
                   failures = failure$count))
