@@ -82,7 +82,7 @@ test_that("a page without a recent heartbeat, an ended page, or the option off k
 test_that("the close line names folder, title, idle minutes and memory", {
   at <- as.POSIXct("2026-12-15 11:23:00", tz = "UTC")
   line <- shinyAssistantUI:::.claude_idle_close_line(
-    "/mnt/x/MY_PROJECT", "Beta branch deploy and the long follow-up question", "46e28097-aaaa",
+    "/data/x/MY_PROJECT", "Beta branch deploy and the long follow-up question", "46e28097-aaaa",
     31.2, rss_bytes = 180 * 1024^2, at = at)
   expect_identical(line, paste0(
     "[CLAUDE] ", format(at, "%H:%M"),

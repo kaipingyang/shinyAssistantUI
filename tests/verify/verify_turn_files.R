@@ -53,7 +53,7 @@ g("init", "-q"); g("config", "user.email", "gate@example.com"); g("config", "use
 g("add", "."); g("commit", "-q", "-m", "init")
 Sys.setFileTime(list.files(project, recursive = TRUE, full.names = TRUE), Sys.time() - 3600)
 # 0.5.8.9033: a file outside the project, deep under the fixture HOME (long path).
-long_file <- file.path(root, ".claude", "projects", "<claude-project-dir>",
+long_file <- file.path(root, ".claude", "projects", "-data-proj-workspace-users-team-member-shinyAssistantUI",
                        "memory", "local-r-no-ide-ipc.md")
 dir.create(dirname(long_file), recursive = TRUE)
 writeLines(c("# note", "old line"), long_file)

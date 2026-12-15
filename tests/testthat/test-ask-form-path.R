@@ -12,7 +12,7 @@ make_tree <- function() {
 
 test_that("path options are validated", {
   spec <- validate(list(list(name = "p", type = "path", kind = "file", extensions = list(".docx", "DOCX"),
-                             must_exist = TRUE, placeholder = "/mnt/.../protocol.docx")))
+                             must_exist = TRUE, placeholder = "/data/.../protocol.docx")))
   expect_true(is.list(spec))
   expect_identical(spec[[1]]$kind, "file")
   expect_identical(spec[[1]]$extensions, "docx")

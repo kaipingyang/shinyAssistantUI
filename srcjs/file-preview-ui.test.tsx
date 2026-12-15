@@ -130,7 +130,7 @@ describe("TurnFilesCard", () => {
   // shortened in the middle to the measured width and never pushes the counts or
   // Preview ↗ off the line.
   describe("long paths outside the project", () => {
-    const outside = "/home/user.name/.claude/projects/<claude-project-dir>/memory/local-r-no-ide-ipc.md";
+    const outside = "/home/user.name/.claude/projects/-data-proj-workspace-users-user-name-shinyAssistantUI/memory/local-r-no-ide-ipc.md";
     const longChange = { ...change, path: outside, added: 1, removed: 1 };
     let width = 260;
     const observed: Element[] = [];
@@ -150,7 +150,7 @@ describe("TurnFilesCard", () => {
     const nameOf = (row: Element | null | undefined) => row?.querySelector("[data-slot=aui_turn_file_name]")?.textContent ?? "";
     it("keeps the single line on one row with the counts and Preview at the end", () => {
       width = 220;
-      const view = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, { onOpenFile: () => {} }, { project: "<shared>/proj" }));
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, { onOpenFile: () => {} }, { project: "/data/proj" }));
       const row = view.container.querySelector("[data-slot=aui_turn_file][data-layout=single]");
       const line = row?.querySelector("[data-slot=aui_turn_file_line]");
       expect(line?.className).toContain("flex-nowrap");
@@ -175,25 +175,25 @@ describe("TurnFilesCard", () => {
     });
     it("shortens more when the column gets narrower and shows the whole path when it fits", () => {
       width = 1200;
-      const wide = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "<shared>/proj" }));
+      const wide = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "/data/proj" }));
       expect(nameOf(wide.container.querySelector("[data-slot=aui_turn_file]"))).toBe(outside);
       cleanup();
       width = 252;
-      const narrow = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "<shared>/proj" }));
+      const narrow = render(withConfig(<TurnFilesCard summary={summaryOf([longChange])} />, {}, { project: "/data/proj" }));
       expect(nameOf(narrow.container.querySelector("[data-slot=aui_turn_file]"))).toBe("/home/…/memory/local-r-no-ide-ipc.md");
     });
     it("shortens rows and the rows behind Show N more the same way; project files stay relative", () => {
       width = 252;
-      const inside = { ...change, path: "<shared>/proj/R/app.R" };
-      const rowsView = render(withConfig(<TurnFilesCard summary={summaryOf([inside, longChange])} />, {}, { project: "<shared>/proj" }));
+      const inside = { ...change, path: "/data/proj/R/app.R" };
+      const rowsView = render(withConfig(<TurnFilesCard summary={summaryOf([inside, longChange])} />, {}, { project: "/data/proj" }));
       const longRow = rowsView.container.querySelector(`[data-slot=aui_turn_file][data-path="${outside}"]`);
       expect(nameOf(longRow)).toBe("/home/…/memory/local-r-no-ide-ipc.md");
       expect(longRow?.querySelector(".aui-turn-dir")).toBeNull();
-      const insideRow = rowsView.container.querySelector('[data-slot=aui_turn_file][data-path="<shared>/proj/R/app.R"]');
+      const insideRow = rowsView.container.querySelector('[data-slot=aui_turn_file][data-path="/data/proj/R/app.R"]');
       expect(nameOf(insideRow)).toBe("R/app.R");
       cleanup();
       const filler = Array.from({ length: 4 }, (_, i) => ({ ...change, path: `R/f${i}.R`, added: 50 + i }));
-      const folded = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }));
+      const folded = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "/data/proj" }));
       expect(folded.container.querySelector(`[data-path="${outside}"]`)).toBeNull();
       fireEvent.click(folded.getByRole("button", { name: "Show 2 more" }));
       const shownRow = folded.container.querySelector(`[data-slot=aui_turn_file][data-path="${outside}"]`);
@@ -205,7 +205,7 @@ describe("TurnFilesCard", () => {
   // the middle-shortened one (the observer's first callback renders after the paint),
   // and the thread's bottom follow scrolled the card up one frame after it grew.
   describe("Show N more without a second frame", () => {
-    const outside = "/home/user.name/.claude/projects/<claude-project-dir>/memory/local-r-no-ide-ipc.md";
+    const outside = "/home/user.name/.claude/projects/-data-proj-workspace-users-user-name-shinyAssistantUI/memory/local-r-no-ide-ipc.md";
     const filler = Array.from({ length: 4 }, (_, i) => ({ ...change, path: `R/f${i}.R`, added: 50 + i }));
     const longChange = { ...change, path: outside, added: 1, removed: 1 };
     let observers = 0;
@@ -227,7 +227,7 @@ describe("TurnFilesCard", () => {
     });
     afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
     it("commits the shortened path with the first render of the new rows, one observer per card", () => {
-      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }));
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "/data/proj" }));
       expect(observers).toBe(1);
       // The click is one task: no paint can happen before this check, and the observer
       // above never reports, so the text comes from the measure before paint.
@@ -244,7 +244,7 @@ describe("TurnFilesCard", () => {
       viewport.setAttribute("data-slot", "aui_thread-viewport");
       document.body.appendChild(viewport);
       const unregister = registerViewportFollowing(viewport, following);
-      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "<shared>/proj" }),
+      const view = render(withConfig(<TurnFilesCard summary={summaryOf([...filler, longChange])} />, {}, { project: "/data/proj" }),
         { container: viewport });
       fireEvent.click(view.getByRole("button", { name: "Show 2 more" }));
       expect(following.current).toBe(false);

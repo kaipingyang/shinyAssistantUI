@@ -50,6 +50,9 @@ R CMD INSTALL --no-multiarch --with-keep.source .   # R + inst/www/ → installe
 
 ### 🔴 R library roots — Home installs; shared writes require permission
 
+Library roots are written as `$AUI_SHARED_LIB`, `$AUI_DEV_LIB` and `$AUI_STABLE_LIB`. Real paths
+are in the local, git-ignored `.claude/local-paths.md`; read it before any shared install.
+
 - **Default install target for development and verification:** the current user's Home library.
   Omit `--library`: `R CMD INSTALL --no-multiarch --with-keep.source .`.
 - **Shared addins library:**
@@ -75,10 +78,11 @@ may be used in a non-`renv` `<project>/.Rprofile`:
 ```r
 local({
   channel <- "shared" # "shared" | "dev" | "stable"
+  # Set AUI_*_LIB in ~/.Renviron, or paste the real roots (see .claude/local-paths.md).
   libs <- c(
-    shared = "$AUI_SHARED_LIB",
-    dev = "$AUI_DEV_LIB",
-    stable = "$AUI_STABLE_LIB"
+    shared = Sys.getenv("AUI_SHARED_LIB"),
+    dev = Sys.getenv("AUI_DEV_LIB"),
+    stable = Sys.getenv("AUI_STABLE_LIB")
   )
   lib <- libs[[channel]]
   if (dir.exists(lib) && !(lib %in% .libPaths())) .libPaths(c(.libPaths(), lib))
@@ -93,10 +97,11 @@ root and set `RENV_CONFIG_EXTERNAL_LIBRARIES` **before** sourcing `renv/activate
 
 ```r
 channel <- "shared" # "shared" | "dev" | "stable"
+# Set AUI_*_LIB in ~/.Renviron, or paste the real roots (see .claude/local-paths.md).
 libs <- c(
-  shared = "$AUI_SHARED_LIB",
-  dev = "$AUI_DEV_LIB",
-  stable = "$AUI_STABLE_LIB"
+  shared = Sys.getenv("AUI_SHARED_LIB"),
+  dev = Sys.getenv("AUI_DEV_LIB"),
+  stable = Sys.getenv("AUI_STABLE_LIB")
 )
 lib <- libs[[channel]]
 Sys.setenv(RENV_CONFIG_EXTERNAL_LIBRARIES = lib)
@@ -161,7 +166,7 @@ try(b$parent$get_browser()$get_process()$kill(), silent = TRUE)   # from chromot
 ## 🔴 Rule #4 — Packaged claude-kiro installer must match the team folder
 
 `inst/claude-kiro/setup-claude-kiro` is a copy of
-`$CLAUDE_KIRO_SOURCE` (repo `teal/Rspace`), shipped so
+the team folder `$CLAUDE_KIRO_SOURCE` (repo `teal/Rspace`; real path in local `.claude/local-paths.md`), shipped so
 users without access to the team folder can upgrade claude-kiro. `SOURCE.json` records the
 source commit and file hashes. `tests/testthat/test-claude-kiro-copy.R` fails whenever the team
 folder changes, and the local `.git/hooks/pre-commit` blocks commits. Then run

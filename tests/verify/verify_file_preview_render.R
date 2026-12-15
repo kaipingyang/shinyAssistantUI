@@ -28,7 +28,7 @@ shots <- Sys.getenv("AUI_SHOTS", "")
 if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
 root <- normalizePath(tempfile("file-preview-render-"), mustWork = FALSE); dir.create(root, mode = "0700")
 root <- normalizePath(root)
-project <- file.path(root, "projects", "shared-projects", "team", "MY_PROJECT", "demo_app")
+project <- file.path(root, "projects", "shared", "team", "MY_PROJECT", "demo_app")
 for (d in file.path(project, c("docs/report", "output/figures", "output/diff", "output/listings"))) dir.create(d, recursive = TRUE)
 report <- file.path(project, "docs", "report", "20261213_beta_vs_prod_final.html")
 writeLines(c("<!doctype html><html><head><style>h1{color:rgb(200, 0, 0)} .tall{height:3000px}</style></head><body>",

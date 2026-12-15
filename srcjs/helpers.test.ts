@@ -89,7 +89,7 @@ describe("parseFileRef", () => {
     expect(parseFileRef("src/foo.tsx")).toEqual({ path: "src/foo.tsx" });
   });
   it("captures an optional :line suffix", () => {
-    expect(parseFileRef("example_download_all.R:14")).toEqual({ path: "example_download_all.R", line: 14 });
+    expect(parseFileRef("download_all.R:14")).toEqual({ path: "download_all.R", line: 14 });
   });
   it("rejects non-file tokens (no known extension)", () => {
     expect(parseFileRef("modules_metadata")).toBeNull();
@@ -617,9 +617,9 @@ describe("toolHistoryDefaultOpen", () => {
 
 describe("toolCallSummary", () => {
   it("uses file_path basename for Edit (not a leading boolean like replace_all)", () => {
-    const args = { replace_all: false, file_path: "/mnt/x/R_dev/example_download_all.R",
+    const args = { replace_all: false, file_path: "/data/x/R_dev/download_all.R",
                     old_string: "a", new_string: "b" };
-    expect(toolCallSummary("Edit", args)).toBe("example_download_all.R");
+    expect(toolCallSummary("Edit", args)).toBe("download_all.R");
   });
   it("uses command for Bash", () => {
     expect(toolCallSummary("Bash", { command: "ls -la" })).toBe("ls -la");

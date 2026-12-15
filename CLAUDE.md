@@ -35,7 +35,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **claude-kiro 安装器（9026–9028）**：安装器句柄存进进程级 `.claude_kiro_installer_store`（callr 句柄被 GC 回收会杀子进程，
   曾在用户粘贴 key 时关掉安装器）；安装器打开期间 launcher 变 current 或 `~/.bashrc`/`~/.Renviron` 变化时重试 Kiro 代理。
   入口：Settings “claude-kiro setup”（Kiro 后端常驻）、代理失败时 “Open setup”，共用 `openClaudeKiroInstaller()`。
-  `inst/claude-kiro/` 必须与 Z 盘团队仓库 `$CLAUDE_KIRO_SOURCE` 逐字节一致（`test-claude-kiro-copy.R`）：
+  `inst/claude-kiro/` 必须与 团队仓库 `$CLAUDE_KIRO_SOURCE`（真实路径见本地 `.claude/local-paths.md`） 逐字节一致（`test-claude-kiro-copy.R`）：
   `SOURCE.json` 只记仓库内相对路径（`Rspace/setup-claude-kiro`），副本里不得出现绝对路径（9057 前删掉了原版末尾写死的团队目录兜底）；
   **先改团队原版并提交，再 `bash tools/sync-claude-kiro.sh sync`**，不要只改包内副本。真实门禁 `verify_claude_kiro_new_user.R`
   （临时 HOME，key 只在进程内读取、从不打印）。
@@ -387,6 +387,8 @@ R CMD INSTALL --no-multiarch --with-keep.source .    # 再把 R + inst/www/ 一�
 (那是独立进程,走 `library()` 读已安装包)。
 
 ### R 库安装与发布通道（强制门禁）
+
+共享库写作 `$AUI_DEV_LIB`（Dev）、`$AUI_SHARED_LIB`（稳定）；真实路径见本地 `.claude/local-paths.md`（不进 git），装共享库前先读它。
 
 1. **日常开发/验证默认只安装到当前用户 Home 库**（不传 `--library`）：
    `R CMD INSTALL --no-multiarch --with-keep.source .`。浏览器门禁也先验证这个安装。
