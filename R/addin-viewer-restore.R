@@ -413,7 +413,7 @@
     log_ev("page_end", open_sessions = state$open, reason = if (ide_unload) "ide_unload" else "none",
            duration_ms = max(0, round((now() - started) * 1000)))
     if (live_count() > 0L || state$disabled) return(invisible(NULL))
-    depart(if (state$open > 0L) "silent" else "last_page")
+    depart("last_page")
   }
 
   # The last page with a heartbeat went away (`reason` last_page), or every page

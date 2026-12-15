@@ -106,3 +106,14 @@ test_that("a page coming back cancels the silent-page check", {
   pending <- Filter(function(t) !t$cancelled && is.function(t$callback), h$timers)
   expect_length(pending, 1L)
 })
+
+test_that("the reason says which: last page left, or every page fell silent", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "ghost")
+  h$restore$session_started(id = "live")
+  h$advance(10); h$restore$note_ping("live")
+  h$advance(25); h$restore$session_ended(NULL, id = "live")
+  left <- Filter(function(e) identical(e$event, "page_left"), h$log)
+  expect_identical(left[[1]]$reason, "last_page")
+  expect_identical(left[[1]]$open_sessions, 1L)
+})
