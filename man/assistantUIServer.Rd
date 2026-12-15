@@ -480,7 +480,11 @@ reader that declares \code{cursor} also returns later CSV pages: called with the
 \code{nextCursor} of an earlier reply, it returns \code{kind = "page"} and \code{table}
 (\code{rows}, \code{shown}, \code{cursor}, \code{nextCursor}). When supplied,
 tool cards show a preview button next to confirmed file paths. The Claude
-addin reads project files only.}
+addin reads project files only. When the reader returns \code{ok = TRUE} with a
+\code{resolvedPath} that is a readable regular file (not one that commonly holds
+credentials), the reply also carries \code{downloadUrl}: a link, valid only in
+this Shiny session, that streams the file from disk (the Files tab's
+Download button).}
 
 \item{project_tree_reader}{Optional \verb{function(op, path = "", cursor = NULL, show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)} for the
 inspector's Project tab. \code{op = "list"} returns one directory level of the

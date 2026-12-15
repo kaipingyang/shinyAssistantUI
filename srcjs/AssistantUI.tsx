@@ -150,6 +150,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const inspectorMode = useInspectorMode(rootRef);
   // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
   const openInspectorTab = inspector.openTab;
+  const openFilesPreview = inspector.openFilesPreview;
   useEffect(() => {
     if (rt.activeArtifactId) openInspectorTab("artifacts");
   }, [rt.activeArtifactId, openInspectorTab]);
@@ -169,7 +170,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   useEffect(() => {
     if (pendingFilesTab.current && inspectorTabs.includes("files")) {
       pendingFilesTab.current = false;
-      openInspectorTab("files");
+      // 0.5.8.9035: every preview opens the Files tab at its computed width again.
+      if (openFilesPreview) openFilesPreview(); else openInspectorTab("files");
     }
   });
   // A different conversation starts with an empty Files tab.
@@ -451,7 +453,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
               />
             )}
           </div>
-          <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
+          <InspectorDrawer api={inspector} mode={inspectorMode} rootRef={rootRef} render={(tab) => tab === "performance" && rt.performanceOrbController
             ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
             : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
             : tab === "project" ? <ProjectTab store={projectTree} scope={projectScope}

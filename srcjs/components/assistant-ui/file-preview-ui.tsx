@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import {
-  CheckIcon, CopyIcon, EyeIcon, ExternalLinkIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { PrismLight } from "react-syntax-highlighter";
@@ -887,6 +887,17 @@ const PathLine: FC<{ path: string }> = ({ path }) => {
   );
 };
 
+/**
+ * 0.5.8.9035: download the previewed file. A plain link with `download`: R answers with
+ * `Content-Disposition: attachment`, so the browser saves it and the page stays.
+ */
+export const DownloadFileButton: FC<{ url: string; path: string }> = ({ url, path }) => (
+  <a href={url} download={fileBaseName(path)} data-slot="aui_files_download" aria-label="Download file"
+    title={`Download ${fileBaseName(path)}`} className={iconButton}>
+    <DownloadIcon className="size-3.5" aria-hidden="true" />
+  </a>
+);
+
 const VIEW_LABEL: Record<FilePreviewView, string> = { rendered: "Rendered", source: "Source", changes: "Changes" };
 const iconButton = "text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md";
 
@@ -1004,7 +1015,9 @@ export const FilesTab: FC<{
               ))}
             </div>
           )}
-          <OpenInRStudio path={current.path} line={current.line} label="Open in RStudio" className="ms-auto shrink-0 whitespace-nowrap" />
+          <span className="ms-auto" />
+          {ok?.downloadUrl && <DownloadFileButton url={ok.downloadUrl} path={fullPath} />}
+          <OpenInRStudio path={current.path} line={current.line} label="Open in RStudio" className="shrink-0 whitespace-nowrap" />
         </div>
       </div>
       <div data-slot="aui_files_body" className="relative min-h-0 flex-1">

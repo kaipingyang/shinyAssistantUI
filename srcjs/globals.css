@@ -673,6 +673,14 @@
 .aui-root .aui-panel-resizer[data-active="true"]::after { background: var(--aui-link-color); }
 .aui-root .aui-panel-resizer:focus-visible { outline: none; }
 
+/* 0.5.8.9035: the Files tab eases to its computed width (only measured on open and when
+   the root changes size); no easing while the user drags the edge. */
+.aui-root .aui-inspector[data-mode="push"][data-files-width] { transition: width 180ms ease-out; }
+.aui-root .aui-inspector:has(> [data-slot="aui_inspector_resizer"][data-active="true"]) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .aui-root .aui-inspector[data-mode="push"][data-files-width] { transition: none; }
+}
+
 /* 0.5.8.9014: Performance view (quick popover + drawer tab), from the approved prototype.
    Status colours: Normal = MCP green, Warning = amber, Critical = red; every status
    also has its own icon shape and word. 0.5.8.9015: Warning moved from blue to amber.

@@ -7,7 +7,7 @@ import {
   type FilePreviewApi, type FilePreviewState,
 } from "./components/assistant-ui/file-preview-ui";
 import { ShinyConfigContext } from "./shiny-config-context";
-import { fileChangesFromParts, type FileChange, type FilePreviewResult } from "./file-preview";
+import { fileChangesFromParts, parseDownloadUrl, type FileChange, type FilePreviewResult } from "./file-preview";
 import { buildTurnRows, createTurnFilesStore, type TurnSummary } from "./turn-files";
 import { renderHook } from "@testing-library/react";
 
@@ -312,5 +312,33 @@ describe("useFilePreviewStore", () => {
     expect(result.current.state.current?.result).toMatchObject({ ok: true });
     for (const p of ["c.R", "d.R", "e.R"]) act(() => { result.current.open(p); });
     expect(result.current.state.recent).toEqual(["e.R", "d.R", "c.R", "b.R"]);
+  });
+});
+
+// 0.5.8.9035: the Files header has a Download link when R sent one.
+describe("FilesTab download (0.5.8.9035)", () => {
+  const url = `session/abc/dataobj/chat_input-file-download?w=&nonce=n1&token=${"a".repeat(32)}`;
+  it("accepts only Shiny data-object links that end in a token", () => {
+    expect(parseDownloadUrl(url)).toBe(url);
+    expect(parseDownloadUrl("https://evil.example/x?token=" + "a".repeat(32))).toBeUndefined();
+    expect(parseDownloadUrl("javascript:alert(1)")).toBeUndefined();
+    expect(parseDownloadUrl("session/abc/dataobj/x?w=&token=short")).toBeUndefined();
+    expect(parseDownloadUrl("/session/abc/dataobj/x?w=&token=" + "a".repeat(32))).toBeUndefined();
+    expect(parseDownloadUrl(42)).toBeUndefined();
+  });
+
+  it("shows a Download file link next to Open in RStudio, only with a link", () => {
+    const withLink = render(withConfig(<FilesTab state={state({ current: { path: "data.csv", view: null,
+      result: { ok: true, path: "data.csv", resolvedPath: "/p/data.csv", kind: "binary", downloadUrl: url } } })}
+      setView={() => {}} openRecent={() => {}} />, { onOpenFile: () => {} }));
+    const link = withLink.getByRole("link", { name: "Download file" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("download")).toBe("data.csv");
+    expect(link.parentElement?.querySelector("[data-slot=aui_file_open_rstudio]")).not.toBeNull();
+    cleanup();
+    const without = render(withConfig(<FilesTab state={state({ current: { path: "data.csv", view: null,
+      result: { ok: true, path: "data.csv", resolvedPath: "/p/data.csv", kind: "binary" } } })}
+      setView={() => {}} openRecent={() => {}} />, { onOpenFile: () => {} }));
+    expect(without.queryByRole("link", { name: "Download file" })).toBeNull();
   });
 });

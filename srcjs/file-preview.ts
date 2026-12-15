@@ -21,7 +21,9 @@ export type FilePreviewTable = { columns: string[]; rows: string[][]; shown: num
 export type FilePreviewResult =
   | { ok: true; path: string; resolvedPath: string; kind: FilePreviewKind; content?: string;
       lines?: number; totalLines?: number; truncated?: boolean; dataUri?: string; bytes?: number;
-      render?: FilePreviewRender; large?: boolean; table?: FilePreviewTable }
+      render?: FilePreviewRender; large?: boolean; table?: FilePreviewTable;
+      /** 0.5.8.9035: session-only link from R (`session$registerDataObj`) that streams the file. */
+      downloadUrl?: string }
   | { ok: false; path: string; error: string; detail?: string };
 
 export type DiffLine = { kind: "ctx" | "add" | "del"; text: string };
@@ -287,6 +289,15 @@ export function parseCsvPage(data: unknown): CsvPageResult {
   };
 }
 
+/**
+ * 0.5.8.9035: a download link from R, accepted only in the shape Shiny's data objects
+ * have (a relative `session/<token>/dataobj/<name>?...` URL ending in our token).
+ */
+export function parseDownloadUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2048) return undefined;
+  return /^session\/[^/?#\\]+\/dataobj\/[^/?#\\]+\?[^#\s]*&token=[0-9a-f]{32}$/.test(value) ? value : undefined;
+}
+
 /** Views the result offers, default first: rendered types and images open rendered. */
 export function previewViews(result: FilePreviewResult | "loading" | undefined, hasChange: boolean): FilePreviewView[] {
   const views: FilePreviewView[] = [];
@@ -394,6 +405,7 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
             render: RENDER_KINDS.has(data.render as FilePreviewRender) ? data.render as FilePreviewRender : undefined,
             large: data.large === true ? true : undefined,
             table: parseTable(data.table),
+            downloadUrl: parseDownloadUrl(data.downloadUrl),
           });
         } else {
           resolve({ ok: false, path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });

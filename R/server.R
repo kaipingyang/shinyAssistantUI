@@ -219,7 +219,11 @@
 #'   `nextCursor` of an earlier reply, it returns `kind = "page"` and `table`
 #'   (`rows`, `shown`, `cursor`, `nextCursor`). When supplied,
 #'   tool cards show a preview button next to confirmed file paths. The Claude
-#'   addin reads project files only.
+#'   addin reads project files only. When the reader returns `ok = TRUE` with a
+#'   `resolvedPath` that is a readable regular file (not one that commonly holds
+#'   credentials), the reply also carries `downloadUrl`: a link, valid only in
+#'   this Shiny session, that streams the file from disk (the Files tab's
+#'   Download button).
 #' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
 #'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
 #'   inspector's Project tab. `op = "list"` returns one directory level of the
@@ -1655,7 +1659,10 @@ assistantUIServer <- function(id, handler,
   }
   # 0.5.8.9003 (LOCAL-016): the Files tab asks for a file's content. One reply per
   # requestId; a reader error is sent back as `read_failed`, never swallowed.
+  file_download <- NULL
   if (is.function(file_preview_reader)) {
+    # 0.5.8.9035: a confirmed preview also gets a session-only download link.
+    file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
     preview_string <- function(value) {
       is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
         nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
@@ -1687,6 +1694,10 @@ assistantUIServer <- function(id, handler,
       )
       if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed", detail = "Invalid reader result.")
       if (session_finalized) return()
+      result$downloadUrl <- NULL
+      if (!page && !is.null(file_download) && isTRUE(result$ok) && is.character(result$resolvedPath)) {
+        result$downloadUrl <- tryCatch(file_download$link(result$resolvedPath), error = function(e) NULL)
+      }
       session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
         list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
         result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
@@ -2482,6 +2493,7 @@ assistantUIServer <- function(id, handler,
     if (session_finalized) return(invisible(FALSE))
     session_finalized <<- TRUE
     diagnostics_closing <<- TRUE
+    if (!is.null(file_download)) tryCatch(file_download$close(), error = function(error) NULL)
     if (!is.null(file_reference_queue)) {
       tryCatch(file_reference_queue$close(), error = function(error) message(
         "[shinyAssistantUI] File reference cleanup failed: ", conditionMessage(error)

@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9035
+
+- **Files 标签打开时按插件宽度自动算宽**。每次经 Preview 按钮或眼睛按钮（以及 Project 标签里点文件）打开 Files 标签，抽屉宽度 = clamp(根宽 × 50%, 520, min(根宽 × 60%, 960, 根宽 − 展开的会话栏 − 480))；小于 520 时保持原来的宽度。只在并排模式下生效，覆盖/铺满模式不变。根宽与会话栏宽度用 ResizeObserver 测（会话栏展开/收起时重新找），不在 render 中测量；抽屉关闭时也测，打开的第一帧就是算好的宽度。宽度变化有 180 ms 过渡，拖动时与减少动态效果时不过渡。
+  - 在 Files 标签手动拖动只在这次打开期间有效，不写 localStorage；关掉抽屉、再点一次 Preview 或双击分隔条都回到计算宽度。Activity、Context、Project、Artifacts 等标签的宽度逻辑不变。
+  - 实测（Chromium）：根宽 840 → 抽屉 378（原宽度）/聊天 462；1000 → 520/480；1280（会话栏 200）→ 600/480；1920 → 960/960；2560 → 960/1600。
+- **Files 预览标题栏加下载按钮**（`aria-label="Download file"`，和 Open in RStudio 并排；聊天里的文件卡不加）。R 端 `R/file-download.R`：读取器确认过（`ok = TRUE` + `resolvedPath`）的普通可读文件才发链接；每个会话一个存储，链接由 `session$registerDataObj()` 生成，附 32 位十六进制随机 token（`/dev/urandom`），只在本会话有效，会话结束即失效；每次请求都重新检查路径（目录、不可读、`.file_preview_sensitive()` 一律 404）；文件由 httpuv 从磁盘流式发送（`list(file = , owned = FALSE)`，`Content-Disposition: attachment`），不经 WebSocket、不转 base64、无大小上限。回复里多一个 `downloadUrl` 字段，前端只接受 `session/<token>/dataobj/<name>?…&token=<hex32>` 形状。
+  - 前端用 `<a href download>`。真实 RStudio（Workbench Pod 上的 standalone rsession）里 Viewer 框架只有 class/title/src/style，没有 sandbox 属性；在该框架里用真实鼠标点击链接，Chromium 报告 downloadWillBegin + downloadProgress completed，文件名和字节一致，插件页面不跳走。`window.open` 同样能下载，但会多开一个标签页，所以不用。（standalone 没有端口代理，框架是跨源指向 Job 端口；Workbench 经代理同源，限制更少。）
+- 测试：`srcjs/files-preview-width.test.tsx`、`srcjs/file-preview-ui.test.tsx`（下载链接）；`tests/testthat/test-file-download.R`；门禁 `verify_preview_width_download.R`（宽度、拖动复位、真实下载与鉴权）；真实 RStudio 用例 `case_file_download.R`。
+
 # shinyAssistantUI 0.5.8.9034
 
 - **Bash 工具卡的结果显示为命令输出，不再是 JSON**。实时回复里 CLI 随 `UserMessage` 发来结构化的 `tool_use_result`（`stdout`、`stderr`、`interrupted`、`isImage`、`bashEditDiff` 等），8 月起 `.claude_user_tool_results()` 优先用它，前端 Bash 卡没有对应视图，于是按 JSON 显示；历史里只有转录的文本，所以只有实时回复是 JSON。与 ClaudeAgentSDK 0.3.1 无关（0.2.5.9002 与 0.3.1 解析 `tool_use_result` 的代码相同）。
