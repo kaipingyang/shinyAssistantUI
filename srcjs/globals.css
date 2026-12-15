@@ -674,11 +674,13 @@
 .aui-root .aui-panel-resizer:focus-visible { outline: none; }
 
 /* 0.5.8.9035: the Files tab eases to its computed width (only measured on open and when
-   the root changes size); no easing while the user drags the edge. */
-.aui-root .aui-inspector[data-mode="push"][data-files-width] { transition: width 180ms ease-out; }
+   the root changes size); no easing while the user drags the edge.
+   0.5.8.9051: every tab has its own default width, so switching tabs (and the reset after
+   a drag) eases the same way in push mode. */
+.aui-root .aui-inspector[data-mode="push"] { transition: width 180ms ease-out; }
 .aui-root .aui-inspector:has(> [data-slot="aui_inspector_resizer"][data-active="true"]) { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .aui-root .aui-inspector[data-mode="push"][data-files-width] { transition: none; }
+  .aui-root .aui-inspector[data-mode="push"] { transition: none; }
 }
 
 /* 0.5.8.9014: Performance view (quick popover + drawer tab), from the approved prototype.

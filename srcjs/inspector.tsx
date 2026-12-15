@@ -11,7 +11,7 @@ import {
 import { PanelRightOpen, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  CHAT_MIN_WIDTH, PanelResizer, rowShare, usePanelWidth, usePublishedWidth, type SetPanelWidth,
+  CHAT_MIN_WIDTH, PanelResizer, clearPanelWidth, rowShare, usePublishedWidth, type SetPanelWidth,
 } from "@/panel-resize";
 
 export type InspectorTab = "activity" | "artifacts" | "context" | "files" | "mcp" | "performance" | "project";
@@ -41,23 +41,55 @@ export function filesPreviewWidth(root: number, sidebar = 0): number | null {
   return width >= FILES_MIN_WIDTH ? width : null;
 }
 
+// 0.5.8.9051: every tab has its own default width; a drag lasts for this tab and this
+// opening only (switching tabs, closing the drawer or a double click go back to the
+// default) and is never stored. Status tabs (Activity, Context, MCP, Performance) use
+// INSPECTOR_WIDTH; the Project tree PROJECT_WIDTH (a 30-character name at levels 1-3
+// still shows in full, measured in Chromium); Files the 9035 width; Artifacts its CSS clamp. In push mode
+// a px default gives way so the chat column keeps DRAWER_CHAT_MIN_WIDTH and the drawer
+// stays within 60% of the row, never below the drag minimum (DRAWER_MIN_WIDTH).
+export const PROJECT_WIDTH = 320;
+export const DRAWER_CHAT_MIN_WIDTH = FILES_CHAT_MIN_WIDTH;
+const DRAWER_MAX_SHARE = 0.6;
+// 0.5.8.9009–9050 kept dragged drawer widths here; they are ignored and removed.
+const LEGACY_DRAWER_KEYS = ["inspector", "inspector-wide"];
+
+function tabBaseWidth(tab: InspectorTab): number | null {
+  if (tab === "artifacts" || tab === "files") return null;
+  return tab === "project" ? PROJECT_WIDTH : INSPECTOR_WIDTH;
+}
+
+/** The tab's default width in px for a measured row, or null (Artifacts, or Files when 520 px does not fit). */
+export function drawerDefaultWidth(tab: InspectorTab, root: number, sidebar = 0): number | null {
+  if (!Number.isFinite(root) || root <= 0) return null;
+  if (tab === "files") return filesPreviewWidth(root, sidebar);
+  const base = tabBaseWidth(tab);
+  if (base === null) return null;
+  const side = Number.isFinite(sidebar) && sidebar > 0 ? sidebar : 0;
+  const fit = Math.min(base, root * DRAWER_MAX_SHARE, root - side - DRAWER_CHAT_MIN_WIDTH);
+  return Math.floor(Math.max(DRAWER_MIN_WIDTH, fit));
+}
+
+type DrawerRow = { root: number; sidebar: number };
+
 /**
- * The Files width for the root's current size, or null. Measured with a ResizeObserver
- * on the root and the expanded sidebar (re-found when the sidebar mounts or unmounts),
- * never during render; only active in push mode.
+ * The root's width and the expanded sidebar's share of it, or null. Measured with a
+ * ResizeObserver on the root and the sidebar (re-found when the sidebar mounts or
+ * unmounts), never during render; only active in push mode.
  */
-export function useFilesPreviewWidth(rootRef: RefObject<HTMLElement | null> | undefined, active: boolean): number | null {
-  const [width, setWidth] = useState<number | null>(null);
+export function useDrawerRow(rootRef: RefObject<HTMLElement | null> | undefined, active: boolean): DrawerRow | null {
+  const [row, setRow] = useState<DrawerRow | null>(null);
   // A passive effect: the drawer sits inside the root, and a parent's ref is attached
   // only after its children's layout effects ran. The width is measured long before
   // the drawer opens (it is measured while closed), so the first open frame has it.
   useEffect(() => {
     const root = rootRef?.current;
-    if (!active || !root) { setWidth(null); return undefined; }
+    if (!active || !root) { setRow(null); return undefined; }
     let sidebar: Element | null = null;
     const findSidebar = () => root.querySelector(":scope > [data-slot=aui_thread_sidebar]");
     const update = () => {
-      setWidth(filesPreviewWidth(root.getBoundingClientRect().width, rowShare(sidebar)));
+      const next = { root: root.getBoundingClientRect().width, sidebar: rowShare(sidebar) };
+      setRow((previous) => (previous && previous.root === next.root && previous.sidebar === next.sidebar ? previous : next));
     };
     sidebar = findSidebar();
     update();
@@ -80,7 +112,7 @@ export function useFilesPreviewWidth(rootRef: RefObject<HTMLElement | null> | un
     children?.observe(root, { childList: true });
     return () => { observer.disconnect(); children?.disconnect(); };
   }, [rootRef, active]);
-  return width;
+  return row;
 }
 
 export function inspectorModeFor(width: number): InspectorMode {
@@ -210,39 +242,38 @@ export function useReadingAnchorOnResize(rootRef: RefObject<HTMLElement | null>,
 
 const LABELS: Record<InspectorTab, string> = { activity: "Activity", artifacts: "Artifacts", context: "Context", files: "Files", mcp: "MCP", performance: "Performance", project: "Project" };
 // Plan 200 / 0.5.8.9003: documents and file previews need more room than a status list.
-// 0.5.8.9011: the Project tree shares that width, so moving between it and Files keeps the panel still.
-const WIDE_TABS = new Set<InspectorTab>(["artifacts", "files", "project"]);
+// 0.5.8.9051: the Project tree has its own narrower default; it still fills the body.
+const WIDE_TABS = new Set<InspectorTab>(["artifacts", "files"]);
+const FULL_BODY_TABS = new Set<InspectorTab>(["artifacts", "files", "project"]);
 
 export const InspectorDrawer: FC<{
   api: InspectorApi;
   mode: InspectorMode;
   render: (tab: InspectorTab) => ReactNode;
-  /** The addin root (the drawer's row); measured for the Files width. */
+  /** The addin root (the drawer's row); measured for the tab default widths. */
   rootRef?: RefObject<HTMLElement | null>;
 }> = ({ api, mode, render, rootRef }) => {
   const panelRef = useRef<HTMLDivElement>(null);
-  // Wide tabs (Artifacts, Files) and status tabs remember their own width.
-  const [storedWidth, setStoredWidth] = usePanelWidth(WIDE_TABS.has(api.tab) ? "inspector-wide" : "inspector");
   const wide = WIDE_TABS.has(api.tab);
-  // 0.5.8.9035: the Files tab uses the computed width when it fits (push mode only). A
-  // drag then lasts until the drawer closes or the next preview opens; a double click
-  // goes back to the computed width. Nothing is stored.
   // Measured while closed too, so the first frame of an opening drawer has the width.
-  const filesWidth = useFilesPreviewWidth(rootRef, mode === "push");
-  const filesSession = `${api.open ? 1 : 0}:${api.filesSeq ?? 0}`;
-  const [filesDrag, setFilesDragState] = useState<{ session: string; width: number | null }>({ session: filesSession, width: null });
-  let filesDragWidth = filesDrag.session === filesSession ? filesDrag.width : null;
-  if (filesDrag.session !== filesSession) {
-    filesDragWidth = null;
-    setFilesDragState({ session: filesSession, width: null });
+  const row = useDrawerRow(rootRef, mode === "push");
+  const fitted = row ? drawerDefaultWidth(api.tab, row.root, row.sidebar) : null;
+  const plain = tabBaseWidth(api.tab);
+  const baseWidth = fitted !== null ? `${fitted}px` : plain !== null ? `${plain}px` : ARTIFACTS_WIDTH;
+  const computed = api.tab === "files" && fitted !== null;
+  // 0.5.8.9035 / 9051: a drag lasts for this tab and this opening (and, on Files, until
+  // the next preview); a double click goes back to the default. Nothing is stored.
+  const session = `${api.open ? 1 : 0}:${api.tab}:${api.filesSeq ?? 0}`;
+  const [drag, setDragState] = useState<{ session: string; width: number | null }>({ session, width: null });
+  let dragWidth = drag.session === session ? drag.width : null;
+  if (drag.session !== session) {
+    dragWidth = null;
+    setDragState({ session, width: null });
   }
-  const setFilesDrag = useCallback<SetPanelWidth>((width) => {
-    setFilesDragState({ session: filesSession, width });
-  }, [filesSession]);
-  const computed = api.tab === "files" && mode === "push" && filesWidth !== null;
-  const dragWidth = computed ? filesDragWidth : storedWidth;
-  const setDragWidth = computed ? setFilesDrag : setStoredWidth;
-  const baseWidth = computed ? `${filesWidth}px` : wide ? ARTIFACTS_WIDTH : `${INSPECTOR_WIDTH}px`;
+  const setDragWidth = useCallback<SetPanelWidth>((width) => {
+    setDragState({ session, width });
+  }, [session]);
+  useEffect(() => { for (const key of LEGACY_DRAWER_KEYS) clearPanelWidth(key); }, []);
   // The sidebar's width formula reads this to keep the chat >= CHAT_MIN_WIDTH.
   usePublishedWidth(panelRef, "--aui-drawer-width",
     api.open && mode === "push" ? (dragWidth !== null ? `${dragWidth}px` : baseWidth) : null);
@@ -279,7 +310,8 @@ export const InspectorDrawer: FC<{
       data-slot="aui_inspector"
       data-mode={mode}
       data-tab={api.tab}
-      data-width={WIDE_TABS.has(api.tab) ? "wide" : "normal"}
+      data-width={wide ? "wide" : "normal"}
+      data-default-width={mode === "push" && fitted !== null ? fitted : undefined}
       className={cn(
         "aui-inspector bg-background flex min-h-0 flex-col border-s border-border",
         mode === "push" && "relative shrink-0",
@@ -323,7 +355,7 @@ export const InspectorDrawer: FC<{
           <XIcon className="size-4" />
         </button>
       </div>
-      <div className={cn("min-h-0 flex-1", WIDE_TABS.has(api.tab) ? "overflow-hidden" : "overflow-y-auto p-2")}
+      <div className={cn("min-h-0 flex-1", FULL_BODY_TABS.has(api.tab) ? "overflow-hidden" : "overflow-y-auto p-2")}
         role="tabpanel" data-slot="aui_inspector_body">
         {body}
       </div>

@@ -182,21 +182,19 @@ describe("Files tab width (0.5.8.9035)", () => {
     expect(drawer(full).style.width).toBe("");
   });
 
-  it("other tabs keep their width and remember their drags", () => {
+  it("other tabs use their own defaults; drags are not stored (0.5.8.9051)", () => {
     const view = render(<Harness rootWidth={1920} />);
     call(() => apiOut!.openTab("activity"));
     expect(drawer(view).style.width).toBe("360px");
     call(() => apiOut!.openTab("project"));
-    expect(drawer(view).dataset.width).toBe("wide");
+    expect(drawer(view).style.width).toBe("320px");
     expect(drawer(view).dataset.filesWidth).toBeUndefined();
-    setWidth(drawer(view), 500);
-    const handle = view.getByRole("separator", { name: "Resize panel" });
-    fireEvent.pointerDown(handle, { button: 0, clientX: 800, pointerId: 1 });
-    fireEvent.pointerMove(handle, { clientX: 700, pointerId: 1 });
-    fireEvent.pointerUp(handle, { clientX: 700, pointerId: 1 });
-    expect(localStorage.getItem("aui-panel-width:v1:inspector-wide")).toBe("600");
-    // The Files tab ignores that stored drag.
+    drag(view, 100);
+    expect(drawer(view).style.width).toContain("420px");
+    expect(Object.keys(localStorage).filter((key) => key.startsWith("aui-panel-width"))).toEqual([]);
     call(() => apiOut!.openFilesPreview!());
     expect(drawer(view).style.width).toBe("960px");
+    call(() => apiOut!.openTab("project"));
+    expect(drawer(view).style.width).toBe("320px");
   });
 });

@@ -223,7 +223,8 @@ chk("Live conversation opens", waitf("(()=>{const r=[...document.querySelectorAl
 chk("no listing before the tab opens", n_lists() == 0L, n_lists())
 chk("Project tab opens", open_project_tab())
 chk("root level listed", waitrow("README.md", 15))
-chk("the Project tab is wide", isTRUE(ev("document.querySelector('[data-slot=aui_inspector]').dataset.width==='wide'")))
+# 0.5.8.9051: the Project tab has its own default width (about 320 px), not the wide one.
+chk("the Project tab uses its own default width", isTRUE(ev("document.querySelector('[data-slot=aui_inspector]').dataset.width==='normal'")))
 names <- root_names()
 chk("dirs first, then names case-insensitively", identical(names[1:5], c("big", "data", "ext", "R", "www")) || identical(names[1:4], c("big", "data", "R", "www")),
     paste(names, collapse = ","))

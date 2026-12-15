@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9051
+
+- **抽屉每个标签有自己的默认宽度，拖动只是临时的**（`srcjs/inspector.tsx`）。Activity、Context、MCP、Performance 用 `INSPECTOR_WIDTH`（360 px）；Project 用 `PROJECT_WIDTH`（320 px，与拖动下限相同；1270 px 窗口实测 30 个字符的文件名在第 1–3 层都不截断）；Files 仍按 9035 的方式计算；Artifacts 仍是 `clamp(360px, 45%, 720px)`。push 模式下默认宽度按插件根宽与展开的侧栏实测（`drawerDefaultWidth()` / `useDrawerRow()`），聊天列至少 480 px、抽屉不超过根宽 60%，不低于 320 px；覆盖与铺满模式照旧。
+  - 原来 Project 与 Artifacts/Files 共用 45% 的宽档和 localStorage 键 `inspector-wide`：1270 px、侧栏 240 px 时默认就是 572 px（聊天列只剩 459 px），拖过的宽度长期沿用；状态标签共用键 `inspector`。
+  - 拖出的宽度只在当前标签、这一次打开期间有效：切换标签、关掉再打开、双击分隔条都回到该标签的默认宽度。抽屉不再写 localStorage，旧键 `aui-panel-width:v1:inspector` / `inspector-wide` 在挂载时删除（`clearPanelWidth()`）；侧栏宽度仍记住。
+  - 宽度变化在 push 模式下统一 180 ms 过渡（原来只有 Files），拖动时与 `prefers-reduced-motion` 下不过渡。
+- 测试：`srcjs/drawer-tab-widths.test.tsx`；`files-preview-width.test.tsx` 更新；门禁新增 `tests/verify/verify_drawer_tab_widths.R`（真实插件页面、临时 HOME），`verify_panel_resize.R`、`verify_project_tab.R` 按新规则更新。
+
 # shinyAssistantUI 0.5.8.9049
 
 - **`SHINYASSISTANTUI_HOME` 指向 HOME 下的新目录、旧 `~/.claude_addin` 已有 `MIGRATED.txt` 时，直接用新布局**。原来 `.aui_layout_effective()` 只要旧目录存在、新目录还没有完成的 `layout.json`，就按旧布局解析，诊断等目录仍写进 `~/.claude_addin`，可那里的数据早已复制到另一个根目录。现在 `.aui_storage_ctx()` 带 `override`（根目录不是该 HOME 的 `.shinyassistantui`），`override` 且旧目录有 `MIGRATED.txt` 时视为新布局。默认根目录（未设置，或等于 `~/.shinyassistantui`）不变，仍只看 `layout.json`；HOME 之外的根目录仍用私有的旧目录（Plan 195）。

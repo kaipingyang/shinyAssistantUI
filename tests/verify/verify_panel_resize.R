@@ -1,9 +1,10 @@
 #!/usr/bin/env Rscript
 # 0.5.8.9009 — resizable side panels: drag the sidebar's right edge and the inspector
 # drawer's left edge (real CDP mouse events), widths clamp, the chat column never gets
-# narrower than 360 px, double click resets, arrow keys step 16 px, widths survive a
-# reload (per panel), and no handle exists in overlay/full drawer modes or when the
-# sidebar is collapsed.
+# narrower than 360 px, double click resets, arrow keys step 16 px, the sidebar width
+# survives a reload, and no handle exists in overlay/full drawer modes or when the
+# sidebar is collapsed. 0.5.8.9051: a drawer drag lasts for that tab and opening only
+# (never stored); verify_drawer_tab_widths.R covers the per-tab defaults.
 #   Rscript tests/verify/verify_panel_resize.R
 #   AUI_SHOTS=/tmp/panel-resize-shots Rscript tests/verify/verify_panel_resize.R
 # Locate the source tree under test from this script's own path (see verify_root.R).
@@ -134,7 +135,7 @@ drag(DR_HANDLE, -30)
 d1 <- layout()
 chk("dragging the drawer edge left by 30 px widens it by 30 px", near(d1$drawer - d0$drawer, 30, 2), sprintf("%.1f -> %.1f", d0$drawer, d1$drawer))
 chk("the sidebar keeps its width while the drawer moves", near(d1$sidebar, 300), fmt(d1))
-chk("the wide drawer width is remembered", identical(stored("inspector-wide"), as.character(round(d1$drawer))), stored("inspector-wide") %||% "null")
+chk("the drawer drag is not stored", is.null(stored("inspector-wide")), stored("inspector-wide") %||% "null")
 shot("02-drawer-dragged")
 drag(DR_HANDLE, -900)
 d2 <- layout()
@@ -155,15 +156,20 @@ b$Input$dispatchKeyEvent(type = "keyUp", key = "ArrowLeft", code = "ArrowLeft", 
 Sys.sleep(0.3)
 chk("ArrowLeft widens the drawer by 16 px", near(layout()$drawer, 336), fmt(layout()))
 drag(DR_HANDLE, -164)
-chk("drawer dragged to 500 px for the reload check", near(layout()$drawer, 500), fmt(layout()))
-# The status tabs keep their own width.
+chk("drawer dragged to 500 px", near(layout()$drawer, 500), fmt(layout()))
+# Each tab opens at its own default; a drag lasts for that tab only.
 ev(paste0(q(DRAWER), ".querySelector('[data-slot=aui_inspector_tab][data-tab=activity]').click()"))
-chk("the Activity tab keeps the normal 360 px width", waitf(paste0("Math.round(", q(DRAWER), ".getBoundingClientRect().width)===360"), 4), fmt(layout()))
+chk("the Activity tab opens at its 360 px default", waitf(paste0("Math.round(", q(DRAWER), ".getBoundingClientRect().width)===360"), 4), fmt(layout()))
 drag(DR_HANDLE, -40)
-chk("the Activity tab remembers its own width (400 px)", near(layout()$drawer, 400) && identical(stored("inspector"), "400"),
+chk("the Activity drag (400 px) is not stored", near(layout()$drawer, 400) && is.null(stored("inspector")),
     sprintf("%s stored=%s", fmt(layout()), stored("inspector") %||% "null"))
 ev(paste0(q(DRAWER), ".querySelector('[data-slot=aui_inspector_tab][data-tab=artifacts]').click()"))
-chk("back on Artifacts, its own width (500 px) applies", waitf(paste0("Math.round(", q(DRAWER), ".getBoundingClientRect().width)===500"), 4), fmt(layout()))
+Sys.sleep(0.4)
+chk("back on Artifacts, its default (about 45%) applies again", near(layout()$drawer, d0$drawer, 3), fmt(layout()))
+ev(paste0(q(DRAWER), ".querySelector('[data-slot=aui_inspector_tab][data-tab=activity]').click()"))
+Sys.sleep(0.4)  # the tab switch eases over 180 ms; grab the edge where it ends up
+drag(DR_HANDLE, -40)
+chk("Activity dragged to 400 px again for the reload check", near(layout()$drawer, 400), fmt(layout()))
 dblclick(SB_HANDLE); drag(SB_HANDLE, 76)
 chk("sidebar back at 300 px for the reload check", near(layout()$sidebar, 300), fmt(layout()))
 
@@ -174,8 +180,10 @@ Sys.sleep(0.6)
 chk("after reload the sidebar keeps 300 px", near(layout()$sidebar, 300), fmt(layout()))
 ev("document.querySelector('[data-slot=aui_inspector_toggle]')?.click()")
 chk("the drawer reopens after reload", waitf(paste0("!!", q(DRAWER)), 4))
-chk("after reload the Activity tab keeps 400 px", waitf(paste0("Math.round(", q(DRAWER), ".getBoundingClientRect().width)===400"), 4), fmt(layout()))
+chk("after reload the Activity tab is back at 360 px", waitf(paste0("Math.round(", q(DRAWER), ".getBoundingClientRect().width)===360"), 4), fmt(layout()))
+drag(DR_HANDLE, -40)
 dblclick(DR_HANDLE)
+Sys.sleep(0.3)
 chk("double click resets the drawer to 360 px", near(layout()$drawer, 360) && is.null(stored("inspector")),
     sprintf("%s stored=%s", fmt(layout()), stored("inspector") %||% "null"))
 shot("04-after-reload")
