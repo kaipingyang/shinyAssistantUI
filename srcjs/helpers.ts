@@ -361,6 +361,26 @@ export function parseFileRef(raw: string): { path: string; line?: number } | nul
   return line !== undefined ? { path, line } : { path };
 }
 
+// 0.5.8.9046: a folder candidate in inline code. Either it ends with "/" (`R/`,
+// `~/runs/old/`), or it is absolute / `~/` and its last segment has no extension
+// (`/tmp/build`, `~/.config`). Relative paths need the trailing "/" so prose such as
+// `and/or` stays plain. Globs, variables, URLs, `//` and bare roots are refused;
+// only R confirms the folder exists.
+export function parseDirRef(raw: string): { path: string } | null {
+  if (!raw) return null;
+  const path = raw.trim();
+  if (path.length < 2 || path.length > 200) return null;
+  if (/[\s`'"()<>*?[\]{}$|;&,=:\\]/.test(path) || path.includes("//")) return null;
+  if (!path.includes("/") || /^\.{1,2}\/$/.test(path)) return null;
+  if (path.split("/").some((part) => part === "..")) return null;
+  if (path.endsWith("/")) return { path };
+  if (!path.startsWith("/") && !path.startsWith("~/")) return null;
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  // A dot past the first character is an extension (`a.R`, `x.tar.gz`); `.config` is a name.
+  if (!base || base.slice(1).includes(".")) return null;
+  return { path };
+}
+
 
 // 裸文件名优先解析到当前线程里最近一次工具调用的完整路径。
 // Claude 的 Read/Edit/Write 等 tool-call 会携带 args.file_path/path；倒序查找能把

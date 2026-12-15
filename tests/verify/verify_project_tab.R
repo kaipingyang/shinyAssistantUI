@@ -14,6 +14,10 @@
 # the outside link are never read; Open in RStudio; the name filter; Show hidden &
 # ignored; R refuses paths outside the project; no polling while idle; a finished
 # turn reloads only the folders of its changed files; Refresh; narrow layout.
+# 0.5.8.9046: inline folder references in a reply: a project folder and a folder
+# outside the project both become links (a credentials folder and prose do not);
+# the project one opens the Project tab unfolded at it, the outside one goes to the
+# Files pane (the Files pane navigation is replaced by a recorder).
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -48,6 +52,7 @@ for (i in 0:24) {
 }
 writeLines(c("outside the project", "PRIVATE_NOTE"), outside)
 stopifnot(file.symlink(dirname(outside), file.path(project, "ext")))
+dir.create(file.path(root, ".ssh"), mode = "0700")
 stopifnot(system2("git", c("-C", shQuote(project), "init", "-q")) == 0L)
 n_files <- length(list.files(project, recursive = TRUE, all.files = TRUE))
 sessions <- c(Live = "51111111-1111-4111-8111-111111111111",
@@ -75,9 +80,11 @@ app <- callr::r_bg(function(repo, root, project, outside, port, sessions) {
     timestamp = "2026-12-12T00:00:00Z", message = list(role = role, content = content)
   ), auto_unbox = TRUE, null = "null"))
   writeLines(c(rec("user", "HELLO_Live", "live-u", NULL),
-               rec("assistant", list(list(type = "text", text = "HISTORY_READY_Live")), "live-a", "live-u")),
+               rec("assistant", list(list(type = "text", text = paste0(
+                 "HISTORY_READY_Live folders: `data/d07/`, `", dirname(outside), "/`, `~/.ssh/`, `and/or`."))),
+                 "live-a", "live-u")),
              file.path(dir, paste0(sessions[["Live"]], ".jsonl")))
-  opened <- list(); reads <- list(); lists <- list()
+  opened <- list(); reads <- list(); lists <- list(); panes <- list()
   testthat::local_mocked_bindings(
     navigateToFile = function(file, line = -1L, ...) { opened[[length(opened) + 1L]] <<- list(path = file, line = line); invisible(NULL) },
     getSourceEditorContext = function(...) list(path = ""),
@@ -96,7 +103,7 @@ app <- callr::r_bg(function(repo, root, project, outside, port, sessions) {
                           div(style = "display:none", textOutput("probe")))
   server <- function(input, output, session) {
     tick <- reactiveVal(0L)
-    output$probe <- renderText({ tick(); as.character(jsonlite::toJSON(list(opened = opened, reads = reads, lists = lists), auto_unbox = TRUE, null = "null")) })
+    output$probe <- renderText({ tick(); as.character(jsonlite::toJSON(list(opened = opened, reads = reads, lists = lists, panes = panes), auto_unbox = TRUE, null = "null")) })
     outputOptions(output, "probe", suspendWhenHidden = FALSE)
     loader <- make_claude_session_loader(file.path(root, "session-map.rds"))
     # The same callbacks the addin passes (R/addin.R, Chat mode), with IDE calls recorded.
@@ -108,7 +115,14 @@ app <- callr::r_bg(function(repo, root, project, outside, port, sessions) {
         result
       },
       file_reference_resolver = function(path, thread_id = NULL, project = NULL) {
-        shinyAssistantUI:::.addin_resolve_file_path(path, project %||% fixture_project)
+        shinyAssistantUI:::.addin_resolve_reference(path, project %||% fixture_project)
+      },
+      on_reveal_file = function(path, thread_id = NULL, project = NULL) {
+        # The IDE seam: record where the Files pane would go.
+        result <- shinyAssistantUI:::.addin_reveal_file(path, project %||% fixture_project,
+          navigate = function(dir) { panes[[length(panes) + 1L]] <<- dir; TRUE })
+        tick(isolate(tick()) + 1L)
+        result
       },
       file_preview_reader = function(path, thread_id = NULL, project = NULL) {
         result <- shinyAssistantUI:::.file_preview_read(path, project %||% fixture_project)
@@ -350,13 +364,40 @@ writeLines("x", file.path(project, "NEW_AT_ROOT.md"))
 click_sel("[data-slot=aui_project_refresh]")
 chk("Refresh shows a new root file", waitrow("NEW_AT_ROOT.md", 10))
 
+# 0.5.8.9046: folder references in the Live reply.
+outside_dir <- dirname(outside)
+dir_code <- function(path) sprintf("document.querySelector('code[data-dir-ref=%s]')", gsub("'", "\\'", q(path)))
+chk("project folder reference is a link (Project tab)", waitf(sprintf(
+  "(()=>{const c=%s;return !!c&&c.getAttribute('role')==='button'&&c.dataset.dirRefAction==='project'&&c.className.includes('bg-blue-500/10')&&!!c.querySelector('[data-slot=aui_dir_ref_icon]')})()",
+  dir_code("data/d07/")), 15))
+chk("outside folder reference is a link (Files pane)", waitf(sprintf(
+  "(()=>{const c=%s;return !!c&&c.getAttribute('role')==='button'&&c.dataset.dirRefAction==='files-pane'&&c.className.includes('bg-blue-500/10')})()",
+  dir_code(paste0(outside_dir, "/"))), 15))
+chk("~/.ssh/ stays gray, and/or stays plain", isTRUE(ev(
+  "(()=>{const cs=[...document.querySelectorAll('[data-slot=aui_thread-viewport] code')];const s=cs.find(c=>c.textContent==='~/.ssh/');const p=cs.find(c=>c.textContent==='and/or');return !!s&&s.getAttribute('role')===null&&s.dataset.dirRefCandidate==='~/.ssh/'&&!!p&&!p.hasAttribute('data-dir-ref-candidate')&&!p.hasAttribute('data-dir-ref')})()")))
+click_sel("[data-slot=aui_inspector_tab][data-tab=activity]")
+waitf(tab_on("activity"), 5)
+ev(sprintf("%s.click(); true", dir_code("data/d07/")))
+chk("clicking the project folder opens the Project tab", waitf(tab_on("project"), 10))
+chk("the tree is unfolded and scrolled to data/d07", waitf(sprintf(
+  "(()=>{const r=document.querySelector(%s);const b=document.querySelector('[data-slot=aui_project_body]');if(!r||!b)return false;const a=r.getBoundingClientRect(),c=b.getBoundingClientRect();return r.dataset.revealed==='true'&&a.top>=c.top&&a.bottom<=c.bottom})()",
+  q(row("data/d07"))), 15))
+chk("data/d07 children listed", waitrow("data/d07/row000.csv", 10))
+chk("the project folder did not go to the Files pane", length(probe()$panes) == 0L)
+shot("05-dir-ref-project")
+ev(sprintf("%s.click(); true", dir_code(paste0(outside_dir, "/"))))
+chk("clicking the outside folder goes to the Files pane",
+    waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).panes?.[0]===%s", q(normalizePath(outside_dir))), 10),
+    paste(unlist(probe()$panes), collapse = ","))
+chk("nothing opened in the editor for folders", !any(vapply(probe()$opened, function(x) grepl("d07|outside", x$path), logical(1))))
+
 # Narrow layout (< 520 px: the drawer covers the conversation).
 b$Emulation$setDeviceMetricsOverride(width = 480L, height = 900L, deviceScaleFactor = 1, mobile = FALSE)
 Sys.sleep(1)
 narrow <- ev("(()=>{const r=document.querySelector('[data-slot=aui_inspector]').getBoundingClientRect(),root=document.querySelector('.aui-root').getBoundingClientRect();return {w:r.width,vw:root.width,overflow:document.documentElement.scrollWidth>innerWidth+1,rows:document.querySelectorAll('[data-slot=aui_project_row]').length}})()")
 chk("narrow: drawer fills the width, rows shown, no page overflow",
     isTRUE(narrow$w >= narrow$vw - 2) && isTRUE(narrow$rows > 0) && !isTRUE(narrow$overflow), sprintf("%s/%s rows=%s", narrow$w, narrow$vw, narrow$rows))
-shot("05-narrow")
+shot("06-narrow")
 b$Emulation$clearDeviceMetricsOverride(); Sys.sleep(0.5)
 
 ms <- vapply(Filter(function(x) identical(x$op, "list"), probe()$lists), function(x) as.numeric(x$ms %||% NA), numeric(1))

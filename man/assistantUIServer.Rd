@@ -467,7 +467,13 @@ enables bounded privacy-filtered diagnostics.}
 cooperatively scheduled confirmation batches before inline file references become clickable.
 Defaults to checking explicit paths or paths relative to \code{working_dir} when
 \code{on_open_file} is supplied. The Claude addin also uses its warm workspace index.
-It must not read file contents or build a recursive index.}
+It must not read file contents or build a recursive index.
+Folder candidates in inline code (ending in \code{/}, or absolute / \verb{~/} without an
+extension) go through the same resolver; a folder result is sent with
+\code{kind = "dir"} (and its project-relative path when inside the project) only
+when \code{on_reveal_file} or the Project tab can show it. The default also
+confirms folders by stat (relative ones inside \code{working_dir}, never
+credential folders such as \code{.ssh}).}
 
 \item{keep_runs_on_disconnect}{Logical (default \code{FALSE}). When \code{TRUE} and the
 handler supports it, a reply that is running when the page goes away (the
@@ -513,8 +519,9 @@ checker also declares \code{candidates} it receives the paths the turn named (at
 \item{on_reveal_file}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
 called when the user asks to show a file in the IDE's file browser (the Files
 preview offers it for images, which an editor cannot open). The Claude addin
-navigates RStudio's Files pane to the file's folder. Return \code{FALSE} to report
-failure.}
+navigates RStudio's Files pane to the file's folder. It also receives inline
+folder references outside the project (the addin shows that folder). Return
+\code{FALSE} to report failure.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

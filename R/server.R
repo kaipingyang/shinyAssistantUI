@@ -209,6 +209,12 @@
 #'   Defaults to checking explicit paths or paths relative to `working_dir` when
 #'   `on_open_file` is supplied. The Claude addin also uses its warm workspace index.
 #'   It must not read file contents or build a recursive index.
+#'   Folder candidates in inline code (ending in `/`, or absolute / `~/` without an
+#'   extension) go through the same resolver; a folder result is sent with
+#'   `kind = "dir"` (and its project-relative path when inside the project) only
+#'   when `on_reveal_file` or the Project tab can show it. The default also
+#'   confirms folders by stat (relative ones inside `working_dir`, never
+#'   credential folders such as `.ssh`).
 #' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL, cursor = NULL)`
 #'   returning a list describing a file for the inspector's Files tab (`ok`, `kind`
 #'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
@@ -246,8 +252,9 @@
 #' @param on_reveal_file Optional `function(path, thread_id = NULL, project = NULL)`
 #'   called when the user asks to show a file in the IDE's file browser (the Files
 #'   preview offers it for images, which an editor cannot open). The Claude addin
-#'   navigates RStudio's Files pane to the file's folder. Return `FALSE` to report
-#'   failure.
+#'   navigates RStudio's Files pane to the file's folder. It also receives inline
+#'   folder references outside the project (the addin shows that folder). Return
+#'   `FALSE` to report failure.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -496,6 +503,9 @@ assistantUIServer <- function(id, handler,
   if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
     stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
   }
+  # 0.5.8.9046: inline folder references need somewhere to show the folder.
+  dir_references <- is.function(on_open_file) && (is.function(on_reveal_file) ||
+    (is.function(project_tree_reader) && is.function(file_preview_reader)))
   force(on_archive_session)
   force(on_delete_session); force(workspace_mode)
   # 若 handler 暴露了内置动作分发器(如 make_claude_handler 的 ClaudeSDKClient 控制操作)
@@ -772,6 +782,8 @@ assistantUIServer <- function(id, handler,
     config$file_open <- TRUE
     config$file_open_protocol <- 1L
     config$file_reference_protocol <- 1L
+    # 0.5.8.9046: folder references, when the Files pane or the Project tab can show them.
+    if (dir_references) config$dir_reference <- TRUE
   }
   # 0.5.8.9041: images in the Files preview offer "Show in Files pane" instead of an editor.
   if (is.function(on_reveal_file)) config$file_reveal <- TRUE
@@ -1683,7 +1695,7 @@ assistantUIServer <- function(id, handler,
     resolve_file_reference <- file_reference_resolver
     if (is.null(resolve_file_reference)) {
       resolve_file_reference <- function(path, project = NULL) {
-        .addin_resolve_file_path(path, project %||% working_dir %||% getwd())
+        .addin_resolve_reference(path, project %||% working_dir %||% getwd())
       }
     }
     valid_reference_string <- function(value) {
@@ -1698,6 +1710,16 @@ assistantUIServer <- function(id, handler,
         ))
         if (!is.null(resolved) && !valid_reference_string(resolved)) {
           stop("Invalid file-reference resolver result.", call. = FALSE)
+        }
+        # 0.5.8.9046: a folder candidate confirmed as a folder carries kind = "dir" and,
+        # inside the project, its project-relative path (the page opens the Project tab).
+        if (!is.null(resolved) && .addin_dir_ref_shape(path) && isTRUE(dir.exists(resolved))) {
+          if (!dir_references) return(NULL)
+          if (.file_preview_sensitive(paste0(sub("/+$", "", resolved), "/"))) return(NULL)
+          entry <- list(resolvedPath = resolved, kind = "dir")
+          rel <- .dir_reference_project_path(resolved, request$project %||% working_dir)
+          if (!is.null(rel)) entry$projectPath <- rel
+          return(entry)
         }
         resolved
       })),

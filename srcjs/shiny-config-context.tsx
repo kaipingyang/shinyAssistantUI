@@ -95,6 +95,10 @@ export interface ShinyConfigCtx {
   /** 0.5.8.9041: show a file in the IDE's Files pane (offered for images). */
   onRevealFile?: (path: string) => void;
   fileReferences?: FileReferenceView;
+  /** 0.5.8.9046: R confirms folder candidates too (config dir_reference). */
+  dirReferences?: boolean;
+  /** 0.5.8.9046: open the Project tab unfolded at a project-relative folder ("" = root). */
+  onShowProjectDir?: (projectPath: string) => void;
   /** 0.5.8.9020: command-change checks and background agents' file edits per Agent call. */
   turnFiles?: { store: TurnFilesStore; agentFiles: Record<string, AgentLogFile[]> };
   /** Current ExternalStore thread owner for thread-scoped UI registries. */

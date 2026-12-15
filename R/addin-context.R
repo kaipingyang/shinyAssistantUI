@@ -73,6 +73,58 @@
   resolved
 }
 
+# 0.5.8.9046: an inline folder candidate. Same rules as the page's `parseDirRef()`:
+# ends with "/" (`R/`, `~/runs/old/`), or absolute / `~/` with no extension in the
+# last segment (`/tmp/build`, `~/.config`). Globs, variables, `..`, `//` are refused.
+.addin_dir_ref_shape <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path)) return(FALSE)
+  path <- trimws(path)
+  n <- nchar(path)
+  if (n < 2L || n > 200L) return(FALSE)
+  if (grepl("[[:space:]`'\"()<>*?{}$|;&,=:\\\\[]|\\]", path) || grepl("//", path, fixed = TRUE)) return(FALSE)
+  if (!grepl("/", path, fixed = TRUE) || path %in% c("./", "../")) return(FALSE)
+  if (any(strsplit(path, "/", fixed = TRUE)[[1L]] == "..")) return(FALSE)
+  if (endsWith(path, "/")) return(TRUE)
+  if (!startsWith(path, "/") && !startsWith(path, "~/")) return(FALSE)
+  base <- sub("^.*/", "", path)
+  nzchar(base) && !grepl(".", substring(base, 2L), fixed = TRUE)
+}
+
+# 0.5.8.9046: confirm a folder reference with stat only (the folder is never listed).
+# `~/` expands; a relative folder must stay inside `project` after normalising
+# (symlinks followed); absolute folders may be anywhere. Folders that hold
+# credentials (`.file_preview_sensitive()`: .ssh, .gnupg, .aws, ...) are refused.
+.addin_resolve_dir_path <- function(path, project = NULL) {
+  if (!.addin_dir_ref_shape(path)) return(NULL)
+  path_slashes <- gsub("\\\\", "/", trimws(path))
+  if (startsWith(path_slashes, "~/")) path_slashes <- path.expand(path_slashes)
+  is_absolute <- startsWith(path_slashes, "/") || grepl("^[A-Za-z]:", path_slashes)
+  candidate <- path_slashes
+  if (!is_absolute) {
+    if (is.null(project) || !nzchar(project)) return(NULL)
+    candidate <- file.path(project, path_slashes)
+  }
+  candidate <- sub("(.)/+$", "\\1", candidate)
+  if (!isTRUE(dir.exists(candidate))) return(NULL)
+  real <- tryCatch(normalizePath(candidate, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+  if (is.null(real)) return(NULL)
+  if (!is_absolute) {
+    root <- tryCatch(normalizePath(project, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+    if (is.null(root)) return(NULL)
+    root <- sub("(.)/+$", "\\1", root)
+    if (!identical(real, root) && !startsWith(real, paste0(sub("/+$", "", root), "/"))) return(NULL)
+  }
+  if (file.access(real, 4L) != 0L || file.access(real, 1L) != 0L) return(NULL)
+  if (.file_preview_sensitive(paste0(sub("/+$", "", real), "/"))) return(NULL)
+  real
+}
+
+# 0.5.8.9046: an inline reference as a file first (unchanged rules), then as a folder.
+.addin_resolve_reference <- function(path, project = NULL, workspace_index_peek = NULL) {
+  .addin_resolve_file_path(path, project, workspace_index_peek) %||%
+    .addin_resolve_dir_path(path, project)
+}
+
 # 点击文件引用 / Claude 编辑后揭示 → 在 RStudio 编辑器打开。
 # RStudio 可用性已在 addin 启动时计算为 native_picker；这里不再为每次点击重复 RPC。
 .addin_open_file <- function(path, line = NULL, project = NULL, workspace_index_peek = NULL,
@@ -248,4 +300,17 @@
   }
   if (is.character(system_prompt) && length(system_prompt) == 1L) return(join(system_prompt))
   system_prompt
+}
+
+# 0.5.8.9046: `resolved` relative to `project` ("" for the project itself), or NULL
+# outside it. Both sides are normalised so a symlinked project still matches.
+.dir_reference_project_path <- function(resolved, project) {
+  if (is.null(project) || !is.character(project) || length(project) != 1L || !nzchar(project)) return(NULL)
+  root <- tryCatch(normalizePath(project, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+  if (is.null(root)) return(NULL)
+  root <- sub("/+$", "", root)
+  real <- sub("/+$", "", resolved)
+  if (identical(real, root)) return("")
+  if (!startsWith(real, paste0(root, "/"))) return(NULL)
+  substring(real, nchar(root) + 2L)
 }
