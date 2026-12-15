@@ -1450,14 +1450,35 @@ assistantUIServer <- function(id, handler,
         thread_id = msg$threadId,
         project = msg$project
       )
-      items <- tryCatch(
+      search <- function() tryCatch(
         .call_compatible_callback(workspace_search_provider, args),
         error = function(e) list()
       )
-      session$sendCustomMessage(
-        paste0(input_id, ":workspace-results"),
-        list(requestId = msg$requestId, threadId = msg$threadId, items = items %||% list())
-      )
+      # 0.5.8.9042: results marked `indexing` (the file index is still being
+      # built off the main loop) are sent at once and again, for the same
+      # request, when the provider's `when_ready` callback fires.
+      send_results <- function(items) {
+        indexing <- isTRUE(attr(items, "indexing"))
+        when_ready <- attr(items, "when_ready")
+        items <- items %||% list()
+        attributes(items) <- NULL
+        payload <- list(requestId = msg$requestId, threadId = msg$threadId,
+                        items = items %||% list())
+        if (indexing) payload$indexing <- TRUE
+        tryCatch(session$sendCustomMessage(paste0(input_id, ":workspace-results"), payload),
+                 error = function(e) NULL)
+        if (indexing && is.function(when_ready)) {
+          tryCatch(when_ready(function() {
+            if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+            again <- search()
+            # Ask once more at most: a list still building is shown as it is.
+            if (isTRUE(attr(again, "indexing"))) attr(again, "when_ready") <- NULL
+            send_results(again)
+          }), error = function(e) NULL)
+        }
+        invisible(NULL)
+      }
+      send_results(search())
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 

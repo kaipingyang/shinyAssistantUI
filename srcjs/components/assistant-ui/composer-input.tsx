@@ -306,8 +306,9 @@ const MentionPopover: FC<{ formatter: Unstable_DirectiveFormatter }> = ({ format
       adapter={adapter}
       directive={{ formatter }}
       className="aui-mention-popover max-h-72 overflow-auto p-1"
-      isLoading={workspaceMentions.loading}
-      loadingLabel="Searching workspace…"
+      isLoading={workspaceMentions.loading ||
+        (workspaceMentions.indexing === true && workspaceMentions.items.length === 0)}
+      loadingLabel={workspaceMentions.indexing ? "Indexing project files…" : "Searching workspace…"}
       emptyItemsLabel="No matching mentions"
       onQueryChange={onQueryChange}
       onMouseDown={(event) => event.preventDefault()}

@@ -672,7 +672,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const [ideContext, setIdeContext] = useState<IdeContextMeta | undefined>(undefined);
   const [selectionVisible, setSelectionVisibleState] = useState(true);
   const [workspaceMentions, setWorkspaceMentions] = useState<{
-    enabled: boolean; query: string; items: WorkspaceMentionItem[]; loading: boolean;
+    enabled: boolean; query: string; items: WorkspaceMentionItem[]; loading: boolean; indexing?: boolean;
   }>({ enabled: capabilityContract.workspace, query: "", items: [], loading: false });
   const ideRequestSeq = useRef(0);
   // 工作目录选择器（addin）：初始值来自 config；切换后由 :working-dir 消息更新。
@@ -2213,8 +2213,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onWorkspaceResults((data) => {
       if (!data.requestId || data.requestId !== latestWorkspaceRequest.current) return;
       if (data.threadId && data.threadId !== currentThreadIdRef.current) return;
+      // 0.5.8.9042: `indexing` — the project's file list is still being built
+      // off the R main loop; the same request gets the results when it is done.
       setWorkspaceMentions((prev) => ({
         ...prev, items: Array.isArray(data.items) ? data.items : [], loading: false,
+        indexing: data.indexing === true,
       }));
     });
 

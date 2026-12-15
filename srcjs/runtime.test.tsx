@@ -2357,6 +2357,22 @@ describe("useShinyRuntime — live IDE context capability", () => {
     expect(result.current.workspaceMentions.items[0].path).toBe("R/app.R");
   });
 
+  it("0.5.8.9042: indexing results keep the menu waiting until the same request is answered again", async () => {
+    const { result } = setup(config);
+    await act(async () => { result.current.searchWorkspace("app"); await new Promise((r) => setTimeout(r, 160)); });
+    const request = inputs.filter((x) => x.id === "test_workspace_search").at(-1)!.value;
+    await fireR("workspace-results", {
+      requestId: request.requestId, threadId: request.threadId, items: [], indexing: true,
+    });
+    expect(result.current.workspaceMentions).toMatchObject({ indexing: true, items: [] });
+    await fireR("workspace-results", {
+      requestId: request.requestId, threadId: request.threadId,
+      items: [{ kind: "file", path: "R/app.R", insertText: "@R/app.R" }],
+    });
+    expect(result.current.workspaceMentions.indexing).toBe(false);
+    expect(result.current.workspaceMentions.items[0].path).toBe("R/app.R");
+  });
+
   it("debounces rapid workspace queries into a single backend call", async () => {
     const { result } = setup(config);
     const before = inputs.filter((x) => x.id === "test_workspace_search").length;

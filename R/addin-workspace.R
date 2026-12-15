@@ -313,8 +313,24 @@
     c("--vanilla", "-e", code, project, file, as.character(as.integer(max_files)),
       .history_worker_dev_path() %||% ""),
     env = c("current", R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)),
-    stdin = NULL, stdout = NULL, stderr = NULL, cleanup = TRUE
+    stdin = NULL, stdout = NULL, stderr = NULL, cleanup = TRUE,
+    # 0.5.8.9042: lets the page's "Indexing…" results refresh on exit (later_fd).
+    poll_connection = TRUE
   )
+}
+
+# 0.5.8.9042: call `callback()` once when the rebuild worker for `file` exits
+# (or after `timeout` s). FALSE when no worker runs.
+.addin_workspace_when_built <- function(file, callback, timeout = 300) {
+  job <- get0(file, envir = .addin_workspace_jobs, inherits = FALSE)
+  if (is.null(job) || !isTRUE(tryCatch(job$is_alive(), error = function(e) FALSE))) return(FALSE)
+  fired <- FALSE
+  .aui_worker_wait(job, timeout, function() {
+    if (fired) return(invisible(NULL))
+    fired <<- TRUE
+    callback()
+  })
+  TRUE
 }
 
 # TRUE while a rebuild worker for `file` runs. A finished worker is forgotten,
@@ -348,6 +364,13 @@
   running <- .addin_workspace_job_running(file)
   entry <- .addin_workspace_read_entry(file, key)
   if (is.null(entry)) {
+    # 0.5.8.9042: the first build (1.7-4.3 s for 3-4k files on shared storage)
+    # runs in the rebuild worker; until it writes the entry the list is empty
+    # and marked `indexing`.
+    if (isTRUE(background) && (running ||
+        isTRUE(.addin_workspace_start_rebuild(project, file, max_files)))) {
+      return(structure(character(), indexing = TRUE))
+    }
     files <- .addin_workspace_files(project, max_files = max_files)
     if (!is.null(files)) .addin_workspace_write_entry(file, key, head, files)
     return(files)
@@ -528,14 +551,25 @@
       index <- NULL
     }
     entry <- list(files = files, columns = columns, index = index, head = head,
-                  checked_at = now, pending = pending, job_file = job_file)
+                  checked_at = now, pending = pending, job_file = job_file,
+                  indexing = pending && isTRUE(attr(files, "indexing")))
     assign(dir, entry, envir = memo)
     entry
   }
   provider <- function(query = "", kinds = c("file", "folder"), limit = 50L) {
     entry <- get_entry(dir_provider())
-    .addin_workspace_search(NULL, query = query, kinds = kinds, limit = limit,
-                            columns = entry$columns)
+    items <- .addin_workspace_search(NULL, query = query, kinds = kinds, limit = limit,
+                                     columns = entry$columns)
+    # 0.5.8.9042: no list yet (first build in the worker): the caller shows
+    # "Indexing…" and asks again through `when_ready` once the worker exits.
+    if (isTRUE(entry$indexing)) {
+      job_file <- entry$job_file
+      attr(items, "indexing") <- TRUE
+      attr(items, "when_ready") <- function(callback) {
+        .addin_workspace_when_built(job_file, callback)
+      }
+    }
+    items
   }
   # Plan 58：文件点击只能“蹭”已经热过的 @mention 内存索引。这个 accessor
   # 绝不调用 get_index()/git/readRDS/BFS；冷 cwd 返回 NULL，避免文件夹黑洞负优化。

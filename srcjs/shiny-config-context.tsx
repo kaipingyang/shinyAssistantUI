@@ -69,6 +69,8 @@ export interface WorkspaceMentionState {
   query: string;
   items: WorkspaceMentionItem[];
   loading: boolean;
+  /** 0.5.8.9042: the file index is still being built; results follow. */
+  indexing?: boolean;
 }
 
 export interface ShinyConfigCtx {

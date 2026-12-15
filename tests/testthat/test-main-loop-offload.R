@@ -322,3 +322,36 @@ test_that("a plain append stays an in-place extension", {
   expect_identical(result$state, "ready")
   expect_length(result$index$entries, 21L)
 })
+
+test_that("@ results marked indexing are sent again for the same request when ready", {
+  ready <- NULL
+  built <- FALSE
+  provider <- function(query = "", kinds = c("file", "folder"), limit = 50L) {
+    if (built) return(list(list(kind = "file", path = "R/app.R", label = "app.R")))
+    structure(list(), indexing = TRUE, when_ready = function(callback) {
+      ready <<- callback
+      TRUE
+    })
+  }
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = function(...) NULL, workspace_search_provider = provider)
+  }, {
+    sent <- list()
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_workspace_search = list(requestId = "w1", query = "app", ts = 1))
+    results <- Filter(function(m) identical(m$type, "chat_input:workspace-results"), sent)
+    expect_length(results, 1L)
+    expect_true(results[[1L]]$message$indexing)
+    expect_length(results[[1L]]$message$items, 0L)
+    built <<- TRUE
+    ready()
+    results <- Filter(function(m) identical(m$type, "chat_input:workspace-results"), sent)
+    expect_length(results, 2L)
+    expect_identical(results[[2L]]$message$requestId, "w1")
+    expect_null(results[[2L]]$message$indexing)
+    expect_identical(results[[2L]]$message$items[[1L]]$path, "R/app.R")
+  })
+})

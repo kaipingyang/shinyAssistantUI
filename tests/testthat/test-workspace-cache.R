@@ -16,8 +16,9 @@ test_that(".addin_workspace_index_cached 命中缓存则不重建（同 project+
     }
   )
 
-  first <- shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir)
-  second <- shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir)
+  # 0.5.8.9042: background = FALSE allows the synchronous first build.
+  first <- shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir, background = FALSE)
+  second <- shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir, background = FALSE)
 
   expect_identical(first, fake_index)
   expect_identical(second, fake_index)
@@ -32,8 +33,8 @@ test_that("each project gets its own cache file", {
     .addin_git_head = function(project) "deadbeef",
     .addin_workspace_files = function(project, max_files = 10000L) basename(project)
   )
-  shinyAssistantUI:::.addin_workspace_index_cached(a, cache_dir)
-  shinyAssistantUI:::.addin_workspace_index_cached(b, cache_dir)
+  shinyAssistantUI:::.addin_workspace_index_cached(a, cache_dir, background = FALSE)
+  shinyAssistantUI:::.addin_workspace_index_cached(b, cache_dir, background = FALSE)
   files <- list.files(cache_dir, pattern = "^ws-.*[.]rds$")
   expect_length(files, 2L)
   one <- readRDS(file.path(cache_dir, files[[1L]]))
@@ -60,7 +61,7 @@ test_that("HEAD change keeps the old index, applies the diff and rebuilds in bac
       TRUE
     }
   )
-  shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir)
+  shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir, background = FALSE)
   head_val <- "bbb"
   idx <- shinyAssistantUI:::.addin_workspace_index_cached(proj, cache_dir)
   paths <- vapply(idx, `[[`, character(1), "path")
@@ -181,4 +182,57 @@ test_that("background worker writes the entry a later lookup picks up", {
   }
   idx <- shinyAssistantUI:::.addin_workspace_index_cached(repo, cache_dir)
   expect_true("untracked.R" %in% vapply(idx, `[[`, character(1), "path"))
+})
+
+test_that("0.5.8.9042: a project without a cached list is indexed in the worker", {
+  cache_dir <- tempfile("wsidx")
+  proj <- tempfile("proj"); dir.create(proj)
+  started <- 0L
+  testthat::local_mocked_bindings(
+    .addin_git_head = function(project) "aaa",
+    .addin_workspace_files = function(...) stop("cold build on the main loop"),
+    .addin_workspace_start_rebuild = function(project, file, max_files) {
+      started <<- started + 1L
+      TRUE
+    }
+  )
+  files <- shinyAssistantUI:::.addin_workspace_files_cached(proj, cache_dir)
+  expect_length(files, 0L)
+  expect_true(isTRUE(attr(files, "indexing")))
+  expect_identical(started, 1L)
+})
+
+test_that("0.5.8.9042: the provider marks indexing results and refreshes when the worker exits", {
+  cache_dir <- tempfile("wsidx")
+  proj <- tempfile("proj"); dir.create(proj)
+  key <- shinyAssistantUI:::.addin_workspace_key(proj)
+  file <- shinyAssistantUI:::.addin_workspace_cache_file(cache_dir, key)
+  alive <- TRUE
+  waiting <- NULL
+  testthat::local_mocked_bindings(
+    .addin_git_head = function(project) "aaa",
+    .addin_workspace_files = function(...) stop("cold build on the main loop"),
+    .addin_workspace_start_rebuild = function(project, file, max_files) {
+      assign(file, list(is_alive = function() alive), envir = .addin_workspace_jobs)
+      TRUE
+    },
+    .aui_worker_wait = function(process, secs, callback) waiting <<- callback
+  )
+  on.exit(rm(list = ls(.addin_workspace_jobs, all.names = TRUE), envir = .addin_workspace_jobs),
+          add = TRUE)
+  provider <- shinyAssistantUI:::.make_addin_workspace_search_provider(proj, cache_path = cache_dir)
+  items <- provider("app")
+  expect_length(items, 0L)
+  expect_true(isTRUE(attr(items, "indexing")))
+  refreshed <- FALSE
+  expect_true(attr(items, "when_ready")(function() refreshed <<- TRUE))
+  # The worker writes the entry and exits.
+  dir.create(cache_dir, showWarnings = FALSE)
+  shinyAssistantUI:::.addin_workspace_write_entry(file, key, "aaa", "R/app.R")
+  alive <- FALSE
+  waiting()
+  expect_true(refreshed)
+  again <- provider("app")
+  expect_null(attr(again, "indexing"))
+  expect_identical(vapply(again, `[[`, character(1), "path"), "R/app.R")
 })
