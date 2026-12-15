@@ -395,11 +395,24 @@
     target
   }
 
-  note_ping <- function(id) {
-    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+  # 0.5.8.9045: a page taken for silent that is heard from again is still there:
+  # stop asking (logged), so the run does not hang. Before, ask() returned quietly
+  # when it found the page live, the run stayed set, no later ask was planned and
+  # no new departure could start (Job log 2026-12-15 10:59, 11:26, 11:44: try 1 and
+  # 2, then nothing). A request already written stays: the next page still gets
+  # the restore target.
+  heard_from <- function(id) {
     state$sessions[[id]]$seen <- now()
+    if (is.list(state$run) && live_count() > 0L) {
+      stop_run("page_alive", "The addin page answered again. Stopped asking.")
+    }
     arm_silent_check()
     invisible(NULL)
+  }
+
+  note_ping <- function(id) {
+    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+    heard_from(id)
   }
 
   # 0.5.8.9045: the page's visibility (from `<id>_page_state`). A report also
@@ -409,9 +422,7 @@
     if (!is.character(visibility) || length(visibility) != 1L || is.na(visibility) ||
         !visibility %in% c("visible", "hidden")) return(invisible(NULL))
     state$sessions[[id]]$hidden <- identical(visibility, "hidden")
-    state$sessions[[id]]$seen <- now()
-    arm_silent_check()
-    invisible(NULL)
+    heard_from(id)
   }
 
   # `at` (epoch seconds) lets the page pick the newer of this target and the one it
@@ -470,7 +481,8 @@
   ask <- function() {
     state$cancel <- NULL
     run <- state$run
-    if (!is.list(run) || state$disabled || live_count() > 0L) return(invisible(NULL))
+    if (!is.list(run) || state$disabled) return(invisible(NULL))
+    if (live_count() > 0L) return(stop_run("page_alive", "The addin page answered again. Stopped asking."))
     if (run$attempt == 0) {
       # Plan 210: the package was reinstalled and this Job cannot render its page.
       if (!isTRUE(tryCatch(allow(), error = function(e) TRUE))) {

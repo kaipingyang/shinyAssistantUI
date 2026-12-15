@@ -3,6 +3,7 @@
 - **隐藏的页面不再被当成离开或“没有响应”**。浏览器会限流隐藏标签页（或隐藏的 Viewer）的计时器，Chrome 最慢一分钟一次，心跳因此变稀。2026-12-15 10:47 一个仍在线的隐藏页面 31 s 没有心跳，被 9039 的幽灵会话规则判为 `silent`，Job 开始请求重显 Viewer，用户回来时页面被刷新。现在页面最后一次 `page_state` 为 hidden 的会话按 max(2 个心跳, 10 分钟) 计算静默（`.new_viewer_restore()` 的 `note_state`，`page_state` 报告也算一次心跳）；完全不发心跳的幽灵会话仍会在 10 分钟后被识别。
   - 页面隐藏时不启动 5 s 无 pong 计时器，隐藏期间排队的计时器到期后忽略；页面重新可见时立即补发一次心跳确认。断线后的探测 fetch 超时不变。
   - 横幅文案改为 “The addin did not answer within 5 s.”，不再断言 R 进程在忙长任务。
+  - 被误判为 silent 的页面再发来心跳时，Job 停止请求重显并记 `viewer_restore_stop reason=page_alive`（Job 输出 “The addin page answered again. Stopped asking.”）。原来 `ask()` 发现页面在线就静默返回：不排下一次、也不结束这一轮，重试链停在 try 2（10:59、11:26、11:44 三次），之后页面真的离开也不会再开始新的一轮。
 - **Reconnect 和自动重连刷新后回到原对话**。这类刷新不是 Viewer 恢复，Job 没有恢复目标（10:51 那次刷新后落在新对话里）。现在页面刷新前把当前对话、项目和草稿写进 sessionStorage（`aui-reload-view:v1:<key>`，2 分钟内有效，按插件区分），新页面挂载时读取一次；Job 的恢复目标带 `at`（addon 带 Job 的 `now` 换算到页面时钟），两者都有时取较新的。
 
 # shinyAssistantUI 0.5.8.9044

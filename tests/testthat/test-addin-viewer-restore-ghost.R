@@ -194,3 +194,57 @@ test_that("the restore target carries when the page last reported its view", {
   expect_identical(target$threadId, "t_1")
   expect_identical(target$at, viewed_at)
 })
+
+# 0.5.8.9045: Job log 2026-12-15 10:59 / 11:26 / 11:44 showed try 1 and 2, then no
+# try 3 until the page was back 10-60 min later. The page was hidden but alive: a
+# throttled ping came in, ask() found it live and returned without planning the
+# next ask or ending the run, so the run hung (and blocked any new departure).
+test_that("a page that stays away is asked for on schedule, 6 times and more", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$restore$session_ended(NULL, id = "p")
+  h$advance(4)                                     # the grace, then try 1
+  expect_identical(h$reopened, 1L)
+  for (delay in c(15, 30, 60, 60, 60)) {
+    h$advance(delay - 0.5); n <- h$reopened
+    h$advance(0.5)
+    expect_identical(h$reopened, n + 1L)
+  }
+  asks <- Filter(function(e) identical(e$event, "viewer_restore_request"), h$log)
+  expect_identical(vapply(asks, function(e) e$attempt, numeric(1)), as.numeric(1:6))
+  expect_identical(vapply(asks, function(e) e$next_secs, numeric(1)), c(15, 30, 60, 60, 60, 60))
+  pending <- Filter(function(t) !t$cancelled && is.function(t$callback), h$timers)
+  expect_length(pending, 1L)                       # the next ask is planned
+})
+
+test_that("a page taken for silent that pings again stops the asks, logged, and can leave again", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$advance(31 + 4 + 15)                           # silent, try 1, try 2
+  expect_identical(h$reopened, 2L)
+  h$restore$note_ping("p")                         # it was only throttled
+  stops <- Filter(function(e) identical(e$event, "viewer_restore_stop"), h$log)
+  expect_length(stops, 1L)
+  expect_identical(stops[[1]]$reason, "page_alive")
+  expect_identical(stops[[1]]$attempt, 2)
+  h$advance(29)
+  expect_identical(h$reopened, 2L)                 # no try 3 for a page that is there
+  h$advance(2 + 4)                                 # silent again: a new run starts
+  expect_identical(sum(h$events() == "page_left"), 2L)
+  expect_identical(h$reopened, 3L)
+  # The page the request brings back still reopens the conversation.
+  h$restore$note_view(list(threadId = "t_1"))
+  target <- h$restore$session_started(id = "q")
+  expect_identical(target$threadId, "t_1")
+})
+
+test_that("a ping in the grace before the first ask ends the run too", {
+  h <- ghost_harness()
+  h$restore$session_started(id = "p")
+  h$advance(31 + 2)                                # silent, in the grace
+  h$restore$note_ping("p")
+  h$advance(10)
+  expect_identical(h$reopened, 0L)
+  expect_identical(Filter(function(e) identical(e$event, "viewer_restore_stop"), h$log)[[1]]$reason, "page_alive")
+  expect_identical(h$restore$snapshot()$attempt, 0)
+})
