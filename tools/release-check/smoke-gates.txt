@@ -1,0 +1,14 @@
+verify_e2e.R
+verify_approval.R
+verify_tool_card_header.R
+verify_tool_tile_collapse.R
+verify_background_activity.R
+verify_inspector_drawer.R
+verify_history_search.R
+verify_slash_context_history.R
+verify_message_spacing.R
+verify_viewer_restore.R
+verify_keep_runs_on_disconnect.R
+verify_no_duplicate_threads.R
+verify_boot_and_version.R
+verify_package_reinstall.R

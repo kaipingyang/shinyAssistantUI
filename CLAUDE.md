@@ -410,7 +410,10 @@ devtools::load_all("."); testthat::test_dir("tests/testthat")
 
 `shiny::testServer()` 跑不出浏览器专属故障（async promise、reactive flush、Lexical
 contenteditable、web-component 时序）。用 `chromote` 驱动真实无头 Chromium，读 DOM 真值断言。
-脚本在 `tests/verify/`（已 `.Rbuildignore` 排除，不参与 R CMD check）：
+脚本在 `tests/verify/`（已 `.Rbuildignore` 排除，不参与 R CMD check）。
+**一键发布检查**在 `tools/release-check/release-check.sh <ref> [--quick]`（Workbench Pod 上跑单元测试 + 门禁，
+路径全部来自环境变量，见 `tools/release-check/common.sh` 开头；`.claude/skills/shinyassistantui-verify/scripts/release-check/release-check.sh`
+是转调它的薄包装）：
 
 ```r
 Rscript tests/verify/verify_e2e.R       # 15 项:流式/thinking/工具卡/sub-agent 层级/建议/附件/侧边栏
