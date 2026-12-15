@@ -181,6 +181,13 @@
     if (.file_preview_sensitive(file.path(root, p))) entry$sensitive <- TRUE
     entry
   })
-  list(ok = TRUE, root = root, query = query, entries = entries,
-       incomplete = incomplete, truncated = truncated)
+  result <- list(ok = TRUE, root = root, query = query, entries = entries,
+                 incomplete = incomplete, truncated = truncated)
+  # 0.5.8.9044: while the first index build runs in its worker, the caller
+  # answers once the build ends instead of with an empty list (the page keeps
+  # the first reply only, so an early empty answer stayed on screen).
+  if (isTRUE(attr(hits, "indexing")) && is.function(attr(hits, "when_ready"))) {
+    attr(result, "when_ready") <- attr(hits, "when_ready")
+  }
+  result
 }

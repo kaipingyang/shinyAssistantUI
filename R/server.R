@@ -1795,7 +1795,7 @@ assistantUIServer <- function(id, handler,
         warning("Invalid project-tree request.", call. = FALSE)
         return()
       }
-      result <- tryCatch(
+      read_tree <- function() tryCatch(
         .call_compatible_callback(project_tree_reader, list(
           op = msg$op, path = msg$path %||% "", cursor = msg$cursor,
           show_hidden = isTRUE(msg$showHidden), query = msg$query,
@@ -1803,12 +1803,30 @@ assistantUIServer <- function(id, handler,
         )),
         error = function(e) list(ok = FALSE, error = "list_failed", detail = conditionMessage(e))
       )
-      if (!is.list(result)) result <- list(ok = FALSE, error = "list_failed", detail = "Invalid lister result.")
-      if (session_finalized) return()
-      session$sendCustomMessage(paste0(input_id, ":project-tree"), c(
-        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, op = msg$op),
-        result[setdiff(names(result), c("version", "requestId", "threadId", "op"))]
-      ))
+      reply <- function(result) {
+        if (!is.list(result)) result <- list(ok = FALSE, error = "list_failed", detail = "Invalid lister result.")
+        if (session_finalized) return(invisible(NULL))
+        attr(result, "when_ready") <- NULL
+        session$sendCustomMessage(paste0(input_id, ":project-tree"), c(
+          list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, op = msg$op),
+          result[setdiff(names(result), c("version", "requestId", "threadId", "op"))]
+        ))
+        invisible(NULL)
+      }
+      result <- read_tree()
+      # 0.5.8.9044: a filename filter that found the index still building
+      # (0.5.8.9042 builds it in a worker) answers once, when the build ends.
+      when_ready <- if (is.list(result)) attr(result, "when_ready") else NULL
+      if (is.function(when_ready)) {
+        waiting <- tryCatch(when_ready(function() {
+          if (session_finalized) return(invisible(NULL))
+          reply(read_tree())
+        }), error = function(e) FALSE)
+        if (isTRUE(waiting)) return()
+        # FALSE: the build already ended, so the index can be read now.
+        result <- read_tree()
+      }
+      reply(result)
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
   # 0.5.8.9020: when a turn that used Bash ends (or on "Check now") the page asks

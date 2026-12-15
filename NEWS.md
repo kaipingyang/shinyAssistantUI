@@ -2,9 +2,10 @@
 
 - **回合结束时较大的追加内容不再在主线程解析**。`.request_claude_history_index()` 在主线程直接扩展索引的上限（option `shinyAssistantUI.history_index_background_bytes`）从 16 MiB 降到 4 MiB，与 9042 删除路径的 SDK 解析上限（`shinyAssistantUI.history_sdk_background_bytes`）一致；超过 4 MiB 的追加交给 9042 的后台 worker，reconcile 按原有节奏重试直到索引就绪。读取历史前的 “Reading a large conversation history…” 提示用同一个阈值（新增 `.history_index_background_bytes()`）。
   - 调用方内存里的索引落后超过阈值时，`.history_index_plan()` 同时读 sidecar，较新就用它。worker 只把扩展后的索引写进 sidecar；原来 reconcile 手里的旧副本一直把同一段追加算作待解析，每次请求都另起一个 worker，回合结束的同步永远停在 pending（门禁 8 MiB 追加场景 600 s 超时时发现）。
+- **Project 标签的文件名筛选在 `@` 索引首次构建时不再一直显示 0 条**。9042 起冷索引在 worker 里构建，`.project_tree_search()` 先拿到空列表并立即回复；页面每个请求只收第一条回复，之后不会再刷新。现在 `.project_tree_search()` 把 provider 的 `when_ready` 带回，server 等构建结束后再回复一次（构建已结束时立即重读）。
 - 工具卡判断能否预览图片改用 `isPreviewImagePath()`（`srcjs/helpers.ts`），不再在 `tool-card-frame.tsx` 里另写一份扩展名规则。
 - 门禁 `verify_tool_tile_collapse.R` 的 “each kind has its tone” 对 TodoWrite 的期望改为 `plan`（9005 起即为 plan）。
-- 测试：`tests/testthat/test-main-loop-offload.R`（3 MiB 追加同步扩展、8 MiB 追加交给 worker、内存副本过期时用 worker 写的 sidecar）；门禁 `verify_main_loop_nonblocking.R` 新增 `reconcile_after_8MB_append_<size>`（心跳最大间隔 ≤ 1 s）。
+- 测试：`tests/testthat/test-main-loop-offload.R`（3 MiB 追加同步扩展、8 MiB 追加交给 worker、内存副本过期时用 worker 写的 sidecar）、`tests/testthat/test-project-tree.R`（索引构建中的筛选等构建结束后回复一次）；门禁 `verify_main_loop_nonblocking.R` 新增 `reconcile_after_8MB_append_<size>`（心跳最大间隔 ≤ 1 s）。
 
 # shinyAssistantUI 0.5.8.9043
 

@@ -223,6 +223,58 @@ test_that("the server answers project-tree requests by requestId", {
   expect_identical(calls[[1L]]$project, root)
 })
 
+test_that("0.5.8.9044: a filter that finds the index building answers once, when it is built", {
+  root <- tree_project()
+  touch(root, "R/mod_a.R", "R/mod_b.R")
+  built <- FALSE
+  ready <- NULL
+  search <- function(query, kinds, limit) {
+    if (built) return(list(list(kind = "file", path = "R/mod_a.R"), list(kind = "file", path = "R/mod_b.R")))
+    structure(list(), indexing = TRUE, when_ready = function(callback) {
+      ready <<- callback
+      TRUE
+    })
+  }
+  out <- shinyAssistantUI:::.project_tree_search(root, "mod_", search)
+  expect_true(out$incomplete)
+  expect_true(is.function(attr(out, "when_ready")))
+  reader <- function(op, query = NULL, project = NULL, ...) {
+    shinyAssistantUI:::.project_tree_search(project, query, search)
+  }
+  sent <- list()
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = function(...) NULL, working_dir = root,
+      file_preview_reader = function(path, ...) list(ok = FALSE, error = "x"),
+      project_tree_reader = reader)
+  }, {
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input_project_tree = list(version = 1L, requestId = "s1", threadId = "t1",
+                                                     op = "search", query = "mod_"))
+    session$flushReact()
+    expect_length(Filter(function(x) identical(x$type, "chat_input:project-tree"), sent), 0L)
+    built <<- TRUE
+    ready()
+    # The build already ended (when_ready says FALSE): answered at once.
+    built <<- FALSE
+    search <<- function(query, kinds, limit) {
+      structure(list(), indexing = TRUE, when_ready = function(callback) FALSE)
+    }
+    session$setInputs(chat_input_project_tree = list(version = 1L, requestId = "s2", threadId = "t1",
+                                                     op = "search", query = "mod_"))
+    session$flushReact()
+  })
+  replies <- Filter(function(x) identical(x$type, "chat_input:project-tree"), sent)
+  expect_length(replies, 2L)
+  expect_identical(replies[[1L]]$message$requestId, "s1")
+  expect_identical(vapply(replies[[1L]]$message$entries, `[[`, "", "path"), c("R/mod_a.R", "R/mod_b.R"))
+  expect_false(replies[[1L]]$message$incomplete)
+  expect_identical(replies[[2L]]$message$requestId, "s2")
+  expect_true(replies[[2L]]$message$incomplete)
+})
+
 test_that("the Project tab needs the file preview reader", {
   shiny::testServer(function(input, output, session) {
     assistantUIServer("chat", handler = function(...) NULL,
