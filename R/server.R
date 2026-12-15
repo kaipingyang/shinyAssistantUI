@@ -260,7 +260,11 @@
 #' @param on_delete_session Optional `function(session_id)` called when the user
 #'   confirms deleting a session. This is destructive: the Claude addin wires it to
 #'   `ClaudeAgentSDK::delete_session()`, permanently removing the transcript from
-#'   disk. The UI requires an explicit confirmation before invoking it.
+#'   disk. The UI requires an explicit confirmation before invoking it. A
+#'   callback with an `on_done` argument may finish later: call `on_done(TRUE)`
+#'   or `on_done(FALSE)` once; the conversation leaves the sidebar after that
+#'   (it shows "Deleting…" meanwhile). Without `on_done`, a `FALSE` return value
+#'   reports a failure.
 #' @param theme Optional named list of theme tokens to recolor the widget, e.g.#'   from [assistant_theme()]. Colors may be hex/named/`rgb()` strings and are
 #'   converted to assistant-ui's HSL-component format. Applied as scoped CSS
 #'   variables on this widget only (multiple widgets can have different themes).
@@ -775,6 +779,9 @@ assistantUIServer <- function(id, handler,
   if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
   config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
+  # 0.5.8.9042: the page waits for `<id>:delete-session-result` before removing
+  # a deleted conversation (the delete may take seconds off the main loop).
+  if (is.function(on_delete_session)) config$delete_session_protocol <- 1L
   # 0.5.8.9020: files changed by commands (Bash) in a turn, checked with git once.
   config$turn_files_protocol <- .turn_files_config(turn_files_checker)
   if (is.function(handler_task_output)) config$task_output_protocol <- 1L
@@ -1458,14 +1465,35 @@ assistantUIServer <- function(id, handler,
         thread_id = msg$threadId,
         project = msg$project
       )
-      items <- tryCatch(
+      search <- function() tryCatch(
         .call_compatible_callback(workspace_search_provider, args),
         error = function(e) list()
       )
-      session$sendCustomMessage(
-        paste0(input_id, ":workspace-results"),
-        list(requestId = msg$requestId, threadId = msg$threadId, items = items %||% list())
-      )
+      # 0.5.8.9042: results marked `indexing` (the file index is still being
+      # built off the main loop) are sent at once and again, for the same
+      # request, when the provider's `when_ready` callback fires.
+      send_results <- function(items) {
+        indexing <- isTRUE(attr(items, "indexing"))
+        when_ready <- attr(items, "when_ready")
+        items <- items %||% list()
+        attributes(items) <- NULL
+        payload <- list(requestId = msg$requestId, threadId = msg$threadId,
+                        items = items %||% list())
+        if (indexing) payload$indexing <- TRUE
+        tryCatch(session$sendCustomMessage(paste0(input_id, ":workspace-results"), payload),
+                 error = function(e) NULL)
+        if (indexing && is.function(when_ready)) {
+          tryCatch(when_ready(function() {
+            if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+            again <- search()
+            # Ask once more at most: a list still building is shown as it is.
+            if (isTRUE(attr(again, "indexing"))) attr(again, "when_ready") <- NULL
+            send_results(again)
+          }), error = function(e) NULL)
+        }
+        invisible(NULL)
+      }
+      send_results(search())
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
@@ -1975,10 +2003,25 @@ assistantUIServer <- function(id, handler,
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
       assign(ev$sessionId, TRUE, envir = closed_threads)
-      tryCatch(.call_compatible_callback(on_delete_session, list(
-        session_id = ev$sessionId,
-        project = ev$project
-      )), error = function(e) NULL)
+      # 0.5.8.9042: one result per request. A callback that takes `on_done`
+      # answers later (its work runs off the main loop); others answer now
+      # (FALSE means it failed).
+      replied <- FALSE
+      reply <- function(ok) {
+        if (replied) return(invisible(NULL))
+        replied <<- TRUE
+        tryCatch(session$sendCustomMessage(
+          paste0(input_id, ":delete-session-result"),
+          list(sessionId = ev$sessionId, requestId = ev$requestId, ok = isTRUE(ok))
+        ), error = function(e) NULL)
+        invisible(NULL)
+      }
+      async <- "on_done" %in% names(formals(on_delete_session))
+      args <- list(session_id = ev$sessionId, project = ev$project)
+      if (async) args$on_done <- reply
+      result <- tryCatch(.call_compatible_callback(on_delete_session, args),
+                         error = function(e) structure(FALSE, failed = TRUE))
+      if (!async || isTRUE(attr(result, "failed"))) reply(!identical(as.vector(result), FALSE))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 

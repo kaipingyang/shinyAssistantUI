@@ -164,7 +164,8 @@
   if (!is.function(search)) return(.project_tree_fail("unavailable"))
   hits <- search(query = query, kinds = "file", limit = limit)
   index <- if (is.function(peek)) tryCatch(peek(), error = function(e) NULL) else NULL
-  incomplete <- isTRUE(attr(index, "incomplete"))
+  # 0.5.8.9042: no hits yet while the first index build runs in its worker.
+  incomplete <- isTRUE(attr(index, "incomplete")) || isTRUE(attr(hits, "indexing"))
   paths <- vapply(hits, function(x) as.character(x$path %||% ""), character(1))
   paths <- paths[nzchar(paths) & !startsWith(paths, "/") & !grepl("(^|/)\\.\\.(/|$)", paths)]
   truncated <- length(hits) >= limit

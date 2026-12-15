@@ -519,6 +519,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
   const {
     readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory,
+    historyReadFailed,
     historyOlderStalled, historyOlderError, retryOlderHistory,
   } = useShinyConfig();
   if (historyStalled && !readingHistory) {
@@ -528,12 +529,17 @@ const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) 
     return (
       <div
         data-slot="aui_history_stalled"
+        data-error={historyReadFailed ? "read-failed" : undefined}
         role="status"
         aria-live="polite"
         className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
       >
-        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        <span>History is taking longer than expected…</span>
+        {!historyReadFailed && (
+          <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        )}
+        <span>{historyReadFailed
+          ? "Could not read this conversation's history."
+          : "History is taking longer than expected…"}</span>
         {retryHistory && (
           <button type="button" data-slot="aui_history_retry" onClick={retryHistory}
             className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">

@@ -205,6 +205,11 @@ test_that("an index that cannot be built during a backoff ends the page with an 
   first <- lo_load(loader, sink)
   sidecar <- .claude_history_sidecar_path(setup$path, setup$root)
   unlink(sidecar)
+  # 0.5.8.9042: the loader keeps its index in memory; rewrite the prefix so
+  # that copy cannot be extended either.
+  lines <- readLines(setup$path)
+  lines[[1L]] <- sub("\\}$", ",\"rewritten\":true}", lines[[1L]])
+  lo_write(setup$path, lines)
   withr::local_options(shinyAssistantUI.history_index_background_bytes = 1)
   local_mocked_bindings(.history_background_available = function() TRUE)
   assign(sidecar, list(count = 1L, next_at = as.numeric(Sys.time()) + 300),
@@ -332,4 +337,35 @@ test_that("a rewritten transcript makes the older page stale, and says so", {
   expect_identical(page$error, "stale")
   expect_length(page$messages, 0L)
   expect_false(isTRUE(page$has_more))
+})
+
+test_that("0.5.8.9042: older pages reuse the loader's index instead of reading the sidecar", {
+  path <- tempfile(fileext = ".jsonl")
+  lo_write(path, lo_turns(1:12))
+  lo_env(path)
+  withr::local_options(shinyAssistantUI.history_index_dir = tempfile("idx-"))
+  reads <- 0L
+  original <- .read_history_sidecar
+  local_mocked_bindings(.read_history_sidecar = function(sidecar) {
+    reads <<- reads + 1L
+    original(sidecar)
+  })
+  loader <- make_claude_session_loader(session_map_path = tempfile(fileext = ".rds"))
+  sink <- lo_capture()
+  page <- lo_load(loader, sink)
+  expect_true(page$has_more)
+  before <- reads
+  seen <- lo_ids(page)
+  while (isTRUE(page$has_more)) {
+    page <- lo_load(loader, sink, cursor = page$cursor)
+    seen <- c(lo_ids(page), seen)
+  }
+  expect_identical(reads, before)
+  expect_false(anyDuplicated(seen) > 0L)
+  # A grown transcript extends the kept index (still no sidecar read).
+  lo_write(path, lo_turns(13, first_parent = "b12"), append = TRUE)
+  page <- lo_load(loader, sink)
+  expect_identical(reads, before)
+  expect_true("u13" %in% unlist(lapply(page$messages, function(m) m$id)) ||
+                any(grepl("13", lo_ids(page))))
 })

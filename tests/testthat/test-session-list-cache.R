@@ -226,3 +226,55 @@ test_that("warm session listing takes < 100 ms (300 Claude + 300 Kiro sessions)"
   expect_lt(claude_warm, 0.100, label = sprintf("Claude warm %.0f ms", claude_warm * 1000))
   expect_lt(kiro_warm, 0.100, label = sprintf("Kiro warm %.0f ms", kiro_warm * 1000))
 })
+
+test_that("0.5.8.9042: a budgeted scan reads in steps and ends with the full list", {
+  skip_if_not_installed("ClaudeAgentSDK")
+  skip_if(is.null(shinyAssistantUI:::.claude_session_list_api()), "SDK helpers changed")
+  store <- make_claude_store()
+  for (i in 1:12) {
+    write_claude_session(store, sprintf("%08d-1111-4111-8111-111111111111", i),
+                         paste("prompt", i), Sys.time() - 100 * i)
+  }
+  rm(list = ls(shinyAssistantUI:::.session_list_cache$claude_dirs, all.names = TRUE),
+     envir = shinyAssistantUI:::.session_list_cache$claude_dirs)
+  probe <- counting_api()
+  listing <- function() shinyAssistantUI:::.claude_list_sessions_cached(store$project, api = probe$api)
+  # A zero budget still reads one transcript per step.
+  steps <- 0L
+  repeat {
+    steps <- steps + 1L
+    step <- shinyAssistantUI:::.session_list_budgeted(listing, secs = 1e-9)
+    if (isTRUE(step$complete) || steps > 40L) break
+  }
+  expect_true(step$complete)
+  expect_gt(steps, 1L)
+  expect_identical(probe$reads$n, 12L)            # each transcript read once
+  expect_setequal(ids(step$value), ids(ClaudeAgentSDK::list_sessions(store$project)))
+  expect_false(isTRUE(shinyAssistantUI:::.session_list_budget$active))
+})
+
+test_that("0.5.8.9042: inside a budget git worktree list runs as a child; the step waits for it", {
+  skip_if(!nzchar(Sys.which("git")))
+  repo <- normalizePath(tempfile("wt-repo-"), mustWork = FALSE)
+  dir.create(repo)
+  system2("git", c("-C", repo, "init", "-q"), stdout = FALSE, stderr = FALSE)
+  jobs <- shinyAssistantUI:::.session_list_cache$worktree_jobs
+  on.exit(rm(list = ls(jobs, all.names = TRUE), envir = jobs), add = TRUE)
+  first <- shinyAssistantUI:::.session_list_budgeted(
+    function() shinyAssistantUI:::.claude_worktree_paths_async(normalizePath(repo)), secs = 5
+  )
+  if (is.null(first$value)) {
+    expect_false(first$complete)
+    expect_length(first$waits, 1L)
+    woke <- FALSE
+    shinyAssistantUI:::.session_list_schedule(first$waits, function() woke <<- TRUE)
+    deadline <- Sys.time() + 10
+    while (!woke && Sys.time() < deadline) later::run_now(0.1)
+    expect_true(woke)
+    first <- shinyAssistantUI:::.session_list_budgeted(
+      function() shinyAssistantUI:::.claude_worktree_paths_async(normalizePath(repo)), secs = 5
+    )
+  }
+  expect_true(first$complete)
+  expect_identical(normalizePath(first$value), normalizePath(repo))
+})

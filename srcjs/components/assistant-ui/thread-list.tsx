@@ -669,6 +669,9 @@ export const ThreadListItem: FC = () => {
   const title = useAuiState((s) => s.threadListItem.title as string | undefined);
   const runPhase = useAuiState((s) => s.threadListItem.custom?.runPhase as
     | "queued" | "connecting" | "running" | undefined);
+  // 0.5.8.9042: the server is deleting this conversation, or refused to.
+  const deleting = useAuiState((s) => s.threadListItem.custom?.deleting as
+    | "deleting" | "failed" | undefined);
   const { onRename } = useShinyConfig();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState("");
@@ -680,7 +683,12 @@ export const ThreadListItem: FC = () => {
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-item"
       data-thread-id={id}
-      className="group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors focus-visible:outline-none"
+      data-deleting={deleting}
+      aria-busy={deleting === "deleting" || undefined}
+      className={cn(
+        "group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors focus-visible:outline-none",
+        deleting === "deleting" && "pointer-events-none opacity-60",
+      )}
     >
       {renaming ? (
         <input
@@ -708,7 +716,22 @@ export const ThreadListItem: FC = () => {
           >
             <ThreadListItemPrimitive.Title fallback="New Chat" />
           </span>
-          {runPhase && (
+          {deleting && (
+            <span
+              data-slot="aui_thread-list-deleting"
+              role="status"
+              className={cn(
+                "ms-2 flex shrink-0 items-center gap-1 text-xs",
+                deleting === "failed" ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {deleting === "deleting" && (
+                <span className="inline-block size-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              )}
+              {deleting === "deleting" ? "Deleting\u2026" : "Delete failed"}
+            </span>
+          )}
+          {runPhase && !deleting && (
             <span
               data-slot="aui_thread-list-run-phase"
               data-run-phase={runPhase}
@@ -726,7 +749,7 @@ export const ThreadListItem: FC = () => {
           )}
         </ThreadListItemPrimitive.Trigger>
       )}
-      {!renaming && <ThreadListItemMore onRename={startRename} />}
+      {!renaming && deleting !== "deleting" && <ThreadListItemMore onRename={startRename} />}
     </ThreadListItemPrimitive.Root>
   );
 };

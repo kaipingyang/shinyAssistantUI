@@ -50,6 +50,14 @@ export type WorkspaceResults = {
   requestId?: string;
   threadId?: string;
   items: WorkspaceMentionItem[];
+  /** 0.5.8.9042: the project's file index is still being built (results follow). */
+  indexing?: boolean;
+};
+/** 0.5.8.9042: answer to a delete request (`<id>:delete-session-result`). */
+export type DeleteSessionResult = {
+  sessionId?: string;
+  requestId?: string;
+  ok?: boolean;
 };
 
 export type RunPhase = "queued" | "connecting" | "running" | "complete" | "error" | "cancelled";
@@ -230,7 +238,7 @@ export interface ShinyBridge {
   onTurnFiles: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
-  sendDeleteSession: (sessionId: string, project?: string) => void;
+  sendDeleteSession: (sessionId: string, project?: string, requestId?: string) => void;
   sendPickWorkingDir: () => void;
   sendSetWorkingDir: (path: string) => void;
   sendFilesPaneFollow: (value: boolean) => void;
@@ -289,6 +297,7 @@ export interface ShinyBridge {
   onCommands: (handler: (data: { commands?: unknown[] }) => void) => void;
   onIdeContext: (handler: (data: IdeContextMeta) => void) => void;
   onWorkspaceResults: (handler: (data: WorkspaceResults) => void) => void;
+  onDeleteSessionResult: (handler: (data: DeleteSessionResult) => void) => void;
 }
 
 export function createShinyBridge(inputId: string): ShinyBridge {
@@ -637,10 +646,10 @@ export function createShinyBridge(inputId: string): ShinyBridge {
       );
     },
 
-    sendDeleteSession(sessionId, project) {
+    sendDeleteSession(sessionId, project, requestId) {
       Shiny.setInputValue(
         `${inputId}_delete_session`,
-        { sessionId, ...(project && { project }), ts: Date.now() },
+        { sessionId, ...(project && { project }), ...(requestId && { requestId }), ts: Date.now() },
         { priority: "event" }
       );
     },
@@ -816,6 +825,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onWorkspaceResults(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:workspace-results`, (data) => handler(data as WorkspaceResults));
+    },
+    onDeleteSessionResult(handler) {
+      Shiny.addCustomMessageHandler(`${inputId}:delete-session-result`, (data) => handler(data as DeleteSessionResult));
     },
 
     onSessions(handler) {

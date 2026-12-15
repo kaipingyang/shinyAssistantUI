@@ -262,7 +262,11 @@ sessions stay hidden across reopens (the Claude addin stores this per project).}
 \item{on_delete_session}{Optional \verb{function(session_id)} called when the user
 confirms deleting a session. This is destructive: the Claude addin wires it to
 \code{ClaudeAgentSDK::delete_session()}, permanently removing the transcript from
-disk. The UI requires an explicit confirmation before invoking it.}
+disk. The UI requires an explicit confirmation before invoking it. A
+callback with an \code{on_done} argument may finish later: call \code{on_done(TRUE)}
+or \code{on_done(FALSE)} once; the conversation leaves the sidebar after that
+(it shows "Deleting…" meanwhile). Without \code{on_done}, a \code{FALSE} return value
+reports a failure.}
 
 \item{workspace_mode}{Logical. When \code{TRUE}, enables project-aware thread
 metadata and navigation. Incoming requests may supply an optional \code{project}

@@ -69,6 +69,8 @@ export interface WorkspaceMentionState {
   query: string;
   items: WorkspaceMentionItem[];
   loading: boolean;
+  /** 0.5.8.9042: the file index is still being built; results follow. */
+  indexing?: boolean;
 }
 
 export interface ShinyConfigCtx {
@@ -128,6 +130,8 @@ export interface ShinyConfigCtx {
   historyIndexing?: boolean;
   /** Plan 193: the initial history request outlived its wait; offer Retry. */
   historyStalled?: boolean;
+  /** 0.5.8.9042: R could not read the history (shown with Retry). */
+  historyReadFailed?: boolean;
   retryHistory?: () => void;
   historyHasMore?: boolean;
   loadingOlder?: boolean;

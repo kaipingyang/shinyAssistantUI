@@ -262,6 +262,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     readingHistory: rt.readingHistory,
     historyIndexing: rt.historyIndexing,
     historyStalled: rt.historyStalled,
+    historyReadFailed: rt.historyReadFailed,
     retryHistory: rt.retryHistory,
     historyHasMore: rt.historyHasMore,
     loadingOlder: rt.loadingOlder,

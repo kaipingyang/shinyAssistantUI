@@ -1129,17 +1129,25 @@
         }
       },
       on_delete_session = if (adapter_supports(adapter, "delete_session")) {
-        function(session_id, project = NULL) {
+        function(session_id, project = NULL, on_done = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
         # Plan 208: a local thread id deletes the session it maps to.
         target <- if (is_claude) .claude_resolve_session_id(session_map_path, session_id) else session_id
         # A local chat that never reached a session has nothing to delete on disk.
         if (is_claude && identical(target, session_id) && isTRUE(startsWith(as.character(session_id)[1], "t_"))) return(invisible(FALSE))
-        adapter$delete_session(
+        args <- list(
           target, project = project_for(session_id, project),
           on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
           diagnostics_service = diagnostics_service
         )
+        # 0.5.8.9042: an adapter that takes `on_done` reports through it (the
+        # delete does not block the main loop); others answer synchronously.
+        if (is.function(on_done) && "on_done" %in% names(formals(adapter$delete_session))) {
+          return(do.call(adapter$delete_session, c(args, list(on_done = on_done))))
+        }
+        ok <- do.call(adapter$delete_session, args)
+        if (is.function(on_done)) on_done(!identical(ok, FALSE))
+        ok
         }
       },
       ide_context_provider = function(thread_id = NULL, project = NULL) {
@@ -1163,15 +1171,24 @@
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。
-    push_sessions <- function() {
-      payload <- if (isTRUE(workspace)) {
-        snapshot <- .workspace_session_snapshot(
+    collect_sessions <- function() {
+      if (isTRUE(workspace)) {
+        .workspace_session_snapshot(
           workspace_router$projects(),
           archived_path = archived_path,
           list_sessions = function(directory, limit = NULL, archived_ids = character()) {
             .addin_adapter_list_sessions(adapter, directory, archived_ids)
           }
         )
+      } else {
+        .addin_adapter_list_sessions(
+          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
+        )
+      }
+    }
+    send_collected <- function(collected) {
+      payload <- if (isTRUE(workspace)) {
+        snapshot <- collected
         if (!isTRUE(workspace_router$order_initialized())) {
           workspace_router$reorder(.workspace_project_activity_order(
             workspace_router$projects(),
@@ -1189,10 +1206,7 @@
         }
         list(sessions = snapshot, projectOrder = as.list(project_order))
       } else {
-        sessions <- .addin_adapter_list_sessions(
-          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
-        )
-        list(sessions = sessions)
+        list(sessions = collected)
       }
       # Plan 208: list the local thread ids of each session so a chat created in
       # this page and its catalog entry show as one row.
@@ -1204,6 +1218,30 @@
         )
       }
       ctrl$send_sessions(payload)
+    }
+    # 0.5.8.9042: the scan runs in budgeted steps (`.session_list_budgeted()`,
+    # 0.25 s each); a step that ran out of time or waits for `git worktree list`
+    # schedules the next one (woken by the git child, or on the next loop turn)
+    # and only a complete scan is sent. Until then the sidebar keeps what it
+    # showed (the skeleton on first open). A push asked for while a scan is
+    # pending is served by that scan. Sending partial catalogs would drop rows
+    # and the Viewer restore target, which is matched on the first catalog.
+    push_state <- new.env(parent = emptyenv())
+    push_state$scheduled <- FALSE
+    push_sessions <- function() {
+      if (isTRUE(push_state$scheduled)) return(invisible(NULL))
+      step <- .session_list_budgeted(collect_sessions)
+      if (isTRUE(step$complete)) {
+        send_collected(step$value)
+        return(invisible(NULL))
+      }
+      push_state$scheduled <- TRUE
+      .session_list_schedule(step$waits, function() {
+        push_state$scheduled <- FALSE
+        if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+        tryCatch(push_sessions(), error = function(e) NULL)
+      })
+      invisible(NULL)
     }
 
     # Session discovery can traverse several projects on shared storage. Running
@@ -1328,33 +1366,48 @@
 # 再真删磁盘 transcript。删除失败**不静默**：warning + on_reappear（重推列表，让该会话重新出现，
 # 诚实反馈而非假装删了）。成功才清归档/映射。返回 TRUE/FALSE。
 # `handler` may be the backend adapter (addin shell) or a bare Claude handler.
+# 0.5.8.9042: with `on_done`, the tool_use ids are collected without blocking the
+# main loop (`.session_tool_use_ids_async()`; a large transcript without a usable
+# sidecar is read in a worker), the transcript is deleted afterwards and
+# `on_done(ok)` is called once from the later loop; the call returns NA at once.
 .claude_delete_session <- function(session_id, project, handler,
                                    archived_path, session_map_path,
                                    on_reappear = function() invisible(NULL),
-                                   diagnostics_service = NULL) {
+                                   diagnostics_service = NULL,
+                                   on_done = NULL) {
   .addin_adapter_call(.addin_as_adapter(handler), "release", session_id,
                       diagnostics_service = diagnostics_service)
-  # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
-  tool_ids <- tryCatch(
-    .session_tool_use_ids(session_id, directory = project),
-    error = function(e) character(0)
-  )
-  ok <- tryCatch({ .delete_claude_session(session_id, directory = project); TRUE },
-                 error = function(e) {
-                   warning("[CLAUDE] delete_session failed: ", conditionMessage(e), call. = FALSE)
-                   FALSE
-                 })
-  if (isTRUE(ok)) {
-    .toggle_archived_id(archived_path, project, session_id, FALSE)
-    tryCatch(.remove_claude_session_map(session_map_path, session_id), error = function(e) NULL)
-    tryCatch(.prune_tool_decisions(.claude_decisions_path(session_map_path), tool_ids),
-             error = function(e) NULL)
-    tryCatch(.prune_tool_metadata(.claude_tool_metadata_path(session_map_path), tool_ids),
-             error = function(e) NULL)
-  } else {
-    tryCatch(on_reappear(), error = function(e) NULL)
+  finish <- function(tool_ids) {
+    ok <- tryCatch({ .delete_claude_session(session_id, directory = project); TRUE },
+                   error = function(e) {
+                     warning("[CLAUDE] delete_session failed: ", conditionMessage(e), call. = FALSE)
+                     FALSE
+                   })
+    if (isTRUE(ok)) {
+      .toggle_archived_id(archived_path, project, session_id, FALSE)
+      tryCatch(.remove_claude_session_map(session_map_path, session_id), error = function(e) NULL)
+      tryCatch(.prune_tool_decisions(.claude_decisions_path(session_map_path), tool_ids),
+               error = function(e) NULL)
+      tryCatch(.prune_tool_metadata(.claude_tool_metadata_path(session_map_path), tool_ids),
+               error = function(e) NULL)
+    } else {
+      tryCatch(on_reappear(), error = function(e) NULL)
+    }
+    ok
   }
-  invisible(ok)
+  if (!is.function(on_done)) {
+    # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
+    tool_ids <- tryCatch(
+      .session_tool_use_ids(session_id, directory = project),
+      error = function(e) character(0)
+    )
+    return(invisible(finish(tool_ids)))
+  }
+  .session_tool_use_ids_async(session_id, directory = project, on_done = function(tool_ids) {
+    ok <- tryCatch(finish(tool_ids), error = function(e) FALSE)
+    tryCatch(on_done(isTRUE(ok)), error = function(e) NULL)
+  })
+  invisible(NA)
 }
 
 # ── 工作目录收藏夹（persistent，跨会话）：字符向量，最近保存在前、去重。─────────────
