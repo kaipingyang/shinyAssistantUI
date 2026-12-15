@@ -228,7 +228,7 @@ test_that("page_session end rows carry the page's visibility and idle time", {
   expect_identical(rows[[1L]]$visibility, "unknown")
   ok <- shinyAssistantUI:::.diagnostics_canonical_row("page_session", end)
   expect_false(is.null(ok))
-  expect_false(is.null(shinyAssistantUI:::.diagnostics_canonical_row("cli_idle_close", list(idleMinutes = 31))))
+  expect_false(is.null(shinyAssistantUI:::.diagnostics_canonical_row("cli_idle_close", list(idleMinutes = 31, projectKey = 1, sessionKey = 2))))
 })
 
 # ── idle CLI reclaim ──────────────────────────────────────────────────────────

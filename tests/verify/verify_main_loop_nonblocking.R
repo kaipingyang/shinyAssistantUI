@@ -15,6 +15,8 @@
 #   HOME=<temp> AUI_GATE_LIB=<temp lib> AUI_GATE_OUT=<dir> AUI_GATE_LABEL=after \
 #     AUI_SOURCE_ROOT=<tree> Rscript tests/verify/verify_main_loop_nonblocking.R
 # 0.5.8.9044 adds reconcile_after_8MB_append_<size> (worker extension).
+# 0.5.8.9048 adds git_branch_slow_git_10s (a git child that sleeps 10 s) and
+# stall_log_names_blocking_call (a 3 s blocking call lands in <log>.stall).
 # Optional: AUI_GATE_SIZES="80,150" (MB), AUI_GATE_ONLY=<regex of scenario names>.
 `%||%` <- function(a, b) if (is.null(a)) b else a
 lib <- Sys.getenv("AUI_GATE_LIB")
@@ -380,6 +382,64 @@ for (run in 1:2) {
   while (length(ls(ns$.addin_workspace_jobs)) &&
          any(vapply(ls(ns$.addin_workspace_jobs), function(f) ns$.addin_workspace_job_running(f),
                     logical(1))) && difftime(Sys.time(), t0, units = "secs") < 120) spin(0.5)
+}
+
+# ── 0.5.8.9048: git that hangs (sleep 10) for the branch label and HEAD ───────
+git_async <- exists(".aui_git_lookup", envir = ns, inherits = FALSE)
+slow_bin <- file.path(home, "slow-git"); dir.create(slow_bin, showWarnings = FALSE)
+slow_git <- file.path(slow_bin, "git")
+writeLines(c("#!/bin/sh", "sleep 10", "echo late"), slow_git); Sys.chmod(slow_git, "0755")
+git_project <- file.path(home, "work", "git-slow"); dir.create(git_project, recursive = TRUE, showWarnings = FALSE)
+old_git <- options(shinyAssistantUI.git_command = slow_git, shinyAssistantUI.git_timeout_secs = 12)
+if (git_async) {
+  measure("git_branch_slow_git_10s", function(st) {
+    st$branch <- ns$.addin_git_branch(git_project)
+    st$head <- ns$.addin_git_head(git_project)
+    st$at <- Sys.time()
+  }, done = function(st) !is.null(st$at) && difftime(Sys.time(), st$at, units = "secs") > 11,
+  timeout = 60, note = function(st) sprintf("branch=%s head=%s", format(st$branch %||% "NULL"),
+                                            format(st$head %||% "NULL")))
+} else {
+  # Before 9048 these were system2() calls on the real git; a fake slow git on
+  # PATH shows what a hung git did to the loop.
+  old_path <- Sys.getenv("PATH")
+  Sys.setenv(PATH = paste(slow_bin, old_path, sep = .Platform$path.sep))
+  measure("git_branch_slow_git_10s", function(st) {
+    st$branch <- ns$.addin_git_branch(git_project)
+  }, timeout = 60)
+  Sys.setenv(PATH = old_path)
+}
+options(old_git)
+
+# ── 0.5.8.9048: a blocking call is named in the stall log ─────────────────────
+if (exists(".aui_stall_configure", envir = ns, inherits = FALSE)) {
+  stall_log <- file.path(home, "logs", "gate-job.log")
+  dir.create(dirname(stall_log), recursive = TRUE, showWarnings = FALSE)
+  rows <- character()
+  ns$.aui_stall_configure(stall_log, on_stall = function(duration_ms, category) {
+    rows <<- c(rows, sprintf("%s:%d", category, as.integer(duration_ms)))
+  }, profile = TRUE)
+  guard <- ns$.new_memory_pressure_guard(
+    sample = function() list(available = FALSE), busy_snapshot = function() list(),
+    gc_full = function() NULL,
+    schedule = function(callback, delay) { timer <- later::later(callback, delay); function() timer() },
+    config = list(enabled = TRUE, idle_interval = 1, active_interval = 1))
+  guard$start()
+  spin(1.5)
+  later::later(function() ns$.aui_timed("gate_blocking_call", Sys.sleep(3)), 0)
+  spin(3.5)
+  guard$dispose()
+  ns$.aui_stall_disable()
+  log_lines <- if (file.exists(paste0(stall_log, ".stall"))) readLines(paste0(stall_log, ".stall")) else character()
+  ok <- length(rows) >= 1L && startsWith(rows[[1L]], "gate_blocking_call:") &&
+    any(grepl("^  \\* start=\\S+ ms=3[0-9]{3} gate_blocking_call$", log_lines)) &&
+    file.exists(paste0(stall_log, ".stall.prof"))
+  cat(sprintf("[gate] %-38s %s rows=%s profile=%s\n", "stall_log_names_blocking_call",
+              if (ok) "PASS" else "FAIL", paste(rows, collapse = "|"),
+              file.exists(paste0(stall_log, ".stall.prof"))))
+  cat(sprintf("%s,%s,%.3f,%.3f,%s\n", label, "stall_log_names_blocking_call", 0, 0,
+              if (ok) "ok" else "missing"), file = csv, append = TRUE)
+  if (!ok) results[["stall_log_names_blocking_call"]] <- list(gap = 0, error = "stall log missing")
 }
 
 gaps <- vapply(results, `[[`, numeric(1), "gap")

@@ -64,11 +64,11 @@
   on.exit(unlink(c(input, out)), add = TRUE)
   query <- paste0(rel, ifelse(is_dir, "/", ""))
   writeBin(unlist(lapply(query, function(x) c(charToRaw(enc2utf8(x)), as.raw(0L))), use.names = FALSE), input)
-  status <- suppressWarnings(tryCatch(
+  status <- suppressWarnings(tryCatch(.aui_timed("git_check_ignore",
     system2("git", c("-C", shQuote(root), "-c", shQuote("safe.directory=*"),
                      "-c", shQuote("core.fsmonitor=false"),
                      "check-ignore", "-z", "--stdin"),
-            stdin = input, stdout = out, stderr = FALSE, timeout = timeout),
+            stdin = input, stdout = out, stderr = FALSE, timeout = timeout)),
     error = function(e) 128L
   ))
   # 0: some paths ignored; 1: none ignored; anything else (128 not a repo, 124 timeout): unknown.

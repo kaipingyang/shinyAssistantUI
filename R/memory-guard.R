@@ -513,6 +513,9 @@
     if (lag >= config$loop_lag_high_seconds) {
       state$cpu_hold_until <- now + config$loop_lag_hold_seconds
     }
+    # 0.5.8.9048: a late tick past the stall threshold writes the stall log
+    # (R/stall-recorder.R; a no-op until the Job configures it).
+    tryCatch(.aui_stall_note_lag(lag, due_at, now), error = function(error) NULL)
     invisible(lag)
   }
   lag_summary <- function() {

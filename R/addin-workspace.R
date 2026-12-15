@@ -152,46 +152,192 @@
   index
 }
 
-# git HEAD 指纹（用于 workspace 索引缓存失效）。非 git/detached/空仓返回 NULL → 不缓存。
-.addin_git_head <- function(project) {
-  if (Sys.which("git") == "" || is.null(project) || !dir.exists(project)) return(NULL)
-  head <- suppressWarnings(tryCatch(
-    system2("git", c("-C", shQuote(project), "-c", shQuote("safe.directory=*"),
-                     "rev-parse", "HEAD"),
+# 0.5.8.9048: git children for the status line (branch) and the workspace index
+# (HEAD) no longer block the Job's main loop. Each lookup starts one child
+# (processx, argv only, no shell) and waits at most `shinyAssistantUI.git_wait_secs`
+# (0.25 s) for it; a child still running past that finishes from the later loop
+# (woken by its stdout pipe, `later::later_fd()`, no timer) and updates the cache,
+# and the call returns the cached value meanwhile. A child past
+# `shinyAssistantUI.git_timeout_secs` (10 s) is killed and the cache is kept.
+# Without processx the old synchronous `system2()` path is used.
+.aui_git_cache <- new.env(parent = emptyenv())
+
+.aui_git_option_secs <- function(name, default) {
+  value <- suppressWarnings(as.numeric(getOption(name, default))[[1L]])
+  if (length(value) != 1L || is.na(value) || value < 0) default else value
+}
+.aui_git_wait_secs <- function() .aui_git_option_secs("shinyAssistantUI.git_wait_secs", 0.25)
+.aui_git_timeout_secs <- function() {
+  value <- .aui_git_option_secs("shinyAssistantUI.git_timeout_secs", 10)
+  if (value <= 0) 10 else value
+}
+.aui_git_command <- function() getOption("shinyAssistantUI.git_command", "git")
+
+.aui_git_project_ok <- function(project) {
+  is.character(project) && length(project) == 1L && !is.na(project) && nzchar(project) &&
+    nzchar(Sys.which(.aui_git_command())) && .aui_timed("git_project_dir", dir.exists(project))
+}
+
+# One git child; `done(list(ok, status, out))` once. Returns TRUE when it
+# finished within `wait` seconds (then `done` has already been called).
+.aui_git_child <- function(project, args, wait, done) {
+  finished <- FALSE
+  finish <- function(value) {
+    if (finished) return(invisible(NULL))
+    finished <<- TRUE
+    done(value)
+  }
+  proc <- tryCatch(.aui_timed("git_spawn", processx::process$new(
+    .aui_git_command(), c("-C", project, "-c", "safe.directory=*", args),
+    stdin = NULL, stdout = "|", stderr = NULL,
+    env = c("current", GIT_OPTIONAL_LOCKS = "0", LC_ALL = "C"),
+    cleanup = TRUE, cleanup_tree = TRUE
+  )), error = function(error) error)
+  if (inherits(proc, "error")) {
+    finish(list(ok = FALSE))
+    return(TRUE)
+  }
+  collect <- function() {
+    out <- tryCatch(proc$read_all_output(), error = function(error) "")
+    status <- tryCatch(proc$get_exit_status(), error = function(error) NA_integer_)
+    finish(list(ok = TRUE, status = status %||% NA_integer_, out = out))
+  }
+  if (wait > 0) .aui_timed("git_wait", tryCatch(proc$wait(as.integer(ceiling(wait * 1000))),
+                                                error = function(error) NULL))
+  if (!proc$is_alive()) {
+    collect()
+    return(TRUE)
+  }
+  deadline <- Sys.time() + .aui_git_timeout_secs()
+  conn <- tryCatch(proc$get_output_connection(), error = function(error) NULL)
+  fd <- if (is.null(conn)) NULL else tryCatch(processx::conn_get_fileno(conn), error = function(error) NULL)
+  chunks <- character()
+  step <- function(ready = NULL) {
+    if (finished) return(invisible(NULL))
+    repeat {
+      chunk <- tryCatch(proc$read_output(), error = function(error) "")
+      if (!nzchar(chunk)) break
+      chunks <<- c(chunks, chunk)
+    }
+    if (!proc$is_incomplete_output()) {
+      tryCatch(proc$wait(200L), error = function(error) NULL)
+      status <- tryCatch(proc$get_exit_status(), error = function(error) NA_integer_)
+      return(finish(list(ok = TRUE, status = status %||% NA_integer_,
+                         out = paste(chunks, collapse = ""))))
+    }
+    left <- as.numeric(difftime(deadline, Sys.time(), units = "secs"))
+    if (left <= 0) {
+      tryCatch(proc$kill_tree(), error = function(error) NULL)
+      return(finish(list(ok = FALSE, timeout = TRUE)))
+    }
+    later::later_fd(step, readfds = fd, timeout = left)
+    invisible(NULL)
+  }
+  if (is.null(fd)) {
+    tryCatch(proc$kill_tree(), error = function(error) NULL)
+    finish(list(ok = FALSE))
+    return(TRUE)
+  }
+  later::later_fd(step, readfds = fd, timeout = .aui_git_timeout_secs())
+  FALSE
+}
+
+.aui_git_first_line <- function(result) {
+  if (!isTRUE(result$ok) || !identical(as.integer(result$status), 0L)) return(NULL)
+  lines <- strsplit(as.character(result$out %||% ""), "\n", fixed = TRUE)[[1L]]
+  lines <- trimws(lines[nzchar(trimws(lines))])
+  if (length(lines)) lines[[1L]] else NULL
+}
+
+# Run `steps` (git argument vectors) in order; the first that prints a line
+# gives the value (`format(line, index)`); none -> NULL. Returns
+# list(known, value): `known` is FALSE while nothing has been read yet.
+.aui_git_lookup <- function(kind, project, steps, format = function(line, index) line,
+                            wait = .aui_git_wait_secs()) {
+  key <- paste(kind, project, sep = "\034")
+  entry <- get0(key, envir = .aui_git_cache, inherits = FALSE)
+  cached <- function() {
+    entry <- get0(key, envir = .aui_git_cache, inherits = FALSE)
+    list(known = isTRUE(entry$known), value = entry$value)
+  }
+  if (is.list(entry) && isTRUE(entry$pending)) return(cached())
+  assign(key, list(known = isTRUE(entry$known), value = entry$value, pending = TRUE),
+         envir = .aui_git_cache)
+  started <- Sys.time()
+  settle <- function(known, value) {
+    current <- get0(key, envir = .aui_git_cache, inherits = FALSE)
+    if (isTRUE(known)) {
+      assign(key, list(known = TRUE, value = value, pending = FALSE), envir = .aui_git_cache)
+    } else {
+      assign(key, list(known = isTRUE(current$known), value = current$value, pending = FALSE),
+             envir = .aui_git_cache)
+    }
+  }
+  run <- function(index) {
+    left <- max(0, wait - as.numeric(difftime(Sys.time(), started, units = "secs")))
+    .aui_git_child(project, steps[[index]], left, function(result) {
+      line <- .aui_git_first_line(result)
+      if (!is.null(line)) return(settle(TRUE, format(line, index)))
+      if (!isTRUE(result$ok)) return(settle(FALSE, NULL))
+      if (index < length(steps)) return(run(index + 1L))
+      settle(TRUE, NULL)
+    })
+  }
+  run(1L)
+  cached()
+}
+
+.aui_git_sync_line <- function(project, args) {
+  value <- suppressWarnings(tryCatch(
+    system2(.aui_git_command(), c("-C", shQuote(project), "-c", shQuote("safe.directory=*"), args),
             stdout = TRUE, stderr = FALSE),
     error = function(e) character(0)
   ))
-  head <- head[nzchar(head)]
-  if (!length(head)) NULL else head[[1L]]
+  status <- attr(value, "status")
+  value <- value[nzchar(value)]
+  if ((!is.null(status) && !identical(as.integer(status), 0L)) || !length(value)) NULL
+  else as.character(value[[1L]])
+}
+
+# git HEAD 指纹（用于 workspace 索引缓存失效）。非 git/空仓返回 NULL → 不缓存。
+# 0.5.8.9048: NA_character_ = not known yet (the first child is still running);
+# callers keep their cached list. `wait` (seconds) is how long this call may
+# block; the rebuild worker passes the timeout and so reads it synchronously.
+.addin_git_head <- function(project, wait = .aui_git_wait_secs()) {
+  if (is.null(project) || !.aui_git_project_ok(project)) return(NULL)
+  steps <- list(c("rev-parse", "HEAD"))
+  if (!requireNamespace("processx", quietly = TRUE)) {
+    return(.aui_timed("git_head_sync", .aui_git_sync_line(project, steps[[1L]])))
+  }
+  result <- .aui_timed("git_head", .aui_git_lookup("head", project, steps, wait = wait))
+  if (!isTRUE(result$known)) return(NA_character_)
+  result$value
 }
 
 # 带缓存的 workspace 索引：按 normalizePath(project)+git HEAD 缓存到 home 的 rds。
 
 # 当前 Git branch，供 composer footer 显示。Detached HEAD 明确显示短 SHA；
-# 非 Git、空仓、无 git 或非法目录返回 NULL。参数只经 system2 argv 传递，不拼 shell。
-.addin_git_branch <- function(project) {
-  if (Sys.which("git") == "" || is.null(project) || length(project) != 1L ||
-      is.na(project[[1L]]) || !nzchar(as.character(project[[1L]])) ||
-      !dir.exists(project)) return(NULL)
-  run_git <- function(args) {
-    value <- suppressWarnings(tryCatch(
-      system2(
-        "git",
-        c("-C", shQuote(as.character(project[[1L]])),
-          "-c", shQuote("safe.directory=*"), args),
-        stdout = TRUE, stderr = FALSE
-      ),
-      error = function(e) character(0)
-    ))
-    status <- attr(value, "status")
-    value <- value[nzchar(value)]
-    if ((!is.null(status) && !identical(as.integer(status), 0L)) || !length(value)) NULL
-    else as.character(value[[1L]])
+# 非 Git、空仓、无 git 或非法目录返回 NULL。参数只经 argv 传递，不拼 shell。
+# 0.5.8.9048: returns the cached branch (NULL before the first answer) when git
+# takes longer than `shinyAssistantUI.git_wait_secs`; see `.aui_git_lookup()`.
+.addin_git_branch <- function(project, wait = .aui_git_wait_secs()) {
+  if (is.null(project) || length(project) != 1L || is.na(project[[1L]]) ||
+      !nzchar(as.character(project[[1L]]))) return(NULL)
+  project <- as.character(project[[1L]])
+  if (!.aui_git_project_ok(project)) return(NULL)
+  steps <- list(c("symbolic-ref", "--quiet", "--short", "HEAD"),
+                c("rev-parse", "--short=8", "HEAD"))
+  format <- function(line, index) if (index == 1L) line else paste0("detached@", line)
+  if (!requireNamespace("processx", quietly = TRUE)) {
+    return(.aui_timed("git_branch_sync", {
+      branch <- .aui_git_sync_line(project, steps[[1L]])
+      if (!is.null(branch)) branch else {
+        sha <- .aui_git_sync_line(project, steps[[2L]])
+        if (is.null(sha)) NULL else format(sha, 2L)
+      }
+    }))
   }
-  branch <- run_git(c("symbolic-ref", "--quiet", "--short", "HEAD"))
-  if (!is.null(branch)) return(branch)
-  sha <- run_git(c("rev-parse", "--short=8", "HEAD"))
-  if (is.null(sha)) NULL else paste0("detached@", sha)
+  .aui_timed("git_branch", .aui_git_lookup("branch", project, steps, format = format, wait = wait))$value
 }
 # 0.5.8.9025: one cache file per project under `cache/workspace-index/`
 # (`.aui_storage_path("workspace_index")`), holding that project's sorted file
@@ -246,12 +392,12 @@
   if (Sys.which("git") == "" || !is.character(from) || !is.character(to)) return(NULL)
   out <- tempfile("claude-workspace-diff-", fileext = ".nul")
   on.exit(unlink(out), add = TRUE)
-  status <- suppressWarnings(tryCatch(
+  status <- suppressWarnings(tryCatch(.aui_timed("git_diff",
     system2("git", c("-C", shQuote(project),
                      "-c", shQuote("safe.directory=*"), "-c", shQuote("core.fsmonitor=false"),
                      "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
                      shQuote(from), shQuote(to)),
-            stdout = out, stderr = FALSE),
+            stdout = out, stderr = FALSE)),
     error = function(e) 1L
   ))
   if (!identical(as.integer(status), 0L)) return(NULL)
@@ -287,9 +433,9 @@
 # lookup apply that commit's diff.
 .addin_workspace_rebuild_entry <- function(project, file, max_files = 10000L) {
   key <- .addin_workspace_key(project)
-  head <- .addin_git_head(project)
+  head <- .addin_git_head(project, wait = .aui_git_timeout_secs())
   files <- .addin_workspace_files(project, max_files = max_files)
-  if (!is.null(head) && !is.null(files)) .addin_workspace_write_entry(file, key, head, files)
+  if (!is.null(head) && !is.na(head) && !is.null(files)) .addin_workspace_write_entry(file, key, head, files)
   invisible(length(files))
 }
 
@@ -374,11 +520,12 @@
       return(structure(character(), indexing = TRUE))
     }
     files <- .addin_workspace_files(project, max_files = max_files)
-    if (!is.null(files)) .addin_workspace_write_entry(file, key, head, files)
+    if (!is.null(files) && !is.na(head)) .addin_workspace_write_entry(file, key, head, files)
     return(files)
   }
   files <- entry$files
-  if (identical(entry$head, head)) return(files)
+  # 0.5.8.9048: HEAD not known yet (git still running): keep the cached list.
+  if (identical(entry$head, head) || is.na(head)) return(files)
   limit <- suppressWarnings(as.integer(getOption(
     "shinyAssistantUI.workspace_incremental_max", 5000L))[[1L]])
   if (is.na(limit) || limit < 0L) limit <- 5000L
@@ -535,7 +682,8 @@
     }
     if (is.list(entry) && (now - entry$checked_at) < head_ttl) return(entry)  # 纯内存命中
     head <- .addin_git_head(dir)
-    if (is.list(entry) && !isTRUE(entry$pending) && identical(entry$head, head)) {  # HEAD 未变 → 复用
+    if (is.list(entry) && !isTRUE(entry$pending) &&
+        (identical(entry$head, head) || identical(head, NA_character_))) {  # HEAD 未变（或尚未读到）→ 复用
       entry$checked_at <- now
       assign(dir, entry, envir = memo)
       return(entry)

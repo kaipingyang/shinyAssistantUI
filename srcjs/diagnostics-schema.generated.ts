@@ -6,7 +6,7 @@ export const DIAGNOSTICS_EVENT_SPEC = {
   page_session: { phase: ["start", "end", "restore"], openSessions: "safe-int", durationMs: "safe-int", unload: ["ide_unload", "none"], visibility: ["visible", "hidden", "unknown"], idleMs: "safe-int", pings: "safe-int", pingAgoMs: "safe-int", rttP50Ms: "safe-int", rttMaxMs: "safe-int", offlineCount: "safe-int", offlineAgoMs: "safe-int" },
   network_event: { kind: ["offline", "online", "ws_closed", "ws_open", "page_left", "not_responding", "responding"], closeCode: "safe-int", downMs: "safe-int", delayMs: "safe-int", replay: ["live", "previous_page"] },
   heartbeat_summary: { pings: "safe-int", rttP50Ms: "safe-int", rttMaxMs: "safe-int", lastOkAgoMs: "safe-int", offlineCount: "safe-int", delayMs: "safe-int", replay: ["live", "previous_page"] },
-  cli_idle_close: { idleMinutes: "safe-int" },
+  cli_idle_close: { idleMinutes: "safe-int", projectKey: "safe-int", sessionKey: "safe-int" },
   package_changed: { state: ["unchanged", "updated", "reinstalling"] },
   run_state: { phase: ["queued", "connecting", "running", "complete", "error", "cancelled", "detached", "reattached"] },
   run_stage: { stage: ["streaming", "finalizing"] },

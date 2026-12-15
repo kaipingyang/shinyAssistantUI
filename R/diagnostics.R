@@ -226,7 +226,10 @@
     turn_admitted = list(event = "run_state", metrics = list(phase = "queued")),
     # Plan 204: an idle CLI process was closed (resumed on the next message).
     cli_idle_close = list(event = "cli_idle_close", metrics = list(
-      idleMinutes = .diagnostics_nonnegative(metrics$idle_minutes))),
+      idleMinutes = .diagnostics_nonnegative(metrics$idle_minutes),
+      # 0.5.8.9048: 32-bit hashes of the project path and the session id.
+      projectKey = .diagnostics_nonnegative(metrics$project_key),
+      sessionKey = .diagnostics_nonnegative(metrics$session_key))),
     turn_done = list(event = "run_state", metrics = list(phase = "complete")),
     turn_error = list(event = "run_state", metrics = list(phase = "error")),
     turn_cancelled = list(event = "run_state", metrics = list(phase = "cancelled")),

@@ -15,6 +15,8 @@
 # 解析点击的文件引用。先走 cwd/显式路径快路径；裸名 miss 后只读取已经热过的
 # workspace memo（peek 不得触发索引构建），唯一 basename 命中才使用。
 .addin_resolve_file_path <- function(path, project = NULL, workspace_index_peek = NULL) {
+  stall_token <- .aui_stall_enter("file_reference")  # 0.5.8.9048 stall recorder
+  on.exit(.aui_stall_leave(stall_token), add = TRUE)
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) return(NULL)
   path_slashes <- gsub("\\\\", "/", path)
   if (startsWith(path_slashes, "~/")) path_slashes <- path.expand(path_slashes)
