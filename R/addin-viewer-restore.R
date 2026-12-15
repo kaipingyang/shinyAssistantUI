@@ -214,7 +214,8 @@
 
 .watch_viewer_restore <- function(request_path, url, show, alive,
                                   interval = 1, alive_every = 20,
-                                  schedule = function(callback, delay) later::later(callback, delay = delay)) {
+                                  schedule = function(callback, delay) later::later(callback, delay = delay),
+                                  watchdog = NULL) {
   if (is.null(request_path) || !is.function(show) || !is.function(alive)) return(invisible(FALSE))
   key <- request_path
   existing <- .viewer_restore_watchers[[key]]
@@ -227,6 +228,7 @@
   state$url <- url; state$show <- show; state$tick <- 0L; state$failures <- 0L
   assign(key, state, envir = .viewer_restore_watchers)
   stop_watch <- function() {
+    if (is.list(watchdog) && is.function(watchdog$stop)) tryCatch(watchdog$stop(), error = function(e) NULL)
     if (identical(.viewer_restore_watchers[[key]], state)) rm(list = key, envir = .viewer_restore_watchers)
     .viewer_restore_seen$shown[[key]] <- NULL
     unlink(c(request_path, .viewer_restore_skip_path(request_path)), force = TRUE)
@@ -252,10 +254,19 @@
                  error = function(e) NULL)
       }
     }
+    # 0.5.8.9039: the watchdog (R/addin-job-watchdog.R) notices a Job that stopped
+    # answering; its own heavy checks run every 15 s.
+    if (is.list(watchdog)) tryCatch(watchdog$tick(), error = function(e) NULL)
     if (state$tick %% alive_every == 0L) {
-      ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
-      state$failures <- if (ok) 0L else state$failures + 1L
-      if (state$failures >= 2L) return(stop_watch())  # the Job has ended (Quit, crash)
+      # A Job whose process still runs but does not answer is busy, not ended: keep
+      # watching (and skip the blocking identity probe) so its page can come back.
+      stuck <- is.list(watchdog) && isTRUE(tryCatch(watchdog$unresponsive() && watchdog$running(),
+                                                     error = function(e) FALSE))
+      if (!stuck) {
+        ok <- isTRUE(tryCatch(alive(), error = function(e) FALSE))
+        state$failures <- if (ok) 0L else state$failures + 1L
+        if (state$failures >= 2L) return(stop_watch())  # the Job has ended (Quit, crash)
+      }
     }
     schedule(tick, interval)
     invisible(NULL)

@@ -2062,7 +2062,12 @@
       tryCatch(.watch_viewer_restore(
         .viewer_restore_request_path(record$log_path), record$url,
         show = function(u) .call_compatible_callback(show_viewer, list(u = u)),
-        alive = function() probe_record(record)
+        alive = function() probe_record(record),
+        # 0.5.8.9039: say so (once) when this Job stops answering.
+        watchdog = .new_job_watchdog(
+          read_record = function() .aui_instance_read_json(.aui_instance_path(record$log_path)),
+          log_event = function(event, ...) .claude_bg_log_event(record$log_path, event, ...)
+        )
       ), error = function(e) NULL)
     }
     invisible(NULL)
