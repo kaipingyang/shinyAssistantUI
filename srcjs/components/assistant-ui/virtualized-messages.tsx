@@ -225,7 +225,7 @@ const MessageWindow = memo(({
   const jumpQuery = jumpRequest?.query ?? null;
   const jumpTargetId = useAuiState((s) =>
     jumpQuery === null ? null : findJumpTarget(s.thread.messages, jumpQuery));
-  const { historyHasMore, loadingOlder, loadOlderHistory } = useShinyConfig();
+  const { historyHasMore, loadingOlder, loadOlderHistory, historyOlderError } = useShinyConfig();
   const jumpPagesRef = useRef({ token: 0, pages: 0, waitingLength: -1 });
   const hoverTimerRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<string | null>(null);
@@ -481,6 +481,12 @@ const MessageWindow = memo(({
       setJumpedId(jumpTargetId);
       return;
     }
+    // 0.5.8.9036: an older page that failed ends the jump (no automatic retry).
+    if (historyOlderError) {
+      jumpStore.settle(threadId, token);
+      setJumpNotice(true);
+      return;
+    }
     if (loadingOlder || pages.waitingLength === ids.length) return;
     pages.waitingLength = -1;
     if (historyHasMore && loadOlderHistory && pages.pages < JUMP_MAX_OLDER_PAGES) {
@@ -493,7 +499,7 @@ const MessageWindow = memo(({
     jumpStore.settle(threadId, token);
     setJumpNotice(true);
   }, [jumpRequest, jumpStore, jumpTargetId, layout, ids.length, historyHasMore, loadingOlder,
-    loadOlderHistory, threadId, followingRef, bubbleStore]);
+    loadOlderHistory, historyOlderError, threadId, followingRef, bubbleStore]);
   // A page that never arrives must not strand the request.
   useEffect(() => {
     if (!jumpRequest || !jumpStore) return;

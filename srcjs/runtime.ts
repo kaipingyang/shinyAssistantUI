@@ -501,6 +501,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // Plan 193: the initial request outlived its 15 s wait; the late reply is
     // still accepted and the user can retry.
     stalled?: boolean;
+    // 0.5.8.9036: the older-page request outlived its 15 s wait (its late reply
+    // is still accepted), or R said why it could not read the page.
+    olderStalled?: boolean;
+    olderError?: string;
   };
   const emptyHistoryPage: HistoryPageState = {
     reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false,
@@ -923,25 +927,35 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setCurrentThreadIdState(threadId);
   }, [rememberComposerDraft]);
 
-  const loadOlderHistory = useCallback(() => {
+  // `retry` is the explicit Retry: scrolling and jump paging never re-ask after a
+  // stalled or failed older page, so a failing page cannot loop.
+  const loadOlderHistory = useCallback((retry = false) => {
     const threadId = currentThreadIdRef.current;
     const page = historyPageStatesRef.current[threadId];
     if (!page?.hasMore || page.loadingOlder || page.cursor == null) return;
+    if (!retry && (page.olderStalled || page.olderError)) return;
 
-    updateHistoryPage(threadId, (previous) => ({ ...previous, loadingOlder: true }));
+    updateHistoryPage(threadId, (previous) => ({
+      ...previous, loadingOlder: true, olderStalled: false, olderError: undefined,
+    }));
     const requestId = `history-page-${Date.now()}-${++historyRequestSeqRef.current}`;
     historyOlderRequestsRef.current.set(threadId, requestId);
     bridge.current.sendLoadSessionPage(threadId, threadId, page.cursor, 50, requestId, projectForThreadId(threadId));
     const existingTimer = olderPageRetryTimers.current.get(threadId);
     if (existingTimer !== undefined) window.clearTimeout(existingTimer);
+    // 0.5.8.9036 (Plan 193 for older pages): after the wait the button shows
+    // "taking longer" with Retry instead of silently resetting. The request
+    // stays registered, so its late reply is still shown; Retry replaces it.
     const timer = window.setTimeout(() => {
       if (historyOlderRequestsRef.current.get(threadId) === requestId) {
-        historyOlderRequestsRef.current.delete(threadId);
+        // A late reply must carry its request id (no legacy guessing).
         historyRequiresRequestIdRef.current.add(threadId);
-        updateHistoryPage(threadId, (previous) => ({ ...previous, loadingOlder: false }));
+        updateHistoryPage(threadId, (previous) => ({
+          ...previous, loadingOlder: false, olderStalled: true,
+        }));
         olderPageRetryTimers.current.delete(threadId);
       }
-    }, 15_000);
+    }, HISTORY_REQUEST_TIMEOUT_MS);
     olderPageRetryTimers.current.set(threadId, timer);
   }, [updateHistoryPage, projectForThreadId]);
 
@@ -2424,6 +2438,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         const olderTimer = olderPageRetryTimers.current.get(threadId);
         if (olderTimer !== undefined) window.clearTimeout(olderTimer);
         olderPageRetryTimers.current.delete(threadId);
+        // 0.5.8.9036: R could not read the page; keep what is shown and say why.
+        if (typeof data.error === "string" && data.error) {
+          const error = data.error;
+          updateHistoryPage(threadId, (previous) => ({
+            ...previous,
+            loadingOlder: false,
+            olderStalled: false,
+            olderError: error,
+            hasMore: data.hasMore === true,
+            cursor: data.hasMore === true ? (data.cursor ?? previous.cursor) : previous.cursor,
+          }));
+          return;
+        }
       } else {
         // Plan 193: a reply to a request whose wait expired is still the newest one.
         const late = historyLateRequestsRef.current.get(threadId);
@@ -4526,6 +4553,16 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,
     loadingOlder: historyPageStates[currentThreadId]?.loadingOlder ?? false,
     loadOlderHistory,
+    historyOlderStalled: historyPageStates[currentThreadId]?.olderStalled ?? false,
+    historyOlderError: historyPageStates[currentThreadId]?.olderError,
+    retryOlderHistory: () => {
+      // A changed transcript cannot be paged from this cursor: reload the conversation.
+      if (historyPageStatesRef.current[currentThreadIdRef.current]?.olderError === "stale") {
+        requestSessionLoad(currentThreadIdRef.current, true);
+      } else {
+        loadOlderHistory(true);
+      }
+    },
     artifacts, activeArtifactId,
     openArtifact: (id: string) => setActiveArtifactIds((previous) => ({
       ...previous, [currentThreadId]: id,

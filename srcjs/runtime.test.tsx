@@ -3112,7 +3112,9 @@ describe("useShinyRuntime — historical session lazy load state", () => {
       ).at(-1)!.value;
       await act(async () => { vi.advanceTimersByTime(15_001); });
       expect(result.current.loadingOlder).toBe(false);
-      await act(async () => result.current.loadOlderHistory());
+      // 0.5.8.9036: after the wait only the explicit Retry asks again.
+      expect(result.current.historyOlderStalled).toBe(true);
+      await act(async () => result.current.retryOlderHistory());
       const retryPageRequest = inputs.filter(
         (input) => input.id === "test" && input.value?.type === "load_session_page",
       ).at(-1)!.value;
@@ -5222,6 +5224,95 @@ describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
     await fireR("status", { threadId: otherId, status: "history-indexing" });
     await act(async () => result.current.runtime.threads.switchToThread(otherId));
     expect(result.current.historyIndexing).toBe(false);
+  });
+
+  // 0.5.8.9036: Load older never stays on "Loading…".
+  async function openPaged(threadId: string) {
+    const hook = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId,
+      messages: [text("h-u5", "q5"), text("h-b5", "a5", "assistant")],
+      cursor: "c5", hasMore: true,
+    });
+    return hook;
+  }
+
+  it("an older page that outlives its wait shows stalled + Retry and still takes the late page", async () => {
+    vi.useFakeTimers();
+    const threadId = "older-stalled";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    expect(result.current.loadingOlder).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.loadingOlder).toBe(false);
+    expect(result.current.historyOlderStalled).toBe(true);
+    // Scrolling to the top does not ask again by itself.
+    const before = inputs.length;
+    await act(async () => result.current.loadOlderHistory());
+    expect(inputs.length).toBe(before);
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true,
+      messages: [text("h-u4", "q4")], cursor: "c4", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u4", "h-u5", "h-b5"]);
+    expect(result.current.historyOlderStalled).toBe(false);
+    expect(result.current.historyCursor).toBe("c4");
+  });
+
+  it("Retry after a stalled older page sends the same cursor with a new request id", async () => {
+    vi.useFakeTimers();
+    const threadId = "older-retry";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const first = lastRequest("load_session_page");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    await act(async () => result.current.retryOlderHistory());
+    const retry = lastRequest("load_session_page");
+    expect(retry.requestId).not.toBe(first.requestId);
+    expect(retry.cursor).toBe("c5");
+    expect(result.current.loadingOlder).toBe(true);
+    await fireR("load-thread", {
+      threadId, requestId: first.requestId, prepend: true, messages: [text("old", "old")],
+    });
+    expect(ids(result)).not.toContain("old");
+    await fireR("load-thread", {
+      threadId, requestId: retry.requestId, prepend: true,
+      messages: [text("h-u4", "q4")], cursor: null, hasMore: false,
+    });
+    expect(ids(result)[0]).toBe("h-u4");
+    expect(result.current.loadingOlder).toBe(false);
+  });
+
+  it("an error from R ends the older page, keeps the messages and the cursor for Retry", async () => {
+    const threadId = "older-error";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true, messages: [],
+      cursor: "c5", hasMore: true, error: "index-failed",
+    });
+    expect(result.current.loadingOlder).toBe(false);
+    expect(result.current.historyOlderError).toBe("index-failed");
+    expect(ids(result)).toEqual(["h-u5", "h-b5"]);
+    await act(async () => result.current.retryOlderHistory());
+    expect(lastRequest("load_session_page").cursor).toBe("c5");
+    expect(result.current.historyOlderError).toBeUndefined();
+  });
+
+  it("a stale older page offers Reload, which reloads the conversation", async () => {
+    const threadId = "older-stale";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session_page").requestId, prepend: true,
+      messages: [], cursor: null, hasMore: false, error: "stale",
+    });
+    expect(result.current.historyOlderError).toBe("stale");
+    const loads = inputs.filter((input) => input.value?.type === "load_session").length;
+    await act(async () => result.current.retryOlderHistory());
+    expect(inputs.filter((input) => input.value?.type === "load_session").length).toBe(loads + 1);
   });
 });
 

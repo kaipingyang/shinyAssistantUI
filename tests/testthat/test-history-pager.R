@@ -184,7 +184,7 @@ test_that("indexed Claude pages keep complete turns and tool results", {
 })
 
 
-test_that("opaque history cursors are revision and traversal bound", {
+test_that("opaque history cursors are traversal bound; appends keep anchored cursors", {
   path <- tempfile(fileext = ".jsonl")
   write_history_jsonl(path, history_fixture())
   first_index <- .build_claude_history_index(path, sdk_version = "0.2.5")
@@ -199,8 +199,17 @@ test_that("opaque history cursors are revision and traversal bound", {
   ), auto_unbox = TRUE, null = "null")), "\n", file = path, append = TRUE, sep = "")
   second_index <- .build_claude_history_index(path, sdk_version = "0.2.5")
   expect_false(identical(second_index$revision, first_index$revision))
-  expect_true(.claude_index_page(
+  # 0.5.8.9036: an append changes the revision, but the anchored cursor still
+  # finds its place; a cursor without an anchor stays bound to its revision.
+  grown <- .claude_index_page(
     second_index, cursor = first$cursor, limit = 2L, traversal_id = "traversal-a"
+  )
+  expect_false(grown$stale)
+  expect_gt(length(grown$messages), 0L)
+  legacy <- .decode_history_cursor(first$cursor)
+  legacy_cursor <- .encode_history_cursor(legacy$t, legacy$r, legacy$u)
+  expect_true(.claude_index_page(
+    second_index, cursor = legacy_cursor, limit = 2L, traversal_id = "traversal-a"
   )$stale)
 })
 

@@ -324,6 +324,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 
   const requestOlder = () => {
     if (!historyHasMore || loadingOlder || !loadOlderHistory) return;
+    // loadOlderHistory() itself ignores scroll requests after a stalled/failed page.
     followingRef.current = false;
     loadOlderHistory();
   };
@@ -516,7 +517,10 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 };
 
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
-  const { readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory } = useShinyConfig();
+  const {
+    readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory,
+    historyOlderStalled, historyOlderError, retryOlderHistory,
+  } = useShinyConfig();
   if (historyStalled && !readingHistory) {
     // Plan 193: R did not answer within the normal wait (busy with a large
     // transcript or another reply). The late history is still shown when it
@@ -562,6 +566,37 @@ const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) 
       >
         <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         <span>Loading history…</span>
+      </div>
+    );
+  }
+  // 0.5.8.9036: an older page never leaves "Loading…" up: after its wait it
+  // says so (a late page is still shown), and an error from R says why.
+  if (!readingHistory && (historyOlderStalled || historyOlderError)) {
+    const text = historyOlderError === "stale"
+      ? "The conversation changed since it was opened."
+      : historyOlderError === "index-failed"
+        ? "Could not read older messages (indexing this conversation failed)."
+        : historyOlderError
+          ? "Could not read older messages in time."
+          : "Older messages are taking longer than expected…";
+    return (
+      <div
+        data-slot="aui_history_older_error"
+        data-error={historyOlderError ?? "stalled"}
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
+      >
+        {!historyOlderError && (
+          <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        )}
+        <span>{text}</span>
+        {retryOlderHistory && (
+          <button type="button" data-slot="aui_history_older_retry" onClick={retryOlderHistory}
+            className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">
+            {historyOlderError === "stale" ? "Reload" : "Retry"}
+          </button>
+        )}
       </div>
     );
   }

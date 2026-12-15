@@ -130,6 +130,10 @@ export interface ShinyConfigCtx {
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
+  /** 0.5.8.9036: the older page outlived its wait, or R could not read it ("stale", "index-failed", "index-timeout"). */
+  historyOlderStalled?: boolean;
+  historyOlderError?: string;
+  retryOlderHistory?: () => void;
   // ── ClaudeAgentSDK 能力对齐 ──
   usage?: {
     costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;

@@ -7711,8 +7711,12 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
       ),
       error = function(error) NULL
     )
-    if (!identical(requested$state, "ready") ||
-        !identical(requested$index$revision, decoded$r)) next
+    # 0.5.8.9036: a build in progress is reported so the loader can wait for it.
+    if (identical(requested$state, "pending")) {
+      return(list(pending = TRUE, retry_at = requested$retry_at))
+    }
+    if (!identical(requested$state, "ready")) next
+    if (is.null(decoded$a) && !identical(requested$index$revision, decoded$r)) next
     page <- .claude_index_page(
       requested$index, cursor = cursor, limit = limit, traversal_id = decoded$t,
       decisions = decisions, metadata = metadata
@@ -7764,13 +7768,22 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     }
     invisible(NULL)
   }
+  # 0.5.8.9036: newest older-page request per session; a request still waiting
+  # for an index build stays silent once a newer one arrives.
+  older_requests <- new.env(parent = emptyenv())
+  older_serial <- 0L
   finish_page <- function(page, session_key, traversal_id, send_thread) {
     if (!isTRUE(page$has_more)) release_traversal(session_key, traversal_id)
-    .call_history_callback(send_thread, list(
+    args <- list(
       messages = page$messages,
       cursor = page$cursor,
       has_more = page$has_more
-    ))
+    )
+    # 0.5.8.9036: an older page that cannot be served says why ("stale",
+    # "index-failed", "index-timeout") instead of arriving empty.
+    error <- page$error %||% if (isTRUE(page$stale)) "stale" else NULL
+    if (!is.null(error)) args$error <- error
+    .call_history_callback(send_thread, args)
   }
 
   function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
@@ -7797,7 +7810,9 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     decisions <- .read_tool_decisions(.claude_decisions_path(session_map_path))
     metadata <- .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
 
-    if (!is.null(cursor)) {
+    # Serves one older page. Returns list(pending = TRUE, retry_at) while the
+    # transcript index is being built; otherwise sends the page.
+    serve_cursor <- function() {
       decoded <- .decode_history_cursor(cursor)
       active_id <- get0(session_key, envir = active_traversals, inherits = FALSE)
       # OPT-012: the cursor published with a bounded authoritative tail starts
@@ -7808,6 +7823,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           decoded, cursor, session_id, thread_id, directory, session_map_path,
           limit = limit, decisions = decisions, metadata = metadata
         )
+        if (isTRUE(tail_page$pending)) return(tail_page)
         if (is.null(tail_page)) {
           return(finish_page(.history_stale_page(), session_key, NULL, send_thread))
         }
@@ -7838,8 +7854,13 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           ),
           error = function(error) NULL
         ) else NULL
+        if (identical(requested$state, "pending")) {
+          return(list(pending = TRUE, retry_at = requested$retry_at))
+        }
         index <- if (identical(requested$state, "ready")) requested$index else NULL
-        if (is.null(index) || !identical(index$revision, state$revision)) {
+        # 0.5.8.9036: a grown transcript has a new revision; the anchored
+        # cursor still finds its place in it (`.claude_index_page()`).
+        if (is.null(index) || !identical(index$source$path, state$path)) {
           release_traversal(session_key, active_id)
           return(finish_page(
             .history_stale_page(state$revision), session_key, active_id, send_thread
@@ -7849,6 +7870,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           index, cursor = cursor, limit = limit, traversal_id = active_id,
           decisions = decisions, metadata = metadata
         )
+        if (isTRUE(page$has_more) && !identical(index$revision, state$revision)) {
+          state$revision <- index$revision
+          traversals$set(active_id, state)
+        }
         return(finish_page(page, session_key, active_id, send_thread))
       }
       if (!identical(state$backend, "fallback")) {
@@ -7862,7 +7887,41 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (!isTRUE(page$has_more)) {
         traversals$set(paste0("last:", .history_hash_text(session_key)), state)
       }
-      return(finish_page(page, session_key, active_id, send_thread))
+      finish_page(page, session_key, active_id, send_thread)
+    }
+
+    if (!is.null(cursor)) {
+      # 0.5.8.9036: while the index is being built the page waits for it (as
+      # the first page does) and is sent when ready. A build that failed and is
+      # backing off, or one that outlives `history_older_max_wait` seconds,
+      # ends the request with an error the page can retry. Before, both came
+      # back as an empty last page.
+      older_serial <<- older_serial + 1L
+      request_serial <- older_serial
+      assign(session_key, request_serial, envir = older_requests)
+      started <- Sys.time()
+      max_wait <- suppressWarnings(as.numeric(
+        getOption("shinyAssistantUI.history_older_max_wait", 120)
+      )[[1L]])
+      if (!is.finite(max_wait) || max_wait < 0) max_wait <- 120
+      attempt <- function() {
+        if (!identical(get0(session_key, envir = older_requests, inherits = FALSE),
+                       request_serial)) return(invisible(NULL))
+        outcome <- serve_cursor()
+        if (!isTRUE(outcome$pending)) return(invisible(NULL))
+        waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+        if (!is.null(outcome$retry_at) || waited >= max_wait) {
+          finish_page(
+            .history_error_page(cursor, if (!is.null(outcome$retry_at)) "index-failed"
+                                else "index-timeout"),
+            session_key, NULL, send_thread
+          )
+          return(invisible(NULL))
+        }
+        .history_index_schedule(attempt, if (waited < 12) 0.25 else 1)
+        invisible(NULL)
+      }
+      return(attempt())
     }
 
     initial_serial <<- initial_serial + 1L

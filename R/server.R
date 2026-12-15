@@ -2299,7 +2299,7 @@ assistantUIServer <- function(id, handler,
         diagnostics_emit("run_state", list(phase = "reattached"), msg$threadId, NULL)
       }
       send_thread <- function(messages, cursor = NULL, has_more = FALSE,
-                              a2ui_checkpoint = NULL) {
+                              a2ui_checkpoint = NULL, error = NULL) {
         # Plan 203: the reply is still running in the background, so the last
         # tool call has not "stopped": no interrupted-turn notice.
         if (kept_running && length(messages)) messages <- .mark_last_still_running(messages)
@@ -2317,6 +2317,9 @@ assistantUIServer <- function(id, handler,
           prepend = is_older_history
         )
         if (!is.null(a2ui_checkpoint)) payload$a2uiCheckpoint <- a2ui_checkpoint
+        # 0.5.8.9036: why an older page could not be read (the page shows it with Retry).
+        if (is_older_history && is.character(error) && length(error) == 1L &&
+            !is.na(error) && nzchar(error)) payload$error <- error
         session$sendCustomMessage(
           paste0(input_id, ":load-thread"),
           payload
