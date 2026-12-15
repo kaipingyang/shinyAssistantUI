@@ -76,12 +76,18 @@
   identical(.native_fs_remove_at(root_handle, basename, quarantine, identity), "ok")
 }
 
+# JSON has no integer type: strict JSON reads `1` back as a double, so the
+# version is compared by value. identical(value, 1L) rejected every marker.
+.diagnostics_version_one <- function(version) {
+  is.numeric(version) && length(version) == 1L && isTRUE(version == 1)
+}
+
 .diagnostics_lease_value <- function(path) {
   parsed <- .read_strict_json_file(path, max_bytes = 4096L)
   value <- parsed$value
   required <- c("version", "basename", "token", "pid", "startToken", "createdUtc")
   if (parsed$classification != "valid" || !is.list(value) ||
-      !identical(names(value), required) || !identical(value$version, 1L) ||
+      !identical(names(value), required) || !.diagnostics_version_one(value$version) ||
       !.diagnostics_scalar_character(value$basename) ||
       !grepl(.diagnostics_new_log_re, value$basename) ||
       !.diagnostics_scalar_character(value$token) ||
@@ -97,7 +103,7 @@
   value <- parsed$value
   if (parsed$classification != "valid" || !is.list(value) ||
       !identical(names(value), c("version", "basename", "token", "closedUtc")) ||
-      !identical(value$version, 1L) ||
+      !.diagnostics_version_one(value$version) ||
       !.diagnostics_scalar_character(value$basename) ||
       !grepl(.diagnostics_new_log_re, value$basename) ||
       !.diagnostics_scalar_character(value$token) ||
@@ -147,6 +153,13 @@
     if (is.null(current) || !identical(current, lease$startToken)) {
       if (.diagnostics_metadata_remove(handle, lease_name)) recovered <- recovered + 1L
     }
+  }
+  names <- list.files(root, all.files = TRUE, no.. = TRUE)
+  # A closed marker whose log and lease are both gone can never pair again.
+  for (closed_name in names[endsWith(names, ".jsonl.closed")]) {
+    if (file.exists(file.path(root, sub("\\.closed$", ".lease", closed_name))) ||
+        file.exists(file.path(root, sub("\\.closed$", "", closed_name)))) next
+    if (.diagnostics_metadata_remove(handle, closed_name)) recovered <- recovered + 1L
   }
   names <- list.files(root, all.files = TRUE, no.. = TRUE)
   logs <- names[grepl(.diagnostics_new_log_re, names)]
@@ -242,6 +255,9 @@
       ), "ok")
     }
     if (ok) {
+      closed_name <- paste0(candidate$basename, ".closed")
+      if (identical(candidate$kind, "new") && file.exists(file.path(lock$root, closed_name)))
+        .diagnostics_metadata_remove(lock$root_handle, closed_name)
       result$deleted_count <<- result$deleted_count + 1L
       result$deleted_bytes <<- result$deleted_bytes + candidate$size
     }
