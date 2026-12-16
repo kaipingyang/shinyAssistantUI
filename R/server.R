@@ -565,6 +565,7 @@ assistantUIServer <- function(id, handler,
   handler_adopt_pending_approval <- attr(handler, "adopt_pending_approval")
   handler_cancel_kept_turn <- attr(handler, "cancel_kept_turn")
   handler_thread_running <- attr(handler, "thread_running")
+  handler_thread_background_turn <- attr(handler, "thread_background_turn")
   # LOCAL-018: background shell output tails, read on request.
   handler_task_output <- attr(handler, "task_output")
 
@@ -2487,6 +2488,10 @@ assistantUIServer <- function(id, handler,
       }
       kept_running <- is.function(handler_thread_running) &&
         isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))
+      # A turn the CLI started by itself (e.g. after a Monitor event) is running
+      # too: its history must not read as interrupted.
+      background_turn <- is.function(handler_thread_background_turn) &&
+        isTRUE(tryCatch(handler_thread_background_turn(msg$threadId), error = function(e) FALSE))
       if (kept_running && is_initial_history) {
         diagnostics_emit("run_state", list(phase = "reattached"), msg$threadId, NULL)
       }
@@ -2494,7 +2499,9 @@ assistantUIServer <- function(id, handler,
                               a2ui_checkpoint = NULL, error = NULL) {
         # Plan 203: the reply is still running in the background, so the last
         # tool call has not "stopped": no interrupted-turn notice.
-        if (kept_running && length(messages)) messages <- .mark_last_still_running(messages)
+        if ((kept_running || background_turn) && length(messages)) {
+          messages <- .mark_last_still_running(messages)
+        }
         messages <- prepare_lazy_history_results(messages, msg$threadId)
         if (!is_older_history && !is.null(a2ui_checkpoint)) {
           restored <- a2ui_transport$restore_authority(msg$threadId, messages, a2ui_checkpoint)

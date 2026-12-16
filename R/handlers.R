@@ -4793,6 +4793,13 @@ make_claude_handler <- function(options       = NULL,
   thread_running <- function(thread_id) {
     isTRUE(active_turns[[as.character(thread_id %||% "")[[1L]]]])
   }
+  # The CLI is working on a turn it started by itself (no send from a page).
+  thread_background_turn <- function(thread_id) {
+    thread_id <- as.character(thread_id %||% "")[[1L]]
+    if (is.na(thread_id) || !nzchar(thread_id)) return(FALSE)
+    record <- consumer_records[[thread_id]]
+    is.environment(record) && isTRUE(record$idle_turn_open) && !isTRUE(record$closing)
+  }
 
   ui_owner_snapshot <- function(thread_id) {
     route <- persistent_routes[[as.character(thread_id)[[1L]]]]
@@ -4814,6 +4821,9 @@ make_claude_handler <- function(options       = NULL,
 
   publish_persistent_messages <- function(thread_id, messages, revision, after_run_id) {
     route <- route_for(thread_id)
+    # A turn the CLI started by itself is still running, so a snapshot that ends
+    # at its tool call has not "stopped": no interrupted-turn notice.
+    if (thread_background_turn(thread_id)) messages <- .mark_last_still_running(messages)
     payload <- list(
       messages = messages,
       revision = revision,
@@ -5083,6 +5093,9 @@ make_claude_handler <- function(options       = NULL,
     # what the terminal reconcile has to see in the transcript.
     record$idle_last_message_id <- NULL
     record$idle_needs_continuation <- FALSE
+    # A turn the CLI started by itself (e.g. a Monitor or background task
+    # notification) is open: from its first event until its Result or failure.
+    record$idle_turn_open <- FALSE
     record$idle_finalizer <- NULL
     record$reconciler <- reconciler
     record$coordinator <- NULL
@@ -5331,6 +5344,7 @@ make_claude_handler <- function(options       = NULL,
       now = Sys.time,
       on_idle_event = function(message) {
         if (.claude_idle_opener(message)) {
+          record$idle_turn_open <- TRUE
           if (!isTRUE(record$idle_must_advance)) {
             record$idle_preview_published <- FALSE
             record$idle_last_message_id <- NULL
@@ -5346,6 +5360,7 @@ make_claude_handler <- function(options       = NULL,
         dispatch_idle_event(thread_id, message)
       },
       on_idle_result = function(message, on_complete) {
+        record$idle_turn_open <- FALSE
         route_for(thread_id)$background_tasks$observe(message)
         if (isTRUE(message$is_error)) {
           error_text <- .claude_result_error_message(message)
@@ -5432,6 +5447,7 @@ make_claude_handler <- function(options       = NULL,
         invisible(NULL)
       },
       on_idle_failure = function(reason, on_complete, terminal_result = NULL, retired = FALSE) {
+        record$idle_turn_open <- FALSE
         if (isTRUE(record$closing)) {
           on_complete()
           return(invisible(NULL))
@@ -7645,6 +7661,7 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "adopt_pending_approval") <- adopt_pending_approval
   attr(handler_fn, "cancel_kept_turn") <- cancel_kept_turn
   attr(handler_fn, "thread_running") <- thread_running
+  attr(handler_fn, "thread_background_turn") <- thread_background_turn
   # LOCAL-018: the tail of a background shell's output file, read only from the
   # path the CLI named for that task in that thread.
   attr(handler_fn, "task_output") <- function(thread_id, task_id, known_size = NULL,

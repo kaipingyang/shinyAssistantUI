@@ -19,6 +19,14 @@
 - **Project 树的修改时间改为树宽 ≥ 360 px 才显示**（`project-tab.tsx` 的 `DATES_MIN_WIDTH`，原 300 px）。9055 给树行加时间后，默认 320 px 抽屉里第 2 层的 30 字符文件名放不下（需要 184 px，只有 176 px；`verify_drawer_tab_widths.R` 失败）。现在默认宽度只显示名称，把抽屉拖到 ≥ 360 px 才显示时间；行的 title 仍是完整时间。仍用树视口已有的 ResizeObserver，不加容器查询或新的观察者。测试：`project-tab.test.tsx`（320 隐藏、360 显示、359 隐藏）；门禁 `verify_project_tab.R`（默认 320 隐藏、360 显示且 title 为完整时间、回到 320 隐藏）。
 - **Files 标签与 Project 标签的标题区行距修正**（`file-preview-ui.tsx` 的文件夹/文件标题区与二进制/过大文件提示、`project-tab.tsx` 的标题区）。这些容器用 `grid gap-*`，bslib 页面里 Bootstrap 未分层的 `.grid { gap: var(--bs-gap, 1.5rem) }` 盖过 Tailwind，标题行与路径行之间多出约 18 px（同 9055 的 Files 列表）；改为 `flex flex-col` 加同样的 gap。插件里其他 `grid` + `gap-*` 的地方（本轮改动卡片、Changed 悬停卡、Context 视图、线程列表等）本版未改。
 
+- **CLI 自己开始的回复不再显示为“意外停止”**（`R/handlers.R` 的 `thread_background_turn()` / `publish_persistent_messages()`，`R/server.R` 历史加载）：
+  - 现象：Agent 启动 Monitor（或任何后台任务）后，CLI 收到 `<task-notification>` 会自己开始新一轮（用户没有发送）。这一轮停在工具调用时，插件把对话显示为 “Claude Code process ended”，并提示 “Continue from where it stopped.”，而 CLI 进程其实还在工作。
+  - 原因：这一轮由空闲消费者处理（`on_idle_event`），中途的历史快照（空闲预览、上一轮结束后的历史跟踪）经 `publish_persistent_messages()` 发给页面；历史转换给停在工具调用的末条消息标 `endedAt`，页面上又没有运行中的回复，`detectInterruptedTurn()` 就显示了中断提示。`thread_running()` 只看前台回合，所以重新打开对话时也一样。
+  - 修复：从这一轮的第一条消息起到 Result（或失败）为止，handler 记为后台回合（`record$idle_turn_open`，handler 属性 `thread_background_turn`）；期间发出的快照与重新打开对话时的历史都把末条消息标为 `stillRunning`（去掉 `endedAt`），与 Plan 203 的保留回复相同。只有 CLI 真正结束或 Job 重启后，中断提示才会出现。不新增消息、定时器或轮询；不改空闲回收（`reap_idle_clients` / `thread_busy`）。
+  - 同样覆盖后台子代理完成通知唤醒的一轮停在 AskUserQuestion 等待回答时（13:15、14:02、17:39 的现场：问题卡与中断提示同时出现）。
+  - 这一轮仍按完整的助手消息逐条显示（空闲预览），没有逐字流式和 Stop 按钮。
+- 测试：`tests/testthat/test-claude-idle-proactive.R`（真实 handler + 假 SDK 客户端：上一轮结束后 CLI 自己开始一轮、停在 Bash 调用时发出的快照末条为 stillRunning 且无 endedAt；Result 后的最终快照不再标记）、`tests/testthat/test-keep-runs-on-disconnect.R`（后台回合期间打开历史：末条 stillRunning，不发 background-run；其他对话不受影响）。门禁 `tests/verify/verify_cli_initiated_turns.R`（假 CLI `fixtures/claude_cli_initiated.py`：启动 Monitor、结束本轮，2 s 后自己开始一轮、Bash 运行 25 s；检查工具调用出现、运行期间与重新加载并打开对话后都没有中断提示、结束文字出现、CLI 未被中断；另一对话里子代理完成通知开始的一轮发 AskUserQuestion：问题卡出现、等待期间无中断提示、回答送到 CLI；0 页面异常；Pod 上跑，修复前的包在三处“无中断提示”检查失败）。`test-claude-long-tasks.R` 两处空闲预览断言改为期望末条带 stillRunning。
+
 # shinyAssistantUI 0.5.8.9055
 
 - **抽屉里的文件列表统一样式：类型方块、同一排序、修改时间、表头排序和右键菜单**（`srcjs/file-preview.ts` 的 `fileTile()` / `entryTile()`、`FileTypeTile`、`srcjs/file-list.ts`、`srcjs/file-menu.ts`、`srcjs/components/assistant-ui/file-context-menu.tsx`、`project-tab.tsx`、`R/project-tree.R`）。按已确认的原型（方案 B：20 px 方块、26 px 行、无分隔线、圆角悬停行）。
