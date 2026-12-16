@@ -1,5 +1,7 @@
 # shinyAssistantUI 0.5.8.9054
 
+- **Markdown 文件预览正确显示 YAML front matter**（`srcjs/markdown-front-matter.ts`、`srcjs/components/assistant-ui/front-matter-block.tsx`）。以 `---` 开头的文件（如 Claude 的 memory 文件）在 Write/Edit 工具卡 Preview 与抽屉 Files 标签 Rendered 视图里，`---` 曾被当成分隔线 / setext 标题，`type: project` 等变成 `<h2>` 或挤成一段。现在第一行恰为 `---`、后面有一行 `---` 或 `...` 收尾时，这一块显示为浅色的 YAML 代码块（沿用现有高亮），正文照常渲染。没有收尾、`---` 后紧跟空行（分隔线）或不在第一行时与以前相同；空块不显示。只扫描开头的行（≤ 400 行），按内容缓存 16 份。Source 视图与聊天消息的 Markdown 不变。
+  - 测试：`srcjs/markdown-front-matter.test.ts`（CRLF、`...` 收尾、无 front matter、未收尾、正文里的 `---`、空块）与 `srcjs/markdown-front-matter-render.test.tsx`（工具卡与 Files 标签两处）。
 - **Files 标签里的图片按面板缩放，可切换 Fit / 100%**（`srcjs/image-fit.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `ImageView`）。用户报告：约 520 px 宽的面板里预览 800×300 的 PNG，图片按原尺寸显示、右侧被切。原来的写法是 grid（`grid gap-2 p-3`）→ flex（`flex items-center justify-center`）→ img（`max-w-full`）：img 是 flex 项、flex 容器又是 grid 项，两层的 `min-width: auto` 都按图片的固有宽度算最小尺寸，`max-w-full` 能否压住它取决于浏览器怎样解析这条链。在 9053 的已安装包与无头 Chromium 里实测这条链能缩到面板宽（1400 / 720 / 520 px 视口下 800×300 分别显示为 629 / 317 / 453 px），用户截图的裁切没能在这里复现；外层 `aui_inspector_body` 是 `overflow: hidden`，`aui_files_scroll` 是 `overflow: auto`。为了不再依赖这条布局链，现在按面板实测的可用宽度和可见高度算出图片的像素宽高直接写到 img 上，各层加 `min-w-0` / `min-h-0`，图片容器自己滚动。
   - Fit（默认）：等比缩小到面板宽度，太高时以抽屉可见高度为上限；只缩小不放大，小图保持原尺寸。
   - 100%：点图片或尺寸行右侧的 “100%” / “Fit” 按钮切换；原始大小时在图片框内滚动，面板与页面宽度不变。放大（expand）模式同样适用。小图（Fit 与 100% 相同）不显示按钮。切换另一个文件回到 Fit。

@@ -13,6 +13,8 @@ import {
   CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
+import { FrontMatterBlock } from "./front-matter-block";
+import { markdownBody } from "@/markdown-front-matter";
 import { PrismLight } from "react-syntax-highlighter";
 import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import "./syntax-highlighter"; // registers the Prism languages
@@ -748,7 +750,8 @@ const HtmlFrame: FC<{ path: string; content: string; hidden: boolean }> = ({ pat
 const MarkdownView: FC<{ content: string }> = memo(({ content }) => (
   // The chat's Markdown renderer: raw HTML in the file is shown as text, never run.
   <div data-slot="aui_files_markdown" className="aui-md px-4 py-2">
-    <TextMessagePartProvider text={content} isRunning={false}>
+    <FrontMatterBlock text={content} />
+    <TextMessagePartProvider text={markdownBody(content)} isRunning={false}>
       <MarkdownText />
     </TextMessagePartProvider>
   </div>
