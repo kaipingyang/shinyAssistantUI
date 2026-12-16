@@ -7,7 +7,9 @@
 # Checks: after a reply the CLI process stays (busy/recent); once idle past the
 # limit it is closed (process gone, no orphan); the next message starts a CLI
 # that resumes the same session and replies; a reply that is still running is
-# never closed.
+# never closed. 0.5.8.9056: a CLI with a running background shell or a
+# scheduled cron is not closed while they last, and is closed once they end
+# and it has been idle again; a CLI that ends by itself says so (exit code).
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -27,7 +29,7 @@ IDLE_MINUTES <- 0.1   # 6 s
 app <- callr::r_bg(function(project, root, port, sid, idle) {
   config <- file.path(root, "claude-config")
   Sys.setenv(HOME = root, CLAUDE_CONFIG_DIR = config, AUI_KEEP_ROOT = root,
-             AUI_KEEP_SECONDS = "8", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
+             AUI_KEEP_SECONDS = "8", AUI_BG_SECONDS = "15", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1",
              SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"))
   options(shinyAssistantUI.claude_idle_start_delay = 0,
           shinyAssistantUI.cli_idle_minutes = idle,
@@ -132,6 +134,38 @@ conns <- kinds("connected")
 chk("a new CLI was started", length(conns) == 2L && !identical(conns[[2L]]$pid, first_pid))
 chk("it resumed the same session", identical(conns[[2L]]$session, sid))
 shot("02-resumed")
+
+# 4) A background shell (15 s) outlives the 6 s idle limit: kept while it runs.
+exits <- function() length(kinds("exited"))
+before <- exits()
+send("BG_SHELL")
+chk("background shell reply finishes", waitf(has("BG_SHELL_STARTED"), 40))
+shell <- kinds("bg_shell_started")
+chk("the fake CLI started a shell process", length(shell) == 1L)
+Sys.sleep(10)
+chk("CLI kept while its background shell runs (10 s > idle limit)", exits() == before)
+chk("the shell process is still running", length(shell) == 1L && pid_alive(shell[[1L]]$pid))
+chk("the shell finishes by itself", wait_r(function() length(kinds("bg_shell_finished")) == 1L, 20))
+chk("then the idle CLI is closed", wait_r(function() exits() == before + 1L, 30))
+
+# 5) A scheduled cron keeps the CLI until it is deleted.
+before <- exits()
+send("CRON_CREATE")
+chk("cron reply finishes", waitf(has("CRON_CREATE_DONE"), 40))
+Sys.sleep(10)
+chk("CLI kept while a cron is scheduled (10 s > idle limit)", exits() == before)
+send("CRON_DELETE")
+chk("cron delete reply finishes", waitf(has("CRON_DELETE_DONE"), 40))
+chk("after CronDelete the idle CLI is closed", wait_r(function() exits() == before + 1L, 30))
+shot("03-unattended")
+
+# 6) A CLI that ends by itself is reported with its exit code.
+send("EXIT_AFTER")
+chk("reply before the exit finishes", waitf(has("EXIT_AFTER_DONE"), 40))
+chk("the conversation says the CLI ended by itself", waitf(has("ended by itself (exit code 3)"), 20))
+chk("the app output names it", wait_r(function() any(grepl("ended by itself (exit code 3)",
+  readLines(stderr, warn = FALSE), fixed = TRUE)), 10))
+shot("04-exit-note")
 chk("0 page exceptions", length(errs) == 0L)
 if (length(fail)) stop("FAILED: ", paste(fail, collapse = ", "))
 cat("IDLE_CLI_RECLAIM_DONE\n")

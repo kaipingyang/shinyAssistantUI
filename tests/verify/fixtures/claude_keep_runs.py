@@ -4,6 +4,13 @@
 It never executes tools or contacts a provider. Prompts:
   SLOW_STREAM    streams text for ~AUI_KEEP_SECONDS seconds, then finishes.
   SLOW_APPROVAL  asks for one tool approval; after the decision, finishes.
+  BG_SHELL       0.5.8.9056: starts a background shell (a real `sleep` child
+                 for AUI_BG_SECONDS) and reports it like the CLI: task_started
+                 and a background_tasks_changed snapshot; when it ends, a
+                 task_notification and an empty snapshot. Its pid is recorded.
+  CRON_CREATE    a CronCreate call and its result (job id cronjob1).
+  CRON_DELETE    a CronDelete call for cronjob1 and its result.
+  EXIT_AFTER     replies, then the process ends by itself with exit code 3.
 Every interrupt is recorded in peer-events.jsonl (the gate expects none for
 kept replies and one for Stop).
 """
@@ -21,9 +28,10 @@ import uuid
 ROOT = Path(os.environ["AUI_KEEP_ROOT"]).resolve()
 CONFIG = Path(os.environ["CLAUDE_CONFIG_DIR"]).resolve()
 SECONDS = float(os.environ.get("AUI_KEEP_SECONDS", "20"))
+BG_SECONDS = float(os.environ.get("AUI_BG_SECONDS", "15"))
 if ROOT != Path(os.environ["HOME"]).resolve() or CONFIG.parent != ROOT:
     raise ValueError("The keep-runs peer requires an isolated fixture HOME")
-if not 1 <= SECONDS <= 120:
+if not 1 <= SECONDS <= 120 or not 1 <= BG_SECONDS <= 120:
     raise ValueError("Invalid bounded workload")
 
 SESSION = None
@@ -112,6 +120,62 @@ def slow_stream():
     observe("stream_completed")
 
 
+def tool_call(name, tool_input, output):
+    tool_id = f"{SESSION}-{name}-{uuid.uuid4().hex[:8]}"
+    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
+    record = persist("assistant", [block])
+    emit({"type": "assistant", "session_id": SESSION, "uuid": record["uuid"],
+          "parent_tool_use_id": None,
+          "message": {"role": "assistant", "model": "local-keep-peer", "content": [block]}})
+    content = [{"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": False}]
+    record = persist("user", content)
+    emit({"type": "user", "session_id": SESSION, "uuid": record["uuid"],
+          "message": {"role": "user", "content": content}})
+    return tool_id
+
+
+def snapshot(tasks):
+    emit({"type": "system", "subtype": "background_tasks_changed", "session_id": SESSION,
+          "uuid": str(uuid.uuid4()), "tasks": tasks})
+
+
+def background_shell():
+    import subprocess
+    tool_id = tool_call("Bash", {"command": "sleep", "run_in_background": True},
+                        "Command running in background with ID: bgshell1")
+    child = subprocess.Popen(["sleep", str(BG_SECONDS)])
+    observe("bg_shell_started", pid=child.pid)
+    task = {"task_id": "bgshell1", "task_type": "local_bash", "description": "sleep"}
+    emit({"type": "system", "subtype": "task_started", "session_id": SESSION,
+          "uuid": str(uuid.uuid4()), "task_id": "bgshell1", "tool_use_id": tool_id,
+          "description": "sleep", "task_type": "local_bash"})
+    snapshot([task])
+    assistant_text("BG_SHELL_STARTED")
+    result("BG_SHELL_STARTED")
+
+    def finish():
+        child.wait()
+        emit({"type": "system", "subtype": "task_notification", "session_id": SESSION,
+              "uuid": str(uuid.uuid4()), "task_id": "bgshell1", "tool_use_id": tool_id,
+              "status": "completed", "summary": "sleep finished", "output_file": ""})
+        snapshot([])
+        observe("bg_shell_finished", pid=child.pid)
+
+    threading.Thread(target=finish, daemon=True).start()
+
+
+def exit_after():
+    assistant_text("EXIT_AFTER_DONE")
+    result("EXIT_AFTER_DONE")
+
+    def leave():
+        time.sleep(1)
+        observe("exited", code=3)
+        os._exit(3)
+
+    threading.Thread(target=leave, daemon=True).start()
+
+
 def ask_approval():
     global PENDING
     tool_id = f"{SESSION}-keep-approval-tool"
@@ -151,11 +215,25 @@ def user(request):
     content = request["message"]["content"]
     if isinstance(content, list):
         content = "".join(part.get("text", "") for part in content)
-    if content not in ("SLOW_STREAM", "SLOW_APPROVAL"):
+    if content not in ("SLOW_STREAM", "SLOW_APPROVAL", "BG_SHELL", "CRON_CREATE",
+                       "CRON_DELETE", "EXIT_AFTER"):
         raise ValueError("Unexpected synthetic prompt")
     persist("user", content)
     observe("user", command=content)
-    if content == "SLOW_STREAM":
+    if content == "BG_SHELL":
+        background_shell()
+    elif content == "CRON_CREATE":
+        tool_call("CronCreate", {"cron": "*/5 * * * *", "prompt": "check", "recurring": True},
+                  "Scheduled recurring job cronjob1 (every 5 minutes). Session-only.")
+        assistant_text("CRON_CREATE_DONE")
+        result("CRON_CREATE_DONE")
+    elif content == "CRON_DELETE":
+        tool_call("CronDelete", {"id": "cronjob1"}, "Cancelled job cronjob1.")
+        assistant_text("CRON_DELETE_DONE")
+        result("CRON_DELETE_DONE")
+    elif content == "EXIT_AFTER":
+        exit_after()
+    elif content == "SLOW_STREAM":
         threading.Thread(target=slow_stream, daemon=True).start()
     else:
         ask_approval()
