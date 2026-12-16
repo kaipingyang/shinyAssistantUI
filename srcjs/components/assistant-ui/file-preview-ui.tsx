@@ -1329,10 +1329,10 @@ const PathLine: FC<{ path: string; dir?: boolean; home?: string; openDir?: (path
       const folder = target(crumb);
       crumbNodes.push(
         <button key={`c${i}`} type="button" data-slot="aui_files_crumb" title={`List ${folder}`} onClick={() => openDir(folder)}
-          className="hover:text-foreground min-w-0 max-w-[12em] shrink truncate hover:underline">{crumb.label}</button>,
+          className="hover:text-foreground min-w-0 shrink truncate hover:underline">{crumb.label}</button>,
       );
     } else {
-      crumbNodes.push(<span key={`c${i}`} data-slot="aui_files_crumb" className="min-w-0 max-w-[12em] shrink truncate">{crumb.label}</span>);
+      crumbNodes.push(<span key={`c${i}`} data-slot="aui_files_crumb" className="min-w-0 shrink truncate">{crumb.label}</span>);
     }
   });
   if (dir && crumbs.length && crumbs[crumbs.length - 1].label !== "/") crumbNodes.push(<span key="end" aria-hidden="true" className="shrink-0">/</span>);
