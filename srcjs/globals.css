@@ -604,7 +604,8 @@
 .aui-root .aui-web-link-color:hover { color: var(--aui-link-hover-color); }
 
 /* Plan 205: a merged run of the same tool. Collapsed, its cards stay mounted but
-   hidden, except those that need the user (running, awaiting approval, failed). */
+   hidden, except one awaiting approval (0.5.8.9052: running, failed and decided
+   cards hide too; the run header shows the spinner and the failure count). */
 .aui-root .aui-tool-run[data-open="false"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool:not([data-tool-attention="true"]) {
   display: none;
 }
@@ -644,8 +645,8 @@
   line-height: var(--aui-tool-primary-line-height);
 }
 /* Cross-message runs (one tool call per message): the first message carries the
-   run header; when closed, its card and every member row hide unless they need
-   the user. */
+   run header; when closed, its card and every member row hide unless one awaits
+   approval. */
 .aui-root [data-tool-run-open="false"] .aui-shiny-tool:not([data-tool-attention="true"]) {
   display: none;
 }

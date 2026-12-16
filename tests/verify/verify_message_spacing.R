@@ -129,10 +129,11 @@ main <- function() {
     }
     composer_point <- function() value("(()=>{const e=document.querySelector('.aui-lexical-input');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
     # Plan 205: consecutive Bash calls show as one "Bash ×N" row. Collapsed, the decided
-    # approval card stays visible; the spacing contract is then measured with the run open.
+    # approval card hides with the run (0.5.8.9052; only a card awaiting approval stays);
+    # the spacing contract is then measured with the run open.
     expand_runs <- function() {
       collapsed <- value("(()=>{const t=[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')];return {n:t.length,approved:[...document.querySelectorAll('[data-approval-result]')].filter(e=>e.getBoundingClientRect().height>0).length}})()")
-      check("tool run collapsed keeps the approval line", collapsed$n >= 1 && collapsed$approved == 1, toJSON(collapsed, auto_unbox = TRUE))
+      check("tool run collapsed hides the decided approval card", collapsed$n >= 1 && collapsed$approved == 0, toJSON(collapsed, auto_unbox = TRUE))
       value("[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')].forEach(b=>b.click())")
       check("tool runs expanded", wait_for("!document.querySelector('[data-slot=aui_tool_run_trigger][aria-expanded=false]')", 5))
       Sys.sleep(0.6)

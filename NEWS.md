@@ -1,3 +1,8 @@
+# shinyAssistantUI 0.5.8.9052
+
+- **收起 “Tool ×N” 时，组里的卡片全部收起**（`srcjs/tool-ui/tool-card-frame.tsx`）。用户报告：同一轮里两条失败的 Bash 合并成 “Bash ×2 · 2 failed”，后面还有一条 Bash 在运行时点开第一张卡片、再收起这一组，两张卡片没有收进组里，而是平铺在组标题下面。根因不是分组重算：组的 key（首个成员的 toolCallId）在流式更新和回合结束后的历史同步中都不变，子卡片的展开状态也不影响隐藏。收起时只隐藏没有 `data-tool-attention` 的卡片，而 Plan 205 让运行中、失败、已审批的卡片都带这个标记，所以失败的两张一直露在外面（9051 上回合结束后也是如此）；同样，ask 模式下已批准的 Bash、组里正在运行的那条也收不起来。现在只有等待审批的卡片带标记、收起时仍显示；运行状态与失败数照旧显示在组标题上（转圈、“N failed”、红点）。9056 的 `defaultOpen` 结果不并入组的规则不变。
+- 测试：`srcjs/components/assistant-ui/tool-run-collapse.test.tsx`（真实 Thread 与 globals.css 的组规则：[失败, 失败, 文字, 运行中] 与 [完成, 完成, 运行中] 两种组，展开第一张卡片、收起组、推送一次流式更新、结束后再开合一次；组 key 不变；已批准的卡片收起、等待审批的仍显示；同一消息内的组）；`srcjs/tool-card-header.test.tsx` 按新规则更新。门禁新增 `tests/verify/verify_tool_run_collapse.R`（假 CLI `fixtures/claude_tool_run_collapse.py`，第三条 Bash 运行 20 s，临时 HOME）：9051 上 6 项失败，9052 全部通过；`verify_tool_card_header.R`、`verify_message_spacing.R` 改为失败与已审批的卡片随组收起。
+
 # shinyAssistantUI 0.5.8.9051
 
 - **抽屉每个标签有自己的默认宽度，拖动只是临时的**（`srcjs/inspector.tsx`）。Activity、Context、MCP、Performance 用 `INSPECTOR_WIDTH`（360 px）；Project 用 `PROJECT_WIDTH`（320 px，与拖动下限相同；1270 px 窗口实测 30 个字符的文件名在第 1–3 层都不截断）；Files 仍按 9035 的方式计算；Artifacts 仍是 `clamp(360px, 45%, 720px)`。push 模式下默认宽度按插件根宽与展开的侧栏实测（`drawerDefaultWidth()` / `useDrawerRow()`），聊天列至少 480 px、抽屉不超过根宽 60%，不低于 320 px；覆盖与铺满模式照旧。

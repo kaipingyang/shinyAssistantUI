@@ -506,7 +506,11 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       className="aui-shiny-tool"
       data-tool-depth={depth}
       data-tool-name={toolName}
-      data-tool-attention={triggerStatus?.type === "running" || showApproval || decision !== null || cardFailed ? "true" : undefined}
+      // 0.5.8.9052: a closed run hides every card except one waiting for the user's
+      // approval. Running, failed and decided cards used to stay out, so closing
+      // "Bash ×2 · 2 failed" left both cards showing; the run header shows the
+      // spinner and the failure count instead.
+      data-tool-attention={showApproval ? "true" : undefined}
       // 0.5.8.9005: indentation and the rails are drawn in CSS from --aui-tool-depth.
       style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
     >

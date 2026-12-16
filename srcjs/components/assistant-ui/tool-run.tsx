@@ -2,8 +2,8 @@
 
 // Plan 205: consecutive calls of the same tool show as one row, "WebSearch ×4 ·
 // 3.4s", that expands to the individual cards. Collapsed, the cards stay mounted
-// (their state is kept) and only the ones that need the user stay visible:
-// running, awaiting approval, or failed (CSS on [data-tool-attention]).
+// (their state is kept) and only a card awaiting approval stays visible (CSS on
+// [data-tool-attention]; 0.5.8.9052: running, failed and decided cards hide too).
 // Two places use it: ToolRun for several tool calls inside one message, and the
 // run header in the first of several single-tool messages (thread.tsx).
 import { useState, type CSSProperties, type FC, type ReactNode } from "react";
