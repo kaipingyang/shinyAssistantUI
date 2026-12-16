@@ -15,6 +15,9 @@
 
 # shinyAssistantUI 0.5.8.9054
 
+- **ToolSearch 卡片显示加载了哪些工具，重开后不再是 “Session ended”**（`R/handlers.R` 的 `.claude_tool_result_content_text()`）。用户报告：重开的会话里 `ToolSearch(select:WebSearch)` 的结果是 “Session ended”。Claude Code 给 ToolSearch 的 tool_result 内容是 `{"type":"tool_reference","tool_name":"WebSearch"}` 块，不是文字。历史转换（`.claude_msgs_to_thread`）只取块的 `text`，得到空串，于是走了“没有结果记录”的回退 “Session ended”；实时路径把 `tool_use_result`（`matches` / `query` / `total_deferred_tools`）当 JSON 显示。现在 tool_reference 块显示为 “Loaded tools: WebSearch”（多个按顺序用逗号连接），实时与历史相同；ToolSearch 的 `tool_use_result` 归入按文字显示的结构。有结果记录但没有可显示内容（只有未知块、内容为空）时显示 “(no text result)”，卡片照常结束（实时路径内容为空时原来传 NULL）；含图片块的结果照旧原样传给卡片。只有找不到结果记录时才是 “Session ended”。ToolSearch 仍按 `INTERNAL_TOOLS` 并入后面的 “WebSearch ×N” 组（组名与计数只算真实工具），分组未改。
+- 测试：`tests/testthat/test-tool-reference-result.R`（实时：有/无 `tool_use_result`、多个工具、未知块、空内容；历史：tool_reference、只有未知块、缺结果记录仍为 Session ended）。门禁新增 `tests/verify/verify_toolsearch_result.R`（假 CLI `fixtures/claude_toolsearch.py`：ToolSearch → tool_reference 结果 → WebSearch，临时 HOME）：修复前 4 项失败（实时显示 JSON，重开后 “Session ended”），修复后实时、回合结束、重开三处都显示 “Loaded tools: WebSearch” 且归在 “WebSearch ×1” 组下。
+
 - **Files 标签里的图片按面板缩放，可切换 Fit / 100%**（`srcjs/image-fit.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `ImageView`）。用户报告：约 520 px 宽的面板里预览 800×300 的 PNG，图片按原尺寸显示、右侧被切。原来的写法是 grid（`grid gap-2 p-3`）→ flex（`flex items-center justify-center`）→ img（`max-w-full`）：img 是 flex 项、flex 容器又是 grid 项，两层的 `min-width: auto` 都按图片的固有宽度算最小尺寸，`max-w-full` 能否压住它取决于浏览器怎样解析这条链。在 9053 的已安装包与无头 Chromium 里实测这条链能缩到面板宽（1400 / 720 / 520 px 视口下 800×300 分别显示为 629 / 317 / 453 px），用户截图的裁切没能在这里复现；外层 `aui_inspector_body` 是 `overflow: hidden`，`aui_files_scroll` 是 `overflow: auto`。为了不再依赖这条布局链，现在按面板实测的可用宽度和可见高度算出图片的像素宽高直接写到 img 上，各层加 `min-w-0` / `min-h-0`，图片容器自己滚动。
   - Fit（默认）：等比缩小到面板宽度，太高时以抽屉可见高度为上限；只缩小不放大，小图保持原尺寸。
   - 100%：点图片或尺寸行右侧的 “100%” / “Fit” 按钮切换；原始大小时在图片框内滚动，面板与页面宽度不变。放大（expand）模式同样适用。小图（Fit 与 100% 相同）不显示按钮。切换另一个文件回到 Fit。
