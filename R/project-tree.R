@@ -134,9 +134,6 @@
     i <- page[[k]]
     entry <- list(name = names[[i]], path = rel[[i]], type = if (is_dir[[i]]) "dir" else "file")
     if (!is_dir[[i]] && !broken[[i]] && !outside[[i]]) entry$size <- as.numeric(info$size[[i]])
-    # 0.5.8.9055: modification time (ms) from the same file.info() call; no extra read.
-    mtime <- as.numeric(info$mtime[[i]])
-    if (!outside[[i]] && is.finite(mtime)) entry$mtime <- round(mtime * 1000)
     if (is_link[[i]]) entry$link <- TRUE
     if (outside[[i]]) entry$outside <- TRUE
     if (broken[[i]]) entry$broken <- TRUE
@@ -145,8 +142,14 @@
     if (ignored[[i]]) entry$ignored <- TRUE
     entry
   })
+  # 0.5.8.9055: modification times (ms) from the same file.info() call, no extra read.
+  # One numeric vector parallel to `entries` (null where unknown, e.g. links outside the
+  # project): a field per entry made the JSON of a 2000-entry page ~40% slower.
+  mtimes <- round(as.numeric(info$mtime[page]) * 1000)
+  mtimes[outside[page] | !is.finite(mtimes)] <- NA_real_
   next_offset <- offset + length(page)
-  list(ok = TRUE, root = root, path = path, entries = entries, total = total, offset = offset,
+  list(ok = TRUE, root = root, path = path, entries = entries, mtimes = I(mtimes),
+       total = total, offset = offset,
        nextCursor = if (next_offset < total) next_offset else NULL,
        hiddenCount = hidden_count, gitFiltered = !is.null(git_ignored))
 }
