@@ -3482,7 +3482,8 @@ make_ellmer_session_loader <- function(store) {
     (chr(value$mode) && has("numFiles")) ||
     (has("filenames") && has("numFiles") && has("durationMs")) ||
     (chr(value$url) && has("codeText")) ||
-    (chr(value$query) && has("results") && has("durationSeconds"))
+    (chr(value$query) && has("results") && has("durationSeconds")) ||
+    (chr(value$query) && has("matches") && has("total_deferred_tools"))
 }
 
 .claude_display_tool_result <- function(structured, text) {
@@ -3502,22 +3503,44 @@ make_ellmer_session_loader <- function(store) {
   structured
 }
 
+.CLAUDE_NO_TEXT_RESULT <- "(no text result)"
+
+# 0.5.8.9055: the text a tool_result's content blocks stand for. Text blocks are
+# joined; ToolSearch's `tool_reference` blocks become "Loaded tools: A, B".
+# Missing content or only unknown blocks give `.CLAUDE_NO_TEXT_RESULT`, so the
+# card still finishes (it stayed pending, or showed "Session ended" in history).
+# NULL means "keep the raw blocks" (images and other blocks the card can show).
+.claude_tool_result_content_text <- function(content) {
+  if (is.character(content)) return(paste(content, collapse = "\n"))
+  if (!is.list(content) || !length(content)) return(.CLAUDE_NO_TEXT_RESULT)
+  scalar <- function(x) if (is.character(x) && length(x) == 1L && !is.na(x)) x else ""
+  texts <- vapply(content, function(item) {
+    if (inherits(item, "TextBlock")) return(scalar(item$text))
+    if (is.character(item) && length(item)) return(as.character(item[[1L]]))
+    if (is.list(item) && identical(item$type, "text")) return(scalar(item$text))
+    ""
+  }, character(1))
+  refs <- vapply(content, function(item) {
+    if (is.list(item) && identical(item$type, "tool_reference")) scalar(item$tool_name) else ""
+  }, character(1))
+  lines <- texts[nzchar(texts)]
+  if (any(nzchar(refs))) {
+    lines <- c(lines, paste0("Loaded tools: ", paste(unique(refs[nzchar(refs)]), collapse = ", ")))
+  }
+  if (length(lines)) return(paste(lines, collapse = "\n"))
+  shown <- vapply(content, function(item) {
+    inherits(item, "ImageBlock") || (is.list(item) && identical(item$type, "image"))
+  }, logical(1))
+  if (any(shown)) return(NULL)
+  .CLAUDE_NO_TEXT_RESULT
+}
+
 .claude_user_tool_results <- function(message) {
   if (!inherits(message, "UserMessage") || !is.list(message$content)) return(list())
   blocks <- Filter(function(block) inherits(block, "ToolResultBlock"), message$content)
   if (!length(blocks)) return(list())
   normalize_content <- function(content) {
-    if (is.character(content)) return(paste(content, collapse = "\n"))
-    if (is.list(content) && length(content)) {
-      texts <- vapply(content, function(item) {
-        if (inherits(item, "TextBlock")) return(as.character(item$text %||% ""))
-        if (is.character(item) && length(item)) return(as.character(item[[1L]]))
-        if (is.list(item) && identical(item$type, "text")) return(as.character(item$text %||% ""))
-        ""
-      }, character(1))
-      if (any(nzchar(texts))) return(paste(texts[nzchar(texts)], collapse = "\n"))
-    }
-    content
+    .claude_tool_result_content_text(content) %||% content
   }
   structured <- message$tool_use_result
   lapply(seq_along(blocks), function(index) {
@@ -8464,13 +8487,11 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         if (identical(b[["type"]], "tool_result")) {
           tuid <- b[["tool_use_id"]]
           if (is.null(tuid) || !nzchar(tuid)) next
-          cc <- b[["content"]]
-          txt <- if (is.character(cc)) paste(cc, collapse = "\n")
-                 else if (is.list(cc))
-                   paste(vapply(cc, function(x)
-                     if (is.list(x)) (x[["text"]] %||% "") else as.character(x %||% ""),
-                     character(1)), collapse = "\n")
-                 else ""
+          # 0.5.8.9055: a recorded result always finishes the card; only a
+          # missing record means "Session ended" (ToolSearch's tool_reference
+          # blocks used to read as empty text and hit that fallback).
+          txt <- .claude_tool_result_content_text(b[["content"]]) %||% ""
+          if (!nzchar(txt)) txt <- .CLAUDE_NO_TEXT_RESULT
           assign(tuid, list(
             text = .claude_ui_tool_result(.claude_display_tool_result(bash_structured, txt)),
             is_error = isTRUE(b[["is_error"]])
