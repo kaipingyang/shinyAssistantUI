@@ -218,7 +218,8 @@ chk("full content with line numbers", waitf("document.querySelectorAll('[data-sl
 line_texts <- unlist(ev("[...document.querySelectorAll('[data-slot=aui_files_tab] [data-slot=aui_file_line]')].map(e=>e.dataset.line+'='+e.textContent)"))
 chk("line 3 is threshold <- 0.7", any(grepl("^3=.*threshold <- 0\\.7", line_texts)), paste(head(line_texts, 4), collapse = " ; "))
 chk("opened from the Read card: no change marks", isTRUE(ev("!document.querySelector('[data-slot=aui_files_tab] [data-changed=true]')")))
-chk("Files tab header shows the full path", isTRUE(ev(sprintf("document.querySelector('[data-slot=aui_files_tab]').innerText.includes(%s)", q(app_r)))))
+# 0.5.8.9056: the path line is a breadcrumb (segments split by "/"), so check its title.
+chk("Files tab header shows the full path", isTRUE(ev(sprintf("document.querySelector('[data-slot=aui_files_tab] [data-slot=aui_files_path]')?.title===%s", q(app_r)))))
 reads <- probe()$reads
 chk("R read app.R inside the project", any(vapply(reads, function(r) identical(r$path, app_r) && isTRUE(r$ok), logical(1))))
 shot("02-wide-files-full")

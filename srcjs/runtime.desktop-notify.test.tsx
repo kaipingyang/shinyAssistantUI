@@ -92,7 +92,7 @@ describe("runtime desktop notifications", () => {
     focus.mockRestore();
 
     setVisibility("hidden");
-    localStorage.removeItem(PREF_KEY);
+    localStorage.setItem(PREF_KEY, "0");
     const off = setup(addinConfig);
     tid = await send(off.result);
     await fireR("done", { threadId: tid });
@@ -103,6 +103,26 @@ describe("runtime desktop notifications", () => {
     const plain = setup({});
     tid = await send(plain.result);
     await fireR("done", { threadId: tid });
+    expect(made).toHaveLength(0);
+  });
+  it("0.5.8.9056: on by default with a granted permission, no Settings action", async () => {
+    const { result } = setup(addinConfig);
+    const tid = await send(result);
+    await fireR("chunk", { threadId: tid, text: "Default on" });
+    await fireR("done", { threadId: tid });
+    expect(made.map((n) => n.body)).toEqual(["Default on"]);
+  });
+
+  it("0.5.8.9056: a never-asked permission is requested once, on the first Send", async () => {
+    const ask = vi.fn(async () => "default" as NotificationPermission);
+    Object.assign(globalThis.Notification as object, { permission: "default", requestPermission: ask });
+    const { result } = setup(addinConfig);
+    expect(ask).not.toHaveBeenCalled();
+    const tid = await send(result);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await fireR("done", { threadId: tid });
+    await send(result);
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(made).toHaveLength(0);
   });
 });

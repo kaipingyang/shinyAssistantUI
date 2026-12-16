@@ -3,8 +3,12 @@
 // When a reply ends, fails, or waits for approval while the user is away (page
 // hidden, or the IDE window has no focus), show one browser notification. The
 // preference is per browser (localStorage), like the notification permission
-// itself; it is off by default and costs nothing while off (every entry point
-// returns before touching storage or the Notification API).
+// itself. It is on by default (0.5.8.9056, user decision): with the permission
+// already granted it works without any action; with the permission never asked,
+// the user's first Send asks once (a user gesture; `ASKED_KEY` remembers that we
+// asked, so it is never asked again automatically); denied is never asked. An
+// explicit Off in Settings is stored ("0") and wins over the default; while off
+// every entry point returns before touching storage or the Notification API.
 //
 // The addin page runs in the RStudio Viewer iframe, same origin as the IDE page.
 // A same-origin iframe shares the origin's permission and can construct
@@ -18,6 +22,8 @@
 // the finished, authoritative history of that thread fires once and deletes it.
 
 export const PREF_KEY = "aui-desktop-notify:v1";
+/** Set once the permission was asked automatically (first Send); never asked again. */
+export const ASKED_KEY = "aui-desktop-notify:v1:asked";
 export const RUNS_KEY_PREFIX = "aui-notify-runs:v1:";
 const RECORD_MAX_AGE_MS = 24 * 3600_000;
 const FIRED_LIMIT = 200;
@@ -54,15 +60,13 @@ export function parseDesktopNotifyAddon(config: Record<string, unknown> | undefi
   return !!candidate && candidate.version === 1;
 }
 
+/** On unless the user turned it off ("0"); no stored value = the default, on. */
 export function readPref(storage: StorageLike | undefined): boolean {
-  return safe(() => storage?.getItem(PREF_KEY) === "1", false);
+  return safe(() => storage?.getItem(PREF_KEY) !== "0", true);
 }
 
 export function writePref(storage: StorageLike | undefined, on: boolean): void {
-  safe(() => {
-    if (on) storage?.setItem(PREF_KEY, "1");
-    else storage?.removeItem(PREF_KEY);
-  }, undefined);
+  safe(() => storage?.setItem(PREF_KEY, on ? "1" : "0"), undefined);
 }
 
 const isApi = (value: unknown): value is NotificationApi =>
@@ -141,6 +145,8 @@ export type DesktopNotifier = {
   preference(): boolean;
   /** Called from the Settings click: asks for the permission when turning on. */
   setPreference(on: boolean): Promise<void>;
+  /** Called synchronously from the user's Send (a gesture): asks once when never asked. */
+  userSent(): void;
   subscribe(listener: () => void): () => void;
   runStarted(threadId: string, runId: string): void;
   /** The run ended; the body is read in `flush()` once its last text is committed. */
@@ -237,6 +243,14 @@ export function createDesktopNotifier(options: {
   };
   safe(() => win?.addEventListener("pagehide", onPageHide), undefined);
 
+  const request = (Api: NotificationApi) => {
+    safe(() => storage?.setItem(ASKED_KEY, "1"), undefined);
+    // Called synchronously from the click so the browser sees a user gesture.
+    return safe(() => Promise.resolve(Api.requestPermission()), Promise.resolve("default" as NotificationPermission))
+      .catch(() => "default" as NotificationPermission)
+      .then(() => { notify(); });
+  };
+
   return {
     enabled,
     state: () => notificationState(pref, api()),
@@ -246,12 +260,14 @@ export function createDesktopNotifier(options: {
       writePref(storage, on);
       notify();
       const Api = api();
-      if (on && Api && safe(() => Api.permission, "denied" as NotificationPermission) === "default") {
-        // Called synchronously from the click so the browser sees a user gesture.
-        await safe(() => Api.requestPermission(), Promise.resolve("default" as NotificationPermission))
-          .catch(() => "default" as NotificationPermission);
-        notify();
-      }
+      if (on && Api && safe(() => Api.permission, "denied" as NotificationPermission) === "default") await request(Api);
+    },
+    userSent() {
+      if (disposed || !pref) return;
+      const Api = api();
+      if (!Api || safe(() => Api.permission, "denied" as NotificationPermission) !== "default") return;
+      if (safe(() => storage?.getItem(ASKED_KEY) === "1", true)) return;
+      void request(Api);
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     runStarted(threadId, runId) {

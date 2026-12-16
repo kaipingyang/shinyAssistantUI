@@ -6,7 +6,9 @@
 # to every frame before page scripts) records each construction in localStorage.
 # "Away" is real: a second tab brought to the front hides the page.
 #   AUI_SHOTS=~/pwb_runs/desktop-notify Rscript tests/verify/verify_desktop_notify.R
-# Checks: Settings toggle (asks for permission, shows the state); visible page = no
+# Checks: on by default (0.5.8.9056: a granted permission notifies with no Settings
+# action; a never-asked permission is requested exactly once, on the first Send;
+# denied is never asked; an explicit Off in Settings is kept); visible page = no
 # notification; hidden page: reply done (thread title, first line, per-thread tag),
 # approval card, error; click switches the thread; a reply that ends while its page
 # is gone notifies once on the next page (no duplicate on a further reload); a
@@ -112,7 +114,8 @@ spy <- "(()=>{try{const Real=window.Notification;if(!Real||Real.__auiSpy)return;
     localStorage.setItem('__aui_test_notes',JSON.stringify(list));
     let n;try{n=new Real(title,opts)}catch(e){n={close(){},onclick:null}}
     (window.__auiNoteObjs=window.__auiNoteObjs||[]).push(n);return n};
-  Spy.__auiSpy=true;Spy.requestPermission=(...a)=>Real.requestPermission(...a);
+  Spy.__auiSpy=true;Spy.requestPermission=(...a)=>{const k='__aui_test_asks';
+    localStorage.setItem(k,String(1+Number(localStorage.getItem(k)||0)));return Real.requestPermission(...a)};
   Object.defineProperty(Spy,'permission',{get:()=>Real.permission});window.Notification=Spy}catch(e){}})()"
 b$Page$enable()  # without it the script below never runs in the top-level page
 b$Page$addScriptToEvaluateOnNewDocument(source = spy)
@@ -162,18 +165,30 @@ come_back <- function() {
 wait_notes <- function(n, secs = 30) { t <- Sys.time() + secs; while (Sys.time() < t) { if (length(notes()) >= n) return(TRUE); Sys.sleep(0.3) }; FALSE }
 tag_of <- function(title, kind) sprintf("aui:%s:%s", sessions[[title]], kind)
 
-# 1) Settings: off by default; turning it on asks the browser and shows "on".
+asks <- function() as.integer(ev("Number(localStorage.getItem('__aui_test_asks')||0)") %||% -1L)
+open_settings <- function() ev("document.querySelector('button[aria-label=Settings]').click(); true")
+close_settings <- function() ev("document.querySelector('[aria-label=\"Close settings\"]')?.click(); true")
+notify_state <- function() ev("document.querySelector('[data-slot=aui_desktop_notify_state]')?.dataset.state??null")
+# A hidden page whose SLOW_STREAM reply ends; returns TRUE when the reply finished.
+hidden_reply <- function(title) {
+  ok <- select(title)
+  send("SLOW_STREAM")
+  ok <- ok && waitf(has("PART_01"), 30) && go_away()
+  Sys.sleep(7)
+  come_back()
+  ok && waitf(has("SLOW_STREAM_DONE"), 20)
+}
+
+# 1) On by default: with the permission granted (CDP) it is on with no Settings action.
 chk("page opens", open_page())
 come_back()
-ev("document.querySelector('button[aria-label=Settings]').click(); true")
-chk("Settings shows Desktop notifications, off by default",
-    waitf("(()=>{const i=document.querySelector('[data-slot=aui_desktop_notify] input');return !!i&&!i.checked})()", 10))
-ev("document.querySelector('[data-slot=aui_desktop_notify] input').click(); true")
-chk("turning it on reports the state 'on' (permission granted by CDP)",
-    waitf("document.querySelector('[data-slot=aui_desktop_notify_state]')?.dataset.state==='on'", 10))
-chk("the preference is stored in this browser", identical(ev("localStorage.getItem('aui-desktop-notify:v1')"), "1"))
+chk("no stored preference", is.null(ev("localStorage.getItem('aui-desktop-notify:v1')")))
+open_settings()
+chk("Settings shows Desktop notifications checked by default",
+    waitf("(()=>{const i=document.querySelector('[data-slot=aui_desktop_notify] input');return !!i&&i.checked})()", 10))
+chk("state 'on' with no action (permission granted by CDP)", identical(notify_state(), "on"), notify_state() %||% "-")
 shot("01-settings-on")
-ev("document.querySelector('[aria-label=\"Close settings\"]')?.click(); true")
+close_settings()
 permission <- ev("JSON.stringify({page:Notification.permission})")
 
 # 2) Visible and focused page: no notification.
@@ -286,6 +301,61 @@ chk("iframe: created in the frame, right tag",
     if (length(fr)) paste(fr[[1L]]$frame, fr[[1L]]$tag) else "-")
 come_back()
 shot("04-iframe")
+
+# 8) Explicit Off in Settings is stored and respected.
+D <- "document"
+reset_notes()
+chk("page opens for Off", open_page())
+come_back()
+open_settings()
+ev("document.querySelector('[data-slot=aui_desktop_notify] input').click(); true")
+chk("turning it off shows 'off'", waitf("document.querySelector('[data-slot=aui_desktop_notify_state]')?.dataset.state==='off'", 10))
+chk("Off is stored in this browser", identical(ev("localStorage.getItem('aui-desktop-notify:v1')"), "0"))
+close_settings()
+chk("Off kept after a reload", open_page() && { come_back(); open_settings();
+  waitf("(()=>{const i=document.querySelector('[data-slot=aui_desktop_notify] input');return !!i&&!i.checked})()", 10) })
+close_settings()
+chk("Off: hidden reply finishes", hidden_reply("Beta"))
+chk("Off: no notification", length(notes()) == 0L, sprintf("(%d)", length(notes())))
+shot("05-off")
+
+# 9) Denied: never asked, no notification, Settings explains the block.
+ev("localStorage.removeItem('aui-desktop-notify:v1'); localStorage.removeItem('aui-desktop-notify:v1:asked'); localStorage.removeItem('__aui_test_asks'); true")
+b$Browser$setPermission(permission = list(name = "notifications"), setting = "denied", origin = origin)
+reset_notes()
+chk("page opens with the permission denied", open_page())
+come_back()
+chk("denied: page sees denied", identical(ev("Notification.permission"), "denied"), ev("Notification.permission") %||% "-")
+chk("denied: hidden reply finishes", hidden_reply("Delta"))
+chk("denied: Send never asks", asks() == 0L, sprintf("(%d)", asks()))
+chk("denied: no notification", length(notes()) == 0L, sprintf("(%d)", length(notes())))
+open_settings()
+chk("denied: Settings shows 'blocked'", waitf("document.querySelector('[data-slot=aui_desktop_notify_state]')?.dataset.state==='blocked'", 10))
+close_settings()
+
+# 10) Never asked: the first Send asks exactly once (a second Send and a reload do not).
+b$Browser$setPermission(permission = list(name = "notifications"), setting = "prompt", origin = origin)
+ev("localStorage.removeItem('aui-desktop-notify:v1'); localStorage.removeItem('aui-desktop-notify:v1:asked'); localStorage.removeItem('__aui_test_asks'); true")
+chk("page opens with the permission never asked", open_page())
+come_back()
+first_permission <- ev("Notification.permission")
+chk("never asked: page sees 'default'", identical(first_permission, "default"), first_permission %||% "-")
+chk("never asked: nothing asked before Send", asks() == 0L, sprintf("(%d)", asks()))
+count_of <- function(text) as.integer(ev(sprintf("(%s.body?.innerText??'').split(%s).length-1", D, q(text))) %||% -1L)
+chk("Alpha opens to send", select("Alpha"))
+before <- count_of("QUICK_DONE first line")
+send("QUICK_REPLY")
+chk("first Send: the reply is not held up", waitf(sprintf("(%s.body?.innerText??'').split(%s).length-1>%d", D, q("QUICK_DONE first line"), before), 30))
+chk("first Send asks once", asks() == 1L, sprintf("(%d)", asks()))
+chk("the ask is remembered", identical(ev("localStorage.getItem('aui-desktop-notify:v1:asked')"), "1"))
+send("QUICK_REPLY"); Sys.sleep(2)
+chk("second Send does not ask again", asks() == 1L, sprintf("(%d)", asks()))
+chk("page reloads after the ask", open_page())
+come_back()
+chk("Beta opens to send", select("Beta"))
+send("QUICK_REPLY"); Sys.sleep(2)
+chk("after a reload Send does not ask again", asks() == 1L, sprintf("(%d)", asks()))
+cat("never-asked permission after the headless prompt:", ev("Notification.permission") %||% "-", "\n")
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 cat("FINDING permission:", permission %||% "-", "| iframe:", frame_info %||% "-", "\n")

@@ -383,11 +383,12 @@ function ShowClaudeEditsInRStudioToggle() {
 }
 
 // Plan 214 (addin only): OS notifications while the user is away from the page.
-// Turning it on asks the browser from this click (a user gesture).
+// On by default (0.5.8.9056); the first Send asks the browser once. Turning it on here
+// asks from this click (a user gesture); an explicit Off is stored and respected.
 const DESKTOP_NOTIFY_HINTS: Record<NotifyState, string> = {
   off: "Notify when a reply ends, fails or waits for approval while this page is hidden or the IDE window is not focused.",
   on: "On. Shown when a reply ends, fails or waits for approval while you are away from this page.",
-  needs_permission: "Waiting for the browser's permission.",
+  needs_permission: "Waiting for the browser's permission. Your first message asks once; turning this off and on asks again.",
   blocked: "Blocked by the browser. Allow notifications for this site in the browser's site settings (the icon left of the address), then reload the page.",
   unsupported: "This browser does not support desktop notifications.",
 };

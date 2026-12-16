@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  PREF_KEY, RUNS_KEY_PREFIX, buildNotification, createDesktopNotifier, firstLine,
+  ASKED_KEY, PREF_KEY, RUNS_KEY_PREFIX, buildNotification, createDesktopNotifier, firstLine,
   isUserAway, lastAssistantText, notificationState, parseDesktopNotifyAddon,
   readPref, resolveNotificationApi, writePref,
 } from "./desktop-notify";
@@ -80,17 +80,18 @@ describe("desktop notification helpers", () => {
     expect(parseDesktopNotifyAddon(undefined)).toBe(false);
   });
 
-  it("reads and writes the browser-local preference (off by default)", () => {
+  it("reads and writes the browser-local preference (on by default, explicit off kept)", () => {
     const store = memoryStore();
+    expect(readPref(store)).toBe(true);
+    writePref(store, false);
+    expect(store.data.get(PREF_KEY)).toBe("0");
     expect(readPref(store)).toBe(false);
     writePref(store, true);
     expect(store.data.get(PREF_KEY)).toBe("1");
     expect(readPref(store)).toBe(true);
-    writePref(store, false);
-    expect(readPref(store)).toBe(false);
-    expect(readPref(undefined)).toBe(false);
+    expect(readPref(undefined)).toBe(true);
     const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("x"); }, removeItem: () => undefined };
-    expect(readPref(broken)).toBe(false);
+    expect(readPref(broken)).toBe(true);
     expect(() => writePref(broken, true)).not.toThrow();
   });
 
@@ -162,7 +163,7 @@ describe("desktop notification helpers", () => {
 
 function setup(opts: { pref?: boolean; permission?: NotificationPermission; hidden?: boolean; store?: ReturnType<typeof memoryStore>; pageId?: string } = {}) {
   const store = opts.store ?? memoryStore();
-  if (opts.pref ?? true) writePref(store, true);
+  if (opts.pref !== undefined) writePref(store, opts.pref);
   const { api, made } = fakeApi(opts.permission ?? "granted");
   const win = fakeWindow({ api, hidden: opts.hidden ?? true });
   const activate = vi.fn();
@@ -262,7 +263,11 @@ describe("createDesktopNotifier", () => {
     });
     const seen: string[] = [];
     notifier.subscribe(() => seen.push(notifier.state()));
+    // On by default; the permission was never asked.
+    expect(notifier.state()).toBe("needs_permission");
+    await notifier.setPreference(false);
     expect(notifier.state()).toBe("off");
+    expect(api.requestPermission).not.toHaveBeenCalled();
     await notifier.setPreference(true);
     expect(api.requestPermission).toHaveBeenCalledTimes(1);
     expect(notifier.state()).toBe("on");
@@ -270,6 +275,58 @@ describe("createDesktopNotifier", () => {
     await notifier.setPreference(false);
     expect(notifier.state()).toBe("off");
     expect(seen).toContain("on");
+  });
+
+  it("on by default: a granted permission fires with no Settings action", () => {
+    const { notifier, made, store } = setup({ permission: "granted" });
+    expect(store.data.has(PREF_KEY)).toBe(false);
+    expect(notifier.enabled()).toBe(true);
+    expect(notifier.state()).toBe("on");
+    notifier.runStarted("t1", "r1");
+    notifier.markDone("t1", "r1");
+    notifier.flush(() => [text("Done")]);
+    expect(made).toHaveLength(1);
+  });
+
+  it("the first Send asks for a never-asked permission exactly once", async () => {
+    const { notifier, api, store } = setup({ permission: "default" });
+    expect(notifier.state()).toBe("needs_permission");
+    notifier.userSent();
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+    expect(store.data.get(ASKED_KEY)).toBe("1");
+    await Promise.resolve(); await Promise.resolve();
+    expect(notifier.state()).toBe("on");
+    notifier.userSent();
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it("a dismissed prompt is not asked again on later Sends or later pages", () => {
+    const store = memoryStore();
+    const a = setup({ store, permission: "default" });
+    a.api.requestPermission = vi.fn(async () => "default" as NotificationPermission);
+    a.notifier.userSent();
+    a.notifier.userSent();
+    expect(a.api.requestPermission).toHaveBeenCalledTimes(1);
+    const b = setup({ store, permission: "default" });
+    b.notifier.userSent();
+    expect(b.api.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("Send never asks when denied, unsupported, or turned off", () => {
+    const denied = setup({ permission: "denied" });
+    denied.notifier.userSent();
+    expect(denied.api.requestPermission).not.toHaveBeenCalled();
+    expect(denied.notifier.state()).toBe("blocked");
+    const off = setup({ permission: "default", pref: false });
+    off.notifier.userSent();
+    expect(off.api.requestPermission).not.toHaveBeenCalled();
+    expect(off.store.data.has(ASKED_KEY)).toBe(false);
+    const unsupported = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({}) as never, storage: memoryStore(), getThreadTitle: () => undefined,
+      getAgentLabel: () => "Claude", onActivate: () => undefined,
+    });
+    expect(() => unsupported.userSent()).not.toThrow();
+    expect(unsupported.state()).toBe("unsupported");
   });
 
   it("a refused permission shows as blocked", async () => {

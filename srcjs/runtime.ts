@@ -3286,6 +3286,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // ── onNew ────────────────────────────────────────────────────────────────
   const onNew = useCallback(
     async (msg: AppendMessage) => {
+      // 0.5.8.9056: notifications default on; the first Send asks for the permission once
+      // (synchronously, inside the user's gesture; sending is not delayed).
+      desktopNotifierRef.current?.userSent();
       if (blockingActionsRef.current[currentThreadId]) return;
       composerDraftsRef.current.delete(currentThreadId);
       // 气泡显示用原始文本（含 /commandName chip 序列化结果）
