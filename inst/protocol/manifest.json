@@ -836,6 +836,12 @@
       "inputs": [],
       "note": "Addin only: after a lost Shiny connection, reload once the page is visible and the app answers; reports connection_gap diagnostics (Plan 194)."
     },
+    "desktopNotify": {
+      "js": "desktop-notify.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only (Plan 214): offer optional desktop notifications. {version: 1}; the preference is browser-local (localStorage aui-desktop-notify:v1), events come from the existing done/error/tool-call/load-thread messages."
+    },
     "copilotService": {
       "js": "copilot-service-addon.ts",
       "messages": [

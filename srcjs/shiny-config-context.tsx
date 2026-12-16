@@ -1,3 +1,4 @@
+import type { DesktopNotifier } from "./desktop-notify";
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { TaskOutputClient } from "./task-output";
@@ -269,6 +270,8 @@ export interface ShinyConfigCtx {
   lazyFullText?: LazyFullTextClient;
   /** CSS length capping chat content width; undefined = full width (default). */
   threadMaxWidth?: string;
+  /** Plan 214 (addin only): desktop notifications; undefined = not offered. */
+  desktopNotifier?: DesktopNotifier;
 }
 
 export const ShinyConfigContext = createContext<ShinyConfigCtx>({

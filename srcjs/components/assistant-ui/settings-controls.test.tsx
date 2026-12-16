@@ -408,3 +408,56 @@ describe("Show Claude edits in RStudio setting", () => {
     })).toBeNull();
   });
 });
+
+describe("Desktop notifications setting (Plan 214)", () => {
+  const fakeNotifier = (initial: { pref: boolean; state: string }) => {
+    let pref = initial.pref;
+    let state = initial.state;
+    const listeners = new Set<() => void>();
+    return {
+      preference: () => pref,
+      state: () => state,
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      setPreference: vi.fn(async (on: boolean) => {
+        pref = on;
+        state = on ? "on" : "off";
+        listeners.forEach((fn) => fn());
+      }),
+    } as unknown as NonNullable<ShinyConfigCtx["desktopNotifier"]>;
+  };
+  const open = (desktopNotifier?: ShinyConfigCtx["desktopNotifier"]) => {
+    render(
+      <InspectorProvider>
+        <ShinyConfigContext.Provider value={{ ...baseContext, desktopNotifier }}>
+          <SidebarSettings />
+        </ShinyConfigContext.Provider>
+      </InspectorProvider>,
+    );
+    const trigger = screen.queryByRole("button", { name: "Settings" });
+    if (trigger) fireEvent.click(trigger);
+  };
+
+  it("is absent without the addon", () => {
+    open(undefined);
+    expect(screen.queryByLabelText("Desktop notifications")).toBeNull();
+  });
+
+  it("turns on from the click and shows the state", () => {
+    const notifier = fakeNotifier({ pref: false, state: "off" });
+    open(notifier);
+    const box = screen.getByLabelText("Desktop notifications") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(notifier.setPreference).toHaveBeenCalledWith(true);
+    expect(box.checked).toBe(true);
+    expect(document.querySelector("[data-slot='aui_desktop_notify_state']")?.getAttribute("data-state")).toBe("on");
+  });
+
+  it("explains a browser block and disables an unsupported browser", () => {
+    open(fakeNotifier({ pref: true, state: "blocked" }));
+    expect(screen.getByText(/Blocked by the browser/)).toBeTruthy();
+    cleanup();
+    open(fakeNotifier({ pref: false, state: "unsupported" }));
+    expect((screen.getByLabelText("Desktop notifications") as HTMLInputElement).disabled).toBe(true);
+  });
+});

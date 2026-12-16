@@ -893,6 +893,8 @@
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.
     ui_addons$connectionRecovery <- list(version = 1L)
+    # Plan 214: optional desktop notifications (browser-local preference, off by default).
+    ui_addons$desktopNotify <- list(version = 1L)
     # LOCAL-011: the version line in Settings and the Quit confirmation.
     ui_addons$addinVersion <- .aui_addin_version_addon(version_info)
     if (!is.null(settings_binding)) {

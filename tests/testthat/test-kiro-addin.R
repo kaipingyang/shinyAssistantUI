@@ -173,6 +173,8 @@ test_that("the Kiro shell builds the Kiro adapter and hides Claude-only controls
     ui_addons <- attr(sa$handler, "ui_addons")
     expect_null(ui_addons$copilotService)
     expect_null(ui_addons$claudeKiro)
+    # Plan 214: desktop notifications work for Kiro too.
+    expect_identical(ui_addons$desktopNotify, list(version = 1L))
     caps <- attr(sa$handler, "ui_capabilities")
     expect_identical(caps$permission_mode$value, "ask")
     expect_identical(vapply(caps$permission_mode$options, `[[`, "", "value"),

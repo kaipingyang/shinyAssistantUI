@@ -81,6 +81,7 @@ import {
   selectThreadTaskMonitor,
 } from "./task-monitor";
 import { detectInterruptedTurn, isContinueText, type InterruptedTurn } from "./interrupted-turn";
+import { createDesktopNotifier, parseDesktopNotifyAddon, type DesktopNotifier } from "./desktop-notify";
 import { parseConnectionRecoveryAddon, takeConnectionGap } from "./connection-recovery";
 import { effectiveModelOptions, parseServerModelOptions, type ModelOption } from "./model-options";
 import {
@@ -94,6 +95,7 @@ import {
   mergePendingUiMessages, markToolApprovalSubmitted, reuseUnchangedMessages,
   extractAttachments, expandSlashCommands, applyEdit, matchSlashAction,
   resolveToolFileReference,
+  resolveAgentLabel,
 } from "./helpers";
 import {
   A2uiProtocolController,
@@ -366,6 +368,25 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   if (!bridge.current) {
     bridge.current = createShinyBridge(inputId);
   }
+  // 0.5.8.9056 (Plan 214): desktop notifications (addin only; off by default and
+  // every call returns at once while off). Titles and the thread switch read refs
+  // filled in later in this hook.
+  const notifyThreadTitlesRef = useRef<(threadId: string) => string | undefined>(() => undefined);
+  const notifyActivateRef = useRef<(threadId: string) => void>(() => undefined);
+  const desktopNotifierRef = useRef<DesktopNotifier | null | undefined>(undefined);
+  if (desktopNotifierRef.current === undefined) {
+    desktopNotifierRef.current = parseDesktopNotifyAddon(config) && typeof window !== "undefined"
+      ? createDesktopNotifier({
+        inputId,
+        win: window as never,
+        storage: (() => { try { return window.localStorage; } catch { return undefined; } })(),
+        getThreadTitle: (threadId) => notifyThreadTitlesRef.current(threadId),
+        getAgentLabel: () => resolveAgentLabel(config),
+        onActivate: (threadId) => notifyActivateRef.current(threadId),
+      })
+      : null;
+  }
+  useEffect(() => () => desktopNotifierRef.current?.dispose(), []);
   const diagnosticsMonitorRef = useRef<DiagnosticsMonitor | null>(null);
   useEffect(() => {
     const parsed = parseDiagnosticsConfig(config?.diagnostics);
@@ -1588,6 +1609,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       hasMore: payload.hasMore === true && payloadCursor != null && !windowTruncated,
       cursor: windowTruncated ? null : payloadCursor,
     });
+    desktopNotifierRef.current?.history(threadId, payload.messages as never);
     setMessagesMap((previous) => {
       const updated = buildReplacement(previous[threadId] ?? []);
       messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
@@ -2592,6 +2614,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);
         return { ...prev, [threadId]: updated };
       });
+      if (data.prepend !== true) desktopNotifierRef.current?.history(threadId, incomingForWindow);
       if (hydratedA2ui) {
         syncA2uiMessageParts(threadId);
         bridge.current.sendA2uiRestore(
@@ -2630,6 +2653,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     return {
       onToolCall: (toolCall) => {
         diagnosticsMonitorRef.current?.record("tool_delta_summary", { count: 0, bytes: 0, toolCount: 1 });
+        const annotations = toolCall.annotations as Record<string, unknown> | undefined;
+        if (annotations?.requiresApproval === true && !annotations.approvalResult) {
+          desktopNotifierRef.current?.approval(threadId, toolCall.toolCallId, toolCall.toolName);
+        }
         const startedAt = Date.now();
         streamingIdsRef.current[threadId] = null;
         setMessagesMap((prev) => {
@@ -2743,6 +2770,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       activeTaskRunIdsRef.current[threadId] = runId;
       a2uiControllerRef.current!.activateRun(threadId, runId);
       clearLatestTaskActivity(threadId);
+      desktopNotifierRef.current?.runStarted(threadId, runId);
       const isLatestRun = () => runSeqRef.current[threadId] === mySeq;
 
       bridge.current.setRunCallbacks(threadId, {
@@ -3007,6 +3035,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           diagnosticsMonitorRef.current?.record("run_state", {
             phase: cancelled ? "cancelled" : "complete",
           });
+          // The body is read after this run's last text is committed (flush effect).
+          if (cancelled) desktopNotifierRef.current?.runCancelled(threadId, runId);
+          else desktopNotifierRef.current?.markDone(threadId, runId);
           const ownedMessages = messagesMapRef.current[threadId] ?? [];
           const ownedToolCount = ownedMessages.reduce((count, message) => count +
             (Array.isArray(message.content)
@@ -3085,6 +3116,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             content: [{ type: "text", text: `⚠ Error: ${errMsg}` }],
           };
           diagnosticsMonitorRef.current?.record("run_state", { phase: "error" });
+          if (cancelled) desktopNotifierRef.current?.runCancelled(threadId, runId);
+          else desktopNotifierRef.current?.runError(threadId, runId, String(errMsg ?? ""));
           const ownedMessages = messagesMapRef.current[threadId] ?? [];
           const ownedToolCount = ownedMessages.reduce((count, message) => count +
             (Array.isArray(message.content)
@@ -4506,6 +4539,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     },
   });
   runtimeRef.current = runtime;
+  if (desktopNotifierRef.current) {
+    notifyThreadTitlesRef.current = (threadId) =>
+      (threads.find((thread) => thread.id === threadId) ??
+        archivedThreads.find((thread) => thread.id === threadId))?.title;
+    notifyActivateRef.current = (threadId) => {
+      try { void runtime.threads.switchToThread(threadId); } catch { /* thread gone */ }
+    };
+  }
+  // Plan 214: a finished run's notification reads its committed last text.
+  // No-op unless a run just ended with notifications on.
+  useEffect(() => {
+    desktopNotifierRef.current?.flush((threadId) => messagesMapRef.current[threadId]);
+  }, [messagesMap]);
 
   useEffect(() => {
     const composer = runtimeRef.current?.thread.composer;
@@ -4516,6 +4562,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
   return {
     runtime, currentThreadId, lazyToolResults: lazyToolResults.current,
+    desktopNotifier: desktopNotifierRef.current ?? undefined,
     lazyFullText: lazyFullText.current,
     dispatchA2uiAction,
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,

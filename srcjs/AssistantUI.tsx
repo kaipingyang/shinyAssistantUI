@@ -398,6 +398,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     autoStartCopilotApi: rt.autoStartCopilotApi,
     setAutoStartCopilotApi: rt.setAutoStartCopilotApi,
     threadMaxWidth: rt.threadMaxWidth,
+    desktopNotifier: rt.desktopNotifier,
   };
 
   const threadEl = (

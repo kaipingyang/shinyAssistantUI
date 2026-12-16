@@ -1,0 +1,348 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  PREF_KEY, RUNS_KEY_PREFIX, buildNotification, createDesktopNotifier, firstLine,
+  isUserAway, lastAssistantText, notificationState, parseDesktopNotifyAddon,
+  readPref, resolveNotificationApi, writePref,
+} from "./desktop-notify";
+
+const memoryStore = () => {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => { data.set(k, v); },
+    removeItem: (k: string) => { data.delete(k); },
+  };
+};
+
+type Made = { title: string; options: NotificationOptions; closed: boolean; onclick: null | (() => void) };
+
+function fakeApi(permission: NotificationPermission = "granted", answer: NotificationPermission = "granted") {
+  const made: Made[] = [];
+  const api = function (title: string, options: NotificationOptions) {
+    const record: Made = { title, options, closed: false, onclick: null };
+    made.push(record);
+    return {
+      close() { record.closed = true; },
+      set onclick(fn: (() => void) | null) { record.onclick = fn; },
+      get onclick() { return record.onclick; },
+    };
+  } as unknown as { permission: NotificationPermission; requestPermission: () => Promise<NotificationPermission> };
+  api.permission = permission;
+  api.requestPermission = vi.fn(async () => { api.permission = answer; return answer; });
+  return { api, made };
+}
+
+type FakeWin = {
+  Notification?: unknown;
+  document: { visibilityState: string; hasFocus: () => boolean };
+  top: FakeWin | { get document(): never };
+  focus: () => void;
+  addEventListener: (type: string, fn: () => void) => void;
+  removeEventListener: (type: string, fn: () => void) => void;
+  fire: (type: string) => void;
+};
+
+function fakeWindow(opts: { api?: unknown; hidden?: boolean; focused?: boolean; topFocused?: boolean;
+  crossOriginTop?: boolean; topApi?: unknown } = {}): FakeWin {
+  const listeners = new Map<string, Set<() => void>>();
+  const win: FakeWin = {
+    Notification: opts.api,
+    document: { visibilityState: opts.hidden ? "hidden" : "visible", hasFocus: () => opts.focused ?? true },
+    top: undefined as unknown as FakeWin,
+    focus: vi.fn(),
+    addEventListener: (type, fn) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type)!.add(fn); },
+    removeEventListener: (type, fn) => { listeners.get(type)?.delete(fn); },
+    fire: (type) => { for (const fn of listeners.get(type) ?? []) fn(); },
+  };
+  if (opts.crossOriginTop) {
+    win.top = { get document(): never { throw new Error("SecurityError"); } } as never;
+  } else if (opts.topFocused !== undefined || opts.topApi !== undefined) {
+    win.top = {
+      Notification: opts.topApi,
+      document: { visibilityState: "visible", hasFocus: () => opts.topFocused ?? true },
+      top: undefined as never, focus: vi.fn(),
+      addEventListener: () => undefined, removeEventListener: () => undefined, fire: () => undefined,
+    };
+  } else {
+    win.top = win;
+  }
+  return win;
+}
+
+const text = (t: string) => ({ role: "assistant", content: [{ type: "text", text: t }] });
+
+describe("desktop notification helpers", () => {
+  it("is offered only when the addin declares it", () => {
+    expect(parseDesktopNotifyAddon({ addons: { desktopNotify: { version: 1 } } })).toBe(true);
+    expect(parseDesktopNotifyAddon({ addons: { desktopNotify: { version: 2 } } })).toBe(false);
+    expect(parseDesktopNotifyAddon({})).toBe(false);
+    expect(parseDesktopNotifyAddon(undefined)).toBe(false);
+  });
+
+  it("reads and writes the browser-local preference (off by default)", () => {
+    const store = memoryStore();
+    expect(readPref(store)).toBe(false);
+    writePref(store, true);
+    expect(store.data.get(PREF_KEY)).toBe("1");
+    expect(readPref(store)).toBe(true);
+    writePref(store, false);
+    expect(readPref(store)).toBe(false);
+    expect(readPref(undefined)).toBe(false);
+    const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("x"); }, removeItem: () => undefined };
+    expect(readPref(broken)).toBe(false);
+    expect(() => writePref(broken, true)).not.toThrow();
+  });
+
+  it("uses the page's own Notification, else the same-origin top window's", () => {
+    const own = fakeApi().api;
+    const top = fakeApi().api;
+    expect(resolveNotificationApi(fakeWindow({ api: own, topApi: top }) as never)).toBe(own);
+    expect(resolveNotificationApi(fakeWindow({ topApi: top }) as never)).toBe(top);
+    expect(resolveNotificationApi(fakeWindow({ crossOriginTop: true }) as never)).toBeNull();
+    expect(resolveNotificationApi(fakeWindow({}) as never)).toBeNull();
+    expect(resolveNotificationApi(undefined)).toBeNull();
+  });
+
+  it("maps preference and permission to one state", () => {
+    expect(notificationState(true, null)).toBe("unsupported");
+    expect(notificationState(false, null)).toBe("unsupported");
+    expect(notificationState(true, fakeApi("denied").api)).toBe("blocked");
+    expect(notificationState(false, fakeApi("denied").api)).toBe("blocked");
+    expect(notificationState(false, fakeApi("granted").api)).toBe("off");
+    expect(notificationState(true, fakeApi("default").api)).toBe("needs_permission");
+    expect(notificationState(true, fakeApi("granted").api)).toBe("on");
+  });
+
+  it("treats the user as away when the page is hidden or the IDE window lost focus", () => {
+    expect(isUserAway(fakeWindow({}) as never)).toBe(false);
+    expect(isUserAway(fakeWindow({ hidden: true }) as never)).toBe(true);
+    // The iframe itself has no focus but the user works elsewhere in the IDE: not away.
+    expect(isUserAway(fakeWindow({ focused: false, topFocused: true }) as never)).toBe(false);
+    expect(isUserAway(fakeWindow({ topFocused: false }) as never)).toBe(true);
+    // Cross-origin parent: fall back to the page's own focus.
+    expect(isUserAway(fakeWindow({ crossOriginTop: true, focused: false }) as never)).toBe(true);
+    expect(isUserAway(fakeWindow({ crossOriginTop: true, focused: true }) as never)).toBe(false);
+  });
+
+  it("keeps the first non-empty line, at most 120 characters", () => {
+    expect(firstLine("\n\n  Hello world  \nsecond")).toBe("Hello world");
+    expect(firstLine("**Bold** and `code`")).toBe("Bold and code");
+    const long = "x".repeat(300);
+    expect(firstLine(long)).toHaveLength(120);
+    expect(firstLine(long).endsWith("…")).toBe(true);
+    expect(firstLine("")).toBe("");
+    expect(firstLine(undefined)).toBe("");
+  });
+
+  it("takes the last assistant text of a thread", () => {
+    expect(lastAssistantText([
+      { role: "user", content: [{ type: "text", text: "q" }] },
+      text("first answer"),
+      { role: "assistant", content: [{ type: "tool-call", toolName: "Bash" }] },
+      { role: "assistant", content: [{ type: "reasoning", text: "hm" }, { type: "text", text: "final answer" }] },
+    ])).toBe("final answer");
+    expect(lastAssistantText([{ role: "assistant", content: "plain" }])).toBe("plain");
+    expect(lastAssistantText([])).toBe("");
+    expect(lastAssistantText(undefined)).toBe("");
+  });
+
+  it("builds title, body and a per-thread tag; never hardcodes the agent", () => {
+    expect(buildNotification({ kind: "done", threadId: "t1", threadTitle: "Fix tests", agentLabel: "Kiro", text: "All green.\nmore" }))
+      .toEqual({ title: "Fix tests", body: "All green.", tag: "aui:t1:done" });
+    expect(buildNotification({ kind: "done", threadId: "t1", agentLabel: "Kiro", text: "" }))
+      .toEqual({ title: "Kiro", body: "Kiro finished.", tag: "aui:t1:done" });
+    expect(buildNotification({ kind: "approval", threadId: "t2", threadTitle: " ", agentLabel: "Claude", toolName: "Bash" }))
+      .toEqual({ title: "Claude", body: "Waiting for your approval: Bash", tag: "aui:t2:approval" });
+    expect(buildNotification({ kind: "error", threadId: "t3", threadTitle: "T", agentLabel: "Claude", text: "boom\nstack" }))
+      .toEqual({ title: "T", body: "Error: boom", tag: "aui:t3:error" });
+    expect(buildNotification({ kind: "done", threadId: "t", text: "x" }).title).toBe("Assistant");
+  });
+});
+
+function setup(opts: { pref?: boolean; permission?: NotificationPermission; hidden?: boolean; store?: ReturnType<typeof memoryStore>; pageId?: string } = {}) {
+  const store = opts.store ?? memoryStore();
+  if (opts.pref ?? true) writePref(store, true);
+  const { api, made } = fakeApi(opts.permission ?? "granted");
+  const win = fakeWindow({ api, hidden: opts.hidden ?? true });
+  const activate = vi.fn();
+  const notifier = createDesktopNotifier({
+    inputId: "chat_input", win: win as never, storage: store, pageId: opts.pageId ?? "page-a",
+    getThreadTitle: (id) => (id === "t1" ? "My thread" : undefined),
+    getAgentLabel: () => "Kiro",
+    onActivate: activate,
+  });
+  return { store, api, made, win, activate, notifier };
+}
+
+describe("createDesktopNotifier", () => {
+  it("does nothing (no storage writes, no notifications) while the preference is off", () => {
+    const { notifier, made, store } = setup({ pref: false });
+    expect(notifier.enabled()).toBe(false);
+    notifier.runStarted("t1", "r1");
+    notifier.markDone("t1", "r1");
+    notifier.flush(() => [text("hi")]);
+    notifier.runError("t1", "r1", "bad");
+    notifier.approval("t1", "c1", "Bash");
+    expect(made).toHaveLength(0);
+    expect([...store.data.keys()].filter((k) => k.startsWith(RUNS_KEY_PREFIX))).toHaveLength(0);
+  });
+
+  it("fires once when a run ends while the user is away, with the reply's first line", () => {
+    const { notifier, made, store } = setup();
+    notifier.runStarted("t1", "r1");
+    expect(store.data.get(`${RUNS_KEY_PREFIX}chat_input`)).toContain("r1");
+    notifier.markDone("t1", "r1");
+    notifier.flush((id) => (id === "t1" ? [text("Done: 3 files changed\nDetails")] : []));
+    notifier.flush(() => [text("again")]);
+    notifier.markDone("t1", "r1");
+    notifier.flush(() => [text("again")]);
+    expect(made).toHaveLength(1);
+    expect(made[0].title).toBe("My thread");
+    expect(made[0].options).toMatchObject({ body: "Done: 3 files changed", tag: "aui:t1:done" });
+    expect(store.data.get(`${RUNS_KEY_PREFIX}chat_input`) ?? "{}").not.toContain("r1");
+  });
+
+  it("does not fire while the page is visible and focused", () => {
+    const { notifier, made } = setup({ hidden: false });
+    notifier.runStarted("t1", "r1");
+    notifier.markDone("t1", "r1");
+    notifier.flush(() => [text("hi")]);
+    notifier.runError("t1", "r2", "bad");
+    notifier.approval("t1", "c1", "Bash");
+    expect(made).toHaveLength(0);
+  });
+
+  it("does not fire for a cancelled run, and drops its record", () => {
+    const { notifier, made, store } = setup();
+    notifier.runStarted("t1", "r1");
+    notifier.runCancelled("t1", "r1");
+    notifier.flush(() => [text("hi")]);
+    expect(made).toHaveLength(0);
+    expect(store.data.get(`${RUNS_KEY_PREFIX}chat_input`) ?? "{}").not.toContain("r1");
+  });
+
+  it("fires for an error and for an approval card, each once", () => {
+    const { notifier, made } = setup();
+    notifier.runError("t1", "r1", "rate limited\ntrace");
+    notifier.runError("t1", "r1", "rate limited");
+    notifier.approval("t2", "call-1", "Write");
+    notifier.approval("t2", "call-1", "Write");
+    expect(made.map((m) => [m.title, m.options.body, m.options.tag])).toEqual([
+      ["My thread", "Error: rate limited", "aui:t1:error"],
+      ["Kiro", "Waiting for your approval: Write", "aui:t2:approval"],
+    ]);
+  });
+
+  it("needs the permission: default or denied never constructs a notification", () => {
+    for (const permission of ["default", "denied"] as NotificationPermission[]) {
+      const { notifier, made } = setup({ permission });
+      expect(notifier.enabled()).toBe(false);
+      notifier.approval("t1", "c1", "Bash");
+      expect(made).toHaveLength(0);
+    }
+  });
+
+  it("clicking focuses the window, switches to the thread and closes the notification", () => {
+    const { notifier, made, activate, win } = setup();
+    notifier.approval("t1", "c1", "Bash");
+    made[0].onclick?.();
+    expect(win.focus).toHaveBeenCalled();
+    expect(activate).toHaveBeenCalledWith("t1");
+    expect(made[0].closed).toBe(true);
+  });
+
+  it("turning it on asks for permission from the click and reports the state", async () => {
+    const store = memoryStore();
+    const { api } = fakeApi("default", "granted");
+    const win = fakeWindow({ api });
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: win as never, storage: store, getThreadTitle: () => undefined,
+      getAgentLabel: () => "Claude", onActivate: () => undefined,
+    });
+    const seen: string[] = [];
+    notifier.subscribe(() => seen.push(notifier.state()));
+    expect(notifier.state()).toBe("off");
+    await notifier.setPreference(true);
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+    expect(notifier.state()).toBe("on");
+    expect(readPref(store)).toBe(true);
+    await notifier.setPreference(false);
+    expect(notifier.state()).toBe("off");
+    expect(seen).toContain("on");
+  });
+
+  it("a refused permission shows as blocked", async () => {
+    const { api } = fakeApi("default", "denied");
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({ api }) as never, storage: memoryStore(), getThreadTitle: () => undefined,
+      getAgentLabel: () => "Claude", onActivate: () => undefined,
+    });
+    await notifier.setPreference(true);
+    expect(notifier.state()).toBe("blocked");
+    expect(notifier.enabled()).toBe(false);
+  });
+
+  it("catches up once on the next page when the run ended while its page was gone", () => {
+    const store = memoryStore();
+    const a = setup({ store, pageId: "page-a" });
+    a.notifier.runStarted("t1", "r1");
+    a.win.fire("pagehide");
+    a.notifier.dispose();
+
+    const b = setup({ store, pageId: "page-b" });
+    // Still running in the background: keep the record, no notification.
+    b.notifier.history("t1", [{ ...text("partial"), metadata: { custom: { stillRunning: true } } }]);
+    expect(b.made).toHaveLength(0);
+    b.notifier.history("t1", [text("Finished while you were away")]);
+    b.notifier.history("t1", [text("Finished while you were away")]);
+    expect(b.made).toHaveLength(1);
+    expect(b.made[0].options).toMatchObject({ body: "Finished while you were away", tag: "aui:t1:done" });
+
+    // A third page sees nothing left.
+    const c = setup({ store, pageId: "page-c" });
+    c.notifier.history("t1", [text("Finished while you were away")]);
+    expect(c.made).toHaveLength(0);
+  });
+
+  it("does not catch up a run whose page is still open, nor on a visible page", () => {
+    const store = memoryStore();
+    const a = setup({ store, pageId: "page-a" });
+    a.notifier.runStarted("t1", "r1");
+    const b = setup({ store, pageId: "page-b" });
+    b.notifier.history("t1", [text("x")]);
+    expect(b.made).toHaveLength(0);
+
+    a.win.fire("pagehide");
+    const visible = setup({ store, pageId: "page-v", hidden: false });
+    visible.notifier.history("t1", [text("x")]);
+    expect(visible.made).toHaveLength(0);
+    // The visible page consumed it: nobody fires it later.
+    const d = setup({ store, pageId: "page-d" });
+    d.notifier.history("t1", [text("x")]);
+    expect(d.made).toHaveLength(0);
+  });
+
+  it("ignores catch-up records older than a day", () => {
+    const store = memoryStore();
+    store.setItem(`${RUNS_KEY_PREFIX}chat_input`, JSON.stringify({
+      t1: { runId: "r1", page: "old", at: Date.now() - 25 * 3600_000, orphaned: true },
+    }));
+    const b = setup({ store, pageId: "page-b" });
+    b.notifier.history("t1", [text("x")]);
+    expect(b.made).toHaveLength(0);
+  });
+
+  it("survives a Notification constructor that throws", () => {
+    const store = memoryStore();
+    writePref(store, true);
+    const api = Object.assign(function () { throw new TypeError("Illegal constructor"); }, {
+      permission: "granted", requestPermission: async () => "granted",
+    });
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({ api, hidden: true }) as never, storage: store,
+      getThreadTitle: () => undefined, getAgentLabel: () => "Claude", onActivate: () => undefined,
+    });
+    expect(() => notifier.approval("t1", "c1", "Bash")).not.toThrow();
+  });
+});

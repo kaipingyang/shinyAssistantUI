@@ -7,6 +7,7 @@ import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { RunROutputReviewToggle } from "@/components/assistant-ui/run-r-review-panel";
+import type { NotifyState } from "../../desktop-notify";
 import type {
   AssistantTextSize,
   PermissionModeOption,
@@ -381,6 +382,35 @@ function ShowClaudeEditsInRStudioToggle() {
   );
 }
 
+// Plan 214 (addin only): OS notifications while the user is away from the page.
+// Turning it on asks the browser from this click (a user gesture).
+const DESKTOP_NOTIFY_HINTS: Record<NotifyState, string> = {
+  off: "Notify when a reply ends, fails or waits for approval while this page is hidden or the IDE window is not focused.",
+  on: "On. Shown when a reply ends, fails or waits for approval while you are away from this page.",
+  needs_permission: "Waiting for the browser's permission.",
+  blocked: "Blocked by the browser. Allow notifications for this site in the browser's site settings (the icon left of the address), then reload the page.",
+  unsupported: "This browser does not support desktop notifications.",
+};
+
+function DesktopNotificationsControl() {
+  const { desktopNotifier } = useShinyConfig();
+  const [, setRevision] = useState(0);
+  useEffect(() => desktopNotifier?.subscribe(() => setRevision((value) => value + 1)), [desktopNotifier]);
+  if (!desktopNotifier) return null;
+  const state = desktopNotifier.state();
+  return (
+    <SettingCheck
+      className="aui-desktop-notify"
+      slot="aui_desktop_notify"
+      checked={desktopNotifier.preference() && state !== "unsupported"}
+      disabled={state === "unsupported"}
+      onChange={(on) => { void desktopNotifier.setPreference(on); }}
+      label="Desktop notifications"
+      description={<span data-slot="aui_desktop_notify_state" data-state={state}>{DESKTOP_NOTIFY_HINTS[state]}</span>}
+    />
+  );
+}
+
 // Addin only: which service runs the Claude models.
 export function BackendSelect() {
   const { claudeKiro } = useShinyConfig();
@@ -503,9 +533,10 @@ function PerformancePanelLink({ onOpen }: { onOpen?: () => void }) {
   );
 }
 
-type SectionKey = "permissions" | "model" | "r" | "appearance" | "diagnostics";
+type SectionKey = "permissions" | "model" | "r" | "appearance" | "notifications" | "diagnostics";
 const SECTION_LABELS: Record<SectionKey, string> = {
-  permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance", diagnostics: "Diagnostics",
+  permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance",
+  notifications: "Notifications", diagnostics: "Diagnostics",
 };
 
 export function SidebarSettings() {
@@ -514,6 +545,7 @@ export function SidebarSettings() {
     permissionMode, thinking, composerDensity, assistantTextSize, autoStartCopilotApi,
     showClaudeEditsInRStudio, memoryMonitor, diagnosticsLogging, showPerformanceOrb,
     runROutputReview, defaultPermissionMode, modeVisibility, claudeKiro, runREnabled,
+    desktopNotifier,
   } = config;
   const inspector = useInspector();
   const [open, setOpen] = useState(false);
@@ -529,6 +561,7 @@ export function SidebarSettings() {
   if (thinking || claudeKiro?.state?.backend || autoStartCopilotApi !== undefined) sections.push("model");
   if (runREnabled !== undefined || runROutputReview || showClaudeEditsInRStudio !== undefined) sections.push("r");
   if (composerDensity !== undefined || assistantTextSize !== undefined) sections.push("appearance");
+  if (desktopNotifier) sections.push("notifications");
   if (diagnosticsLogging || showPerformanceOrb !== undefined || inspector?.available.includes("performance")) {
     sections.push("diagnostics");
   }
@@ -561,7 +594,7 @@ export function SidebarSettings() {
       assistantTextSize === undefined && autoStartCopilotApi === undefined &&
       showClaudeEditsInRStudio === undefined && memoryMonitor === undefined &&
       diagnosticsLogging === undefined && showPerformanceOrb === undefined &&
-      runROutputReview === undefined) return null;
+      runROutputReview === undefined && !desktopNotifier) return null;
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus();
@@ -661,6 +694,13 @@ export function SidebarSettings() {
                 <SettingsSection title="Appearance">
                   <ComposerDensityControl />
                   <AssistantTextSizeControl />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("notifications") && (
+              <div data-settings-key="notifications">
+                <SettingsSection title="Notifications">
+                  <DesktopNotificationsControl />
                 </SettingsSection>
               </div>
               )}
