@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.8.9055
+
+- **抽屉里的文件列表统一样式：类型方块、同一排序、修改时间、表头排序和右键菜单**（`srcjs/file-preview.ts` 的 `fileTile()` / `entryTile()`、`FileTypeTile`、`srcjs/file-list.ts`、`srcjs/file-menu.ts`、`srcjs/components/assistant-ui/file-context-menu.tsx`、`project-tab.tsx`、`R/project-tree.R`）。按已确认的原型（方案 B：20 px 方块、26 px 行、无分隔线、圆角悬停行）。
+  - 类型方块：Project 树和 Files 列表原来是 16 px 小字标签与单独的文件夹/锁图标，现在用与 Changed 卡片相同的方块（20 px）。没有动作色时按类型着色（`data-kind`，复用已有的 read/edit/web/agent/mcp/plan/shell/other 与活动条颜色，新增 PY、JS/TS、HTML、CSS、SQL、IMG、ZIP 七种；每对文字/底色 ≥ 4.5:1，测试按 WCAG 公式检查）。新标签 RMD、QMD、RDS（.rds/.RData/.rda）、PDF、ZIP（.zip/.gz/.tgz/.tar）、PKG（DESCRIPTION、NAMESPACE）、LOG；Changed 卡片保留动作色，标签一起更新（.Rmd 原来显示 R）。文件夹是琥珀色方块加文件夹图标（展开时换成打开的文件夹），凭据文件是锁图标；隐藏项与 git 忽略项方块 50 % 透明（隐藏项名称变灰，忽略项名称与时间 50 %）。
+  - 顺序：两处都是文件夹在前，再按名称（不分大小写）。Files 列表原来只按名称混排。
+  - Project 树每行右侧显示修改时间（今年 “MM-DD HH:MM”，往年 “YYYY-MM-DD”，title 为完整时间）；树宽小于约 300 px 时隐藏（容器查询）。R 端 `.project_tree_list()` 把已经在调用的 `file.info()` 里的 `mtime`（毫秒）放进条目，不多读磁盘；指向项目外的链接不带时间。
+  - Files 列表表头 Name / Size / Modified 可点击排序，再点一次反向，文件夹始终在最上面；只在页面里排序（≤ 500 项），不发请求。
+  - 右键菜单（base-ui Menu，每个插件一个实例，portal 到 `.aui-root`、fixed 定位）：Project 树行、筛选结果行、Files 列表行，以及回复里已确认的行内文件/文件夹引用。键盘：Shift+F10 或 ContextMenu 键打开，Esc 只关菜单（抽屉与放大的 Files 面板不跟着关），焦点回到原来的行。文件：Preview、Open in editor（图片不显示）、Show in Files pane、Copy path、Copy relative path（项目内为项目相对路径，项目外灰显）、Insert as @ reference（与 `@` 菜单同一格式，文件夹以 “/” 结尾）、Download（复用预览回复里的 `downloadUrl`；当前预览的文件直接用，其他文件点击时请求一次预览）。文件夹：Preview（Project 树与 Files 列表里在 Files 标签列出；项目内的行内引用照旧打开 Project 标签）、Show in Files pane、两种复制、Insert as @ reference，以及灰显的 “Download as zip · coming later”。凭据文件的 Preview / Download 灰显。Files 列表不可打开的行改用 `aria-disabled`（禁用的按钮收不到右键事件）。
+  - 不新增定时器或轮询，不多读磁盘；方块查找返回共享的冻结对象（按扩展名缓存），树的窗口化不变。bundle 增加约 43 KB（base-ui Menu）。
+- 测试：`srcjs/file-list.test.ts`（标签与类型、缓存、文件夹/锁图标、颜色对比度、排序与反向、时间格式、菜单项与能力、项目相对路径、@ 引用文本、菜单键）、`srcjs/components/assistant-ui/file-context-menu.test.tsx`（右键打开、插入引用、Shift+F10、文件夹项、Esc）、`srcjs/dir-list.test.tsx`（文件夹在前、表头排序、aria-disabled）、`srcjs/project-tree.test.ts`（mtime 解析）、`tests/testthat/test-project-tree.R`（条目带毫秒 mtime）。门禁 `tests/verify/verify_project_tab.R` 新增方块、时间（含 280 px 隐藏）、文件夹在前、右键菜单全部动作（复制、打开、Files 面板、插入、下载、凭据灰显、文件夹 Preview）、Files 表头排序；新门禁 `tests/verify/verify_file_list_perf.R` 计时 2000 项目录展开与 500 项列表渲染。
+
 # shinyAssistantUI 0.5.8.9054
 
 - **Files 标签里的图片按面板缩放，可切换 Fit / 100%**（`srcjs/image-fit.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `ImageView`）。用户报告：约 520 px 宽的面板里预览 800×300 的 PNG，图片按原尺寸显示、右侧被切。原来的写法是 grid（`grid gap-2 p-3`）→ flex（`flex items-center justify-center`）→ img（`max-w-full`）：img 是 flex 项、flex 容器又是 grid 项，两层的 `min-width: auto` 都按图片的固有宽度算最小尺寸，`max-w-full` 能否压住它取决于浏览器怎样解析这条链。在 9053 的已安装包与无头 Chromium 里实测这条链能缩到面板宽（1400 / 720 / 520 px 视口下 800×300 分别显示为 629 / 317 / 453 px），用户截图的裁切没能在这里复现；外层 `aui_inspector_body` 是 `overflow: hidden`，`aui_files_scroll` 是 `overflow: auto`。为了不再依赖这条布局链，现在按面板实测的可用宽度和可见高度算出图片的像素宽高直接写到 img 上，各层加 `min-w-0` / `min-h-0`，图片容器自己滚动。

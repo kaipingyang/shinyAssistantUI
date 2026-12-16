@@ -206,19 +206,75 @@ export function turnFileChanges(messages: readonly unknown[], messageId: string,
   return changes;
 }
 
-export type FileTile = { label: string; tone: "edit" | "read" | "other" | "agent" | "shell" };
-const TILE_LABELS: Record<string, string> = {
-  r: "R", rmd: "R", qmd: "R", py: "PY", md: "MD", csv: "CSV", tsv: "CSV", json: "{}",
-  yml: "YML", yaml: "YML", js: "JS", ts: "TS", tsx: "TS", jsx: "JS", html: "HTML", htm: "HTML",
-  css: "CSS", sql: "SQL", sh: "SH", txt: "TXT", png: "IMG", jpg: "IMG", jpeg: "IMG", gif: "IMG", svg: "IMG", webp: "IMG",
+// 0.5.8.9055: one tile for every file list (Changed card, Project tab, Files tab). With an
+// action tone (edit / read / agent / shell) the tile keeps that colour; without one the
+// colour follows the file type (`kind`, CSS `data-kind`). Folders and credential files
+// draw a glyph instead of a label. Lookups return shared frozen objects, so rows can
+// call them on every render without allocating.
+export type FileTileTone = "edit" | "read" | "other" | "agent" | "shell";
+export type FileTileKind =
+  | "r" | "rmd" | "py" | "md" | "csv" | "json" | "yml" | "js" | "html" | "css" | "sql" | "sh" | "txt"
+  | "img" | "pdf" | "rds" | "zip" | "pkg" | "file" | "dir" | "key";
+export type FileTile = { label: string; tone: FileTileTone; kind: FileTileKind };
+export type EntryTile = { kind: FileTileKind; label: string | null; icon: "folder" | "folder-open" | "lock" | null };
+const TILE_BY_EXT: Record<string, [string, FileTileKind]> = {
+  r: ["R", "r"], rmd: ["RMD", "rmd"], qmd: ["QMD", "rmd"], py: ["PY", "py"], md: ["MD", "md"],
+  csv: ["CSV", "csv"], tsv: ["CSV", "csv"], json: ["{}", "json"], yml: ["YML", "yml"], yaml: ["YML", "yml"],
+  js: ["JS", "js"], jsx: ["JS", "js"], mjs: ["JS", "js"], ts: ["TS", "js"], tsx: ["TS", "js"], mts: ["TS", "js"],
+  html: ["HTML", "html"], htm: ["HTML", "html"], css: ["CSS", "css"], sql: ["SQL", "sql"], sh: ["SH", "sh"],
+  txt: ["TXT", "txt"], log: ["LOG", "txt"],
+  png: ["IMG", "img"], jpg: ["IMG", "img"], jpeg: ["IMG", "img"], gif: ["IMG", "img"], svg: ["IMG", "img"], webp: ["IMG", "img"],
+  pdf: ["PDF", "pdf"], rds: ["RDS", "rds"], rdata: ["RDS", "rds"], rda: ["RDS", "rds"],
+  zip: ["ZIP", "zip"], gz: ["ZIP", "zip"], tgz: ["ZIP", "zip"], tar: ["ZIP", "zip"],
+};
+/** R package metadata files, matched by exact base name. */
+const PKG_FILES = new Set(["DESCRIPTION", "NAMESPACE"]);
+/**
+ * Type colours (light tint, deep label; each pair >= 4.5:1). Mirrors the `--aui-kind-*`
+ * variables in globals.css, which are the ones the page uses; kept here for the test.
+ */
+export const TILE_KIND_COLORS: Record<FileTileKind, { bg: string; fg: string }> = {
+  r: { bg: "#E6EFFC", fg: "#1D4ED8" }, rmd: { bg: "#DDEDF0", fg: "#2B6A78" }, py: { bg: "#ECF5DD", fg: "#3F6212" },
+  md: { bg: "#ECEEFE", fg: "#4338CA" }, csv: { bg: "#DEF5EE", fg: "#0F7A5C" }, json: { bg: "#F4E8FD", fg: "#8E35C9" },
+  yml: { bg: "#E1F4FB", fg: "#0B6B8F" }, js: { bg: "#FEF9C3", fg: "#854D0E" }, html: { bg: "#FFEDD5", fg: "#9A3412" },
+  css: { bg: "#E0F2FE", fg: "#075985" }, sql: { bg: "#FFE4E6", fg: "#9F1239" }, sh: { bg: "#ECEFF3", fg: "#3D4656" },
+  txt: { bg: "#EEF0F3", fg: "#5B6474" }, img: { bg: "#FCE7F3", fg: "#BE185D" }, pdf: { bg: "#FEE2E2", fg: "#B91C1C" },
+  rds: { bg: "#DBEAFE", fg: "#1D4ED8" }, zip: { bg: "#F3EADF", fg: "#7C4A1E" }, pkg: { bg: "#E6EFFC", fg: "#1D4ED8" },
+  file: { bg: "#EEF0F3", fg: "#5B6474" }, dir: { bg: "#FEF3C7", fg: "#92400E" }, key: { bg: "#FEE2E2", fg: "#B91C1C" },
 };
 export const fileExtension = (path: string): string => {
   const base = path.split(/[\\/]/).pop() ?? "";
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
 };
-export function fileTile(path: string, tone: FileTile["tone"] = "other"): FileTile {
-  return { label: TILE_LABELS[fileExtension(path)] ?? "FILE", tone };
+const typeOf = (path: string): [string, FileTileKind] => {
+  const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  if (PKG_FILES.has(base)) return ["PKG", "pkg"];
+  return TILE_BY_EXT[fileExtension(base)] ?? ["FILE", "file"];
+};
+const fileTiles = new Map<string, FileTile>();
+export function fileTile(path: string, tone: FileTileTone = "other"): FileTile {
+  const [label, kind] = typeOf(path);
+  const key = `${tone}:${label}:${kind}`;
+  let tile = fileTiles.get(key);
+  if (!tile) { tile = Object.freeze({ label, tone, kind }); fileTiles.set(key, tile); }
+  return tile;
+}
+const entryTiles = new Map<string, EntryTile>();
+const sharedEntryTile = (key: string, make: () => EntryTile): EntryTile => {
+  let tile = entryTiles.get(key);
+  if (!tile) { tile = Object.freeze(make()); entryTiles.set(key, tile); }
+  return tile;
+};
+/** The tile of a row in the Project / Files tab (no action tone: coloured by type). */
+export function entryTile(name: string, options: { dir?: boolean; open?: boolean; sensitive?: boolean } = {}): EntryTile {
+  if (options.dir) {
+    const icon = options.open ? "folder-open" : "folder";
+    return sharedEntryTile(icon, () => ({ kind: "dir", label: null, icon }));
+  }
+  if (options.sensitive) return sharedEntryTile("key", () => ({ kind: "key", label: null, icon: "lock" }));
+  const [label, kind] = typeOf(name);
+  return sharedEntryTile(`${label}:${kind}`, () => ({ kind, label, icon: null }));
 }
 export const isHtmlPath = (path: string) => ["html", "htm"].includes(fileExtension(path));
 const LANGUAGE: Record<string, string> = {

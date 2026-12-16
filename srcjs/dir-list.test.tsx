@@ -92,16 +92,38 @@ describe("FilesTab folder view", () => {
     const view = render(withConfig(<FilesTab state={dirState(listing)} setView={() => {}} openRecent={() => {}}
       openFile={openFile} openDir={openDir} />));
     const rows = [...view.container.querySelectorAll("[data-slot=aui_dir_list_row]")];
-    expect(rows.map((row) => row.getAttribute("data-name"))).toEqual(["a.txt", "B.csv", "credentials", "sub"]);
-    expect(rows[0].textContent).toContain("2 KB");
-    expect(rows[0].querySelector("time")?.getAttribute("datetime")).toBe("2026-12-14T09:30:00.000Z");
+    // 0.5.8.9055: folders first, then files by name.
+    expect(rows.map((row) => row.getAttribute("data-name"))).toEqual(["sub", "a.txt", "B.csv", "credentials"]);
+    expect(rows[1].textContent).toContain("2 KB");
+    expect(rows[1].querySelector("time")?.getAttribute("datetime")).toBe("2026-12-14T09:30:00.000Z");
     expect(view.container.querySelector("[data-slot=aui_files_tab]")?.textContent).toContain("/data/outside");
-    fireEvent.click(rows[0].querySelector("button")!);
+    fireEvent.click(rows[1].querySelector("button")!);
     expect(openFile).toHaveBeenCalledExactlyOnceWith("/data/outside/a.txt");
-    fireEvent.click(rows[3].querySelector("button")!);
+    fireEvent.click(rows[0].querySelector("button")!);
     expect(openDir).toHaveBeenCalledExactlyOnceWith("/data/outside/sub/");
-    expect((rows[2].querySelector("button") as HTMLButtonElement).disabled).toBe(true);
+    // aria-disabled (a disabled button gets no contextmenu event); a click does nothing.
+    const secret = rows[3].querySelector("button") as HTMLButtonElement;
+    expect(secret.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(secret);
+    expect(openFile).toHaveBeenCalledTimes(1);
+    expect(rows[1].querySelector("[data-slot=aui_file_tile]")?.getAttribute("data-kind")).toBe("txt");
+    expect(rows[0].querySelector("[data-slot=aui_file_tile]")?.getAttribute("data-kind")).toBe("dir");
+    expect(rows[3].querySelector("[data-slot=aui_file_tile]")?.getAttribute("data-kind")).toBe("key");
     expect(view.container.textContent).toContain("Read-only");
+  });
+  it("sorts by the clicked header; a second click reverses; folders stay on top", () => {
+    const view = render(withConfig(<FilesTab state={dirState(listing)} setView={() => {}} openRecent={() => {}} />));
+    const names = () => [...view.container.querySelectorAll("[data-slot=aui_dir_list_row]")].map((row) => row.getAttribute("data-name"));
+    const header = (key: string) => view.container.querySelector(`[data-slot=aui_dir_list_sort][data-key=${key}]`)!;
+    expect(header("name").getAttribute("aria-sort")).toBe("ascending");
+    fireEvent.click(header("name"));
+    expect(header("name").getAttribute("aria-sort")).toBe("descending");
+    expect(names()[0]).toBe("sub");
+    expect(names().slice(1)).toEqual(["credentials", "B.csv", "a.txt"]);
+    fireEvent.click(header("size"));
+    expect(header("size").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("name").getAttribute("aria-sort")).toBe("none");
+    expect(names()[0]).toBe("sub");
   });
   it("says when the list is cut, empty, loading or refused", () => {
     const cut = render(withConfig(<FilesTab state={dirState({ ...listing, total: 812, truncated: true })} setView={() => {}} openRecent={() => {}} />));

@@ -283,7 +283,8 @@ export const InspectorDrawer: FC<{
   useEffect(() => {
     if (!api.open) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) api.close();
+      // 0.5.8.9055: Esc in an open file menu closes only the menu.
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[data-slot=aui_file_menu]")) api.close();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

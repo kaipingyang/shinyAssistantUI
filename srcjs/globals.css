@@ -538,6 +538,39 @@
 .aui-root .aui-tool-tile[data-tone="agent"] { background-color: var(--aui-tile-agent-bg); color: var(--aui-tile-agent-fg); }
 .aui-root .aui-tool-tile[data-tone="mcp"]   { background-color: var(--aui-tile-mcp-bg);   color: var(--aui-tile-mcp-fg); }
 .aui-root .aui-tool-tile[data-tone="plan"]  { background-color: var(--aui-tile-plan-bg);  color: var(--aui-tile-plan-fg); }
+/* 0.5.8.9055: file tiles in the drawer lists have no action tone, so the colour
+   follows the file type (data-kind, set by FileTypeTile only when there is no
+   data-tone). Same light-ground / deep-ink family; every pair >= 4.5:1 (checked in
+   srcjs/file-list.test.ts against TILE_KIND_COLORS, which must match these values).
+   Folders use the approval amber, credential files the failed red. */
+.aui-root .aui-tool-tile[data-kind="r"] { background-color: #E6EFFC; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="rmd"] { background-color: #DDEDF0; color: #2B6A78; }
+.aui-root .aui-tool-tile[data-kind="py"] { background-color: #ECF5DD; color: #3F6212; }
+.aui-root .aui-tool-tile[data-kind="md"] { background-color: #ECEEFE; color: #4338CA; }
+.aui-root .aui-tool-tile[data-kind="csv"] { background-color: #DEF5EE; color: #0F7A5C; }
+.aui-root .aui-tool-tile[data-kind="json"] { background-color: #F4E8FD; color: #8E35C9; }
+.aui-root .aui-tool-tile[data-kind="yml"] { background-color: #E1F4FB; color: #0B6B8F; }
+.aui-root .aui-tool-tile[data-kind="js"] { background-color: #FEF9C3; color: #854D0E; }
+.aui-root .aui-tool-tile[data-kind="html"] { background-color: #FFEDD5; color: #9A3412; }
+.aui-root .aui-tool-tile[data-kind="css"] { background-color: #E0F2FE; color: #075985; }
+.aui-root .aui-tool-tile[data-kind="sql"] { background-color: #FFE4E6; color: #9F1239; }
+.aui-root .aui-tool-tile[data-kind="sh"] { background-color: #ECEFF3; color: #3D4656; }
+.aui-root .aui-tool-tile[data-kind="txt"] { background-color: #EEF0F3; color: #5B6474; }
+.aui-root .aui-tool-tile[data-kind="img"] { background-color: #FCE7F3; color: #BE185D; }
+.aui-root .aui-tool-tile[data-kind="pdf"] { background-color: #FEE2E2; color: #B91C1C; }
+.aui-root .aui-tool-tile[data-kind="rds"] { background-color: #DBEAFE; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="zip"] { background-color: #F3EADF; color: #7C4A1E; }
+.aui-root .aui-tool-tile[data-kind="pkg"] { background-color: #E6EFFC; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="file"] { background-color: #EEF0F3; color: #5B6474; }
+.aui-root .aui-tool-tile[data-kind="dir"] { background-color: #FEF3C7; color: #92400E; }
+.aui-root .aui-tool-tile[data-kind="key"] { background-color: #FEE2E2; color: #B91C1C; }
+/* The 20 px tile of the Project / Files rows (prototype option B). */
+.aui-root .aui-tool-tile.aui-tile-20 { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; letter-spacing: -0.2px; }
+.aui-root .aui-tool-tile.aui-tile-20 .aui-tool-tile-icon { width: 11px; height: 11px; }
+.aui-root .aui-tool-tile[data-dim="true"] { opacity: 0.5; }
+/* Project tree dates hide when the tree is narrower than ~300 px. */
+.aui-root .aui-project-tree { container-type: inline-size; }
+@container (max-width: 300px) { .aui-root .aui-project-mtime { display: none; } }
 .aui-root .aui-tool-tile-failed {
   position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
   background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);

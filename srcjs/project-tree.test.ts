@@ -258,10 +258,10 @@ describe("client and parsing", () => {
 
   it("parses entries and keeps only known flags", () => {
     const result = parseListResult({ ok: true, root: "/p", path: "", total: 2, nextCursor: {}, hiddenCount: 3,
-      entries: [{ name: "a", path: "a", type: "dir", link: true, evil: "<x>" }, { name: ".env", path: ".env", type: "file", sensitive: true, size: 4 }, { path: "bad" }] });
+      entries: [{ name: "a", path: "a", type: "dir", link: true, evil: "<x>" }, { name: ".env", path: ".env", type: "file", sensitive: true, size: 4, mtime: 1765000000000 }, { name: "b", path: "b", type: "file", mtime: "x" }, { path: "bad" }] });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.entries).toEqual([{ name: "a", path: "a", type: "dir", link: true }, { name: ".env", path: ".env", type: "file", sensitive: true, size: 4 }]);
+    expect(result.entries).toEqual([{ name: "a", path: "a", type: "dir", link: true }, { name: ".env", path: ".env", type: "file", sensitive: true, size: 4, mtime: 1765000000000 }, { name: "b", path: "b", type: "file" }]);
     expect(result.nextCursor).toBeNull();
     expect(parseListResult({ ok: false, error: "outside_project" })).toEqual({ ok: false, error: "outside_project", detail: undefined });
   });

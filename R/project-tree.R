@@ -2,13 +2,14 @@
 #
 # The page asks for one directory level at a time (`<id>_project_tree`, op
 # "list") or for a filename filter (op "search"). Listing reads only that level:
-# names plus one stat per entry, never file contents. Paths stay inside the
-# project root; symlinks that point outside are listed but not followed. By
-# default heavy dependency/cache directories (the same list the `@` mention index
-# skips), dot entries other than a few project files, and in git repos entries
-# ignored by .gitignore are hidden; `show_hidden = TRUE` lists everything and
-# marks ignored entries. Files that commonly hold credentials are marked with the
-# file preview's rule and are never previewed.
+# names plus one stat per entry (size and modification time), never file
+# contents. Paths stay inside the project root; symlinks that point outside are
+# listed but not followed. By default heavy dependency/cache directories (the
+# same list the `@` mention index skips), dot entries other than a few project
+# files, and in git repos entries ignored by .gitignore are hidden;
+# `show_hidden = TRUE` lists everything and marks ignored entries. Files that
+# commonly hold credentials are marked with the file preview's rule and are
+# never previewed.
 
 .project_tree_config <- function(reader, preview_reader) {
   if (is.function(reader) && is.function(preview_reader)) 1L else NULL
@@ -133,6 +134,9 @@
     i <- page[[k]]
     entry <- list(name = names[[i]], path = rel[[i]], type = if (is_dir[[i]]) "dir" else "file")
     if (!is_dir[[i]] && !broken[[i]] && !outside[[i]]) entry$size <- as.numeric(info$size[[i]])
+    # 0.5.8.9055: modification time (ms) from the same file.info() call; no extra read.
+    mtime <- as.numeric(info$mtime[[i]])
+    if (!outside[[i]] && is.finite(mtime)) entry$mtime <- round(mtime * 1000)
     if (is_link[[i]]) entry$link <- TRUE
     if (outside[[i]]) entry$outside <- TRUE
     if (broken[[i]]) entry$broken <- TRUE

@@ -32,6 +32,18 @@ test_that("one level is listed with directories first and names case-insensitive
   expect_null(out$nextCursor)
 })
 
+test_that("entries carry the modification time in ms from the same stat (0.5.8.9055)", {
+  root <- tree_project()
+  touch(root, "a.R", "sub/x.R")
+  when <- as.POSIXct("2026-03-04 05:06:07", tz = "UTC")
+  Sys.setFileTime(file.path(root, "a.R"), when)
+  Sys.setFileTime(file.path(root, "sub"), when + 60)
+  out <- lister(root, "")
+  expect_equal(entry_by_name(out, "a.R")$mtime, as.numeric(when) * 1000)
+  expect_equal(entry_by_name(out, "sub")$mtime, (as.numeric(when) + 60) * 1000)
+  expect_true(is.numeric(entry_by_name(out, "a.R")$mtime))
+})
+
 test_that("large directories come back in pages with a cursor", {
   root <- tree_project()
   dir.create(file.path(root, "big"))

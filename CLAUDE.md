@@ -213,6 +213,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   Files 按 9035 计算，Artifacts `clamp(360px, 45%, 720px)`；push 模式按根宽与侧栏实测（`drawerDefaultWidth()` / `useDrawerRow()`，聊天列 ≥ 480 px、抽屉 ≤ 60%）。
   拖动只在当前标签这一次打开有效，切标签/关闭重开/双击回默认；抽屉不写 localStorage，挂载时删旧键 `aui-panel-width:v1:inspector` / `inspector-wide`。
   push 模式宽度变化统一 180 ms 过渡（拖动与 reduced-motion 不过渡）。门禁 `verify_drawer_tab_widths.R`、`verify_panel_resize.R`。
+- **抽屉文件列表统一（0.5.8.9055，`srcjs/file-list.ts`、`srcjs/file-menu.ts`、`file-context-menu.tsx`）**：Project 树与 Files 列表用 `FileTypeTile size={20}`（无 tone 时按 `entryTile()` 的 `data-kind` 着色，颜色在 globals.css 与 `TILE_KIND_COLORS` 两处，须一致），文件夹在前按名称；树行显示 R 端 `mtime`（同一次 `file.info()`，< 300 px 容器查询隐藏）；Files 表头排序只在页面。右键菜单每插件一个 base-ui Menu（`FileMenuProvider`，行只调 `openMenu()`；Esc 由弹层 preventDefault，抽屉与放大面板见到菜单就不关）。不可打开的行用 `aria-disabled`（disabled 按钮收不到 contextmenu）。门禁 `verify_project_tab.R`、计时 `verify_file_list_perf.R`。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

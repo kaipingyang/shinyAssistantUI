@@ -13,6 +13,8 @@ export type ProjectTreeRequest = ProjectTreeScope & {
 };
 export type ProjectEntry = {
   name: string; path: string; type: "dir" | "file"; size?: number;
+  /** 0.5.8.9055: modification time, ms since the epoch (from the listing's own stat). */
+  mtime?: number;
   link?: boolean; outside?: boolean; broken?: boolean; sensitive?: boolean; hidden?: boolean; ignored?: boolean;
 };
 export type ProjectListResult =
@@ -38,6 +40,8 @@ function parseEntry(value: unknown): ProjectEntry | null {
   const entry: ProjectEntry = { name, path, type: value.type === "dir" ? "dir" : "file" };
   const size = num(value.size);
   if (size !== null) entry.size = size;
+  const mtime = num(value.mtime);
+  if (mtime !== null) entry.mtime = mtime;
   for (const flag of ["link", "outside", "broken", "sensitive", "hidden", "ignored"] as const) {
     if (value[flag] === true) entry[flag] = true;
   }

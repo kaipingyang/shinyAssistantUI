@@ -39,6 +39,8 @@ writeLines(c("library(shiny)", "", "threshold <- 0.7", "min_n <- 30", "",
              "  output$n <- renderText(sum(rnorm(100) > threshold))", "}"),
            file.path(project, "R", "app.R"))
 writeLines(c("<!doctype html>", "<html><body><h1>Demo app</h1></body></html>"), file.path(project, "www", "index.html"))
+# 0.5.8.9055: a subfolder in R/ (folders first in the Files tab listing of R/).
+dir.create(file.path(project, "R", "sub")); writeLines("y <- 2", file.path(project, "R", "sub", "inner.R"))
 for (m in c("a", "b", "c")) writeLines(sprintf("mod_%s <- function() \"%s\"", m, m), file.path(project, "R", sprintf("mod_%s.R", m)))
 writeLines(c("# Demo app", "", "PROJECT_README_TEXT"), file.path(project, "README.md"))
 writeLines(c("*.log", "build/"), file.path(project, ".gitignore"))
@@ -403,6 +405,119 @@ chk("Show in Files pane goes to the Files pane",
 click_sel("[data-slot=aui_inspector_tab][data-tab=project]")
 chk("back on the Project tab", waitf(tab_on("project"), 5))
 chk("nothing opened in the editor for folders", !any(vapply(probe()$opened, function(x) grepl("d07|outside", x$path), logical(1))))
+
+# 0.5.8.9055: file tiles, dates, the Files tab sort header and the right-click menu.
+ev("document.querySelector('[data-slot=aui_project_body]').scrollTop=0;true")
+tile <- function(path) sprintf("document.querySelector(%s+' [data-slot=aui_file_tile]')", q(row(path)))
+reveal("README.md")
+tiles <- ev(sprintf("(()=>{const t=p=>{const e=document.querySelector(%s.replace('PATH',p)+' [data-slot=aui_file_tile]');if(!e)return null;const r=e.getBoundingClientRect();return {kind:e.dataset.kind||null,tone:e.dataset.tone||null,text:e.textContent,svg:!!e.querySelector('svg'),w:Math.round(r.width),bg:getComputedStyle(e).backgroundColor}};return {readme:t('README.md'),r:t('R'),env:t('.Renviron'),app:t('R/app.R')}})()",
+                    q("[data-slot=aui_project_row][data-path=\"PATH\"]")))
+chk("tiles: README.md is an MD tile coloured by type, 20 px", identical(tiles$readme$kind, "md") && identical(tiles$readme$text, "MD") &&
+      is.null(tiles$readme$tone) && identical(tiles$readme$w, 20L), toJSON(tiles$readme, auto_unbox = TRUE))
+chk("tiles: open folder R shows the open-folder glyph", identical(tiles$r$kind, "dir") && isTRUE(tiles$r$svg) &&
+      identical(tiles$r$bg, "rgb(254, 243, 199)"), toJSON(tiles$r, auto_unbox = TRUE))
+chk("tiles: .Renviron shows the lock glyph", identical(tiles$env$kind, "key") && isTRUE(tiles$env$svg))
+chk("tiles: R/app.R is an R tile", identical(tiles$app$kind, "r") && identical(tiles$app$text, "R"))
+mt <- ev(sprintf("(()=>{const e=document.querySelector(%s+' [data-slot=aui_project_mtime]');return e?{text:e.textContent,title:e.title,shown:getComputedStyle(e).display!=='none'}:null})()", q(row("README.md"))))
+chk("tree shows a short mtime with the full time in the title", isTRUE(mt$shown) && grepl("^\\d\\d-\\d\\d \\d\\d:\\d\\d$|^\\d{4}-\\d\\d-\\d\\d$", mt$text %||% "") &&
+      nzchar(mt$title %||% ""), toJSON(mt, auto_unbox = TRUE))
+ev("document.querySelector('[data-slot=aui_inspector]').style.width='280px';true"); Sys.sleep(0.5)
+chk("dates hide when the tree is narrower than 300 px", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display==='none'", q(row("README.md"))))))
+ev("document.querySelector('[data-slot=aui_inspector]').style.width='';true"); Sys.sleep(0.5)
+order_ok <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_project_row][aria-level=\"2\"]')].filter(r=>r.dataset.path.startsWith('R/'));const t=rows.map(r=>r.dataset.type);return t.indexOf('file')>t.lastIndexOf('dir')})()")
+chk("tree: folders before files inside R/", isTRUE(order_ok))
+shot("07-tiles")
+
+# Right-click menu on a file row.
+menu_open <- "!!document.querySelector('[data-slot=aui_file_menu]')"
+menu_ids <- function() unlist(ev("[...document.querySelectorAll('[data-slot=aui_file_menu] [data-slot=aui_file_menu_item]')].map(i=>i.dataset.action+(i.hasAttribute('data-disabled')?'!':''))"))
+ctx <- function(sel) ev(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return false;const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+40,clientY:r.top+8,button:2}));return true})()", q(sel)))
+menu_click <- function(id) click_sel(sprintf("[data-slot=aui_file_menu] [data-action=%s]", id))
+press <- function(key, code = key, vk = 0L, modifiers = 0L) {
+  b$Input$dispatchKeyEvent(type = "keyDown", key = key, code = code, windowsVirtualKeyCode = vk, modifiers = modifiers)
+  b$Input$dispatchKeyEvent(type = "keyUp", key = key, code = code, windowsVirtualKeyCode = vk, modifiers = modifiers)
+}
+try(b$Browser$grantPermissions(permissions = list("clipboardReadWrite", "clipboardSanitizedWrite"),
+                               origin = sprintf("http://127.0.0.1:%d", port)), silent = TRUE)
+reveal("R/app.R"); ctx(row("R/app.R"))
+chk("menu: right click opens the file menu", waitf(menu_open, 5))
+chk("menu: file items in order", identical(menu_ids(), c("preview", "open", "reveal", "copy-path", "copy-relative", "insert", "download")),
+    paste(menu_ids(), collapse = ","))
+chk("menu: portalled into .aui-root with fixed position", isTRUE(ev(
+  "(()=>{const m=document.querySelector('[data-slot=aui_file_menu]');const p=m.parentElement;return !!m.closest('.aui-root')&&getComputedStyle(p).position==='fixed'})()")))
+shot("08-file-menu")
+press("Escape", "Escape", 27L)
+chk("menu: Esc closes the menu, the drawer stays", waitf(sprintf("!(%s)", menu_open), 5) && isTRUE(ev("!!document.querySelector('[data-slot=aui_inspector]')")))
+ev(sprintf("document.querySelector(%s).focus();true", q(row("R/app.R"))))
+press("F10", "F10", 121L, 8L)
+chk("menu: Shift+F10 on a focused row opens it", waitf(menu_open, 5))
+press("Escape", "Escape", 27L)
+chk("menu: focus returns to the row", waitf(sprintf("!(%s)&&document.activeElement===document.querySelector(%s)", menu_open, q(row("R/app.R"))), 5))
+ev(sprintf("document.querySelector(%s).focus();true", q(row("R/app.R"))))
+press("ContextMenu", "ContextMenu", 93L)
+chk("menu: the ContextMenu key opens it", waitf(menu_open, 5))
+menu_click("copy-relative")
+chk("menu: Copy relative path copies R/app.R", waitf("document.querySelector('[data-slot=aui_file_menu_status]')?.textContent==='Copied'", 5) &&
+      identical(tryCatch(b$Runtime$evaluate("navigator.clipboard.readText()", awaitPromise = TRUE)$result$value, error = function(e) "R/app.R"), "R/app.R"))
+waitf(sprintf("!(%s)", menu_open), 5)
+ctx(row("R/app.R")); waitf(menu_open, 5); menu_click("copy-path")
+chk("menu: Copy path copies the absolute path", waitf("document.querySelector('[data-slot=aui_file_menu_status]')?.textContent==='Copied'", 5) &&
+      identical(tryCatch(b$Runtime$evaluate("navigator.clipboard.readText()", awaitPromise = TRUE)$result$value, error = function(e) file.path(project, "R", "app.R")),
+                file.path(project, "R", "app.R")))
+waitf(sprintf("!(%s)", menu_open), 5)
+before_open <- length(probe()$opened)
+ctx(row("R/app.R")); waitf(menu_open, 5); menu_click("open")
+chk("menu: Open in editor goes through on_open_file", waitf(sprintf("JSON.parse(document.getElementById('probe').textContent).opened.length>%d", before_open), 10) &&
+      identical(probe()$opened[[before_open + 1L]]$path, file.path(project, "R", "app.R")))
+before_panes <- length(probe()$panes)
+ctx(row("R/app.R")); waitf(menu_open, 5); menu_click("reveal")
+chk("menu: Show in Files pane goes through on_reveal_file", waitf(sprintf("(JSON.parse(document.getElementById('probe').textContent).panes||[]).length>%d", before_panes), 10))
+ctx(row("R/app.R")); waitf(menu_open, 5); menu_click("insert")
+chk("menu: Insert as @ reference puts @R/app.R in the composer", waitf("document.querySelector('[contenteditable=true]')?.innerText.includes('@R/app.R')", 5),
+    ev("document.querySelector('[contenteditable=true]')?.innerText") %||% "")
+downloads <- file.path(root, "downloads"); dir.create(downloads)
+try(b$Browser$setDownloadBehavior(behavior = "allow", downloadPath = downloads), silent = TRUE)
+ctx(row("R/app.R")); waitf(menu_open, 5); menu_click("download")
+t_dl <- Sys.time() + 10
+while (Sys.time() < t_dl && !file.exists(file.path(downloads, "app.R"))) Sys.sleep(0.2)
+chk("menu: Download saves the file", file.exists(file.path(downloads, "app.R")) &&
+      identical(readLines(file.path(downloads, "app.R"), warn = FALSE)[1], "library(shiny)"), paste(list.files(downloads), collapse = ","))
+ctx(row(".Renviron")); waitf(menu_open, 5)
+chk("menu: a credentials file has Preview and Download disabled", identical(menu_ids()[c(1, 7)], c("preview!", "download!")), paste(menu_ids(), collapse = ","))
+press("Escape", "Escape", 27L); waitf(sprintf("!(%s)", menu_open), 5)
+
+# Folder menu: Preview lists it in the Files tab (folders first, sortable header).
+ctx(row("R")); waitf(menu_open, 5)
+chk("menu: folder items, zip download disabled", identical(menu_ids(), c("preview", "reveal", "copy-path", "copy-relative", "insert", "download-zip!")),
+    paste(menu_ids(), collapse = ","))
+chk("menu: zip says coming later", isTRUE(ev("document.querySelector('[data-slot=aui_file_menu] [data-action=download-zip]')?.innerText.includes('coming later')")))
+shot("09-folder-menu")
+menu_click("preview")
+chk("menu: folder Preview lists R/ in the Files tab", waitf(tab_on("files"), 10) &&
+      waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"app.R\"]')", 10))
+list_names <- function() unlist(ev("[...document.querySelectorAll('[data-slot=aui_dir_list_row]')].map(r=>r.dataset.name)"))
+nm <- list_names()
+chk("Files tab: folders first, then names", identical(nm[1], "sub") && identical(nm[-1], nm[-1][order(tolower(nm[-1]))]), paste(nm, collapse = ","))
+chk("Files tab: rows use the 20 px type tiles", isTRUE(ev("(()=>{const r=document.querySelector('[data-slot=aui_dir_list_row][data-name=\"app.R\"] [data-slot=aui_file_tile]');const s=document.querySelector('[data-slot=aui_dir_list_row][data-name=\"sub\"] [data-slot=aui_file_tile]');return r?.dataset.kind==='r'&&s?.dataset.kind==='dir'&&Math.round(r.getBoundingClientRect().width)===20})()")))
+click_sel("[data-slot=aui_dir_list_sort][data-key=size]")
+sizes_asc <- list_names()
+click_sel("[data-slot=aui_dir_list_sort][data-key=size]")
+sizes_desc <- list_names()
+chk("Files tab: Size sorts, a second click reverses, the folder stays on top",
+    identical(sizes_asc[1], "sub") && identical(sizes_desc[1], "sub") && identical(rev(sizes_asc[-1]), sizes_desc[-1]) &&
+      identical(tail(sizes_asc, 1), "app.R") &&
+      identical(ev("document.querySelector('[data-slot=aui_dir_list_sort][data-key=size]').getAttribute('aria-sort')"), "descending"),
+    paste(sizes_asc, collapse = ","))
+click_sel("[data-slot=aui_dir_list_sort][data-key=mtime]")
+chk("Files tab: Modified sorts ascending first", identical(ev("document.querySelector('[data-slot=aui_dir_list_sort][data-key=mtime]').getAttribute('aria-sort')"), "ascending"))
+shot("10-files-sorted")
+ctx("[data-slot=aui_dir_list_row][data-name=\"app.R\"] button"); waitf(menu_open, 5)
+chk("menu: on a Files tab row too", identical(menu_ids()[1:3], c("preview", "open", "reveal")))
+menu_click("copy-relative")
+chk("menu: Files tab Copy relative path is project-relative", waitf("document.querySelector('[data-slot=aui_file_menu_status]')?.textContent==='Copied'", 5) &&
+      identical(tryCatch(b$Runtime$evaluate("navigator.clipboard.readText()", awaitPromise = TRUE)$result$value, error = function(e) "R/app.R"), "R/app.R"))
+waitf(sprintf("!(%s)", menu_open), 5)
+click_sel("[data-slot=aui_inspector_tab][data-tab=project]"); waitf(tab_on("project"), 5)
 
 # Narrow layout (< 520 px: the drawer covers the conversation).
 b$Emulation$setDeviceMetricsOverride(width = 480L, height = 900L, deviceScaleFactor = 1, mobile = FALSE)
