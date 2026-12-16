@@ -36,6 +36,7 @@ import {
   type CsvPageResult, type CsvPagerState,
 } from "@/csv-preview";
 import { stopViewportFollowing } from "@/viewport-bottom";
+import { imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size } from "@/image-fit";
 
 export type { FilePreviewView } from "@/file-preview";
 export type FilePreviewOpenOptions = { view?: FilePreviewView; change?: FileChange; line?: number };
@@ -756,19 +757,72 @@ MarkdownView.displayName = "MarkdownView";
 
 const CHECKER = "repeating-conic-gradient(#eef0f3 0% 25%, #fff 0% 50%) 0 0 / 16px 16px";
 
+// 0.5.8.9054: the image is sized in pixels from the room in the panel (see
+// image-fit.ts) instead of `max-w-full` on an img inside flex and grid items, so a
+// wide image can never push past the panel. Fit scales down only (width and visible
+// height); a click on the image or the toolbar button switches to 100%, where the
+// frame scrolls and the panel keeps its width.
 const ImageView: FC<{ path: string; uri: string; bytes?: number }> = ({ path, uri, bytes }) => {
-  const [size, setSize] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const metaRef = useRef<HTMLDivElement>(null);
+  const [natural, setNatural] = useState<Size | null>(null);
+  const [box, setBox] = useState<Size | null>(null);
+  const [zoom, setZoom] = useState<ImageZoom>("fit");
+  const svg = useMemo(() => svgSizeFromDataUri(uri), [uri]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const frame = frameRef.current;
+    if (!root || !frame) return undefined;
+    const measure = () => {
+      const rs = getComputedStyle(root);
+      const fs = getComputedStyle(frame);
+      const px = (value: string) => parseFloat(value) || 0;
+      const framePadX = px(fs.paddingLeft) + px(fs.paddingRight);
+      const frameChromeY = px(fs.paddingTop) + px(fs.paddingBottom) + px(fs.borderTopWidth) + px(fs.borderBottomWidth);
+      // The frame stretches to the panel's width; its clientWidth leaves out the border
+      // (and a scrollbar, which only the 100% view has).
+      const width = frame.clientWidth - framePadX;
+      const height = root.clientHeight - px(rs.paddingTop) - px(rs.paddingBottom) - px(rs.rowGap)
+        - (metaRef.current?.offsetHeight ?? 0) - frameChromeY;
+      if (width <= 0 || height <= 0) return; // hidden (another tab or view)
+      setBox((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+  const layout = natural && box ? imageLayout(natural, box, zoom, svg) : null;
+  const canToggle = !!layout?.canToggle;
+  const toggle = () => setZoom((value) => toggleImageZoom(value, canToggle));
+  const shown = layout?.zoom ?? "fit";
   return (
-    <div data-slot="aui_files_image" className="grid gap-2 p-3">
-      <div className="border-border flex items-center justify-center rounded-md border p-2" style={{ background: CHECKER }}>
+    <div ref={rootRef} data-slot="aui_files_image" data-zoom={shown}
+      data-scale={layout?.scale != null ? String(layout.scale) : undefined}
+      className="flex h-full min-h-0 min-w-0 flex-col gap-2 p-3">
+      <div ref={frameRef} data-slot="aui_files_image_frame"
+        className="border-border min-h-0 min-w-0 shrink overflow-auto rounded-md border p-2" style={{ background: CHECKER }}>
         {/* SVG too is shown only through img, so its scripts never run. */}
-        <img src={uri} alt={fileBaseName(path)} className="max-w-full object-contain"
-          onLoad={(event) => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight} px`)} />
+        <img src={uri} alt={fileBaseName(path)} draggable={false}
+          className={cn("mx-auto block max-w-none", canToggle && (shown === "fit" ? "cursor-zoom-in" : "cursor-zoom-out"))}
+          // Until the size is known, the CSS limit keeps a first frame inside the panel.
+          style={layout ? { width: layout.width, height: layout.height } : { maxWidth: "100%", height: "auto" }}
+          onClick={canToggle ? toggle : undefined}
+          onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
       </div>
-      <div className="text-muted-foreground flex flex-wrap gap-3 text-xs tabular-nums">
-        {size && <span>{size}</span>}
+      <div ref={metaRef} className="text-muted-foreground flex shrink-0 flex-wrap items-center gap-3 text-xs tabular-nums">
+        {natural && <span data-slot="aui_files_image_size">{imageSizeLabel(natural, layout, svg)}</span>}
         <span>{fileExtension(path).toUpperCase() || "Image"}</span>
         {bytes != null && <span>{formatBytes(bytes)}</span>}
+        {canToggle && (
+          <button type="button" data-slot="aui_files_image_zoom" data-zoom={shown} onClick={toggle}
+            title={shown === "fit" ? "Show at original size" : "Fit to the panel"}
+            className="border-border hover:border-[var(--aui-link-color)] ms-auto rounded-md border px-1.5 py-px text-xs">
+            {shown === "fit" ? "100%" : "Fit"}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1279,7 +1333,7 @@ export const FilesTab: FC<{
   } else if (view === "changes" && current.change) {
     content = <DiffLines change={current.change} />;
   } else if (view === "rendered" && result.kind === "image" && result.dataUri) {
-    content = <ImageView path={current.path} uri={result.dataUri} bytes={result.bytes} />;
+    content = <ImageView key={current.path} path={current.path} uri={result.dataUri} bytes={result.bytes} />;
   } else if (view === "rendered" && result.kind === "text" && result.render === "markdown") {
     content = <MarkdownView content={result.content ?? ""} />;
   } else if (view === "rendered" && result.kind === "text" && result.render === "csv" && result.table) {

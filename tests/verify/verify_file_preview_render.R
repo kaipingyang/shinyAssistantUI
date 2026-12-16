@@ -47,6 +47,17 @@ png_file <- file.path(project, "output", "figures", "km_overall.png")
 grDevices::png(png_file, width = 160, height = 100); graphics::par(mar = c(0, 0, 0, 0)); graphics::plot.new(); graphics::rect(0, 0, 0.5, 1, col = "steelblue"); invisible(grDevices::dev.off())
 svg_file <- file.path(project, "output", "figures", "logo.svg")
 writeLines('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#36c"/><script>parent.postMessage("AUI_SVG_SCRIPT_RAN","*")</script></svg>', svg_file)
+# 0.5.8.9054: fit / 100% sizing (a wide, a tall and a small PNG; an SVG without a size).
+fit_png <- function(name, w, h) {
+  f <- file.path(project, "output", "figures", name)
+  grDevices::png(f, width = w, height = h); graphics::par(mar = c(0, 0, 0, 0)); graphics::plot.new()
+  graphics::rect(0, 0, 1, 1, col = "tomato"); invisible(grDevices::dev.off()); f
+}
+fit_images <- list(wide = list(path = fit_png("wide_1600x300.png", 1600, 300), w = 1600, h = 300),
+                   tall = list(path = fit_png("tall_300x1600.png", 300, 1600), w = 300, h = 1600),
+                   small = list(path = fit_png("small_40x40.png", 40, 40), w = 40, h = 40))
+nosize_svg <- file.path(project, "output", "figures", "nosize.svg")
+writeLines('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" fill="#36c"/></svg>', nosize_svg)
 csv_file <- file.path(project, "output", "diff", "adlb_value_diff.csv")
 csv_rows <- sprintf("SUBJ-%05d,ALT,%d.0,%d.0,note %d", 1:80000, 1:80000, 1:80000, 1:80000)
 csv_rows[[150]] <- 'SUBJ-00150,ALT,150.0,150.0,"line A\nline B"'
@@ -315,6 +326,87 @@ chk("open the SVG", preview(svg_file))
 chk("SVG shows only through img", waitf(sprintf("(()=>{const i=document.querySelector('%s [data-slot=aui_files_image] img');return !!i&&i.src.startsWith('data:image/svg+xml;base64,')&&i.naturalWidth===40&&!document.querySelector('%s [data-slot=aui_files_body] svg:not([aria-hidden])')})()", FT, FT), 10))
 Sys.sleep(0.5)
 chk("the SVG's script did not run", !("AUI_SVG_SCRIPT_RAN" %in% unlist(ev("window.__msgs"))))
+# 0.5.8.9054: fit / 100% at two drawer widths (push mode, dragged edge).
+DR <- "document.querySelector('[data-slot=aui_inspector]')"
+mouse <- function(type, x, y, buttons = 0L)
+  b$Input$dispatchMouseEvent(type = type, x = x, y = y, button = if (type == "mouseMoved") (if (buttons) "left" else "none") else "left", buttons = buttons, clickCount = 1L)
+drawer_w <- function() ev(sprintf("%s?.getBoundingClientRect().width??0", DR))
+set_drawer <- function(target) {
+  for (attempt in 1:3) {
+    p <- unlist(ev("(()=>{const e=document.querySelector('[data-slot=aui_inspector_resizer]');if(!e)return null;const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()"))
+    if (is.null(p)) return(FALSE)
+    dx <- drawer_w() - target
+    if (abs(dx) <= 1) return(TRUE)
+    mouse("mouseMoved", p[1], p[2]); mouse("mousePressed", p[1], p[2], buttons = 1L)
+    for (i in 1:8) { mouse("mouseMoved", p[1] + dx * i / 8, p[2], buttons = 1L); Sys.sleep(0.03) }
+    mouse("mouseReleased", p[1] + dx, p[2]); Sys.sleep(0.5)
+  }
+  abs(drawer_w() - target) <= 1
+}
+IMG <- sprintf("%s [data-slot=aui_files_image]", FT)
+measure_img <- function() ev(sprintf("(()=>{const v=document.querySelector('%s');const i=v?.querySelector('img'),f=v?.querySelector('[data-slot=aui_files_image_frame]'),s=document.querySelector('%s [data-slot=aui_files_scroll]'),t=document.querySelector('%s');if(!i||!f||!s)return null;const r=i.getBoundingClientRect(),q=s.getBoundingClientRect(),p=t.getBoundingClientRect(),d=document.documentElement;return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height,nw:i.naturalWidth,nh:i.naturalHeight,sl:q.left,st:q.top,sr:q.right,sb:q.bottom,pl:p.left,pr:p.right,fsw:f.scrollWidth,fcw:f.clientWidth,fsh:f.scrollHeight,fch:f.clientHeight,ssw:s.scrollWidth,scw:s.clientWidth,dsw:d.scrollWidth,dcw:d.clientWidth,zoom:v.dataset.zoom,label:v.querySelector('[data-slot=aui_files_image_size]')?.innerText||'',button:!!v.querySelector('[data-slot=aui_files_image_zoom]'),drawer:%s.getBoundingClientRect().width}})()", IMG, FT, FT, DR))
+inside <- function(m) isTRUE(m$l >= m$sl - 0.5 && m$r <= m$sr + 0.5 && m$t >= m$st - 0.5 && m$b <= m$sb + 0.5 && m$l >= m$pl - 0.5 && m$r <= m$pr + 0.5)
+same_ratio <- function(m) isTRUE(abs(m$w * m$nh - m$h * m$nw) <= max(m$nw, m$nh) * 1.01)
+fmt_img <- function(m) if (is.null(m)) "no image" else sprintf("drawer %.0f, img %.1f x %.1f (own %d x %d) at [%.0f,%.0f]-[%.0f,%.0f], view [%.0f,%.0f]-[%.0f,%.0f], '%s'",
+  m$drawer, m$w, m$h, m$nw, m$nh, m$l, m$t, m$r, m$b, m$sl, m$st, m$sr, m$sb, m$label)
+fit_log <- character()
+page_flat <- function(m) isTRUE(m$dsw == m$dcw && m$ssw == m$scw)
+for (width in c(420, 600)) for (name in names(fit_images)) {
+  im <- fit_images[[name]]
+  tag <- sprintf("%d px, %s %dx%d", width, name, im$w, im$h)
+  ok <- preview(im$path) && waitf(sprintf("document.querySelector('%s img')?.naturalWidth===%d", IMG, im$w), 10) && set_drawer(width) &&
+    waitf(sprintf("!!document.querySelector('%s')?.dataset.zoom", IMG), 5)
+  Sys.sleep(0.4)
+  m <- measure_img()
+  chk(sprintf("%s: open at drawer width", tag), ok && isTRUE(abs(m$drawer - width) <= 1), fmt_img(m))
+  fit_log <- c(fit_log, sprintf("[fit] %s fit: %s", tag, fmt_img(m)))
+  chk(sprintf("%s: fit keeps the image inside the panel", tag), inside(m), fmt_img(m))
+  chk(sprintf("%s: fit keeps the aspect ratio", tag), same_ratio(m), fmt_img(m))
+  chk(sprintf("%s: page and panel do not scroll sideways", tag), page_flat(m), sprintf("doc %s/%s, panel %s/%s", m$dsw, m$dcw, m$ssw, m$scw))
+  if (name == "small") {
+    chk(sprintf("%s: small image is not enlarged", tag), isTRUE(m$w == 40 && m$h == 40), fmt_img(m))
+    chk(sprintf("%s: no 100%% button, size line says 100%%", tag), !isTRUE(m$button) && identical(m$label, "40 × 40 px · 100%"), m$label)
+    next
+  }
+  pct <- sub(".* · ([0-9]+)%$", "\\1", m$label)
+  chk(sprintf("%s: size line shows the scale", tag), grepl(sprintf("^%d × %d px · [0-9]+%%$", im$w, im$h), m$label) &&
+        abs(as.numeric(pct) - 100 * m$w / im$w) <= 1.5, m$label)
+  # Wide image: click the image; tall image: the toolbar button.
+  via <- if (name == "wide") sprintf("%s img", IMG) else sprintf("%s [data-slot=aui_files_image_zoom]", IMG)
+  chk(sprintf("%s: switch to 100%% (%s)", tag, if (name == "wide") "click the image" else "toolbar button"),
+      click_sel(via) && waitf(sprintf("document.querySelector('%s')?.dataset.zoom==='actual'", IMG), 5))
+  Sys.sleep(0.3)
+  a <- measure_img()
+  fit_log <- c(fit_log, sprintf("[fit] %s 100%%: %s", tag, fmt_img(a)))
+  chk(sprintf("%s: 100%% is the original size", tag), isTRUE(a$w == im$w && a$h == im$h) && grepl("· 100%$", a$label), fmt_img(a))
+  scrolls <- if (name == "wide") isTRUE(a$fsw > a$fcw) else isTRUE(a$fsh > a$fch)
+  chk(sprintf("%s: 100%% scrolls inside the frame", tag), scrolls, sprintf("frame %s/%s x %s/%s", a$fsw, a$fcw, a$fsh, a$fch))
+  chk(sprintf("%s: 100%% does not widen the page or panel", tag), page_flat(a), sprintf("doc %s/%s, panel %s/%s", a$dsw, a$dcw, a$ssw, a$scw))
+  chk(sprintf("%s: back to fit", tag), click_sel(sprintf("%s [data-slot=aui_files_image_zoom]", IMG)) &&
+        waitf(sprintf("document.querySelector('%s')?.dataset.zoom==='fit'", IMG), 5) && inside(measure_img()))
+}
+cat(fit_log, sep = "\n")
+# Expanded: the same rules over the addin root.
+chk("expanded: open the wide image", preview(fit_images$wide$path) && waitf(sprintf("document.querySelector('%s img')?.naturalWidth===1600", IMG), 10))
+chk("expanded: expand", click_sel(sprintf("%s [data-slot=aui_files_expand]", FT)) && waitf(sprintf("document.querySelector('%s')?.dataset.expanded==='true'", FT), 5))
+Sys.sleep(0.5)
+e <- measure_img()
+chk("expanded: fit inside, ratio kept", inside(e) && same_ratio(e) && isTRUE(e$w > 900), fmt_img(e))
+chk("expanded: 100% by clicking the image", click_sel(sprintf("%s img", IMG)) && waitf(sprintf("document.querySelector('%s')?.dataset.zoom==='actual'", IMG), 5))
+Sys.sleep(0.3)
+e2 <- measure_img()
+chk("expanded: 100% scrolls in the frame, page flat", isTRUE(e2$w == 1600 && e2$fsw > e2$fcw) && page_flat(e2), fmt_img(e2))
+cat(sprintf("[fit] expanded fit: %s\n[fit] expanded 100%%: %s\n", fmt_img(e), fmt_img(e2)))
+key("Escape", "Escape", 27L)
+chk("expanded: Esc closes", waitf(sprintf("!document.querySelector('%s')?.dataset.expanded", FT), 5))
+# SVG without a size: the panel width, no switch.
+chk("open the SVG without a size", preview(nosize_svg) && waitf(sprintf("!!document.querySelector('%s')?.dataset.zoom", IMG), 10))
+Sys.sleep(0.4)
+sv <- ev(sprintf("(()=>{const v=document.querySelector('%s'),i=v.querySelector('img'),f=v.querySelector('[data-slot=aui_files_image_frame]'),cs=getComputedStyle(f);const inner=f.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);return {w:i.getBoundingClientRect().width,h:i.getBoundingClientRect().height,inner:inner,label:v.querySelector('[data-slot=aui_files_image_size]')?.innerText,button:!!v.querySelector('[data-slot=aui_files_image_zoom]')}})()", IMG))
+chk("SVG without a size fills the panel width (viewBox ratio)", isTRUE(abs(sv$w - sv$inner) <= 1 && abs(sv$h - sv$w / 2) <= 1),
+    sprintf("img %.1f x %.1f, room %.1f", sv$w %||% NA, sv$h %||% NA, sv$inner %||% NA))
+chk("SVG without a size: no 100% button, says so", !isTRUE(sv$button) && identical(sv$label, "No fixed size · fits the panel width"), sv$label %||% "")
+shot("04b-image-fit")
 chk("no iframe left after leaving the HTML files", isTRUE(ev(sprintf("!%s", frame_js))))
 
 # Files over 2 MB: source head + Open in RStudio, never rendered.

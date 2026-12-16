@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9054
+
+- **Files 标签里的图片按面板缩放，可切换 Fit / 100%**（`srcjs/image-fit.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `ImageView`）。用户报告：约 520 px 宽的面板里预览 800×300 的 PNG，图片按原尺寸显示、右侧被切。原来的写法是 grid（`grid gap-2 p-3`）→ flex（`flex items-center justify-center`）→ img（`max-w-full`）：img 是 flex 项、flex 容器又是 grid 项，两层的 `min-width: auto` 都按图片的固有宽度算最小尺寸，`max-w-full` 能否压住它取决于浏览器怎样解析这条链。在 9053 的已安装包与无头 Chromium 里实测这条链能缩到面板宽（1400 / 720 / 520 px 视口下 800×300 分别显示为 629 / 317 / 453 px），用户截图的裁切没能在这里复现；外层 `aui_inspector_body` 是 `overflow: hidden`，`aui_files_scroll` 是 `overflow: auto`。为了不再依赖这条布局链，现在按面板实测的可用宽度和可见高度算出图片的像素宽高直接写到 img 上，各层加 `min-w-0` / `min-h-0`，图片容器自己滚动。
+  - Fit（默认）：等比缩小到面板宽度，太高时以抽屉可见高度为上限；只缩小不放大，小图保持原尺寸。
+  - 100%：点图片或尺寸行右侧的 “100%” / “Fit” 按钮切换；原始大小时在图片框内滚动，面板与页面宽度不变。放大（expand）模式同样适用。小图（Fit 与 100% 相同）不显示按钮。切换另一个文件回到 Fit。
+  - 尺寸行显示当前比例，例如 “800 × 300 px · 65%”（缩小时不会四舍五入成 100% 或 0%）。
+  - SVG：读取根标签的 `width` / `height` / `viewBox`（只看数据 URI 开头 4 KB）；有固定尺寸时与位图相同；没有固定尺寸（无 width/height 或用百分比）时按面板宽度、viewBox 比例显示（过高同样缩小），不能切换，尺寸行写 “No fixed size · fits the panel width”。SVG 仍只经 img 显示。
+- 测试：`srcjs/image-fit.test.ts`（缩放比例、宽图/高图/小图、切换、百分比取整、SVG 尺寸解析与无尺寸 SVG）。门禁 `tests/verify/verify_file_preview_render.R` 新增 1600×300、300×1600、40×40 三张图在抽屉 420 / 600 px 下的检查（Fit 时 img 的 getBoundingClientRect 完全在面板内、比例不变、小图不放大；100% 时为原始尺寸、图片框可滚动、页面与面板 scrollWidth 等于 clientWidth）、放大模式与无尺寸 SVG。
+
 # shinyAssistantUI 0.5.8.9053
 
 - **打开会话时的预热不再卡住主循环**（`R/handlers.R` 的 `warmup` 属性、`R/server.R` 的预热泵）。用户 Job 的墙钟 Rprof（9.36 s，0.02 s 采样）显示：预热经 `get_client()`（未传 `async`）→ `.claude_connect_with_resume_policy()` → `connect_new_client(async = FALSE)` → SDK 的同步 `client$connect()`，占 8.48 s（90.6 %），`--resume` 大会话时页面停 4–13 s。Plan 143 只把前台发送改成了 `connect_async()`。现在预热也用 `get_client(async = TRUE)`：连接中返回 promise（属性 `cancel`），连上后再发模型列表（`on_commands`）并启动 idle；已连接或同步的假 client 照旧直接返回。预热泵等 promise 结束（成功或失败）后才清掉 warming 指示、处理下一个，同一时间只有一个预热。
