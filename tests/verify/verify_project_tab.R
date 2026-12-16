@@ -487,7 +487,9 @@ mt_shown <- function() isTRUE(ev(sprintf("getComputedStyle(document.querySelecto
 body_w <- function() ev("Math.round(document.querySelector('[data-slot=aui_project_body]').getBoundingClientRect().width)")
 chk("dates hidden at the default drawer width (320 px)", !mt_shown(), sprintf("body %s px", body_w() %||% NA))
 # The tree's scroll body is measured; widen/narrow it directly (the drawer keeps its own width).
-ev("document.querySelector('[data-slot=aui_project_body]').style.width='360px';true"); Sys.sleep(0.5)
+# The threshold is on the viewport's clientWidth (without its scrollbar), so give it 360 px inside.
+ev("(()=>{const e=document.querySelector('[data-slot=aui_project_body]');e.style.width=(360+e.offsetWidth-e.clientWidth)+'px';return true})()"); Sys.sleep(0.5)
+cat("PROJECT_DATES viewport at 360:", ev("document.querySelector('[data-slot=aui_project_body]').clientWidth") %||% NA, "\n")
 mt <- ev(sprintf("(()=>{const e=document.querySelector(%s+' [data-slot=aui_project_mtime]');return e?{text:e.textContent,title:e.title,shown:getComputedStyle(e).display!=='none'}:null})()", q(row("README.md"))))
 chk("at 360 px the tree shows a short mtime with the full time in the title", isTRUE(mt$shown) && grepl("^\\d\\d-\\d\\d \\d\\d:\\d\\d$|^\\d{4}-\\d\\d-\\d\\d$", mt$text %||% "") &&
       nzchar(mt$title %||% ""), toJSON(mt, auto_unbox = TRUE))
