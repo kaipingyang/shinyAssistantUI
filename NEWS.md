@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9053
+
+- **打开会话时的预热不再卡住主循环**（`R/handlers.R` 的 `warmup` 属性、`R/server.R` 的预热泵）。用户 Job 的墙钟 Rprof（9.36 s，0.02 s 采样）显示：预热经 `get_client()`（未传 `async`）→ `.claude_connect_with_resume_policy()` → `connect_new_client(async = FALSE)` → SDK 的同步 `client$connect()`，占 8.48 s（90.6 %），`--resume` 大会话时页面停 4–13 s。Plan 143 只把前台发送改成了 `connect_async()`。现在预热也用 `get_client(async = TRUE)`：连接中返回 promise（属性 `cancel`），连上后再发模型列表（`on_commands`）并启动 idle；已连接或同步的假 client 照旧直接返回。预热泵等 promise 结束（成功或失败）后才清掉 warming 指示、处理下一个，同一时间只有一个预热。
+  - 预热未完成时发送：复用同一个正在初始化的连接（`pending_connections`），不起第二个 CLI。发送参与后（`warmup_inflight` 记录被标为 joined），取消预热不会关闭这条连接；发送先开始连接时，之后的预热只等待、不能取消它。
+  - 取消：打开另一个会话（`load_session` 的 threadId 不同）、归档/删除该会话、页面关闭（session teardown）都会取消还在连接的预热，经 Plan 143 的 `pending$cancel()` 结束初始化中的 CLI，之后的发送重新冷启动。预热失败只清掉状态，不影响之后的发送。
+  - 没有新增 `later` 轮询，没有嵌套 `later::run_now()`；真实 SDK 的能力检查（`.new_claude_client()`）仍要求 `connect_async()`。
+- 会话列表扫描（9042 的分步扫描）在同一 Rprof 里约 0.74 s，分成两段连续 0.30 s 与 0.44 s（每步预算 0.25 s）。超出来自两处不可中断的单元：每个项目目录先对全部转录 `file.info()` 取 stamp（约 0.2 s），以及启动 `git worktree list` 子进程（这台机器约 0.1 s，注释估计 10–30 ms）。预算检查本身生效；本版未改，记在这里。
+- 测试：`tests/testthat/test-claude-warmup-async.R`（延迟初始化的假 client：预热返回 promise 且不调用同步 `connect()`、连接期间心跳最大间隔 < 0.3 s、预热中发送复用同一连接、发送在先时预热不能取消、取消后重新冷启动、预热失败不影响发送；预热泵等 promise、打开另一会话取消、teardown 取消）。门禁 `tests/verify/verify_main_loop_nonblocking.R` 新增 `warmup_resume_cli_init_8s`（假 CLI `fixtures/claude_slow_init.py`，initialize 延迟 8 s，带存储的 session id 走 `--resume`）：9052 心跳最大间隔 8.285 s，9053 为 0.270 s。
+
 # shinyAssistantUI 0.5.8.9052
 
 - **收起 “Tool ×N” 时，组里的卡片全部收起**（`srcjs/tool-ui/tool-card-frame.tsx`）。用户报告：同一轮里两条失败的 Bash 合并成 “Bash ×2 · 2 failed”，后面还有一条 Bash 在运行时点开第一张卡片、再收起这一组，两张卡片没有收进组里，而是平铺在组标题下面。根因不是分组重算：组的 key（首个成员的 toolCallId）在流式更新和回合结束后的历史同步中都不变，子卡片的展开状态也不影响隐藏。收起时只隐藏没有 `data-tool-attention` 的卡片，而 Plan 205 让运行中、失败、已审批的卡片都带这个标记，所以失败的两张一直露在外面（9051 上回合结束后也是如此）；同样，ask 模式下已批准的 Bash、组里正在运行的那条也收不起来。现在只有等待审批的卡片带标记、收起时仍显示；运行状态与失败数照旧显示在组标题上（转圈、“N failed”、红点）。9056 的 `defaultOpen` 结果不并入组的规则不变。

@@ -365,7 +365,10 @@
 #' @param allow_warmup Logical (default `TRUE`); allow per-thread cold-start
 #'   warmup of the handler. Warmups are deduplicated, limited to one at a time,
 #'   deferred while any foreground run is active or queued, and cancelled when
-#'   the Shiny session ends. The backend connect itself may still be synchronous.
+#'   the Shiny session ends. A `warmup` may return a promise (with an optional
+#'   `cancel` attribute); the next warmup starts after it settles, and opening
+#'   another conversation or ending the session calls `cancel`.
+#'   [make_claude_handler()] connects asynchronously.
 #' @param max_concurrent_runs Positive integer global limit for runs in different
 #'   threads (default `1`, clamped to `8`). The requested limit is honored only
 #'   when `handler` explicitly declares
@@ -2274,6 +2277,11 @@ assistantUIServer <- function(id, handler,
   warmup_closed <- FALSE
   warmup_timer <- NULL
   warmup_yield_timer <- NULL
+  # 0.5.8.9053: a handler warmup may return a promise (Claude connects the CLI
+  # with connect_async). The pump waits for it before the next warmup; its
+  # "cancel" attribute stops the connection on cancel_warmup() and teardown.
+  warmup_cancel <- NULL
+  warmup_serial <- 0L
 
   schedule_warmup_pump <- NULL
   pump_warmups <- NULL
@@ -2330,30 +2338,46 @@ assistantUIServer <- function(id, handler,
         schedule_warmup_pump(0.05)
         return(invisible(NULL))
       }
-      succeeded <- tryCatch(
-        {
-          .call_compatible_callback(.warmup_fn, list(
-            thread_id = thread_id,
-            project = project,
-            on_commands = cbs$on_commands
-          ))
-          TRUE
-        },
-        interrupt = function(e) FALSE,
-        error = function(e) FALSE
+      warmup_serial <<- warmup_serial + 1L
+      serial <- warmup_serial
+      settle <- function(succeeded) {
+        # A cancelled or torn-down warmup was already settled by its canceller.
+        if (!identical(warmup_serial, serial) || !identical(warmup_current_thread, thread_id)) {
+          return(invisible(NULL))
+        }
+        warmup_cancel <<- NULL
+        tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
+        warmup_active <<- FALSE
+        warmup_current_thread <<- NULL
+        if (isTRUE(succeeded)) {
+          assign(thread_id, "warmed", envir = warmup_states)
+        } else if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
+          rm(list = thread_id, envir = warmup_states)
+        }
+        if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
+          rm(list = thread_id, envir = warmup_projects)
+        }
+        schedule_warmup_pump()
+        invisible(NULL)
+      }
+      result <- tryCatch(
+        .call_compatible_callback(.warmup_fn, list(
+          thread_id = thread_id,
+          project = project,
+          on_commands = cbs$on_commands
+        )),
+        interrupt = function(e) e,
+        error = function(e) e
       )
-      tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
-      warmup_active <<- FALSE
-      warmup_current_thread <<- NULL
-      if (isTRUE(succeeded)) {
-        assign(thread_id, "warmed", envir = warmup_states)
-      } else if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
-        rm(list = thread_id, envir = warmup_states)
-      }
-      if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
-        rm(list = thread_id, envir = warmup_projects)
-      }
-      schedule_warmup_pump()
+      if (inherits(result, "condition")) return(settle(FALSE))
+      if (!inherits(result, "promise")) return(settle(TRUE))
+      cancel <- attr(result, "cancel", exact = TRUE)
+      warmup_cancel <<- if (is.function(cancel)) cancel else function() invisible(FALSE)
+      promises::then(
+        result,
+        function(value) settle(TRUE),
+        function(error) settle(FALSE)
+      )
       invisible(NULL)
     }, 0.05)
     invisible(TRUE)
@@ -2387,11 +2411,17 @@ assistantUIServer <- function(id, handler,
       warmup_timer()
       warmup_timer <<- NULL
     }
-    if (identical(warmup_current_thread, thread_id) && is.function(warmup_yield_timer)) {
-      warmup_yield_timer()
+    if (identical(warmup_current_thread, thread_id) &&
+        (is.function(warmup_yield_timer) || is.function(warmup_cancel))) {
+      if (is.function(warmup_yield_timer)) warmup_yield_timer()
       warmup_yield_timer <<- NULL
+      cancel <- warmup_cancel
+      warmup_cancel <<- NULL
+      # The serial bump makes the promise's later settle a no-op.
+      warmup_serial <<- warmup_serial + 1L
       warmup_active <<- FALSE
       warmup_current_thread <<- NULL
+      if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
       tryCatch(make_callbacks(thread_id)$on_warming(FALSE), error = function(e) NULL)
     }
     if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
@@ -2425,6 +2455,12 @@ assistantUIServer <- function(id, handler,
         !nzchar(trimws(msg$text %||% "")) &&
         length(msg$attachments %||% list()) == 0) return()
 
+    # 0.5.8.9053: opening another conversation stops a warmup still connecting
+    # (unless a send joined it); the user left that thread.
+    if (is_initial_history && !is.null(warmup_current_thread) &&
+        !identical(warmup_current_thread, msg$threadId)) {
+      cancel_warmup(warmup_current_thread)
+    }
     if (is_history_request && !is.null(on_session_load)) {
       if (is.function(handler_attach_ui_owner)) {
         history_callbacks <- make_callbacks(msg$threadId, NULL, msg$project)
@@ -2675,6 +2711,12 @@ assistantUIServer <- function(id, handler,
     }
     warmup_timer <<- NULL
     warmup_yield_timer <<- NULL
+    if (is.function(warmup_cancel)) {
+      cancel <- warmup_cancel
+      warmup_cancel <<- NULL
+      warmup_serial <<- warmup_serial + 1L
+      tryCatch(cancel(), error = function(error) NULL)
+    }
     kept_threads <- character()
     if (keep_runs_on_disconnect) {
       # Plan 203: hand running replies over instead of cancelling them.

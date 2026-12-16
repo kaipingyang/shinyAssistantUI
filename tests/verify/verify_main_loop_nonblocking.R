@@ -17,6 +17,8 @@
 # 0.5.8.9044 adds reconcile_after_8MB_append_<size> (worker extension).
 # 0.5.8.9048 adds git_branch_slow_git_10s (a git child that sleeps 10 s) and
 # stall_log_names_blocking_call (a 3 s blocking call lands in <log>.stall).
+# 0.5.8.9053 adds warmup_resume_cli_init_8s (fake CLI answers initialize after
+# AUI_SLOW_INIT_SECS, default 8; needs python3 and AUI_SOURCE_ROOT).
 # Optional: AUI_GATE_SIZES="80,150" (MB), AUI_GATE_ONLY=<regex of scenario names>.
 `%||%` <- function(a, b) if (is.null(a)) b else a
 lib <- Sys.getenv("AUI_GATE_LIB")
@@ -440,6 +442,58 @@ if (exists(".aui_stall_configure", envir = ns, inherits = FALSE)) {
   cat(sprintf("%s,%s,%.3f,%.3f,%s\n", label, "stall_log_names_blocking_call", 0, 0,
               if (ok) "ok" else "missing"), file = csv, append = TRUE)
   if (!ok) results[["stall_log_names_blocking_call"]] <- list(gap = 0, error = "stall log missing")
+}
+
+# ── 0.5.8.9053: warmup resumes a session whose CLI takes 8 s to initialize ────
+# Before 9053 the warmup called the SDK's blocking connect(); the whole
+# initialize wait ran on the main loop. The fake CLI answers initialize after
+# AUI_SLOW_INIT_SECS (8) and runs no tools.
+source_root <- Sys.getenv("AUI_SOURCE_ROOT", ".")
+slow_cli_src <- file.path(source_root, "tests", "verify", "fixtures", "claude_slow_init.py")
+if (file.exists(slow_cli_src) && nzchar(Sys.which("python3"))) {
+  slow_init <- as.numeric(Sys.getenv("AUI_SLOW_INIT_SECS", "8"))
+  Sys.setenv(AUI_SLOW_INIT_SECS = format(slow_init))
+  slow_cli <- file.path(home, "slow-cli", "claude")
+  dir.create(dirname(slow_cli), showWarnings = FALSE)
+  stopifnot(file.copy(slow_cli_src, slow_cli, overwrite = TRUE))
+  Sys.chmod(slow_cli, "0755")
+  warm_project <- file.path(home, "work", "warmup")
+  dir.create(warm_project, recursive = TRUE, showWarnings = FALSE)
+  warm_map <- file.path(home, "warmup-session-map.rds")
+  warm_sid <- "55555555-5555-4555-8555-555555555555"
+  ns$.update_claude_session_map(warm_map, "thread-warm", warm_sid)
+  warm_handler <- shinyAssistantUI::make_claude_handler(
+    options = ClaudeAgentSDK::ClaudeAgentOptions(
+      cwd = warm_project, cli_path = slow_cli, permission_mode = "default",
+      permission_prompt_tool_name = "stdio", include_partial_messages = TRUE
+    ),
+    session_map_path = warm_map,
+    memory_guard_config = list(enabled = FALSE)
+  )
+  measure("warmup_resume_cli_init_8s", function(st) {
+    st$commands <- 0L
+    value <- attr(warm_handler, "warmup")(
+      "thread-warm", project = warm_project,
+      on_commands = function(...) st$commands <- st$commands + 1L
+    )
+    st$returned <- TRUE
+    st$async <- inherits(value, "promise")
+    if (isTRUE(st$async)) {
+      promises::then(value, function(v) st$settled <- "ok",
+                     function(e) st$settled <- paste("failed", conditionMessage(e)))
+    } else {
+      st$settled <- "ok"
+    }
+    invisible(NULL)
+  }, done = function(st) !is.null(st$settled), timeout = slow_init + 30,
+  note = function(st) sprintf("async=%s settled=%s commands=%d", isTRUE(st$async),
+                              st$settled %||% "no", st$commands %||% 0L))
+  if (!is.null(results[["warmup_resume_cli_init_8s"]]) &&
+      is.null(results[["warmup_resume_cli_init_8s"]]$error) &&
+      !identical(attr(warm_handler, "performance_snapshot")()$coordinators, 1L)) {
+    results[["warmup_resume_cli_init_8s"]]$error <- "warm client missing"
+  }
+  attr(warm_handler, "cleanup")()
 }
 
 gaps <- vapply(results, `[[`, numeric(1), "gap")

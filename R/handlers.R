@@ -4184,6 +4184,10 @@ make_claude_handler <- function(options       = NULL,
 
   clients <- list()
   pending_connections <- list()
+  # 0.5.8.9053: one record per thread while its warmup connects (see the
+  # "warmup" attribute). Any other get_client() call for that thread marks it
+  # joined, so cancelling the warmup never closes a CLI that a send now uses.
+  warmup_inflight <- list()
   connection_generations <- list()
   # /reload-skills 已确认的 SID 若重连失败，后续 turn 只能继续恢复该
   # SID；不得落入通用历史会话的 fresh fallback。
@@ -5493,7 +5497,9 @@ make_claude_handler <- function(options       = NULL,
   }
 
   get_client <- function(thread_id, project = NULL, async = FALSE,
-                         is_cancelled = function() FALSE) {
+                         is_cancelled = function() FALSE, warmup_record = NULL) {
+    inflight <- warmup_inflight[[thread_id]]
+    if (!is.null(inflight) && !identical(inflight, warmup_record)) inflight$joined <- TRUE
     generation <- connection_generations[[thread_id]] %||% 0L
     connection_cancelled <- function() {
       isTRUE(is_cancelled()) ||
@@ -7679,21 +7685,61 @@ make_claude_handler <- function(options       = NULL,
     context_view = list(version = 1L)
   )
   # 预热:提前 get_client(连接 CLI 子进程并缓存),使该线程首条消息不再冷启动。
+  # 0.5.8.9053: the CLI connects asynchronously (connect_async), so a large
+  # --resume no longer blocks the main loop for seconds. Returns a promise while
+  # connecting (attr "cancel" stops it unless a send has joined the connection)
+  # or NULL when the client was already connected or the fake client is
+  # synchronous. A send during warmup reuses the pending connection.
   attr(handler_fn, "warmup") <- function(thread_id, project = NULL, on_commands = NULL) {
     if (!memory_guard_admits("warmup")) {
       stop(memory_guard_block_message("warmup"), call. = FALSE)
     }
-    client <- get_client(thread_id, project)
-    # 0.5.8.9019: a prewarmed client is connected, so the picker can show the
-    # CLI's models before the first message.
-    if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
-      commands_discovered[[thread_id]] <<- TRUE
-      tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
+    record <- new.env(parent = emptyenv())
+    record$joined <- FALSE
+    record$cancelled <- FALSE
+    finish <- function(client) {
+      # 0.5.8.9019: a prewarmed client is connected, so the picker can show the
+      # CLI's models before the first message.
+      if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
+        commands_discovered[[thread_id]] <<- TRUE
+        tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
+      }
+      coordinator_for(thread_id, client, project)$coordinator$start_idle(
+        .claude_idle_start_delay_seconds()
+      )
+      invisible(NULL)
     }
-    coordinator_for(thread_id, client, project)$coordinator$start_idle(
-      .claude_idle_start_delay_seconds()
+    release <- function() {
+      if (identical(warmup_inflight[[thread_id]], record)) warmup_inflight[[thread_id]] <<- NULL
+    }
+    # A send already connecting owns that connection; the warmup only waits.
+    record$joined <- !is.null(pending_connections[[thread_id]])
+    warmup_inflight[[thread_id]] <<- record
+    client <- tryCatch(
+      get_client(thread_id, project, async = TRUE,
+                 is_cancelled = function() isTRUE(record$cancelled) && !isTRUE(record$joined),
+                 warmup_record = record),
+      error = function(e) { release(); stop(e) }
     )
-    invisible(NULL)
+    if (!inherits(client, "promise")) {
+      release()
+      return(finish(client))
+    }
+    result <- promises::then(
+      client,
+      function(value) { release(); finish(value) },
+      function(error) { release(); stop(error) }
+    )
+    attr(result, "cancel") <- function() {
+      if (isTRUE(record$joined) || isTRUE(record$cancelled)) return(invisible(FALSE))
+      # Keep the record until the promise settles: a send arriving now still
+      # marks it joined, and the connected check then keeps the client.
+      record$cancelled <- TRUE
+      pending <- pending_connections[[thread_id]]
+      if (!is.null(pending) && is.function(pending$cancel)) pending$cancel()
+      invisible(TRUE)
+    }
+    result
   }
   attr(handler_fn, "record_tool_metadata") <- function(
       tool_call_id, tool_name, annotations, thread_id = NULL, project = NULL) {

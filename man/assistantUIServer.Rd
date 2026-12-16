@@ -450,7 +450,10 @@ only when the backend is reliably available at load.}
 \item{allow_warmup}{Logical (default \code{TRUE}); allow per-thread cold-start
 warmup of the handler. Warmups are deduplicated, limited to one at a time,
 deferred while any foreground run is active or queued, and cancelled when
-the Shiny session ends. The backend connect itself may still be synchronous.}
+the Shiny session ends. A \code{warmup} may return a promise (with an optional
+\code{cancel} attribute); the next warmup starts after it settles, and opening
+another conversation or ending the session calls \code{cancel}.
+\code{\link[=make_claude_handler]{make_claude_handler()}} connects asynchronously.}
 
 \item{max_concurrent_runs}{Positive integer global limit for runs in different
 threads (default \code{1}, clamped to \code{8}). The requested limit is honored only
