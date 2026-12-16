@@ -273,6 +273,8 @@ test_that("Background Job memory guard exposes the addin monitor without diagnos
     expect_true(launch_addon$writerStartup %in% c("pending", "started", "off", "failed", "busy"))
     expect_null(attr(server_args$handler, "ui_addons")$settings)
     expect_null(attr(server_args$handler, "ui_addons")$performanceOrb)
+    # Plan 214: desktop notifications are offered by every addin backend.
+    expect_identical(attr(server_args$handler, "ui_addons")$desktopNotify, list(version = 1L))
     expect_named(sent[[1L]]$message$sample, c(
       "state", "pssBytes", "rssBytes", "treeRssBytes", "treeProcessCount",
       "cgroupCurrentBytes", "cgroupMaxBytes",

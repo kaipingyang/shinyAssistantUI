@@ -1,3 +1,15 @@
+# shinyAssistantUI 0.5.8.9056
+
+- **桌面通知（可选，默认关）**（`srcjs/desktop-notify.ts`、`srcjs/runtime.ts`、`srcjs/components/assistant-ui/settings-controls.tsx`，addon `desktopNotify`，Plan 214）。Settings 新增 “Notifications → Desktop notifications”。勾选时在这次点击里调用 `Notification.requestPermission()`；下方一行显示状态：on、等待浏览器权限、被浏览器阻止（说明在网站设置里允许通知后重载页面）、浏览器不支持（复选框禁用）。
+  - 何时发：回复结束、出错、出现审批卡，且页面隐藏（`document.visibilityState === "hidden"`）或 IDE 窗口没有焦点（同源时看 `window.top.document.hasFocus()`，否则看本页）。在 RStudio 里切到 Console 等别的窗格不算离开，IDE 顶层窗口仍有焦点。用户点 Stop 的回复不发。
+  - 内容：标题是对话标题，没有标题时用 agent 名（`ui_capabilities.agent_label`，不写死 “Claude”）；正文是回复的第一行（≤ 120 字，去掉 `**`、`` ` `` 等标记），或 “Waiting for your approval: <工具>”，或 “Error: <错误第一行>”。`tag` 为 `aui:<对话>:<done|error|approval>`，同一对话的同类通知替换旧的而不是堆叠。点通知：聚焦窗口（含同源顶层窗口）、切到该对话、关闭通知。
+  - 页面离开期间结束的回复（Viewer 被清空、重载）：发起回复的页面在 localStorage `aui-notify-runs:v1:<inputId>` 记下对话与 run id（结束时删掉），`pagehide` 时把自己的记录标为离开；下一个收到该对话完整历史（`load-thread` 或主动推送的历史）且回复已不在运行（无 `custom.stillRunning`）的页面补发一次并删除记录，再次刷新不会重复；页面可见时只删除不发。超过一天的记录忽略。重开时回复仍在后台跑（Plan 207）走正常的结束通知。
+  - 多个页面：结束、出错与审批事件只发给发起回复的页面，其他页面收不到；补发记录只被消费一次；tag 兜底去重。
+  - 偏好存在本浏览器（localStorage `aui-desktop-notify:v1`），不进服务端设置文件：通知权限本身按浏览器授予；而且设置文件 v2 要求字段列表完全一致，加字段会让共用 `~/.shinyassistantui` 的旧版本（稳定库/Dev 库）把文件判为损坏。公开的 `assistantUIServer()` 应用没有这个 addon，不显示该设置。
+  - 性能：不新增定时器或轮询，只挂在已有的结束/错误/工具调用/历史事件上；偏好关时每个入口立即返回，不读写存储、不访问 `Notification`。回复正文在 `messagesMap` 提交后的 effect 里读取（无待发项时为空操作）。
+  - iframe：无头 Chrome 实测同源 iframe（含 `sandbox="allow-scripts allow-same-origin"`）与顶层窗口共享通知权限，能直接构造通知；所以优先用本页的 `Notification`，本页没有时才用同源 `window.top.Notification`。无头 Chrome 没有权限提示框（未授权时 `requestPermission()` 直接返回 denied），门禁用 CDP `Browser.grantPermissions` 授权；真实 RStudio Viewer 里的提示框未在真实 IDE 里验证。
+- 测试：`srcjs/desktop-notify.test.ts`（addon、偏好读写、Notification 来源、状态映射、离开判断（隐藏、顶层焦点、跨源）、第一行截断、标题/正文/tag、偏好关时零写入、只发一次、可见不发、Stop 不发、错误与审批、无权限不发、点击、开启时请求权限、拒绝为 blocked、离开补发与不重复、超过一天的记录、构造函数抛错）、`srcjs/runtime.desktop-notify.test.tsx`（运行时接线：结束正文取已提交的文字、审批、错误、可见/偏好关/无 addon 不发）、`settings-controls.test.tsx`（设置项）、`tests/testthat/test-contract-notify-inputs.R`（Claude 与 Kiro：审批卡带工具名、错误信息非空）、`test-addin.R` / `test-kiro-addin.R`（两种后端都声明 addon）。新门禁 `tests/verify/verify_desktop_notify.R`（假 CLI `fixtures/claude_desktop_notify.py`）。
+
 # shinyAssistantUI 0.5.8.9055
 
 - **抽屉里的文件列表统一样式：类型方块、同一排序、修改时间、表头排序和右键菜单**（`srcjs/file-preview.ts` 的 `fileTile()` / `entryTile()`、`FileTypeTile`、`srcjs/file-list.ts`、`srcjs/file-menu.ts`、`srcjs/components/assistant-ui/file-context-menu.tsx`、`project-tab.tsx`、`R/project-tree.R`）。按已确认的原型（方案 B：20 px 方块、26 px 行、无分隔线、圆角悬停行）。
