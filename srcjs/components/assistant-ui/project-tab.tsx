@@ -19,6 +19,9 @@ import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { formatTreeTime, fullTime } from "@/file-list";
 
 export const PROJECT_ROW_HEIGHT = 26;
+/** Below this tree width the row dates are hidden (a width read by the viewport's observer,
+ *  not a CSS container query: a size container on the 2000-row tree cost layout time). */
+export const DATES_MIN_WIDTH = 300;
 const INDENT = 14;
 
 const ERROR_TEXT: Record<string, string> = {
@@ -172,11 +175,12 @@ const SearchResults: FC<{ root: string | null; state: NonNullable<ReturnType<Pro
 
 function useViewport() {
   const ref = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 600 });
+  // 0.5.8.9055: `width` (the same observer) hides the row dates below DATES_MIN_WIDTH.
+  const [view, setView] = useState({ top: 0, height: 600, width: 1000 });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
-    const update = () => setView({ top: element.scrollTop, height: element.clientHeight || 600 });
+    const update = () => setView({ top: element.scrollTop, height: element.clientHeight || 600, width: element.clientWidth || 1000 });
     update();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(update);
@@ -185,7 +189,7 @@ function useViewport() {
   }, []);
   const onScroll = useCallback(() => {
     const element = ref.current;
-    if (element) setView({ top: element.scrollTop, height: element.clientHeight || 600 });
+    if (element) setView((previous) => ({ ...previous, top: element.scrollTop, height: element.clientHeight || 600 }));
   }, []);
   return { ref, view, onScroll };
 }
@@ -273,7 +277,7 @@ export const ProjectTab: FC<{
           <SearchResults root={root} state={state.search!} onPreview={onPreview} />
         ) : (
           <div role="tree" aria-label="Project files" data-slot="aui_project_tree" data-rows={rows.length}
-            className="aui-project-tree"
+            data-narrow={view.width < DATES_MIN_WIDTH ? "true" : undefined}
             style={{ height: rows.length * PROJECT_ROW_HEIGHT, position: "relative" }}>
             <div style={{ position: "absolute", insetInline: 0, top: range.start * PROJECT_ROW_HEIGHT }}>
               {rows.slice(range.start, range.end).map((row) => row.kind === "entry"

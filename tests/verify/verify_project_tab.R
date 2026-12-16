@@ -421,10 +421,11 @@ chk("tiles: R/app.R is an R tile", identical(tiles$app$kind, "r") && identical(t
 mt <- ev(sprintf("(()=>{const e=document.querySelector(%s+' [data-slot=aui_project_mtime]');return e?{text:e.textContent,title:e.title,shown:getComputedStyle(e).display!=='none'}:null})()", q(row("README.md"))))
 chk("tree shows a short mtime with the full time in the title", isTRUE(mt$shown) && grepl("^\\d\\d-\\d\\d \\d\\d:\\d\\d$|^\\d{4}-\\d\\d-\\d\\d$", mt$text %||% "") &&
       nzchar(mt$title %||% ""), toJSON(mt, auto_unbox = TRUE))
-# The container is the tree itself; narrow it directly (the drawer keeps its own width).
-ev("document.querySelector('[data-slot=aui_project_tree]').style.width='280px';true"); Sys.sleep(0.5)
+# The tree's scroll body is measured; narrow it directly (the drawer keeps its own width).
+ev("document.querySelector('[data-slot=aui_project_body]').style.width='280px';true"); Sys.sleep(0.5)
 chk("dates hide when the tree is narrower than 300 px", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display==='none'", q(row("README.md"))))))
-ev("document.querySelector('[data-slot=aui_project_tree]').style.width='';true"); Sys.sleep(0.5)
+ev("document.querySelector('[data-slot=aui_project_body]').style.width='';true"); Sys.sleep(0.5)
+chk("dates come back at the default width", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display!=='none'", q(row("README.md"))))))
 order_ok <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_project_row][aria-level=\"2\"]')].filter(r=>r.dataset.path.startsWith('R/'));const t=rows.map(r=>r.dataset.type);return t.indexOf('file')>t.lastIndexOf('dir')})()")
 chk("tree: folders before files inside R/", isTRUE(order_ok))
 shot("07-tiles")
