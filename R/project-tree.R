@@ -2,13 +2,14 @@
 #
 # The page asks for one directory level at a time (`<id>_project_tree`, op
 # "list") or for a filename filter (op "search"). Listing reads only that level:
-# names plus one stat per entry, never file contents. Paths stay inside the
-# project root; symlinks that point outside are listed but not followed. By
-# default heavy dependency/cache directories (the same list the `@` mention index
-# skips), dot entries other than a few project files, and in git repos entries
-# ignored by .gitignore are hidden; `show_hidden = TRUE` lists everything and
-# marks ignored entries. Files that commonly hold credentials are marked with the
-# file preview's rule and are never previewed.
+# names plus one stat per entry (size and modification time), never file
+# contents. Paths stay inside the project root; symlinks that point outside are
+# listed but not followed. By default heavy dependency/cache directories (the
+# same list the `@` mention index skips), dot entries other than a few project
+# files, and in git repos entries ignored by .gitignore are hidden;
+# `show_hidden = TRUE` lists everything and marks ignored entries. Files that
+# commonly hold credentials are marked with the file preview's rule and are
+# never previewed.
 
 .project_tree_config <- function(reader, preview_reader) {
   if (is.function(reader) && is.function(preview_reader)) 1L else NULL
@@ -141,8 +142,14 @@
     if (ignored[[i]]) entry$ignored <- TRUE
     entry
   })
+  # 0.5.8.9055: modification times (ms) from the same file.info() call, no extra read.
+  # One numeric vector parallel to `entries` (null where unknown, e.g. links outside the
+  # project): a field per entry made the JSON of a 2000-entry page ~40% slower.
+  mtimes <- round(as.numeric(info$mtime[page]) * 1000)
+  mtimes[outside[page] | !is.finite(mtimes)] <- NA_real_
   next_offset <- offset + length(page)
-  list(ok = TRUE, root = root, path = path, entries = entries, total = total, offset = offset,
+  list(ok = TRUE, root = root, path = path, entries = entries, mtimes = I(mtimes),
+       total = total, offset = offset,
        nextCursor = if (next_offset < total) next_offset else NULL,
        hiddenCount = hidden_count, gitFiltered = !is.null(git_ignored))
 }

@@ -13,6 +13,8 @@ export type ProjectTreeRequest = ProjectTreeScope & {
 };
 export type ProjectEntry = {
   name: string; path: string; type: "dir" | "file"; size?: number;
+  /** 0.5.8.9055: modification time, ms since the epoch (the reply's `mtimes`, same stat as the listing). */
+  mtime?: number;
   link?: boolean; outside?: boolean; broken?: boolean; sensitive?: boolean; hidden?: boolean; ignored?: boolean;
 };
 export type ProjectListResult =
@@ -48,7 +50,14 @@ export function parseListResult(data: unknown): ProjectListResult {
   if (!record(data) || data.ok !== true || typeof data.root !== "string") {
     return { ok: false, error: (record(data) && str(data.error)) || "list_failed", detail: (record(data) && str(data.detail)) || undefined };
   }
-  const entries = list(data.entries).map(parseEntry).filter((e): e is ProjectEntry => e !== null);
+  // 0.5.8.9055: `mtimes` is one array parallel to `entries` (null where unknown).
+  const mtimes = list(data.mtimes);
+  const entries = list(data.entries).map((raw, index) => {
+    const entry = parseEntry(raw);
+    const mtime = num(mtimes[index]);
+    if (entry && mtime !== null) entry.mtime = mtime;
+    return entry;
+  }).filter((e): e is ProjectEntry => e !== null);
   return {
     ok: true, root: data.root, path: str(data.path) ?? "", entries,
     total: num(data.total) ?? entries.length, offset: num(data.offset) ?? 0,

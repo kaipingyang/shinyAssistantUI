@@ -41,6 +41,7 @@ import {
 } from "./inspector";
 import { FilePreviewContext, FilesTab, useFilePreviewStore, type FilePreviewOpenOptions } from "./components/assistant-ui/file-preview-ui";
 import { ProjectTab } from "./components/assistant-ui/project-tab";
+import { FileMenuProvider, type FileMenuActions } from "./components/assistant-ui/file-context-menu";
 import { createProjectTreeStore, dirsToRefresh } from "./project-tree";
 import { turnFileChanges } from "./file-preview";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
@@ -183,6 +184,32 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   const showProjectDir = useCallback((projectPath: string) => {
     if (projectTree.reveal(projectScopeRef.current, projectPath)) openInspectorTab("project");
   }, [projectTree, openInspectorTab]);
+  // 0.5.8.9055: the shared right-click menu for file and folder rows / references.
+  const openFileInEditor = rt.fileOpeningEnabled ? rt.openFile : undefined;
+  const revealInFilesPane = rt.fileRevealEnabled ? rt.revealFile : undefined;
+  const downloadFile = filePreview.download;
+  const composerRef = useRef(rt.runtime);
+  composerRef.current = rt.runtime;
+  const fileMenuActions = useMemo<FileMenuActions>(() => ({
+    preview: rt.filePreviewEnabled ? (target, source) => {
+      if (target.kind === "file") { filePreviewApi.open(target.path); return; }
+      // A folder: a reference in the project unfolds the Project tab (as its click does);
+      // otherwise the Files tab lists it.
+      if (source === "inline" && target.projectPath !== undefined && rt.projectTreeEnabled) showProjectDir(target.projectPath);
+      else filePreviewApi.openDir?.(target.path);
+    } : undefined,
+    canPreviewDir: (target, source) => !!filePreviewApi.openDir ||
+      (source === "inline" && target.projectPath !== undefined && rt.projectTreeEnabled),
+    open: openFileInEditor ? (path) => { void openFileInEditor(path); } : undefined,
+    reveal: revealInFilesPane,
+    insert: (text) => {
+      const composer = composerRef.current.thread.composer;
+      const current = composer.getState().text ?? "";
+      composer.setText(`${current}${current && !/\s$/.test(current) ? " " : ""}${text} `);
+      rootRef.current?.querySelector<HTMLElement>("[contenteditable=true]")?.focus();
+    },
+    download: rt.filePreviewEnabled ? downloadFile : undefined,
+  }), [rt.filePreviewEnabled, rt.projectTreeEnabled, filePreviewApi, showProjectDir, openFileInEditor, revealInFilesPane, downloadFile]);
   // A different conversation starts with an empty Files tab.
   useEffect(() => { resetFilePreview(); }, [rt.currentThreadId, resetFilePreview]);
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
@@ -420,6 +447,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
         <MessageJumpContext.Provider value={jumpStore}>
         <InspectorProvider value={inspector}>
         <FilePreviewContext.Provider value={filePreviewApi}>
+        <FileMenuProvider actions={fileMenuActions} container={rootRef}>
         <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
           <ConnectionLostBanner recovery={connection} />
@@ -494,6 +522,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />
         </div>
+        </FileMenuProvider>
         </FilePreviewContext.Provider>
         </InspectorProvider>
         </MessageJumpContext.Provider>

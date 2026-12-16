@@ -32,6 +32,24 @@ test_that("one level is listed with directories first and names case-insensitive
   expect_null(out$nextCursor)
 })
 
+test_that("listings carry the modification times in ms from the same stat (0.5.8.9055)", {
+  root <- tree_project()
+  touch(root, "a.R", "sub/x.R")
+  when <- as.POSIXct("2026-03-04 05:06:07", tz = "UTC")
+  Sys.setFileTime(file.path(root, "a.R"), when)
+  Sys.setFileTime(file.path(root, "sub"), when + 60)
+  out <- lister(root, "")
+  # One vector parallel to `entries` (cheap to serialise); entries keep their shape.
+  expect_length(out$mtimes, length(out$entries))
+  expect_equal(out$mtimes[[match("a.R", entry_names(out))]], as.numeric(when) * 1000)
+  expect_equal(out$mtimes[[match("sub", entry_names(out))]], (as.numeric(when) + 60) * 1000)
+  expect_null(entry_by_name(out, "a.R")$mtime)
+  json <- jsonlite::fromJSON(as.character(shiny:::toJSON(out)), simplifyVector = FALSE)
+  expect_length(json$mtimes, 2L)
+  one <- lister(root, "sub")
+  expect_length(jsonlite::fromJSON(as.character(shiny:::toJSON(one)), simplifyVector = FALSE)$mtimes, 1L)
+})
+
 test_that("large directories come back in pages with a cursor", {
   root <- tree_project()
   dir.create(file.path(root, "big"))

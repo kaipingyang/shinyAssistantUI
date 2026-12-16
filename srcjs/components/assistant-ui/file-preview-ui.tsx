@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import {
-  CheckIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+  CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { PrismLight } from "react-syntax-highlighter";
@@ -23,9 +23,9 @@ import type { DirReferenceAction } from "@/dir-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { isPreviewImagePath } from "@/helpers";
 import {
-  changedLineNumbers, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
+  changedLineNumbers, entryTile, fileBaseName, fileDirName, fileExtension, fileTile, formatBytes, htmlSandbox, middleEllipsis,
   previewLanguage, previewViews, resolvePreviewView,
-  type DirListResult, type FileChange, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
+  type DirListEntry, type DirListResult, type FileChange, type FileTileTone, type FilePreviewResult, type FilePreviewScope, type FilePreviewTable, type FilePreviewView,
 } from "@/file-preview";
 import {
   buildTurnRows, changedRowFor, isSensitivePath, layoutTurnFiles, mentionedNotChanged, turnTotals,
@@ -36,6 +36,9 @@ import {
   type CsvPageResult, type CsvPagerState,
 } from "@/csv-preview";
 import { stopViewportFollowing } from "@/viewport-bottom";
+import { DEFAULT_LIST_SORT, formatListDate, fullTime, nextListSort, sortListEntries, type ListSort, type ListSortKey } from "@/file-list";
+import { projectRelative } from "@/file-menu";
+import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size } from "@/image-fit";
 
 export type { FilePreviewView } from "@/file-preview";
@@ -130,19 +133,58 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     if (!client?.requestList || !target) { done({ ok: false, path: key, error: "unavailable" }); return; }
     void client.requestList(target, key).then(done);
   }, [client]);
-  return { state, open, openDir, setView, reset, loadCsvPage };
+  // 0.5.8.9055: "Download" in the file menu. The link comes with a preview reply (R adds
+  // `downloadUrl` when downloads are on); the shown file's link is reused, any other
+  // file is asked for once, on click.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const download = useCallback(async (path: string): Promise<boolean> => {
+    const shown = stateRef.current.current;
+    let url = shown && shown.path === path && shown.result && shown.result !== "loading" && shown.result.ok
+      ? shown.result.downloadUrl : undefined;
+    const target = scopeRef.current;
+    if (!url && client && target) {
+      const result = await client.request(target, path);
+      url = result.ok ? result.downloadUrl : undefined;
+    }
+    if (!url || typeof document === "undefined") return false;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileBaseName(path);
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return true;
+  }, [client]);
+  return { state, open, openDir, setView, reset, loadCsvPage, download };
 }
 
 // ── small parts ─────────────────────────────────────────────────────────────
-export const FileTypeTile: FC<{ path: string; tone?: "edit" | "read" | "other" | "agent" | "shell"; className?: string; label?: string }> = ({ path, tone = "other", className, label }) => {
-  const tile = fileTile(path, tone);
+/**
+ * 0.5.8.9055: the shared file tile. With `tone` (Changed card, Files tab header) it keeps
+ * the action colour; without, it is coloured by the file type. `dir` / `sensitive` draw a
+ * folder (open when `open`) or lock glyph; `dim` (hidden, git-ignored) draws it at 50 %.
+ * `size={20}` is the drawer row size.
+ */
+// Plain string (no tailwind-merge per tile): callers only add `!`-important overrides.
+const TILE_CLASS = "aui-tool-tile inline-flex size-6 shrink-0 items-center justify-center rounded-md font-mono text-[9.5px] font-semibold whitespace-nowrap";
+export const FileTypeTile: FC<{
+  path: string; tone?: FileTileTone; className?: string; label?: string;
+  size?: 20 | 24; dir?: boolean; open?: boolean; sensitive?: boolean; dim?: boolean;
+}> = memo(({ path, tone, className, label, size = 24, dir, open, sensitive, dim }) => {
+  const entry = tone ? null : entryTile(path, { dir, open, sensitive });
+  const text = label ?? (entry ? entry.label : fileTile(path, tone).label);
+  const Icon = entry?.icon === "folder" ? FolderIcon : entry?.icon === "folder-open" ? FolderOpenIcon : entry?.icon === "lock" ? LockIcon : null;
   return (
-    <span aria-hidden="true" data-slot="aui_file_tile" data-tone={tone}
-      className={cn("aui-tool-tile inline-flex size-6 shrink-0 items-center justify-center rounded-md font-mono text-[9.5px] font-semibold", className)}>
-      {label ?? tile.label}
+    <span aria-hidden="true" data-slot="aui_file_tile" data-tone={tone} data-kind={entry?.kind}
+      data-dim={dim ? "true" : undefined}
+      className={TILE_CLASS + (size === 20 ? " aui-tile-20" : "") + (className ? ` ${className}` : "")}>
+      {Icon && !label ? <Icon className="aui-tool-tile-icon" strokeWidth={2} aria-hidden="true" /> : text}
     </span>
   );
-};
+});
+FileTypeTile.displayName = "FileTypeTile";
 
 /** 0.5.8.9041: images go to the Files pane (the RStudio editor refuses binary files). */
 const ShowInFilesPane: FC<{ path: string; className?: string }> = ({ path, className }) => {
@@ -489,6 +531,13 @@ export const InlineFileRef: FC<{
   const { wrapRef, card, setCard, clear, show, hide, portalRoot } = useRefHoverCard();
   const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "changes", change: changed.change, line } : { line }); };
   const imagePreview = canPreview && isPreviewImagePath(resolved) ? preview : undefined;
+  // 0.5.8.9055: the shared file menu on right click / Shift+F10.
+  const menu = fileMenuRowHandlers(useFileMenu(), () => {
+    const project = api?.project;
+    const path = resolved.startsWith("/") || !project ? resolved : `${project.replace(/\/+$/, "")}/${resolved}`;
+    const rel = projectRelative(path, project);
+    return { kind: "file", path, ...(rel !== null ? { projectPath: rel } : {}), ...(isSensitivePath(path) ? { sensitive: true } : {}) };
+  }, "inline");
   const status = !refs ? null : changed
     ? <>{changed.added != null && <span className="text-green-700">+{changed.added}</span>} {changed.removed != null && changed.removed > 0 && <span className="text-red-700">−{changed.removed}</span>} · changed this turn</>
     : "not changed this turn";
@@ -498,7 +547,11 @@ export const InlineFileRef: FC<{
       onMouseEnter={() => show(CARD_OPEN_DELAY)} onMouseLeave={() => hide(CARD_CLOSE_DELAY)}
       onFocus={() => show(0)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(CARD_CLOSE_DELAY); }}
-      onKeyDown={(event) => { if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); } }}>
+      onContextMenu={(event) => { setCard(null); menu.onContextMenu(event); }}
+      onKeyDown={(event) => {
+        if (menu.onMenuKey(event)) { setCard(null); return; }
+        if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); }
+      }}>
       {render(changed, imagePreview)}
       {canPreview && (
         <button type="button" data-slot="aui_file_ref_eye" aria-label={`Preview ${resolved}`} title={`Preview ${resolved}`}
@@ -573,12 +626,24 @@ export const InlineDirRef: FC<{
   const nameLabel = nameInFilesTab ? "Preview in Files tab" : label;
   const onName = nameInFilesTab ? preview : go;
   const name = fileBaseName(dir.path.replace(/\/+$/, "")) || dir.path;
+  const menu = fileMenuRowHandlers(useFileMenu(), () => {
+    const folder = `${dir.path.replace(/\/+$/, "")}/`;
+    return {
+      kind: "dir", path: dir.path.replace(/\/+$/, "") || dir.path,
+      ...(dir.projectPath !== undefined ? { projectPath: dir.projectPath } : {}),
+      ...(isSensitivePath(folder) ? { sensitive: true } : {}),
+    };
+  }, "inline");
   return (
     <span ref={wrapRef} data-slot="aui_dir_ref" className="aui-file-ref-wrap relative inline"
       onMouseEnter={() => show(CARD_OPEN_DELAY)} onMouseLeave={() => hide(CARD_CLOSE_DELAY)}
       onFocus={() => show(0)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(CARD_CLOSE_DELAY); }}
-      onKeyDown={(event) => { if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); } }}>
+      onContextMenu={(event) => { setCard(null); menu.onContextMenu(event); }}
+      onKeyDown={(event) => {
+        if (menu.onMenuKey(event)) { setCard(null); return; }
+        if (event.key === "Escape" && card) { event.stopPropagation(); clear(); setCard(null); }
+      }}>
       <code role="button" tabIndex={0} data-dir-ref={path} data-dir-ref-action={nameAction} data-resolved-dir={dir.path}
         aria-label={`${nameLabel}: ${dir.path}`} title={`${nameLabel}: ${dir.path}`}
         onClick={onName}
@@ -1179,17 +1244,62 @@ const DIR_ERROR_TEXT: Record<string, string> = {
   timeout: "Reading the folder timed out. Try again.",
   unavailable: "Folder listing unavailable.",
 };
-const formatListTime = (ms: number) => new Date(ms).toLocaleString(undefined, {
-  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+// 0.5.8.9055: "YYYY-MM-DD HH:MM" (fits the 118 px column; no Intl call per row), full time in the title.
+const formatListTime = formatListDate;
+
+const SORT_LABEL: Record<ListSortKey, string> = { name: "Name", size: "Size", mtime: "Modified" };
+const ARIA_SORT = (sort: ListSort, key: ListSortKey) => sort.key !== key ? "none" : sort.desc ? "descending" : "ascending";
+
+// Inline: Bootstrap's unlayered `.grid { gap: var(--bs-gap, 1.5rem) }` beats Tailwind's gap-2.
+const LIST_ROW_GAP = { gap: 8 } as const;
+/** 0.5.8.9055: one row of a folder listing (tile, name, size, time; right-click menu). */
+const DirListRow: FC<{
+  entry: DirListEntry; target: string; can: boolean; project?: string;
+  onOpen: (entry: DirListEntry, target: string) => void;
+}> = memo(({ entry, target, can, project, onOpen }) => {
+  const menu = fileMenuRowHandlers(useFileMenu(), () => {
+    const path = target.replace(/\/+$/, "");
+    const rel = projectRelative(path, project);
+    return { kind: entry.dir ? "dir" : "file", path, ...(rel !== null ? { projectPath: rel } : {}), ...(entry.sensitive ? { sensitive: true } : {}) };
+  }, "files");
+  return (
+    <li role="row" data-slot="aui_dir_list_row" data-name={entry.name} data-kind={entry.dir ? "dir" : "file"}>
+      {/* aria-disabled, not disabled: a disabled button gets no contextmenu event. */}
+      <button type="button" aria-disabled={!can || undefined} data-disabled={!can ? "true" : undefined}
+        title={entry.sensitive ? "May hold credentials; not previewed" : target}
+        onClick={() => { if (can) onOpen(entry, target); }}
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={(event) => { menu.onMenuKey(event); }}
+        style={LIST_ROW_GAP}
+        className="hover:bg-muted aria-disabled:hover:bg-transparent aria-disabled:cursor-default grid h-7 w-full grid-cols-[minmax(0,1fr)_76px_118px] items-center gap-2 rounded-md px-1.5 text-left text-[12.5px]">
+        <span className={can ? "flex min-w-0 items-center gap-2" : "flex min-w-0 items-center gap-2 opacity-60"}>
+          <FileTypeTile path={entry.name} size={20} dir={entry.dir} sensitive={!entry.dir && entry.sensitive} />
+          <span className={entry.dir ? "truncate font-medium" : "truncate"}>{entry.name}{entry.dir ? "/" : ""}</span>
+        </span>
+        <span className="text-muted-foreground text-end text-[11.5px] tabular-nums">{entry.size !== undefined ? formatBytes(entry.size) : entry.dir ? "—" : ""}</span>
+        <span className="text-muted-foreground truncate text-end text-[11.5px] tabular-nums">
+          {entry.mtime !== undefined && <time dateTime={new Date(entry.mtime).toISOString()} title={fullTime(entry.mtime)}>{formatListTime(entry.mtime)}</time>}
+        </span>
+      </button>
+    </li>
+  );
 });
+DirListRow.displayName = "DirListRow";
 
 const DirListView: FC<{
   rootRef: RefObject<HTMLDivElement | null>; path: string; dir: DirListResult | "loading"; recent: string[];
   openRecent: (path: string) => void; openFile?: (path: string) => void; openDir?: (path: string) => void;
 }> = ({ rootRef, path, dir, recent, openRecent, openFile, openDir }) => {
   const { onRevealFile } = useShinyConfig();
+  const project = useFilePreview()?.project;
   const full = dir !== "loading" && dir.ok ? dir.resolvedPath : path.replace(/\/+$/, "") || path;
   const join = (name: string) => `${full.replace(/\/+$/, "")}/${name}`;
+  // 0.5.8.9055: folders first, then files; the header sorts (in the page, <= 500 items).
+  const [sort, setSort] = useState<ListSort>(DEFAULT_LIST_SORT);
+  const entries = useMemo(() => (dir !== "loading" && dir.ok ? sortListEntries(dir.entries, sort) : []), [dir, sort]);
+  const onOpen = useCallback((entry: DirListEntry, target: string) => {
+    if (entry.dir) openDir?.(target); else openFile?.(target);
+  }, [openDir, openFile]);
   let body: ReactNode;
   if (dir === "loading") {
     body = <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>;
@@ -1199,32 +1309,29 @@ const DirListView: FC<{
     body = <p className="text-muted-foreground p-3 text-sm">This folder is empty.</p>;
   } else {
     body = (
-      <ul data-slot="aui_dir_list" aria-label={`Contents of ${full}`} className="grid px-1.5">
-        {dir.entries.map((entry) => {
-          const target = entry.dir ? `${join(entry.name)}/` : join(entry.name);
-          const can = !entry.sensitive && (entry.dir ? !!openDir : !!openFile);
-          return (
-            <li key={entry.name} data-slot="aui_dir_list_row" data-name={entry.name} data-kind={entry.dir ? "dir" : "file"}>
-              <button type="button" disabled={!can}
-                title={entry.sensitive ? "May hold credentials; not previewed" : target}
-                onClick={() => { if (!can) return; if (entry.dir) openDir?.(target); else openFile?.(target); }}
-                className="hover:bg-muted disabled:hover:bg-transparent grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-md px-1.5 py-1 text-left text-[12.5px] disabled:cursor-default disabled:opacity-60">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {entry.dir
-                    ? <FolderIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-                    : entry.sensitive ? <LockIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-                    : <span className="size-3.5 shrink-0" aria-hidden="true" />}
-                  <span className="truncate font-mono">{entry.name}{entry.dir ? "/" : ""}</span>
-                </span>
-                <span className="text-muted-foreground tabular-nums text-xs">{entry.size !== undefined ? formatBytes(entry.size) : ""}</span>
-                <span className="text-muted-foreground text-xs">
-                  {entry.mtime !== undefined && <time dateTime={new Date(entry.mtime).toISOString()}>{formatListTime(entry.mtime)}</time>}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      // flex, not `grid`: a bslib page with Bootstrap's CSS grid on gives `.grid` a 1.5rem gap
+      // (the rows were 52 px apart; 0.5.8.9055).
+      <div role="table" aria-label={`Contents of ${full}`} className="flex flex-col px-1.5">
+        <div role="row" data-slot="aui_dir_list_header" style={LIST_ROW_GAP}
+          className="border-border bg-background sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_76px_118px] gap-2 border-b px-1.5 pb-1">
+          {(["name", "size", "mtime"] as const).map((key) => (
+            <button key={key} type="button" role="columnheader" data-slot="aui_dir_list_sort" data-key={key}
+              aria-sort={ARIA_SORT(sort, key)} onClick={() => setSort((current) => nextListSort(current, key))}
+              className={cn("hover:text-foreground flex items-center gap-1 text-[11px] font-semibold", key !== "name" && "justify-end",
+                sort.key === key ? "text-foreground" : "text-muted-foreground")}>
+              {SORT_LABEL[key]}
+              {sort.key === key && (sort.desc ? <ChevronDownIcon className="size-3" aria-hidden="true" /> : <ChevronUpIcon className="size-3" aria-hidden="true" />)}
+            </button>
+          ))}
+        </div>
+        <ul data-slot="aui_dir_list" role="rowgroup" className="m-0 flex list-none flex-col p-0">
+          {entries.map((entry) => {
+            const target = entry.dir ? `${join(entry.name)}/` : join(entry.name);
+            const can = !entry.sensitive && (entry.dir ? !!openDir : !!openFile);
+            return <DirListRow key={entry.name} entry={entry} target={target} can={can} project={project} onOpen={onOpen} />;
+          })}
+        </ul>
+      </div>
     );
   }
   const count = dir !== "loading" && dir.ok ? dir.entries.length : 0;
@@ -1305,6 +1412,8 @@ export const FilesTab: FC<{
     // Capture phase on window: runs before the drawer's own Esc (which closes the drawer).
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // 0.5.8.9055: Esc closes an open file menu first.
+      if (document.querySelector("[data-slot=aui_file_menu]")) return;
       event.preventDefault();
       event.stopPropagation();
       setExpanded(false);

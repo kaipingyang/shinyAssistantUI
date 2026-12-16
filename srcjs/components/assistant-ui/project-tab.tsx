@@ -5,7 +5,7 @@
 // button opens it in RStudio. Only the rows in view are rendered.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
 import {
-  ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, LinkIcon, LoaderCircleIcon, LockIcon, RefreshCwIcon, SearchIcon, XIcon,
+  ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, LinkIcon, LoaderCircleIcon, LockIcon, RefreshCwIcon, SearchIcon, XIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useShinyConfig } from "@/shiny-config-context";
@@ -15,8 +15,13 @@ import {
   type ProjectSearchEntry, type ProjectTreeScope, type ProjectTreeStore, type TreeRow,
 } from "@/project-tree";
 import { FileTypeTile } from "./file-preview-ui";
+import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
+import { formatTreeTime, fullTime } from "@/file-list";
 
 export const PROJECT_ROW_HEIGHT = 26;
+/** Below this tree width the row dates are hidden (a width read by the viewport's observer,
+ *  not a CSS container query: a size container on the 2000-row tree cost layout time). */
+export const DATES_MIN_WIDTH = 300;
 const INDENT = 14;
 
 const ERROR_TEXT: Record<string, string> = {
@@ -43,6 +48,10 @@ const OpenButton: FC<{ path: string; name: string }> = ({ path, name }) => {
   );
 };
 
+// 0.5.8.9055: rows join their classes without tailwind-merge (`cn`): nothing in them
+// conflicts, and twMerge per visible row was measurable when a 2000-entry folder opened.
+const join = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
+
 const fileTitle = (entry: { path: string; sensitive?: boolean }, outside?: boolean, broken?: boolean) =>
   entry.sensitive ? `${entry.path}: may hold credentials, not previewed`
     : outside ? `${entry.path}: link to a location outside the project`
@@ -57,29 +66,45 @@ const EntryRow: FC<{
   const absolute = joinProjectPath(root, entry.path);
   const previewable = !dir && !entry.sensitive && !entry.outside && !entry.broken;
   const activate = () => { if (dir) onToggle(entry.path); else if (previewable) onPreview(absolute); };
+  // 0.5.8.9055: right click / Shift+F10 / ContextMenu key open the shared file menu.
+  const menu = fileMenuRowHandlers(useFileMenu(), () => ({
+    kind: dir ? "dir" : "file", path: absolute, projectPath: entry.path, sensitive: entry.sensitive,
+  }), "project");
   return (
     <div role="treeitem" aria-level={depth + 1} aria-expanded={dir ? expanded : undefined}
       aria-disabled={!dir && !previewable ? true : undefined}
       data-slot="aui_project_row" data-path={entry.path} data-type={entry.type}
       data-sensitive={entry.sensitive ? "true" : undefined} data-outside={entry.outside ? "true" : undefined}
-      data-ignored={entry.ignored ? "true" : undefined}
+      data-ignored={entry.ignored ? "true" : undefined} data-hidden={entry.hidden ? "true" : undefined}
       data-revealed={revealed ? "true" : undefined}
       tabIndex={0} title={fileTitle(entry, entry.outside, entry.broken)}
-      onClick={activate}
-      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
-      style={{ height: PROJECT_ROW_HEIGHT, paddingInlineStart: 6 + depth * INDENT }}
-      className={cn("group hover:bg-muted/60 focus-visible:bg-muted flex cursor-pointer items-center gap-1.5 pe-2 text-[13px] outline-none",
-        (entry.hidden || entry.ignored) && "opacity-60", !dir && !previewable && "cursor-default",
+      onClick={activate} onContextMenu={menu.onContextMenu}
+      onKeyDown={(event) => {
+        if (menu.onMenuKey(event)) return;
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
+      }}
+      style={{ height: PROJECT_ROW_HEIGHT, paddingInlineStart: 4 + depth * INDENT }}
+      className={join("group hover:bg-muted/70 focus-visible:bg-muted mx-1 flex cursor-pointer items-center gap-1.5 rounded-md pe-1.5 text-[12.5px] outline-none",
+        !dir && !previewable && "cursor-default",
         revealed && "bg-blue-500/10 shadow-[inset_3px_0_0_var(--aui-link-color)]")}>
       <span className="text-muted-foreground flex size-3.5 shrink-0 items-center justify-center">
         {dir ? (expanded ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />) : null}
       </span>
-      {dir ? <FolderIcon className="size-4 shrink-0 text-[var(--aui-link-color)]" aria-hidden="true" />
-        : <FileTypeTile path={entry.name} className="!size-4 !rounded-[3px] !text-[6.5px]" />}
-      <span className={cn("min-w-0 flex-1 truncate", !dir && "font-mono text-[12.5px]")}>{entry.name}</span>
+      <FileTypeTile path={entry.name} size={20} dir={dir} open={dir && expanded} sensitive={!dir && entry.sensitive}
+        dim={entry.hidden || entry.ignored} />
+      <span data-slot="aui_project_name" className={join("min-w-0 flex-1 truncate", dir && "font-medium",
+        entry.hidden && !entry.ignored && "text-muted-foreground", entry.ignored && "opacity-50")}>
+        {entry.name}{dir ? "/" : ""}
+      </span>
       {entry.link && <LinkIcon className="text-muted-foreground size-3 shrink-0" aria-label={entry.outside ? "Link outside the project" : "Link"} />}
-      {entry.sensitive && <LockIcon data-slot="aui_project_sensitive" className="size-3 shrink-0 text-amber-600" aria-label="May hold credentials" />}
+      {entry.sensitive && dir && <LockIcon data-slot="aui_project_sensitive" className="size-3 shrink-0 text-amber-600" aria-label="May hold credentials" />}
       {!dir && !entry.outside && !entry.broken && <OpenButton path={absolute} name={entry.name} />}
+      {entry.mtime !== undefined && (
+        <time data-slot="aui_project_mtime" dateTime={new Date(entry.mtime).toISOString()} title={fullTime(entry.mtime)}
+          className={join("aui-project-mtime text-muted-foreground shrink-0 text-[11px] whitespace-nowrap tabular-nums", entry.ignored && "opacity-50")}>
+          {formatTreeTime(entry.mtime)}
+        </time>
+      )}
     </div>
   );
 });
@@ -111,6 +136,26 @@ const StatusRow: FC<{ row: Exclude<TreeRow, { kind: "entry" }>; onMore: (dir: st
   );
 };
 
+const SearchRow: FC<{ entry: ProjectSearchEntry; absolute: string; onPreview: (path: string) => void }> = ({ entry, absolute, onPreview }) => {
+  const menu = fileMenuRowHandlers(useFileMenu(), () => ({
+    kind: "file", path: absolute, projectPath: entry.path, sensitive: entry.sensitive,
+  }), "project");
+  return (
+    <div role="listitem" tabIndex={0} data-slot="aui_project_search_row" data-path={entry.path}
+      data-sensitive={entry.sensitive ? "true" : undefined} title={fileTitle(entry)}
+      onClick={() => { if (!entry.sensitive) onPreview(absolute); }} onContextMenu={menu.onContextMenu}
+      onKeyDown={(event) => { if (menu.onMenuKey(event)) return; if (event.key === "Enter" && !entry.sensitive) onPreview(absolute); }}
+      className={cn("group hover:bg-muted/70 mx-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-[12.5px]", entry.sensitive && "cursor-default")}>
+      <FileTypeTile path={entry.name} size={20} sensitive={entry.sensitive} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{entry.name}</span>
+        {entry.dir && <span className="text-muted-foreground block truncate font-mono text-[11px]">{entry.dir}</span>}
+      </span>
+      <OpenButton path={absolute} name={entry.name} />
+    </div>
+  );
+};
+
 const SearchResults: FC<{ root: string | null; state: NonNullable<ReturnType<ProjectTreeStore["get"]>["search"]>; onPreview: (path: string) => void }> = ({ root, state, onPreview }) => (
   <div data-slot="aui_project_search_results" role="list" className="py-1">
     {state.status === "loading" && state.entries.length === 0 && (
@@ -121,19 +166,7 @@ const SearchResults: FC<{ root: string | null; state: NonNullable<ReturnType<Pro
     {root && state.entries.map((entry: ProjectSearchEntry) => {
       const absolute = joinProjectPath(root, entry.path);
       return (
-        <div key={entry.path} role="listitem" tabIndex={0} data-slot="aui_project_search_row" data-path={entry.path}
-          data-sensitive={entry.sensitive ? "true" : undefined} title={fileTitle(entry)}
-          onClick={() => { if (!entry.sensitive) onPreview(absolute); }}
-          onKeyDown={(event) => { if (event.key === "Enter" && !entry.sensitive) onPreview(absolute); }}
-          className={cn("group hover:bg-muted/60 flex cursor-pointer items-center gap-2 px-3 py-1 text-[13px]", entry.sensitive && "cursor-default")}>
-          <FileTypeTile path={entry.name} className="!size-4 !rounded-[3px] !text-[6.5px]" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-mono text-[12.5px]">{entry.name}</span>
-            {entry.dir && <span className="text-muted-foreground block truncate font-mono text-[11px]">{entry.dir}</span>}
-          </span>
-          {entry.sensitive && <LockIcon className="size-3 shrink-0 text-amber-600" aria-label="May hold credentials" />}
-          <OpenButton path={absolute} name={entry.name} />
-        </div>
+        <SearchRow key={entry.path} entry={entry} absolute={absolute} onPreview={onPreview} />
       );
     })}
     {state.status === "ready" && (state.truncated || state.incomplete) && (
@@ -146,11 +179,12 @@ const SearchResults: FC<{ root: string | null; state: NonNullable<ReturnType<Pro
 
 function useViewport() {
   const ref = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 600 });
+  // 0.5.8.9055: `width` (the same observer) hides the row dates below DATES_MIN_WIDTH.
+  const [view, setView] = useState({ top: 0, height: 600, width: 1000 });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
-    const update = () => setView({ top: element.scrollTop, height: element.clientHeight || 600 });
+    const update = () => setView({ top: element.scrollTop, height: element.clientHeight || 600, width: element.clientWidth || 1000 });
     update();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(update);
@@ -159,7 +193,7 @@ function useViewport() {
   }, []);
   const onScroll = useCallback(() => {
     const element = ref.current;
-    if (element) setView({ top: element.scrollTop, height: element.clientHeight || 600 });
+    if (element) setView((previous) => ({ ...previous, top: element.scrollTop, height: element.clientHeight || 600 }));
   }, []);
   return { ref, view, onScroll };
 }
@@ -247,6 +281,7 @@ export const ProjectTab: FC<{
           <SearchResults root={root} state={state.search!} onPreview={onPreview} />
         ) : (
           <div role="tree" aria-label="Project files" data-slot="aui_project_tree" data-rows={rows.length}
+            data-narrow={view.width < DATES_MIN_WIDTH ? "true" : undefined}
             style={{ height: rows.length * PROJECT_ROW_HEIGHT, position: "relative" }}>
             <div style={{ position: "absolute", insetInline: 0, top: range.start * PROJECT_ROW_HEIGHT }}>
               {rows.slice(range.start, range.end).map((row) => row.kind === "entry"

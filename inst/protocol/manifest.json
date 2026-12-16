@@ -252,7 +252,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Reply to <id>_project_tree, matched by requestId; list: ok + root + entries (name/path/type + flags) + total/nextCursor/hiddenCount; search: entries (name/path/dir) + incomplete/truncated; or error code."
+      "note": "Reply to <id>_project_tree, matched by requestId; list: ok + root + entries (name/path/type, size, flags) + mtimes (ms, one array parallel to entries; 0.5.8.9055) + total/nextCursor/hiddenCount; search: entries (name/path/dir) + incomplete/truncated; or error code."
     },
     "projects": {
       "direction": "r_to_js",
