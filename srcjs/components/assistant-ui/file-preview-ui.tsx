@@ -167,6 +167,8 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
  * folder (open when `open`) or lock glyph; `dim` (hidden, git-ignored) draws it at 50 %.
  * `size={20}` is the drawer row size.
  */
+// Plain string (no tailwind-merge per tile): callers only add `!`-important overrides.
+const TILE_CLASS = "aui-tool-tile inline-flex size-6 shrink-0 items-center justify-center rounded-md font-mono text-[9.5px] font-semibold whitespace-nowrap";
 export const FileTypeTile: FC<{
   path: string; tone?: FileTileTone; className?: string; label?: string;
   size?: 20 | 24; dir?: boolean; open?: boolean; sensitive?: boolean; dim?: boolean;
@@ -177,8 +179,7 @@ export const FileTypeTile: FC<{
   return (
     <span aria-hidden="true" data-slot="aui_file_tile" data-tone={tone} data-kind={entry?.kind}
       data-dim={dim ? "true" : undefined}
-      className={cn("aui-tool-tile inline-flex size-6 shrink-0 items-center justify-center rounded-md font-mono text-[9.5px] font-semibold whitespace-nowrap",
-        size === 20 && "aui-tile-20", className)}>
+      className={TILE_CLASS + (size === 20 ? " aui-tile-20" : "") + (className ? ` ${className}` : "")}>
       {Icon && !label ? <Icon className="aui-tool-tile-icon" strokeWidth={2} aria-hidden="true" /> : text}
     </span>
   );
@@ -1271,9 +1272,9 @@ const DirListRow: FC<{
         onKeyDown={(event) => { menu.onMenuKey(event); }}
         style={LIST_ROW_GAP}
         className="hover:bg-muted aria-disabled:hover:bg-transparent aria-disabled:cursor-default grid h-7 w-full grid-cols-[minmax(0,1fr)_76px_118px] items-center gap-2 rounded-md px-1.5 text-left text-[12.5px]">
-        <span className={cn("flex min-w-0 items-center gap-2", !can && "opacity-60")}>
+        <span className={can ? "flex min-w-0 items-center gap-2" : "flex min-w-0 items-center gap-2 opacity-60"}>
           <FileTypeTile path={entry.name} size={20} dir={entry.dir} sensitive={!entry.dir && entry.sensitive} />
-          <span className={cn("truncate", entry.dir && "font-medium")}>{entry.name}{entry.dir ? "/" : ""}</span>
+          <span className={entry.dir ? "truncate font-medium" : "truncate"}>{entry.name}{entry.dir ? "/" : ""}</span>
         </span>
         <span className="text-muted-foreground text-end text-[11.5px] tabular-nums">{entry.size !== undefined ? formatBytes(entry.size) : entry.dir ? "—" : ""}</span>
         <span className="text-muted-foreground truncate text-end text-[11.5px] tabular-nums">
