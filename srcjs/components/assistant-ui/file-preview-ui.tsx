@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import {
-  CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, XIcon,
+  ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, DownloadIcon, EyeIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, LoaderCircleIcon, LockIcon, LockOpenIcon, Maximize2Icon, RefreshCwIcon, XIcon,
 } from "lucide-react";
 import { MarkdownText } from "./markdown-text";
 import { FrontMatterBlock } from "./front-matter-block";
@@ -38,6 +38,7 @@ import {
   type CsvPageResult, type CsvPagerState,
 } from "@/csv-preview";
 import { stopViewportFollowing } from "@/viewport-bottom";
+import { inferHome, popHistory, pushHistory, breadcrumbCrumbs, displayPath, type Crumb } from "@/files-tab-history";
 import { DEFAULT_LIST_SORT, formatListDate, fullTime, nextListSort, sortListEntries, type ListSort, type ListSortKey } from "@/file-list";
 import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
@@ -62,8 +63,28 @@ export type FilePreviewCurrent = {
   result?: FilePreviewResult | "loading";
   /** 0.5.8.9050: set when the Files tab shows a folder (path ends with "/"). */
   dir?: DirListResult | "loading";
+  /** 0.5.8.9057: listing scroll position and sort header, restored on Back. */
+  scrollTop?: number;
+  sort?: ListSort;
+  /** 0.5.8.9057: changes on every navigation (new or Back), so the listing starts afresh. */
+  visit?: number;
 };
-export type FilePreviewState = { current: FilePreviewCurrent | null; recent: string[] };
+export type FilePreviewState = {
+  current: FilePreviewCurrent | null; recent: string[];
+  /** 0.5.8.9057: views behind the current one (newest last), in memory only. */
+  history?: FilePreviewCurrent[];
+  /** 0.5.8.9057: the home folder, learned from a `~/` reply; the breadcrumb writes it `~`. */
+  home?: string;
+};
+/** 0.5.8.9057: Back, Refresh, and what the listing reports so Back can restore it. */
+export type FilesTabNav = {
+  back: () => void;
+  refresh: () => void;
+  noteScroll: (top: number) => void;
+  noteSort: (sort: ListSort) => void;
+  /** The Files tab was closed: the next new folder starts with the default sort. */
+  noteClosed: () => void;
+};
 type PreviewClientLike = {
   request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult>;
   requestPage?: (scope: FilePreviewScope, path: string, cursor: number) => Promise<CsvPageResult>;
@@ -73,6 +94,17 @@ export type LoadCsvPage = (path: string, cursor: number) => Promise<CsvPageResul
 
 const RECENT_MAX = 4;
 
+// History entries past the newest FILES_HISTORY_CACHED drop their reply (re-read on Back).
+const stripEntry = (entry: FilePreviewCurrent): FilePreviewCurrent => ({
+  ...entry,
+  ...(entry.dir !== undefined ? { dir: "loading" as const } : {}),
+  ...(entry.result !== undefined ? { result: "loading" as const } : {}),
+});
+const learnHome = (previous: FilePreviewState, requested: string, reply: { ok: boolean; resolvedPath?: string }) => {
+  if (!reply.ok || !reply.resolvedPath) return previous.home;
+  return inferHome(requested, reply.resolvedPath) ?? previous.home;
+};
+
 /** Per-widget preview state; replies for a file that is no longer shown are dropped. */
 export function useFilePreviewStore(client: PreviewClientLike | undefined, scope: FilePreviewScope | undefined) {
   const [state, setState] = useState<FilePreviewState>({ current: null, recent: [] });
@@ -80,17 +112,20 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
   const changes = useRef(new Map<string, FileChange>());
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const open = useCallback((path: string, options: FilePreviewOpenOptions = {}) => {
-    if (options.change) changes.current.set(path, options.change);
-    const change = options.change ?? changes.current.get(path);
-    // 0.5.8.9030: no view = the type's default once the file arrives; a line opens Source.
-    const view: FilePreviewView | null = options.view === "changes" && !change ? null
-      : options.view ?? (options.line ? "source" : null);
-    const ticket = ++sequence.current;
-    setState((previous) => ({
-      current: { path, view, change, line: options.line, result: "loading" },
-      recent: [path, ...previous.recent.filter((item) => item !== path)].slice(0, RECENT_MAX),
-    }));
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // 0.5.8.9057: the shown listing's scroll and sort (written on scroll, read on navigation).
+  const live = useRef<{ scrollTop: number; sort: ListSort }>({ scrollTop: 0, sort: DEFAULT_LIST_SORT });
+  /** History with the shown view pushed, unless `next` shows the same thing. */
+  // `seen` is read before the update is queued: the updater may run after `live` moved on.
+  const pushed = (previous: FilePreviewState, nextPath: string, nextDir: boolean, seen: { scrollTop: number; sort: ListSort }) => {
+    const shown = previous.current;
+    const history = previous.history ?? [];
+    if (!shown || (shown.path === nextPath && (shown.dir !== undefined) === nextDir)) return history;
+    const entry = shown.dir !== undefined ? { ...shown, scrollTop: seen.scrollTop } : shown;
+    return pushHistory(history, entry, { strip: stripEntry });
+  };
+  const readFile = useCallback((path: string, ticket: number) => {
     const target = scopeRef.current;
     if (!client || !target) {
       setState((previous) => previous.current?.path === path
@@ -101,17 +136,46 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     void client.request(target, path).then((result) => {
       if (ticket !== sequence.current) return;
       setState((previous) => previous.current?.path === path
-        ? { ...previous, current: { ...previous.current, result } }
+        ? { ...previous, current: { ...previous.current, result }, home: learnHome(previous, path, result) }
         : previous);
     });
   }, [client]);
+  const readDir = useCallback((key: string, ticket: number) => {
+    const target = scopeRef.current;
+    const done = (dir: DirListResult) => {
+      if (ticket !== sequence.current) return;
+      setState((previous) => previous.current?.path === key
+        ? { ...previous, current: { ...previous.current, dir }, home: learnHome(previous, key, dir) }
+        : previous);
+    };
+    if (!client?.requestList || !target) { done({ ok: false, path: key, error: "unavailable" }); return; }
+    void client.requestList(target, key).then(done);
+  }, [client]);
+  const open = useCallback((path: string, options: FilePreviewOpenOptions = {}) => {
+    if (options.change) changes.current.set(path, options.change);
+    const change = options.change ?? changes.current.get(path);
+    // 0.5.8.9030: no view = the type's default once the file arrives; a line opens Source.
+    const view: FilePreviewView | null = options.view === "changes" && !change ? null
+      : options.view ?? (options.line ? "source" : null);
+    const ticket = ++sequence.current;
+    const seen = { ...live.current };
+    setState((previous) => ({
+      ...previous,
+      history: pushed(previous, path, false, seen),
+      current: { path, view, change, line: options.line, result: "loading", visit: ticket },
+      recent: [path, ...previous.recent.filter((item) => item !== path)].slice(0, RECENT_MAX),
+    }));
+    live.current.scrollTop = 0;
+    readFile(path, ticket);
+  }, [readFile]);
   const setView = useCallback((view: FilePreviewView) => {
     setState((previous) => previous.current ? { ...previous, current: { ...previous.current, view } } : previous);
   }, []);
   const reset = useCallback(() => {
     sequence.current++;
     changes.current.clear();
-    setState({ current: null, recent: [] });
+    live.current.scrollTop = 0;
+    setState((previous) => ({ current: null, recent: [], ...(previous.home ? { home: previous.home } : {}) }));
   }, []);
   // 0.5.8.9032: later CSV/TSV rows, asked for by the grid as the reader scrolls.
   const loadCsvPage = useCallback<LoadCsvPage>((path, cursor) => {
@@ -120,26 +184,55 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     return client.requestPage(target, path, cursor);
   }, [client]);
   // 0.5.8.9050: one level of a folder; Recent keeps it as "<path>/".
-  const openDir = useCallback((path: string) => {
+  const listDir = useCallback((path: string, keepScroll: boolean) => {
     const key = path.endsWith("/") ? path : `${path}/`;
     const ticket = ++sequence.current;
+    const seen = { ...live.current };
+    const scrollTop = keepScroll ? seen.scrollTop : 0;
     setState((previous) => ({
-      current: { path: key, view: null, dir: "loading" },
+      ...previous,
+      history: pushed(previous, key, true, seen),
+      current: { path: key, view: null, dir: "loading", sort: seen.sort, scrollTop, visit: ticket },
       recent: [key, ...previous.recent.filter((item) => item !== key)].slice(0, RECENT_MAX),
     }));
-    const target = scopeRef.current;
-    const done = (dir: DirListResult) => {
-      if (ticket !== sequence.current) return;
-      setState((previous) => previous.current?.path === key ? { ...previous, current: { ...previous.current, dir } } : previous);
-    };
-    if (!client?.requestList || !target) { done({ ok: false, path: key, error: "unavailable" }); return; }
-    void client.requestList(target, key).then(done);
-  }, [client]);
+    live.current.scrollTop = scrollTop;
+    readDir(key, ticket);
+  }, [readDir]);
+  const openDir = useCallback((path: string) => listDir(path, false), [listDir]);
+  // 0.5.8.9057: Back shows the previous view from memory; only an entry whose reply never
+  // arrived (or was dropped as old) is read again.
+  const nav = useMemo<FilesTabNav>(() => ({
+    back: () => {
+      const { stack, entry } = popHistory(stateRef.current.history ?? []);
+      if (!entry) return;
+      const ticket = ++sequence.current;
+      const restored: FilePreviewCurrent = { ...entry, visit: ticket };
+      live.current = { scrollTop: entry.scrollTop ?? 0, sort: entry.sort ?? live.current.sort };
+      const next = { ...stateRef.current, current: restored, history: stack };
+      stateRef.current = next;
+      setState((previous) => ({ ...previous, current: restored, history: stack }));
+      if (entry.dir === "loading") readDir(entry.path, ticket);
+      else if (entry.dir === undefined && (entry.result === "loading" || entry.result === undefined)) readFile(entry.path, ticket);
+    },
+    refresh: () => {
+      const shown = stateRef.current.current;
+      if (shown?.dir !== undefined) listDir(shown.path, true);
+    },
+    noteScroll: (top: number) => { live.current.scrollTop = top; },
+    noteSort: (sort: ListSort) => {
+      live.current.sort = sort;
+      setState((previous) => {
+        const shown = previous.current;
+        if (!shown || shown.dir === undefined) return previous;
+        if (shown.sort && shown.sort.key === sort.key && shown.sort.desc === sort.desc) return previous;
+        return { ...previous, current: { ...shown, sort } };
+      });
+    },
+    noteClosed: () => { live.current.sort = DEFAULT_LIST_SORT; },
+  }), [listDir, readDir, readFile]);
   // 0.5.8.9055: "Download" in the file menu. The link comes with a preview reply (R adds
   // `downloadUrl` when downloads are on); the shown file's link is reused, any other
   // file is asked for once, on click.
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const download = useCallback(async (path: string): Promise<boolean> => {
     const shown = stateRef.current.current;
     let url = shown && shown.path === path && shown.result && shown.result !== "loading" && shown.result.ok
@@ -159,7 +252,7 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     link.remove();
     return true;
   }, [client]);
-  return { state, open, openDir, setView, reset, loadCsvPage, download };
+  return { state, open, openDir, setView, reset, loadCsvPage, download, nav };
 }
 
 // ── small parts ─────────────────────────────────────────────────────────────
@@ -617,7 +710,9 @@ export const InlineDirRef: FC<{
   const preview = () => {
     setCard(null);
     if (projectPath !== undefined) onShowProjectDir?.(projectPath);
-    else api?.openDir?.(dir.path);
+    // 0.5.8.9057: a `~/` reference is listed as written, so the Files tab learns the home
+    // folder from R's resolved path and the breadcrumb can start with `~`.
+    else api?.openDir?.(path === "~/" || path.startsWith("~/") ? path : dir.path);
   };
   // 0.5.8.9050: a folder the Files tab can list opens there when its name is clicked, so
   // the addin stays in front. Moving RStudio's Files pane (which hides the addin behind
@@ -1174,12 +1269,20 @@ function useMiddleEllipsis<B extends HTMLElement, T extends HTMLElement>(path: s
   return { boxRef, textRef, shown };
 }
 
-/** Full path, shortened in the middle to the measured width; hover shows it whole; copy button. */
-const PathLine: FC<{ path: string }> = ({ path }) => {
+/**
+ * Full path, shortened in the middle to the measured width; hover shows it whole; copy button.
+ * 0.5.8.9057: a breadcrumb. `~` stands for the home folder once known; every folder before
+ * the last segment lists in the Files tab (when `openDir` is given); the folders the middle
+ * ellipsis leaves out become one "…" button that shows them all.
+ */
+const PathLine: FC<{ path: string; dir?: boolean; home?: string; openDir?: (path: string) => void }> = ({ path, dir = false, home, openDir }) => {
   const [copy, setCopy] = useState<"idle" | "copied" | "selected">("idle");
-  const { boxRef, textRef, shown } = useMiddleEllipsis<HTMLSpanElement, HTMLSpanElement>(path, copy !== "selected");
+  const [allCrumbs, setAllCrumbs] = useState(false);
+  const display = displayPath(path, home);
+  const measured = display.length > 1 ? display.replace(/\/+$/, "") : display;
+  const { boxRef, textRef, shown } = useMiddleEllipsis<HTMLSpanElement, HTMLSpanElement>(measured, copy !== "selected" && !allCrumbs);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => { setCopy("idle"); }, [path]);
+  useEffect(() => { setCopy("idle"); setAllCrumbs(false); }, [path]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useEffect(() => {
     if (copy !== "selected" || !textRef.current) return;
@@ -1202,12 +1305,45 @@ const PathLine: FC<{ path: string }> = ({ path }) => {
       if (write) write.then(done, fallback); else fallback();
     } catch { fallback(); }
   };
+  const crumbs = useMemo(() => breadcrumbCrumbs(measured, { dir, shown: allCrumbs ? undefined : shown }), [measured, dir, shown, allCrumbs]);
+  const target = (crumb: Crumb) => {
+    const folder = crumb.path ?? "";
+    return home && (folder === "~/" || folder.startsWith("~/")) ? `${home}${folder.slice(1)}` : folder;
+  };
+  const crumbNodes: ReactNode[] = [];
+  crumbs.forEach((crumb, i) => {
+    if (i > 0 && crumbs[i - 1].label !== "/") crumbNodes.push(<span key={`s${i}`} aria-hidden="true">/</span>);
+    if (crumb.ellipsis) {
+      crumbNodes.push(
+        <button key={`c${i}`} type="button" data-slot="aui_files_crumb_more" aria-label="Show the whole path"
+          title={(crumb.hidden ?? []).map((item) => item.label).join("/")} onClick={() => setAllCrumbs(true)}
+          className="hover:text-foreground shrink-0 hover:underline">…</button>,
+      );
+    } else if (crumb.current) {
+      crumbNodes.push(
+        <span key={`c${i}`} data-slot="aui_files_crumb" aria-current="location" className="text-foreground min-w-0 truncate">
+          {crumb.label}
+        </span>,
+      );
+    } else if (openDir) {
+      const folder = target(crumb);
+      crumbNodes.push(
+        <button key={`c${i}`} type="button" data-slot="aui_files_crumb" title={`List ${folder}`} onClick={() => openDir(folder)}
+          className="hover:text-foreground min-w-0 shrink truncate hover:underline">{crumb.label}</button>,
+      );
+    } else {
+      crumbNodes.push(<span key={`c${i}`} data-slot="aui_files_crumb" className="min-w-0 shrink truncate">{crumb.label}</span>);
+    }
+  });
+  if (dir && crumbs.length && crumbs[crumbs.length - 1].label !== "/") crumbNodes.push(<span key="end" aria-hidden="true" className="shrink-0">/</span>);
   return (
     <div className="flex min-w-0 items-center gap-1">
       <span ref={boxRef} className="min-w-0 flex-1 overflow-hidden">
-        <span ref={textRef} data-slot="aui_files_path" title={path}
-          className={cn("text-muted-foreground block font-mono text-xs whitespace-nowrap", copy === "selected" ? "overflow-x-auto" : "truncate")}>
-          {shown}
+        <span ref={textRef} data-slot="aui_files_path" title={path} role={copy === "selected" ? undefined : "navigation"}
+          aria-label={copy === "selected" ? undefined : "Path"}
+          className={cn("text-muted-foreground font-mono text-xs whitespace-nowrap",
+            copy === "selected" ? "block overflow-x-auto" : allCrumbs ? "flex flex-wrap items-center" : "flex min-w-0 items-center overflow-hidden")}>
+          {copy === "selected" ? path : crumbNodes}
         </span>
       </span>
       <button type="button" data-slot="aui_files_copy" aria-label="Copy path" title={copy === "copied" ? "Copied" : "Copy full path"} onClick={onCopy}
@@ -1234,6 +1370,15 @@ export const DownloadFileButton: FC<{ url: string; path: string }> = ({ url, pat
 
 const VIEW_LABEL: Record<FilePreviewView, string> = { rendered: "Rendered", source: "Source", changes: "Changes" };
 const iconButton = "text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md";
+
+/** 0.5.8.9057: back to the previous folder or file of the Files tab (Alt+Left in the drawer). */
+const BackButton: FC<{ nav?: FilesTabNav; canBack: boolean }> = ({ nav, canBack }) => nav ? (
+  <button type="button" data-slot="aui_files_back" aria-label="Back" disabled={!canBack}
+    title={canBack ? "Back (Alt+Left)" : "Nothing to go back to"} onClick={() => nav.back()}
+    className={cn(iconButton, "disabled:pointer-events-none disabled:opacity-40")}>
+    <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+  </button>
+) : null;
 
 // ── 0.5.8.9050: folder listing (eye on a folder reference outside the project) ──
 const DIR_ERROR_TEXT: Record<string, string> = {
@@ -1292,13 +1437,28 @@ DirListRow.displayName = "DirListRow";
 const DirListView: FC<{
   rootRef: RefObject<HTMLDivElement | null>; path: string; dir: DirListResult | "loading"; recent: string[];
   openRecent: (path: string) => void; openFile?: (path: string) => void; openDir?: (path: string) => void;
-}> = ({ rootRef, path, dir, recent, openRecent, openFile, openDir }) => {
+  /** 0.5.8.9057: restored by Back. */
+  initialSort?: ListSort; initialScrollTop?: number; nav?: FilesTabNav; canBack?: boolean; home?: string;
+}> = ({ rootRef, path, dir, recent, openRecent, openFile, openDir, initialSort, initialScrollTop = 0, nav, canBack = false, home }) => {
   const { onRevealFile } = useShinyConfig();
   const project = useFilePreview()?.project;
   const full = dir !== "loading" && dir.ok ? dir.resolvedPath : path.replace(/\/+$/, "") || path;
   const join = (name: string) => `${full.replace(/\/+$/, "")}/${name}`;
   // 0.5.8.9055: folders first, then files; the header sorts (in the page, <= 500 items).
-  const [sort, setSort] = useState<ListSort>(DEFAULT_LIST_SORT);
+  const [sort, setSortState] = useState<ListSort>(initialSort ?? DEFAULT_LIST_SORT);
+  const setSort = (update: (current: ListSort) => ListSort) => {
+    const next = update(sort);
+    setSortState(next);
+    nav?.noteSort(next);
+  };
+  // The store copies the shown sort into the history entry when the reader moves on.
+  useEffect(() => { nav?.noteSort(sort); }, [nav]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 0.5.8.9057: back at the scroll position the listing had (once its rows are there).
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const loaded = dir !== "loading";
+  useLayoutEffect(() => {
+    if (loaded && scrollRef.current && initialScrollTop > 0) scrollRef.current.scrollTop = initialScrollTop;
+  }, [loaded, initialScrollTop]);
   const entries = useMemo(() => (dir !== "loading" && dir.ok ? sortListEntries(dir.entries, sort) : []), [dir, sort]);
   const onOpen = useCallback((entry: DirListEntry, target: string) => {
     if (entry.dir) openDir?.(target); else openFile?.(target);
@@ -1342,9 +1502,16 @@ const DirListView: FC<{
     <div ref={rootRef} data-slot="aui_files_tab" data-kind="dir" className="bg-background flex h-full min-h-0 flex-col">
       <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
+          <BackButton nav={nav} canBack={canBack} />
           <FolderOpenIcon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-          <b className="min-w-0 truncate font-mono text-[13.5px]" title={full}>{fileBaseName(full) || full}/</b>
+          <b className="min-w-0 truncate font-mono text-[13.5px]" title={full}>{fileBaseName(full) || full}{full === "/" ? "" : "/"}</b>
           <span className="ms-auto" />
+          {nav && (
+            <button type="button" data-slot="aui_dir_list_refresh" aria-label="Refresh folder" title="List the folder again"
+              onClick={() => nav.refresh()} className={iconButton}>
+              <RefreshCwIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
           {onRevealFile && (
             <button type="button" data-slot="aui_dir_list_reveal" onClick={() => onRevealFile(full)}
               className="aui-web-link-color shrink-0 text-[12.5px] font-medium hover:underline inline-flex items-center gap-1">
@@ -1352,7 +1519,7 @@ const DirListView: FC<{
             </button>
           )}
         </div>
-        <PathLine path={full} />
+        <PathLine path={full} dir home={home} openDir={openDir} />
         <span data-slot="aui_dir_list_note" className="text-muted-foreground text-xs">
           Read-only{dir !== "loading" && dir.ok && <> · {dir.truncated && dir.total > count
             ? `Showing the first ${count.toLocaleString("en-US")} of ${dir.total.toLocaleString("en-US")} items`
@@ -1360,7 +1527,8 @@ const DirListView: FC<{
         </span>
       </div>
       <div data-slot="aui_files_body" className="relative min-h-0 flex-1">
-        <div data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5">{body}</div>
+        <div ref={scrollRef} data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5"
+          onScroll={nav ? (event) => nav.noteScroll(event.currentTarget.scrollTop) : undefined}>{body}</div>
       </div>
       {recent.length > 0 && (
         <div className="border-border text-muted-foreground flex flex-wrap items-center gap-2 border-t px-3 py-2 text-[12.5px]">
@@ -1389,7 +1557,9 @@ export const FilesTab: FC<{
   /** 0.5.8.9050: a file / folder clicked in a folder listing. */
   openFile?: (path: string) => void;
   openDir?: (path: string) => void;
-}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, openFile, openDir }) => {
+  /** 0.5.8.9057: Back / Refresh, and where the listing reports its scroll and sort. */
+  nav?: FilesTabNav;
+}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, openFile, openDir, nav }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -1424,13 +1594,35 @@ export const FilesTab: FC<{
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [expanded]);
+  // 0.5.8.9057: a folder opened while the tab is closed starts with the default sort (as
+  // before, when the sort lived only in the mounted listing); Back still restores its own.
+  useEffect(() => () => nav?.noteClosed(), [nav]);
   const current = state.current;
+  const canBack = !!nav && (state.history?.length ?? 0) > 0;
+  // 0.5.8.9057: Alt+Left anywhere in the drawer goes back (not while typing in a field).
+  const isDirView = current?.dir !== undefined;
+  const hasCurrent = !!current;
+  useEffect(() => {
+    const drawer = rootRef.current?.closest("[data-slot=aui_inspector]");
+    if (!drawer || !nav || !canBack) return undefined;
+    const onKey = (event: Event) => {
+      const key = event as KeyboardEvent;
+      if (key.key !== "ArrowLeft" || !key.altKey || key.ctrlKey || key.metaKey || key.shiftKey) return;
+      const target = key.target as HTMLElement | null;
+      if (target && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+      key.preventDefault();
+      nav.back();
+    };
+    drawer.addEventListener("keydown", onKey);
+    return () => drawer.removeEventListener("keydown", onKey);
+  }, [nav, canBack, isDirView, hasCurrent]);
   if (!current) {
     return <p className="text-muted-foreground p-3 text-sm">Click the eye icon on a tool card, or "Preview ↗" under a reply, to view a file here.</p>;
   }
   if (current.dir !== undefined) {
-    return <DirListView rootRef={rootRef} path={current.path} dir={current.dir} recent={state.recent}
-      openRecent={openRecent} openFile={openFile} openDir={openDir} />;
+    return <DirListView key={current.visit} rootRef={rootRef} path={current.path} dir={current.dir} recent={state.recent}
+      openRecent={openRecent} openFile={openFile} openDir={openDir}
+      initialSort={current.sort} initialScrollTop={current.scrollTop} nav={nav} canBack={canBack} home={state.home} />;
   }
   const result = current.result;
   const ok = result && result !== "loading" && result.ok ? result : null;
@@ -1470,6 +1662,7 @@ export const FilesTab: FC<{
       className={cn("bg-background flex min-h-0 flex-col", expanded ? "absolute inset-0 z-50" : "h-full")}>
       <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
+          <BackButton nav={nav} canBack={canBack} />
           <FileTypeTile path={current.path} tone={current.change ? "edit" : "read"} />
           <b className="min-w-0 truncate font-mono text-[13.5px]" title={fileBaseName(current.path)}>{fileBaseName(current.path)}</b>
           {current.change && <span className="aui-turn-tag shrink-0">edited</span>}
@@ -1489,7 +1682,7 @@ export const FilesTab: FC<{
             </button>
           ) : null}
         </div>
-        <PathLine path={fullPath} />
+        <PathLine path={fullPath} home={state.home} openDir={openDir} />
         <div className="flex flex-nowrap items-center gap-2">
           {views.length > 0 && (
             <div role="group" aria-label="View" className="border-border inline-flex shrink-0 overflow-hidden rounded-lg border">

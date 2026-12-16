@@ -518,7 +518,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
             : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
                 openRecent={(path) => (path.endsWith("/") ? filePreview.openDir(path) : filePreview.open(path))}
                 canExpand={inspectorMode !== "full"} loadCsvPage={filePreview.loadCsvPage}
-                openFile={(path) => filePreview.open(path)} openDir={rt.dirListEnabled ? filePreview.openDir : undefined} />
+                openFile={(path) => filePreview.open(path)} openDir={rt.dirListEnabled ? filePreview.openDir : undefined}
+                nav={filePreview.nav} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />

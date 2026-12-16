@@ -9,6 +9,12 @@
   - 性能：不新增定时器或轮询，只挂在已有的结束/错误/工具调用/历史事件上；偏好关时每个入口立即返回，不读写存储、不访问 `Notification`。回复正文在 `messagesMap` 提交后的 effect 里读取（无待发项时为空操作）。
   - iframe：无头 Chrome 实测同源 iframe（含 `sandbox="allow-scripts allow-same-origin"`）与顶层窗口共享通知权限，能直接构造通知；所以优先用本页的 `Notification`，本页没有时才用同源 `window.top.Notification`。无头 Chrome 没有权限提示框（未授权时 `requestPermission()` 直接返回 denied），门禁用 CDP `Browser.grantPermissions` 授权；真实 RStudio Viewer 里的提示框未在真实 IDE 里验证。
 - 测试：`srcjs/desktop-notify.test.ts`（addon、偏好读写、Notification 来源、状态映射、离开判断（隐藏、顶层焦点、跨源）、第一行截断、标题/正文/tag、偏好关时零写入、只发一次、可见不发、Stop 不发、错误与审批、无权限不发、点击、开启时请求权限、拒绝为 blocked、离开补发与不重复、超过一天的记录、构造函数抛错）、`srcjs/runtime.desktop-notify.test.tsx`（运行时接线：结束正文取已提交的文字、审批、错误、可见/偏好关/无 addon 不发）、`settings-controls.test.tsx`（设置项）、`tests/testthat/test-contract-notify-inputs.R`（Claude 与 Kiro：审批卡带工具名、错误信息非空）、`test-addin.R` / `test-kiro-addin.R`（两种后端都声明 addon）。新门禁 `tests/verify/verify_desktop_notify.R`（假 CLI `fixtures/claude_desktop_notify.py`）。
+- **抽屉 Files 标签可以后退，路径行改为可点击的面包屑**（`srcjs/files-tab-history.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `FilesTab` / `PathLine`）。原来在 Files 标签里打开文件夹后再点其中的文件，预览替换了列表，回不到该文件夹，也到不了上级文件夹。
+  - 标题行左侧的 ← 按钮（aria-label “Back”）回到上一个视图（文件夹列表或文件），可连续后退；后面没有内容时禁用。焦点在抽屉内时 Alt+Left 等同 Back（在输入框里不拦截）。历史按插件页面保存在内存里（不写 localStorage），最多 50 条；最近 10 条连同列表/文件内容一起缓存，Back 到这些不发请求，更早的只记路径，Back 时再读一次；切换对话时随 Files 标签一起清空。
+  - Back 恢复文件夹列表的滚动位置和表头排序，文件预览恢复所选视图（Rendered/Source/Changes）。新打开的文件夹沿用当前列表的排序（同以前），从顶部开始；Files 标签关闭后再打开的新文件夹用默认排序（同以前）。
+  - 路径行是面包屑：`~ / pwb_runs / home_swap / old_…/`（已知家目录时，家目录写作 `~`；家目录从一次 `~/` 请求与 R 返回的 resolvedPath 推出，推不出就显示绝对路径；为此回复里 `~/` 开头的文件夹引用按原文请求列表，R 照旧展开）或 `/ data / …`。当前段不可点；其余各段在 Files 标签里列出该文件夹（复用 `op = "list"`，不切到 Project 标签，项目内的文件夹也一样）；凭据目录照旧拒绝并显示原有提示。文件预览的面包屑是各级父文件夹加文件名。宽度不够时沿用原来的中间省略，省掉的文件夹合成一个 “…” 按钮（title 为省掉的路径，点击展开整条路径）；复制路径按钮不变；页面没有文件夹列表能力时各段只是文字。
+  - 文件夹视图标题行新增 Refresh（aria-label “Refresh folder”），只在点击时重新列出当前文件夹；不新增 R 消息、定时器或轮询。Recent 胶囊不变。
+- 测试：`srcjs/files-tab-history.test.ts`（栈的进出、50 条上限、旧条目去掉缓存、家目录推断、`~` 显示、面包屑分段：`~/`、`/`、相对路径、中间省略与 `…/name` 回退）、`srcjs/files-tab-back.test.tsx`（Back 不发请求、可连续后退、恢复滚动/排序/视图、同一路径不入栈、reset 清空、未加载完的条目 Back 时重读、Refresh、Alt+Left 与输入框、面包屑点击与当前段）。门禁 `verify_project_tab.R` 新增：外部文件夹 → 文件 → Back（列表与排序恢复、无列表请求）、Alt+Left、指向 `~/.ssh` 的链接被拒绝后 Back、父级面包屑列出上级（一次请求、不切标签）、`~/outside/` 的面包屑以 `~` 开头且 `~` 列出家目录。
 
 # shinyAssistantUI 0.5.8.9055
 

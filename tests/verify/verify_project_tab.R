@@ -55,6 +55,8 @@ for (i in 0:24) {
 writeLines(c("outside the project", "PRIVATE_NOTE"), outside)
 stopifnot(file.symlink(dirname(outside), file.path(project, "ext")))
 dir.create(file.path(root, ".ssh"), mode = "0700")
+# 0.5.8.9057: a link in the outside folder to the credentials folder (R refuses to list it).
+stopifnot(file.symlink(file.path(root, ".ssh"), file.path(dirname(outside), "keys")))
 stopifnot(system2("git", c("-C", shQuote(project), "init", "-q")) == 0L)
 n_files <- length(list.files(project, recursive = TRUE, all.files = TRUE))
 sessions <- c(Live = "51111111-1111-4111-8111-111111111111",
@@ -83,7 +85,7 @@ app <- callr::r_bg(function(repo, root, project, outside, port, sessions) {
   ), auto_unbox = TRUE, null = "null"))
   writeLines(c(rec("user", "HELLO_Live", "live-u", NULL),
                rec("assistant", list(list(type = "text", text = paste0(
-                 "HISTORY_READY_Live folders: `data/d07/`, `", dirname(outside), "/`, `~/.ssh/`, `and/or`."))),
+                 "HISTORY_READY_Live folders: `data/d07/`, `", dirname(outside), "/`, `~/.ssh/`, `~/outside/`, `and/or`."))),
                  "live-a", "live-u")),
              file.path(dir, paste0(sessions[["Live"]], ".jsonl")))
   opened <- list(); reads <- list(); lists <- list(); panes <- list()
@@ -405,6 +407,68 @@ chk("Show in Files pane goes to the Files pane",
 click_sel("[data-slot=aui_inspector_tab][data-tab=project]")
 chk("back on the Project tab", waitf(tab_on("project"), 5))
 chk("nothing opened in the editor for folders", !any(vapply(probe()$opened, function(x) grepl("d07|outside", x$path), logical(1))))
+
+# 0.5.8.9057: Back and the breadcrumb in the Files tab. List requests are counted in the
+# page (op = "list" on the file-preview input): Back to a listing must not send one.
+FT <- "[data-slot=aui_files_tab]"
+ev("(()=>{if(window.__auiLists)return true;window.__auiLists=[];const o=Shiny.setInputValue;Shiny.setInputValue=function(n,v,...r){if(/_file_preview$/.test(n)&&v&&v.op==='list')window.__auiLists.push(v.path);return o.call(this,n,v,...r)};return true})()")
+n_dir_lists <- function() as.integer(ev("window.__auiLists.length") %||% -1L)
+crumb_texts <- function() unlist(ev(sprintf("[...document.querySelectorAll('%s [data-slot=aui_files_crumb]')].map(e=>e.textContent)", FT)))
+path_title <- function() ev(sprintf("document.querySelector('%s [data-slot=aui_files_path]')?.title", FT))
+back_enabled <- function() isTRUE(ev(sprintf("(()=>{const b=document.querySelector('%s [data-slot=aui_files_back]');return !!b&&!b.disabled})()", FT)))
+outside_real <- normalizePath(outside_dir)
+ev(sprintf("%s.click(); true", dir_code(paste0(outside_dir, "/"))))
+chk("Back: the outside folder is listed again", waitf(tab_on("files"), 10) &&
+      waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 10))
+click_sel("[data-slot=aui_dir_list_sort][data-key=size]")
+chk("Back: the listing is sorted by size", identical(ev("document.querySelector('[data-slot=aui_dir_list_sort][data-key=size]')?.getAttribute('aria-sort')"), "ascending"))
+lists_before_file <- n_dir_lists()
+chk("Back: open a file from the listing", click_sel("[data-slot=aui_dir_list_row][data-name=\"notes.txt\"] button") &&
+      waitf(sprintf("document.querySelector('%s [data-slot=aui_files_path]')?.title===%s&&document.querySelector('%s').innerText.includes('PRIVATE_NOTE')", FT, q(file.path(outside_real, "notes.txt")), FT), 10))
+chk("Back: the file breadcrumb ends with its parent folder and the file name",
+    identical(tail(crumb_texts(), 2), c("outside", "notes.txt")) &&
+      isTRUE(ev(sprintf("(()=>{const c=[...document.querySelectorAll('%s [data-slot=aui_files_crumb]')];return c[c.length-1].tagName!=='BUTTON'&&c[c.length-2].tagName==='BUTTON'})()", FT))),
+    paste(crumb_texts(), collapse = "|"))
+chk("Back: the Back button is enabled on the file", back_enabled())
+shot("11-files-file-back-enabled")
+click_sel(sprintf("%s [data-slot=aui_files_back]", FT))
+chk("Back: returns to the listing", waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 5))
+Sys.sleep(0.5)
+chk("Back: the cached listing sent no list request", n_dir_lists() == lists_before_file, sprintf("%d -> %d", lists_before_file, n_dir_lists()))
+chk("Back: the sort header is restored", identical(ev("document.querySelector('[data-slot=aui_dir_list_sort][data-key=size]')?.getAttribute('aria-sort')"), "ascending"))
+shot("12-files-back-listing")
+# Alt+Left in the drawer.
+click_sel("[data-slot=aui_dir_list_row][data-name=\"notes.txt\"] button")
+waitf(sprintf("document.querySelector('%s').innerText.includes('PRIVATE_NOTE')", FT), 10)
+ev(sprintf("document.querySelector('%s [data-slot=aui_files_back]').focus(); true", FT))
+b$Input$dispatchKeyEvent(type = "rawKeyDown", key = "ArrowLeft", code = "ArrowLeft", windowsVirtualKeyCode = 37L, modifiers = 1L)
+b$Input$dispatchKeyEvent(type = "keyUp", key = "ArrowLeft", code = "ArrowLeft", windowsVirtualKeyCode = 37L, modifiers = 1L)
+chk("Back: Alt+Left in the drawer goes back", waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 5))
+# A link to the credentials folder is refused with the usual message; Back returns.
+chk("Back: a folder link to ~/.ssh is refused", click_sel("[data-slot=aui_dir_list_row][data-name=\"keys\"] button") &&
+      waitf(sprintf("document.querySelector('%s [role=alert]')?.textContent.includes('credentials')", FT), 10))
+shot("13-files-sensitive-refused")
+click_sel(sprintf("%s [data-slot=aui_files_back]", FT))
+chk("Back: back from the refusal", waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 5))
+# The parent crumb lists the parent folder in the Files tab (one request, no tab switch).
+lists_before_crumb <- n_dir_lists()
+chk("Breadcrumb: the shown folder is the current crumb", identical(tail(crumb_texts(), 1), "outside") &&
+      isTRUE(ev(sprintf("(()=>{const c=[...document.querySelectorAll('%s [data-slot=aui_files_crumb]')];return c[c.length-1].getAttribute('aria-current')==='location'})()", FT))))
+chk("Breadcrumb: clicking the parent lists it", isTRUE(ev(sprintf("(()=>{const c=[...document.querySelectorAll('%s button[data-slot=aui_files_crumb]')];const p=c[c.length-1];if(!p)return false;p.click();return true})()", FT))) &&
+      waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"projects\"]')&&!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"outside\"]')", 10) &&
+      identical(path_title(), dirname(outside_real)) && isTRUE(ev(tab_on("files"))))
+chk("Breadcrumb: one list request for the parent", n_dir_lists() == lists_before_crumb + 1L, sprintf("%d -> %d", lists_before_crumb, n_dir_lists()))
+shot("14-files-breadcrumb-parent")
+click_sel(sprintf("%s [data-slot=aui_files_back]", FT))
+chk("Breadcrumb: Back returns to the child folder", waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"notes.txt\"]')", 5))
+# A ~/ folder reference: the breadcrumb starts with ~ (HOME is the temp root here).
+ev(sprintf("%s.click(); true", dir_code("~/outside/")))
+chk("Breadcrumb: ~/outside/ starts with ~", waitf(sprintf("(()=>{const c=[...document.querySelectorAll('%s [data-slot=aui_files_crumb]')].map(e=>e.textContent);return c.join('|')==='~|outside'})()", FT), 10),
+    paste(crumb_texts(), collapse = "|"))
+chk("Breadcrumb: ~ lists the home folder", isTRUE(ev(sprintf("(()=>{const c=document.querySelector('%s button[data-slot=aui_files_crumb]');if(!c||c.textContent!=='~')return false;c.click();return true})()", FT))) &&
+      waitf("!!document.querySelector('[data-slot=aui_dir_list_row][data-name=\"projects\"]')", 10) && identical(path_title(), root))
+shot("15-files-breadcrumb-home")
+click_sel("[data-slot=aui_inspector_tab][data-tab=project]"); waitf(tab_on("project"), 5)
 
 # 0.5.8.9055: file tiles, dates, the Files tab sort header and the right-click menu.
 ev("document.querySelector('[data-slot=aui_project_body]').scrollTop=0;true")
