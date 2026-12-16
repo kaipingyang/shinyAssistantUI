@@ -1,7 +1,7 @@
 // 0.5.8.9055: shared file tiles, list order and the file context menu (pure parts).
 import { describe, expect, it } from "vitest";
 import { entryTile, fileTile, TILE_KIND_COLORS } from "./file-preview";
-import { compareEntries, formatTreeTime, fullTime, sortListEntries, type ListSort } from "./file-list";
+import { compareEntries, formatListDate, formatTreeTime, fullTime, sortListEntries, type ListSort } from "./file-list";
 import { fileMenuItems, isMenuKey, projectRelative, referenceText, type FileMenuTarget } from "./file-menu";
 
 describe("file tiles", () => {
@@ -78,6 +78,7 @@ describe("list order", () => {
     const now = new Date(2026, 11, 16, 9, 0).getTime();
     expect(formatTreeTime(new Date(2026, 11, 16, 7, 5).getTime(), now)).toBe("12-16 07:05");
     expect(formatTreeTime(new Date(2025, 2, 4, 7, 5).getTime(), now)).toBe("2025-03-04");
+    expect(formatListDate(new Date(2025, 2, 4, 7, 5).getTime())).toBe("2025-03-04 07:05");
     expect(fullTime(new Date(2026, 11, 16, 7, 5).getTime())).toMatch(/2026/);
   });
 });

@@ -48,6 +48,12 @@ export function formatTreeTime(ms: number, now = Date.now()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** Files list time: "YYYY-MM-DD HH:MM" in local time. */
+export function formatListDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** Full local date and time for a tooltip (one shared formatter; rows call it while scrolling). */
 let fullFormat: Intl.DateTimeFormat | null = null;
 export function fullTime(ms: number): string {

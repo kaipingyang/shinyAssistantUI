@@ -36,7 +36,7 @@ import {
   type CsvPageResult, type CsvPagerState,
 } from "@/csv-preview";
 import { stopViewportFollowing } from "@/viewport-bottom";
-import { DEFAULT_LIST_SORT, fullTime, nextListSort, sortListEntries, type ListSort, type ListSortKey } from "@/file-list";
+import { DEFAULT_LIST_SORT, formatListDate, fullTime, nextListSort, sortListEntries, type ListSort, type ListSortKey } from "@/file-list";
 import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size } from "@/image-fit";
@@ -1243,13 +1243,14 @@ const DIR_ERROR_TEXT: Record<string, string> = {
   timeout: "Reading the folder timed out. Try again.",
   unavailable: "Folder listing unavailable.",
 };
-const formatListTime = (ms: number) => new Date(ms).toLocaleString(undefined, {
-  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-});
+// 0.5.8.9055: "YYYY-MM-DD HH:MM" (fits the 118 px column; no Intl call per row), full time in the title.
+const formatListTime = formatListDate;
 
 const SORT_LABEL: Record<ListSortKey, string> = { name: "Name", size: "Size", mtime: "Modified" };
 const ARIA_SORT = (sort: ListSort, key: ListSortKey) => sort.key !== key ? "none" : sort.desc ? "descending" : "ascending";
 
+// Inline: Bootstrap's unlayered `.grid { gap: var(--bs-gap, 1.5rem) }` beats Tailwind's gap-2.
+const LIST_ROW_GAP = { gap: 8 } as const;
 /** 0.5.8.9055: one row of a folder listing (tile, name, size, time; right-click menu). */
 const DirListRow: FC<{
   entry: DirListEntry; target: string; can: boolean; project?: string;
@@ -1268,6 +1269,7 @@ const DirListRow: FC<{
         onClick={() => { if (can) onOpen(entry, target); }}
         onContextMenu={menu.onContextMenu}
         onKeyDown={(event) => { menu.onMenuKey(event); }}
+        style={LIST_ROW_GAP}
         className="hover:bg-muted aria-disabled:hover:bg-transparent aria-disabled:cursor-default grid h-7 w-full grid-cols-[minmax(0,1fr)_76px_118px] items-center gap-2 rounded-md px-1.5 text-left text-[12.5px]">
         <span className={cn("flex min-w-0 items-center gap-2", !can && "opacity-60")}>
           <FileTypeTile path={entry.name} size={20} dir={entry.dir} sensitive={!entry.dir && entry.sensitive} />
@@ -1306,8 +1308,10 @@ const DirListView: FC<{
     body = <p className="text-muted-foreground p-3 text-sm">This folder is empty.</p>;
   } else {
     body = (
-      <div role="table" aria-label={`Contents of ${full}`} className="grid px-1.5">
-        <div role="row" data-slot="aui_dir_list_header"
+      // flex, not `grid`: a bslib page with Bootstrap's CSS grid on gives `.grid` a 1.5rem gap
+      // (the rows were 52 px apart; 0.5.8.9055).
+      <div role="table" aria-label={`Contents of ${full}`} className="flex flex-col px-1.5">
+        <div role="row" data-slot="aui_dir_list_header" style={LIST_ROW_GAP}
           className="border-border bg-background sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_76px_118px] gap-2 border-b px-1.5 pb-1">
           {(["name", "size", "mtime"] as const).map((key) => (
             <button key={key} type="button" role="columnheader" data-slot="aui_dir_list_sort" data-key={key}
@@ -1319,7 +1323,7 @@ const DirListView: FC<{
             </button>
           ))}
         </div>
-        <ul data-slot="aui_dir_list" role="rowgroup" className="grid">
+        <ul data-slot="aui_dir_list" role="rowgroup" className="m-0 flex list-none flex-col p-0">
           {entries.map((entry) => {
             const target = entry.dir ? `${join(entry.name)}/` : join(entry.name);
             const can = !entry.sensitive && (entry.dir ? !!openDir : !!openFile);
