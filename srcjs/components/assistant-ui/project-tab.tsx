@@ -249,7 +249,7 @@ export const ProjectTab: FC<{
   const searching = query.trim() !== "" && state.search !== null;
   return (
     <div data-slot="aui_project_tab" className="flex h-full min-h-0 flex-col">
-      <div className="border-border grid gap-1.5 border-b px-3 py-2">
+      <div className="border-border flex flex-col gap-1.5 border-b px-3 py-2">
         <div className="flex items-center gap-2">
           <b className="min-w-0 flex-1 truncate font-mono text-[13px]" title={root ?? project}>{(root ?? project).split("/").filter(Boolean).pop() ?? project}</b>
           <button type="button" data-slot="aui_project_refresh" aria-label="Refresh" title="Refresh"

@@ -1500,7 +1500,8 @@ const DirListView: FC<{
   const count = dir !== "loading" && dir.ok ? dir.entries.length : 0;
   return (
     <div ref={rootRef} data-slot="aui_files_tab" data-kind="dir" className="bg-background flex h-full min-h-0 flex-col">
-      <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
+      {/* flex-col, not `grid`: Bootstrap's unlayered `.grid { gap: 1.5rem }` spread these rows (0.5.8.9056). */}
+      <div className="border-border flex flex-col gap-1.5 border-b px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <BackButton nav={nav} canBack={canBack} />
           <FolderOpenIcon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
@@ -1648,7 +1649,7 @@ export const FilesTab: FC<{
     content = <SourceView current={current} result={result} />;
   } else {
     content = (
-      <div className="text-muted-foreground grid gap-2 p-3 text-sm">
+      <div className="text-muted-foreground flex flex-col gap-2 p-3 text-sm">
         <p>{result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed."}</p>
         <OpenInRStudio path={current.path} />
       </div>
@@ -1660,7 +1661,8 @@ export const FilesTab: FC<{
   return (
     <div ref={rootRef} data-slot="aui_files_tab" data-expanded={expanded ? "true" : undefined}
       className={cn("bg-background flex min-h-0 flex-col", expanded ? "absolute inset-0 z-50" : "h-full")}>
-      <div className="border-border grid gap-1.5 border-b px-3 py-2.5">
+      {/* flex-col, not `grid`: Bootstrap's unlayered `.grid { gap: 1.5rem }` spread these rows (0.5.8.9056). */}
+      <div className="border-border flex flex-col gap-1.5 border-b px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <BackButton nav={nav} canBack={canBack} />
           <FileTypeTile path={current.path} tone={current.change ? "edit" : "read"} />

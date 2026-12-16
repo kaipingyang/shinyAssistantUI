@@ -15,6 +15,7 @@
   - 路径行是面包屑：`~ / pwb_runs / home_swap / old_…/`（已知家目录时，家目录写作 `~`；家目录从一次 `~/` 请求与 R 返回的 resolvedPath 推出，推不出就显示绝对路径；为此回复里 `~/` 开头的文件夹引用按原文请求列表，R 照旧展开）或 `/ data / …`。当前段不可点；其余各段在 Files 标签里列出该文件夹（复用 `op = "list"`，不切到 Project 标签，项目内的文件夹也一样）；凭据目录照旧拒绝并显示原有提示。文件预览的面包屑是各级父文件夹加文件名。宽度不够时沿用原来的中间省略，省掉的文件夹合成一个 “…” 按钮（title 为省掉的路径，点击展开整条路径）；复制路径按钮不变；页面没有文件夹列表能力时各段只是文字。
   - 文件夹视图标题行新增 Refresh（aria-label “Refresh folder”），只在点击时重新列出当前文件夹；不新增 R 消息、定时器或轮询。Recent 胶囊不变。
 - 测试：`srcjs/files-tab-history.test.ts`（栈的进出、50 条上限、旧条目去掉缓存、家目录推断、`~` 显示、面包屑分段：`~/`、`/`、相对路径、中间省略与 `…/name` 回退）、`srcjs/files-tab-back.test.tsx`（Back 不发请求、可连续后退、恢复滚动/排序/视图、同一路径不入栈、reset 清空、未加载完的条目 Back 时重读、Refresh、Alt+Left 与输入框、面包屑点击与当前段）。门禁 `verify_project_tab.R` 新增：外部文件夹 → 文件 → Back（列表与排序恢复、无列表请求）、Alt+Left、指向 `~/.ssh` 的链接被拒绝后 Back、父级面包屑列出上级（一次请求、不切标签）、`~/outside/` 的面包屑以 `~` 开头且 `~` 列出家目录。
+- **Files 标签与 Project 标签的标题区行距修正**（`file-preview-ui.tsx` 的文件夹/文件标题区与二进制/过大文件提示、`project-tab.tsx` 的标题区）。这些容器用 `grid gap-*`，bslib 页面里 Bootstrap 未分层的 `.grid { gap: var(--bs-gap, 1.5rem) }` 盖过 Tailwind，标题行与路径行之间多出约 18 px（同 9055 的 Files 列表）；改为 `flex flex-col` 加同样的 gap。插件里其他 `grid` + `gap-*` 的地方（本轮改动卡片、Changed 悬停卡、Context 视图、线程列表等）本版未改。
 
 # shinyAssistantUI 0.5.8.9055
 
