@@ -10,6 +10,8 @@
   - 不新增定时器或轮询，不多读磁盘；方块查找返回共享的冻结对象（按扩展名缓存），树的窗口化不变；行的 class 直接拼接，不经 tailwind-merge。树宽判断用视口已有的 ResizeObserver（`data-narrow`），不用 CSS 容器查询。bundle 增加约 43 KB（base-ui Menu）。
   - 计时（`verify_file_list_perf.R`，同一个 Pod 上改前 0.5.8.9054 与改后交替各跑两次，毫秒）：Project 标签首次展开 2000 项目录（含 R 列目录）1113 / 1303 → 1165 / 1278（噪声范围内）；已加载后再次展开（只渲染）中位数 21 / 24 → 26 / 28；Files 标签 500 项列表首次 634 / 583 → 532 / 543，再次挂载中位数 242 / 262 → 242 / 250。再次展开多出约 5 ms：CPU profile 里脚本时间每次只多约 0.6 ms，其余是新增的日期列与方块的样式、布局与绘制。
 - 测试：`srcjs/file-list.test.ts`（标签与类型、缓存、文件夹/锁图标、颜色对比度、排序与反向、时间格式、菜单项与能力、项目相对路径、@ 引用文本、菜单键）、`srcjs/components/assistant-ui/file-context-menu.test.tsx`（右键打开、插入引用、Shift+F10、文件夹项、Esc）、`srcjs/dir-list.test.tsx`（文件夹在前、表头排序、aria-disabled）、`srcjs/project-tree.test.ts`（mtime 解析）、`tests/testthat/test-project-tree.R`（条目带毫秒 mtime）。门禁 `tests/verify/verify_project_tab.R` 新增方块、时间（含 280 px 隐藏）、文件夹在前、右键菜单全部动作（复制、打开、Files 面板、插入、下载、凭据灰显、文件夹 Preview）、Files 表头排序；新门禁 `tests/verify/verify_file_list_perf.R` 计时 2000 项目录展开与 500 项列表渲染。
+- **Markdown 文件预览正确显示 YAML front matter**（`srcjs/markdown-front-matter.ts`、`srcjs/components/assistant-ui/front-matter-block.tsx`）。以 `---` 开头的文件（如 Claude 的 memory 文件）在 Write/Edit 工具卡 Preview 与抽屉 Files 标签 Rendered 视图里，`---` 曾被当成分隔线 / setext 标题，`type: project` 等变成 `<h2>` 或挤成一段。现在第一行恰为 `---`、后面有一行 `---` 或 `...` 收尾时，这一块显示为浅色的 YAML 代码块（沿用现有高亮），正文照常渲染。没有收尾、`---` 后紧跟空行（分隔线）或不在第一行时与以前相同；空块不显示。只扫描开头的行（≤ 400 行），按内容缓存 16 份。Source 视图与聊天消息的 Markdown 不变。
+  - 测试：`srcjs/markdown-front-matter.test.ts`（CRLF、`...` 收尾、无 front matter、未收尾、正文里的 `---`、空块）与 `srcjs/markdown-front-matter-render.test.tsx`（工具卡与 Files 标签两处）。
 
 # shinyAssistantUI 0.5.8.9054
 

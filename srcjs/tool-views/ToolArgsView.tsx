@@ -8,6 +8,8 @@ import { splitMultiSelectAnswer } from "./ask-user-question-args";
 import { FieldsView, MessageView } from "./FieldsView";
 import { TaskRefView } from "./TaskRefView";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
+import { FrontMatterBlock } from "@/components/assistant-ui/front-matter-block";
+import { markdownBody } from "@/markdown-front-matter";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { DiffViewer } from "@/components/assistant-ui/diff-viewer";
@@ -140,13 +142,14 @@ const MarkdownToolView: FC<{
       </div>
       {mode === "preview" ? (
         <div data-markdown-preview="true" data-tool-scroll-region="markdown-preview" className="max-h-96 overflow-auto p-3 text-sm">
+          <FrontMatterBlock text={view.text} />
           <ProgressiveChunks
-            text={view.text}
+            text={markdownBody(view.text)}
             split={splitMarkdownChunks}
             progressive={progressive && { ...progressive, memoryKey: `${progressive.memoryKey}::preview` }}
             isRunning={isRunning}
             renderAll={() => (
-              <TextMessagePartProvider text={view.text} isRunning={isRunning}>
+              <TextMessagePartProvider text={markdownBody(view.text)} isRunning={isRunning}>
                 <MarkdownText />
               </TextMessagePartProvider>
             )}
