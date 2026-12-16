@@ -82,6 +82,8 @@ export type FilesTabNav = {
   refresh: () => void;
   noteScroll: (top: number) => void;
   noteSort: (sort: ListSort) => void;
+  /** The Files tab was closed: the next new folder starts with the default sort. */
+  noteClosed: () => void;
 };
 type PreviewClientLike = {
   request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult>;
@@ -120,7 +122,7 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     const shown = previous.current;
     const history = previous.history ?? [];
     if (!shown || (shown.path === nextPath && (shown.dir !== undefined) === nextDir)) return history;
-    const entry = shown.dir !== undefined ? { ...shown, scrollTop: seen.scrollTop, sort: seen.sort } : shown;
+    const entry = shown.dir !== undefined ? { ...shown, scrollTop: seen.scrollTop } : shown;
     return pushHistory(history, entry, { strip: stripEntry });
   };
   const readFile = useCallback((path: string, ticket: number) => {
@@ -217,7 +219,16 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
       if (shown?.dir !== undefined) listDir(shown.path, true);
     },
     noteScroll: (top: number) => { live.current.scrollTop = top; },
-    noteSort: (sort: ListSort) => { live.current.sort = sort; },
+    noteSort: (sort: ListSort) => {
+      live.current.sort = sort;
+      setState((previous) => {
+        const shown = previous.current;
+        if (!shown || shown.dir === undefined) return previous;
+        if (shown.sort && shown.sort.key === sort.key && shown.sort.desc === sort.desc) return previous;
+        return { ...previous, current: { ...shown, sort } };
+      });
+    },
+    noteClosed: () => { live.current.sort = DEFAULT_LIST_SORT; },
   }), [listDir, readDir, readFile]);
   // 0.5.8.9055: "Download" in the file menu. The link comes with a preview reply (R adds
   // `downloadUrl` when downloads are on); the shown file's link is reused, any other
@@ -699,7 +710,9 @@ export const InlineDirRef: FC<{
   const preview = () => {
     setCard(null);
     if (projectPath !== undefined) onShowProjectDir?.(projectPath);
-    else api?.openDir?.(dir.path);
+    // 0.5.8.9057: a `~/` reference is listed as written, so the Files tab learns the home
+    // folder from R's resolved path and the breadcrumb can start with `~`.
+    else api?.openDir?.(path === "~/" || path.startsWith("~/") ? path : dir.path);
   };
   // 0.5.8.9050: a folder the Files tab can list opens there when its name is clicked, so
   // the addin stays in front. Moving RStudio's Files pane (which hides the addin behind
@@ -1438,6 +1451,8 @@ const DirListView: FC<{
     setSortState(next);
     nav?.noteSort(next);
   };
+  // The store copies the shown sort into the history entry when the reader moves on.
+  useEffect(() => { nav?.noteSort(sort); }, [nav]); // eslint-disable-line react-hooks/exhaustive-deps
   // 0.5.8.9057: back at the scroll position the listing had (once its rows are there).
   const scrollRef = useRef<HTMLDivElement>(null);
   const loaded = dir !== "loading";
@@ -1579,6 +1594,9 @@ export const FilesTab: FC<{
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [expanded]);
+  // 0.5.8.9057: a folder opened while the tab is closed starts with the default sort (as
+  // before, when the sort lived only in the mounted listing); Back still restores its own.
+  useEffect(() => () => nav?.noteClosed(), [nav]);
   const current = state.current;
   const canBack = !!nav && (state.history?.length ?? 0) > 0;
   // 0.5.8.9057: Alt+Left anywhere in the drawer goes back (not while typing in a field).

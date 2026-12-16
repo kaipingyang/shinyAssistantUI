@@ -125,7 +125,7 @@ describe("useFilePreviewStore Back history", () => {
 });
 
 const behind = (n: number) => Array.from({ length: n }, () => ({ path: "/prev/", view: null }));
-const nav = (): FilesTabNav => ({ back: vi.fn(), refresh: vi.fn(), noteScroll: vi.fn(), noteSort: vi.fn() });
+const nav = (): FilesTabNav => ({ back: vi.fn(), refresh: vi.fn(), noteScroll: vi.fn(), noteSort: vi.fn(), noteClosed: vi.fn() });
 const dirState = (path: string, extra: Partial<FilePreviewState> = {}): FilePreviewState => ({
   current: { path, view: null, dir: listingOf(path, ["sub", "a.txt"]) }, recent: [path], ...extra,
 });
@@ -221,5 +221,19 @@ describe("FilesTab breadcrumb", () => {
     const view = render(withConfig(<FilesTab state={state} setView={() => {}} openRecent={() => {}} />));
     expect(crumbs(view.container).some((item) => item.tagName === "BUTTON")).toBe(false);
     expect(view.getByRole("button", { name: "Copy path" })).toBeTruthy();
+  });
+});
+
+describe("Files tab sort across tab switches", () => {
+  it("a folder opened after the Files tab closed starts with the default sort", async () => {
+    const { hook } = setup();
+    await act(async () => { hook.result.current.openDir("/data/x/"); });
+    const view = render(withConfig(<FilesTab state={hook.result.current.state} setView={() => {}} openRecent={() => {}} nav={hook.result.current.nav} />));
+    fireEvent.click(view.container.querySelector("[data-slot=aui_dir_list_sort][data-key=size]")!);
+    view.unmount();
+    await act(async () => { hook.result.current.openDir("/data/y/"); });
+    expect(hook.result.current.state.current?.sort).toEqual({ key: "name", desc: false });
+    await act(async () => { hook.result.current.nav.back(); });
+    expect(hook.result.current.state.current?.sort).toEqual({ key: "size", desc: false });
   });
 });
