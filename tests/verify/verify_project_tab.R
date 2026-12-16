@@ -482,14 +482,19 @@ chk("tiles: open folder R shows the open-folder glyph", identical(tiles$r$kind, 
       identical(tiles$r$bg, "rgb(254, 243, 199)"), toJSON(tiles$r, auto_unbox = TRUE))
 chk("tiles: .Renviron shows the lock glyph", identical(tiles$env$kind, "key") && isTRUE(tiles$env$svg))
 chk("tiles: R/app.R is an R tile", identical(tiles$app$kind, "r") && identical(tiles$app$text, "R"))
+# 0.5.8.9056: dates show only when the tree is >= 360 px; the default 320 px drawer shows names only.
+mt_shown <- function() isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display!=='none'", q(row("README.md")))))
+body_w <- function() ev("Math.round(document.querySelector('[data-slot=aui_project_body]').getBoundingClientRect().width)")
+chk("dates hidden at the default drawer width (320 px)", !mt_shown(), sprintf("body %s px", body_w() %||% NA))
+# The tree's scroll body is measured; widen/narrow it directly (the drawer keeps its own width).
+ev("document.querySelector('[data-slot=aui_project_body]').style.width='360px';true"); Sys.sleep(0.5)
 mt <- ev(sprintf("(()=>{const e=document.querySelector(%s+' [data-slot=aui_project_mtime]');return e?{text:e.textContent,title:e.title,shown:getComputedStyle(e).display!=='none'}:null})()", q(row("README.md"))))
-chk("tree shows a short mtime with the full time in the title", isTRUE(mt$shown) && grepl("^\\d\\d-\\d\\d \\d\\d:\\d\\d$|^\\d{4}-\\d\\d-\\d\\d$", mt$text %||% "") &&
+chk("at 360 px the tree shows a short mtime with the full time in the title", isTRUE(mt$shown) && grepl("^\\d\\d-\\d\\d \\d\\d:\\d\\d$|^\\d{4}-\\d\\d-\\d\\d$", mt$text %||% "") &&
       nzchar(mt$title %||% ""), toJSON(mt, auto_unbox = TRUE))
-# The tree's scroll body is measured; narrow it directly (the drawer keeps its own width).
-ev("document.querySelector('[data-slot=aui_project_body]').style.width='280px';true"); Sys.sleep(0.5)
-chk("dates hide when the tree is narrower than 300 px", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display==='none'", q(row("README.md"))))))
+ev("document.querySelector('[data-slot=aui_project_body]').style.width='320px';true"); Sys.sleep(0.5)
+chk("dates hide again at 320 px", !mt_shown())
 ev("document.querySelector('[data-slot=aui_project_body]').style.width='';true"); Sys.sleep(0.5)
-chk("dates come back at the default width", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s+' [data-slot=aui_project_mtime]')).display!=='none'", q(row("README.md"))))))
+chk("default width again: dates hidden", !mt_shown())
 order_ok <- ev("(()=>{const rows=[...document.querySelectorAll('[data-slot=aui_project_row][aria-level=\"2\"]')].filter(r=>r.dataset.path.startsWith('R/'));const t=rows.map(r=>r.dataset.type);return t.indexOf('file')>t.lastIndexOf('dir')})()")
 chk("tree: folders before files inside R/", isTRUE(order_ok))
 shot("07-tiles")

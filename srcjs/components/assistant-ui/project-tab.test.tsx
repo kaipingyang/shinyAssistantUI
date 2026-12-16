@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProjectTab } from "./project-tab";
+import { DATES_MIN_WIDTH, ProjectTab } from "./project-tab";
 import { createProjectTreeStore } from "@/project-tree";
 
 afterEach(() => cleanup());
@@ -60,5 +60,29 @@ describe("ProjectTab", () => {
     await flush();
     expect(view.container.querySelectorAll("[data-slot=aui_project_search_row]")).toHaveLength(1);
     expect(view.container.querySelector("[data-slot=aui_project_search_note]")?.textContent).toContain("incomplete");
+  });
+
+  it("0.5.8.9056: row dates hide below 360 px (the default 320 px drawer shows names only)", async () => {
+    expect(DATES_MIN_WIDTH).toBe(360);
+    let width = 320;
+    const observers: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { observers.push(cb); } observe() {} disconnect() {} });
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    try {
+      const { store } = storeWith(3);
+      const view = render(<ProjectTab store={store} scope={scope} onPreview={() => {}} />);
+      await flush();
+      const tree = () => view.container.querySelector("[data-slot=aui_project_tree]")!;
+      expect(tree().getAttribute("data-narrow")).toBe("true");
+      width = 360;
+      act(() => { observers.forEach((cb) => cb()); });
+      expect(tree().getAttribute("data-narrow")).toBeNull();
+      width = 359;
+      act(() => { observers.forEach((cb) => cb()); });
+      expect(tree().getAttribute("data-narrow")).toBe("true");
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

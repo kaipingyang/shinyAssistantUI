@@ -21,7 +21,7 @@ import { formatTreeTime, fullTime } from "@/file-list";
 export const PROJECT_ROW_HEIGHT = 26;
 /** Below this tree width the row dates are hidden (a width read by the viewport's observer,
  *  not a CSS container query: a size container on the 2000-row tree cost layout time). */
-export const DATES_MIN_WIDTH = 300;
+export const DATES_MIN_WIDTH = 360; // 0.5.8.9056: was 300; the default 320 px drawer shows names only.
 const INDENT = 14;
 
 const ERROR_TEXT: Record<string, string> = {

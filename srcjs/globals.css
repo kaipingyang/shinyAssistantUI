@@ -568,7 +568,7 @@
 .aui-root .aui-tool-tile.aui-tile-20 { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; letter-spacing: -0.2px; }
 .aui-root .aui-tool-tile.aui-tile-20 .aui-tool-tile-icon { width: 11px; height: 11px; }
 .aui-root .aui-tool-tile[data-dim="true"] { opacity: 0.5; }
-/* Project tree dates hide when the tree is narrower than 300 px (data-narrow, set from
+/* Project tree dates hide when the tree is narrower than 360 px (data-narrow, set from
    the tree viewport's existing ResizeObserver; DATES_MIN_WIDTH in project-tab.tsx). */
 .aui-root [data-slot=aui_project_tree][data-narrow="true"] .aui-project-mtime { display: none; }
 .aui-root .aui-tool-tile-failed {
