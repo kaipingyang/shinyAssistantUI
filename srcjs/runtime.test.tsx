@@ -3345,6 +3345,26 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     expect(state.mainThreadId).not.toBe("server-history");
   });
 
+  it("an empty first sessions snapshot keeps a message sent before it arrived (OPT-054)", async () => {
+    const { result } = setup({ persistence: "server" });
+    const thread = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("sent before the catalog");
+      await result.current.runtime.thread.composer.send();
+    });
+    const sent = inputs.filter((input) => input.id === "test" && input.value?.text === "sent before the catalog");
+    expect(sent).toHaveLength(1);
+
+    await fireR("sessions", { sessions: [] });
+
+    expect(currentThreadId(result)).toBe(thread);
+    expect(messages(result).some((message) => message.role === "user" &&
+      message.content.some((part) => part.type === "text" && part.text === "sent before the catalog"))).toBe(true);
+    await fireR("chunk", { text: "reply arrives", threadId: thread });
+    expect(messages(result).some((message) => message.role === "assistant" &&
+      message.content.some((part) => part.type === "text" && part.text.includes("reply arrives")))).toBe(true);
+  });
+
   it("keeps large replayed session catalogs metadata-only without formatting unused dates", async () => {
     const { result } = setup({ persistence: "server" });
     const selected = currentThreadId(result);

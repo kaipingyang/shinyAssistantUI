@@ -146,25 +146,34 @@ main <- function() {
     jsonlite::fromJSON(raw)
   }
   # OPT-054: click only once the target has stopped moving (same rect on three reads)
-  # and is the element hit at its centre; hover it first like a real pointer.
+  # and is the element hit at its centre; hover it first like a real pointer, then
+  # check again that the target is still under the pointer (hover and follow-scroll
+  # can move it: a click once landed on the reply's <p> instead of Refresh).
+  hit_at <- function(selector, index, x, y) isTRUE(value(sprintf(
+    "(()=>{const a=Array.from(document.querySelectorAll(%s));if(!a.length)return false;const e=%s==='first'?a[0]:a[a.length-1];const h=document.elementFromPoint(%f,%f);return !!h&&(h===e||e.contains(h))})()",
+    jsonlite::toJSON(selector, auto_unbox = TRUE), jsonlite::toJSON(index, auto_unbox = TRUE), x, y)))
   click_element <- function(selector, index = "last") {
     point <- NULL
-    previous <- NULL
-    same <- 0L
-    deadline <- Sys.time() + 3
+    deadline <- Sys.time() + 5
     repeat {
-      point <- point_for(selector, index)
-      if (is.null(point)) return(FALSE)
-      key <- paste(point$x, point$y, point$hit)
-      same <- if (identical(key, previous)) same + 1L else 0L
-      previous <- key
-      if ((same >= 2L && isTRUE(point$hit)) || Sys.time() >= deadline) break
-      Sys.sleep(0.05)
+      previous <- NULL
+      same <- 0L
+      repeat {
+        point <- point_for(selector, index)
+        if (is.null(point)) return(FALSE)
+        key <- paste(point$x, point$y, point$hit)
+        same <- if (identical(key, previous)) same + 1L else 0L
+        previous <- key
+        if ((same >= 2L && isTRUE(point$hit)) || Sys.time() >= deadline) break
+        Sys.sleep(0.05)
+      }
+      if (!isTRUE(point$visible)) {
+        return(FALSE)
+      }
+      browser$Input$dispatchMouseEvent(type = "mouseMoved", x = point$x, y = point$y)
+      Sys.sleep(0.1)
+      if (hit_at(selector, index, point$x, point$y) || Sys.time() >= deadline) break
     }
-    if (!isTRUE(point$visible)) {
-      return(FALSE)
-    }
-    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = point$x, y = point$y)
     browser$Input$dispatchMouseEvent(
       type = "mousePressed", x = point$x, y = point$y,
       button = "left", clickCount = 1L

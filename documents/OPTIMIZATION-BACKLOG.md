@@ -577,7 +577,7 @@ R 端 `.file_preview_read()` 复用 `.addin_resolve_file_path`，限项目内、
 改动对比由工具参数计算（`srcjs/file-preview.ts` 的 LCS 行对比），不读磁盘历史。文件引用确认对项目外绝对路径也返回已确认，眼睛按钮因此另判项目内。
 未做：只认 Read/Edit/Write/MultiEdit/NotebookEdit/NotebookRead 这些工具名，其他后端工具名不同时不显示眼睛、不进卡片；大文件只截断，不分页。
 
-### OPT-054 完整发布检查里的时好时坏门禁　【待定，P1；0.5.8.9057 后】
+### OPT-054 完整发布检查里的时好时坏门禁　【进行中，P1；0.5.8.9059 已修 11 个门禁的已知原因，待连续 3 次完整检查确认】
 完整检查（`tools/release-check/release-check.sh`）里反复出现、重跑一波后通过的门禁：
 `verify_settings_ux`、`verify_long_task_lifecycle`、`verify_history_search`、`verify_foreground_pump`、
 `verify_connection_recovery`、`verify_p1_correctness`；偶发：`verify_storage_migration`、`verify_timestamps`、
@@ -585,6 +585,13 @@ R 端 `.file_preview_read()` 复用 `.addin_resolve_file_path`，限项目内、
 做法：逐个看失败那一项的断言与当时负载（区分门禁时序问题与产品问题；0.5.8.9057 的 `verify_tool_approval` 偶发查明是产品问题，
 见回归清单 #64）。按回归清单规则不删门禁：门禁时序问题改为等状态稳定再断言、加重试与负载记录；产品问题修复并登记回归。
 完成标准：连续 3 次完整检查首轮都不出现这些门禁。
+0.5.8.9059（分支 prerelease/0.5.9-checks）逐个看首轮失败日志：
+- 产品问题 2 个：空的第一份会话目录快照清掉刚发出的消息（`verify_inspector_mcp_kiro`，回归清单 #66）；发送打断进行中的历史刷新后 hasMore 不恢复（`verify_long_task_lifecycle`，#5）。
+- 门禁时序：`navigate(); loadEventFired()` 错过 load（settings_ux、timestamps、connection_recovery、desktop_notify）→ `tests/verify/browser_nav.R`；
+  点到移动中的目标（p1_correctness 的 Refresh、history_search 的 Show more）→ 稳定 + 命中 + 悬停后复核；回复在页面隐藏前就结束（desktop_notify）→ 假 CLI `hold_stream`；
+  迁移在页面挂载前就完成（storage_migration）→ 延迟 30 s；单次时延阈值（history_search）→ 3 次取最小；真实事件循环滞后超过 1 s（cpu_pressure）→ 阈值 1.5 s、阻塞 3 s；
+  启动耗时算进被测一轮的超时（foreground_pump）→ 分开计时。
+- 验证：Pod（单个，2 lane）第一版 5 轮中 8 个门禁 5/5；其余在本机复现并修好后各连续 ≥ 3 次通过（见 NEWS 0.5.8.9059）。
 
 ### OPT-055 CLI 自己开始的回合没有流式与 Stop　【待定，P2；0.5.8.9056 后】
 `<task-notification>` 等唤醒的一轮由空闲消费者处理（`on_idle_event`），0.5.8.9056 起不再误显示中断提示（回归清单 #62），

@@ -2320,6 +2320,32 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // has a valid mainThreadId.
       if (sessions.length === 0) {
         if (persistence !== "server") return;
+        // OPT-054: a conversation started in this page before the first snapshot
+        // arrived (a send within the first few hundred ms) is not on disk yet. Keep
+        // it, its messages and its run; drop only what the server snapshot covers.
+        const keep = new Set(Array.from(knownThreadIdsRef.current).filter((id) =>
+          thisSessionThreadIds.current.has(id) && !deletedThreadIdsRef.current.has(id) &&
+          ((messagesMapRef.current[id]?.length ?? 0) > 0 || activeRunsRef.current.has(id))
+        ));
+        if (keep.size > 0) {
+          for (const item of pendingSubmissionsRef.current) {
+            if (!keep.has(item.threadId)) cancelPendingSubmissions(item.threadId);
+          }
+          for (const trackedId of Array.from(sessionLoadStates.current.keys())) {
+            if (!keep.has(trackedId)) clearThreadHistoryTracking(trackedId);
+          }
+          serverSessionIdsRef.current.clear();
+          knownThreadIdsRef.current = new Set(keep);
+          setThreads((previous) => previous.filter((thread) => keep.has(thread.id)));
+          setArchivedThreads([]);
+          setMessagesMap((previous) => Object.fromEntries(
+            Object.entries(previous).filter(([id]) => keep.has(id)),
+          ));
+          if (!keep.has(currentThreadIdRef.current)) {
+            switchCurrentThread(keep.values().next().value as string, false);
+          }
+          return;
+        }
         cancelPendingSubmissions();
         messageQueueRef.current.clear();
         pendingCancelledEditsRef.current.clear();

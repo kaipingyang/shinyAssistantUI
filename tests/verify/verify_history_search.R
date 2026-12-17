@@ -126,19 +126,35 @@ main <- function() {
   }
   click <- function(selector) {
     expr <- element(selector)
-    # OPT-054: also require the same rect on two consecutive polls (the list
-    # re-renders after a search is cleared, moving the target under the pointer).
-    value("window.__auiClickRect=null;true")
-    check(paste("visible click target", selector), wait_for(paste0(
-      "(()=>{const e=", expr, ";if(!e)return false;e.scrollIntoView({block:'nearest',behavior:'instant'});",
-      "const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);",
-      "const k=[r.x,r.y,r.width,r.height].join(','),same=window.__auiClickRect===k;window.__auiClickRect=k;",
-      "return same&&r.width>0&&r.height>0&&r.x>=0&&r.y>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&e.contains(hit)})()"
-    )))
-    point <- value(paste0(
-      "(()=>{const r=", expr, ".getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()"
-    ))
-    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = point$x, y = point$y)
+    # OPT-054: scroll once, then require the same rect on consecutive polls without
+    # scrolling again (re-scrolling each poll hid the list still moving after a search
+    # was cleared), hover, and check the target is still under the pointer before
+    # pressing (a click once landed on the row above "Show more").
+    probe <- paste0(
+      "(()=>{const e=", expr, ";if(!e)return null;const r=e.getBoundingClientRect(),",
+      "x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);",
+      "return {x,y,k:[r.x,r.y,r.width,r.height].join(','),ok:r.width>0&&r.height>0&&r.x>=0&&r.y>=0&&",
+      "r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&!!hit&&e.contains(hit)}})()")
+    point <- NULL
+    deadline <- Sys.time() + 12
+    repeat {
+      value(paste0("(()=>{const e=", expr, ";if(e)e.scrollIntoView({block:'nearest',behavior:'instant'});return true})()"))
+      previous <- NULL; same <- 0L
+      repeat {
+        point <- value(probe)
+        key <- if (is.null(point)) NA_character_ else point$k
+        same <- if (!is.na(key) && identical(key, previous)) same + 1L else 0L
+        previous <- key
+        if ((same >= 2L && isTRUE(point$ok)) || Sys.time() >= deadline) break
+        Sys.sleep(0.05)
+      }
+      if (is.null(point)) break
+      browser$Input$dispatchMouseEvent(type = "mouseMoved", x = point$x, y = point$y)
+      Sys.sleep(0.1)
+      again <- value(probe)
+      if ((isTRUE(again$ok) && identical(again$k, point$k)) || Sys.time() >= deadline) break
+    }
+    check(paste("visible click target", selector), isTRUE(point$ok))
     for (type in c("mousePressed", "mouseReleased")) browser$Input$dispatchMouseEvent(
       type = type, x = point$x, y = point$y, button = "left", clickCount = 1L
     )
