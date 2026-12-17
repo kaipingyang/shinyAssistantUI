@@ -37,7 +37,7 @@ echo 'options(chromote.timeout = 30)' > "$RUN/relcheck.Rprofile"
 cd "$RUN" || fail "cd run"
 preflight prep || fail "preflight (state/preflight-prep.txt)"
 Rscript --vanilla "$RELCHECK_DIR/plan-gates.R" "$RUN/gates-manifest.tsv" "$RUN/src/shinyAssistantUI" \
-  "$RUN/plan" "$MODE" "$RUN/smoke-gates.txt" "$JOBS" "$PER_JOB" > "$RUN/logs/plan.log" 2>&1 || fail "plan-gates (logs/plan.log)"
+  "$RUN/plan" "$MODE" "$RUN/smoke-gates.txt" "$JOBS" "$PER_JOB" "$RUN/plan/timings" > "$RUN/logs/plan.log" 2>&1 || fail "plan-gates (logs/plan.log)"
 echo "prep_secs=$(( $(date +%s) - t0 ))" > "$RUN/state/READY"
 
 # 4. Unit tests (R and JS) and, in full mode, the package check, side by side.

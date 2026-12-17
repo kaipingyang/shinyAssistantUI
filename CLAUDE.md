@@ -458,7 +458,11 @@ contenteditable、web-component 时序）。用 `chromote` 驱动真实无头 Ch
 脚本在 `tests/verify/`（已 `.Rbuildignore` 排除，不参与 R CMD check）。
 **一键发布检查**在 `tools/release-check/release-check.sh <ref> [--quick]`（Workbench Pod 上跑单元测试 + 门禁，
 路径全部来自环境变量，见 `tools/release-check/common.sh` 开头；`.claude/skills/shinyassistantui-verify/scripts/release-check/release-check.sh`
-是转调它的薄包装）：
+是转调它的薄包装）。完整检查默认 4 个门禁 Pod × 2 lane（`--gate-pods n`），门禁按最近 3 次完整检查的首轮用时中位数
+分配（最长的 4 个与 load-sensitive 分散到不同 Pod）；重跑一波在门禁 Pod 结束后就开始，不等 R CMD check。
+中间检查用 `--changed [--base <ref>]`：单元测试 + `smoke-gates.txt` 核心门禁 + `tools/release-check/gate-map.tsv`
+（glob → 门禁）列出的门禁；默认 base 为最近一次 PASS 且是祖先的完整检查，否则 origin/dev；改动文件未登记或映射为 ALL
+时自动转完整检查。**新增源文件要在 gate-map.tsv 登记**；发布候选必须跑完整检查。
 
 ```r
 Rscript tests/verify/verify_e2e.R       # 15 项:流式/thinking/工具卡/sub-agent 层级/建议/附件/侧边栏
