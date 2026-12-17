@@ -294,8 +294,12 @@ main <- function() {
     "(a[a.length-1].innerText||'').includes('prices $5 through $10')})()"
   )
   reload_completed <- wait_for(reload_condition, 20)
-  check("reload run completed", reload_completed)
   reply_after_reload <- last_reply("#chat_on")
+  check("reload run completed", reload_completed,
+        if (reload_completed) "" else paste(
+          "assistant messages:", value("document.querySelectorAll('#chat_on [data-role=assistant]').length"),
+          "| running:", value("!!document.querySelector('#chat_on [aria-label=\"Stop generating\"]')"),
+          "| last:", gsub("\\s+", " ", substr(reply_after_reload, 1, 200))))
   fingerprint_after <- extract_attachment_fingerprint(reply_after_reload)
   check("reload replays original quote", grepl("ON_RUN=3 RELOAD=TRUE", reply_after_reload, fixed = TRUE) &&
     grepl("ON_RUN=1", reply_after_reload, fixed = TRUE) &&

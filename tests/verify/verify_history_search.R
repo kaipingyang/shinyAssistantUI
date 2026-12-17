@@ -240,7 +240,10 @@ main <- function() {
   )))
   clear()
   click("#chat [aria-label='Show more conversations']")
-  check("Show more grows only the rendered page", wait_for(paste0(rows(), ".length===200")))
+  more_ok <- wait_for(paste0(rows(), ".length===200"))
+  if (!more_ok) cat("SHOW_MORE rows=", value(paste0(rows(), ".length")), " archived=",
+                    value(paste0(rows(archived = TRUE), ".length")), "\n", sep = "")
+  check("Show more grows only the rendered page", more_ok)
 
   stage <- "workspace-search"
   before_groups <- value(

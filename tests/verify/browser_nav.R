@@ -50,8 +50,8 @@ aui_send <- function(b, text, composer = ".aui-lexical-input[contenteditable=tru
                      doc = "document", timeout = 15) {
   sel <- jsonlite::toJSON(composer, auto_unbox = TRUE)
   txt <- jsonlite::toJSON(text, auto_unbox = TRUE)
-  wait <- function(code) {
-    deadline <- Sys.time() + timeout
+  wait <- function(code, secs = timeout) {
+    deadline <- Sys.time() + secs
     while (Sys.time() < deadline) {
       if (isTRUE(.aui_nav_eval(b, code))) return(TRUE)
       Sys.sleep(0.05)
@@ -64,6 +64,11 @@ aui_send <- function(b, text, composer = ".aui-lexical-input[contenteditable=tru
   if (!wait(focused)) return(FALSE)
   b$Input$insertText(text = text)
   if (!wait(sprintf("%s.includes(%s)", content, txt))) return(FALSE)
+  # Enter is ignored while the composer's Send button is disabled (e.g. Kiro before its
+  # CLI check finished); wait for it like a user would.
+  send_ready <- sprintf("(()=>{const d=%s;const e=d&&d.querySelector(%s);if(!e)return false;const r=e.closest('.aui-root')||d;const s=r.querySelector('.aui-composer-send');return !s||!s.disabled})()",
+                        doc, sel)
+  if (!wait(send_ready, max(timeout, 60))) return(FALSE)
   b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
   b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
   wait(sprintf("!%s.includes(%s)", content, txt))

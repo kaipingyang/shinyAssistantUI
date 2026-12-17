@@ -84,8 +84,14 @@ row <- function(name) sprintf("document.querySelector('[data-slot=aui_inspector]
 aui_navigate(b, sprintf("http://127.0.0.1:%d/", port))
 waitf("!!document.querySelector('.aui-lexical-input[contenteditable=true]')", 40)
 chk("the MCP entry is offered with Kiro", waitf(paste0("!!", chip), 10))
-send("mcp-servers")
-chk("first reply arrives", waitf("!document.querySelector('[aria-label=\"Stop generating\"]')&&document.querySelectorAll('[data-role=assistant]').length>0", 30))
+sent <- send("mcp-servers")
+first_ok <- waitf("!document.querySelector('[aria-label=\"Stop generating\"]')&&document.querySelectorAll('[data-role=assistant]').length>0", 30)
+chk("first reply arrives", first_ok, if (first_ok) "" else paste(
+  "sent:", sent, "| users:", ev("document.querySelectorAll('[data-role=user]').length"),
+  "| running:", ev("!!document.querySelector('[aria-label=\"Stop generating\"]')"),
+  "| status:", gsub("\\s+", " ", ev("document.querySelector('[data-slot=aui_service_status]')?.innerText||''") %||% ""),
+  "| tail:", gsub("\\s+", " ", ev("document.body.innerText.slice(-300)") %||% "")))
+if (!first_ok) cat("APP_ERR_TAIL\n", paste(tail(readLines(err, warn = FALSE), 40), collapse = "\n"), "\n")
 chk("status after the turn counts the failed server (amber)", waitf(paste0(
   chip, "?.getAttribute('data-severity')==='warn'&&/MCP \\d+\\/\\d+/.test(", chip, ".textContent)"), 10),
   ev(paste0(chip, "?.textContent")) %||% "")
