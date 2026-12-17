@@ -123,3 +123,54 @@ assistant_tool_view <- function(kind = c("code", "diff"),
   if (is.null(file_lines)) return(NULL)
   .tool_edit_start_line_in_lines(file_lines, old_string)
 }
+
+# 0.5.8.9059: compact, validated copy of an Edit/MultiEdit result's
+# `structuredPatch` (jsdiff hunks: oldStart/oldLines/newStart/newLines/lines).
+# The hunks carry real file line numbers even when the CLI sends
+# `originalFile = null`. Write results also have a patch but show a code view,
+# so only results with `oldString` (Edit) or `edits` (MultiEdit) qualify.
+# NULL when the patch is missing, malformed or over the line budget
+# (option `shinyAssistantUI.edit_patch_max_lines`, default 4000).
+.claude_edit_patch <- function(value) {
+  if (!is.list(value) || is.null(names(value))) return(NULL)
+  hunks <- value[["structuredPatch"]]
+  if (!is.list(hunks) || !length(hunks) ||
+      (is.null(value[["oldString"]]) && is.null(value[["edits"]]))) return(NULL)
+  max_lines <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.edit_patch_max_lines", 4000
+  ))[[1L]])
+  if (!is.finite(max_lines) || max_lines < 1) max_lines <- 4000
+  count <- function(x) {
+    if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < 0 || x != floor(x) ||
+        x > .Machine$integer.max) return(NA_integer_)
+    as.integer(x)
+  }
+  total <- 0
+  out <- vector("list", length(hunks))
+  for (index in seq_along(hunks)) {
+    hunk <- hunks[[index]]
+    if (!is.list(hunk)) return(NULL)
+    starts <- c(
+      count(hunk[["oldStart"]]), count(hunk[["oldLines"]]),
+      count(hunk[["newStart"]]), count(hunk[["newLines"]])
+    )
+    if (anyNA(starts)) return(NULL)
+    lines <- hunk[["lines"]]
+    if (is.list(lines)) {
+      if (!all(vapply(lines, function(l) is.character(l) && length(l) == 1L && !is.na(l),
+                      logical(1)))) return(NULL)
+      lines <- unlist(lines, use.names = FALSE)
+    }
+    if (is.null(lines)) lines <- character()
+    if (!is.character(lines) || anyNA(lines)) return(NULL)
+    total <- total + length(lines)
+    if (total > max_lines) return(NULL)
+    out[[index]] <- list(
+      oldStart = starts[[1L]], oldLines = starts[[2L]],
+      newStart = starts[[3L]], newLines = starts[[4L]],
+      # A list keeps a one-line hunk a JSON array under auto_unbox.
+      lines = as.list(lines)
+    )
+  }
+  out
+}

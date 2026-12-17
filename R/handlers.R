@@ -3440,15 +3440,17 @@ make_ellmer_session_loader <- function(store) {
   scalar_string <- function(value) {
     is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value)
   }
-  if (!scalar_string(result$originalFile) || !scalar_string(result$oldString)) {
-    return(NULL)
+  # 0.5.8.9059: structuredPatch gives every hunk's real line numbers; current
+  # CLIs often send `originalFile = null`, which left the card unnumbered.
+  hunks <- .claude_edit_patch(result)
+  start_line <- if (scalar_string(result$originalFile) && scalar_string(result$oldString)) {
+    .tool_edit_start_line_from_content(result$originalFile, result$oldString)
   }
-  start_line <- .tool_edit_start_line_from_content(
-    result$originalFile,
-    result$oldString
-  )
-  if (is.null(start_line)) return(NULL)
-  list(args = cached_args, diffStartLine = start_line)
+  if (is.null(start_line) && is.null(hunks)) return(NULL)
+  out <- list(args = cached_args)
+  if (!is.null(start_line)) out$diffStartLine <- start_line
+  if (!is.null(hunks)) out$diffHunks <- hunks
+  out
 }
 
 .claude_ui_tool_result_max_bytes <- function() {
@@ -6641,7 +6643,7 @@ make_claude_handler <- function(options       = NULL,
 
     remember_edit_call <- function(id, name, args, annotations) {
       id <- as.character(id %||% "")
-      if (!nzchar(id) || !identical(as.character(name %||% ""), "Edit")) {
+      if (!nzchar(id) || !(as.character(name %||% "") %in% c("Edit", "MultiEdit"))) {
         return(invisible(NULL))
       }
       pending_edit_calls[[id]] <- list(
@@ -6953,7 +6955,7 @@ make_claude_handler <- function(options       = NULL,
                 args = recovery$args,
                 annotations = utils::modifyList(
                   pending_edit$annotations,
-                  list(diffStartLine = recovery$diffStartLine)
+                  recovery[intersect(c("diffStartLine", "diffHunks"), names(recovery))]
                 )
               )
             }
@@ -8642,6 +8644,11 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         is.list(b) && identical(b[["type"]], "tool_result")
       }, logical(1)))
       bash_structured <- if (n_results == 1L) .claude_bash_tool_result(m$tool_use_result) else NULL
+      # 0.5.8.9059: Edit/MultiEdit patch hunks (index reader keeps them as
+      # `edit_patch`; SDK records may carry the raw tool_use_result).
+      edit_patch <- if (n_results == 1L) {
+        m$edit_patch %||% .claude_edit_patch(m$tool_use_result)
+      }
       for (b in m$message$content) {
         if (identical(b[["type"]], "tool_result")) {
           tuid <- b[["tool_use_id"]]
@@ -8653,7 +8660,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           if (!nzchar(txt)) txt <- .CLAUDE_NO_TEXT_RESULT
           assign(tuid, list(
             text = .claude_ui_tool_result(.claude_display_tool_result(bash_structured, txt)),
-            is_error = isTRUE(b[["is_error"]])
+            is_error = isTRUE(b[["is_error"]]),
+            edit_patch = edit_patch
           ), envir = tool_results)
         }
       }
@@ -8735,7 +8743,11 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
             artifact_h <- c(
               list(isError = is_err),
               if (!is.null(dec_status)) list(approvalResult = dec_status) else list(),
-              if (!is.null(diff_start_line)) list(diffStartLine = diff_start_line) else list()
+              if (!is.null(diff_start_line)) list(diffStartLine = diff_start_line) else list(),
+              if (!is_err && !is.null(tr$edit_patch) &&
+                  isTRUE(blk[["name"]] %in% c("Edit", "MultiEdit"))) {
+                list(diffHunks = tr$edit_patch)
+              } else list()
             )
             args_pending[[length(args_pending) + 1L]] <- args_val
             args_at[[length(args_at) + 1L]] <- c(length(result) + 1L, length(parts) + 1L)

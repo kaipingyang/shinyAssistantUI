@@ -250,3 +250,26 @@ test_that("Manual approval recovery preserves annotations and effective updatedI
     c("call:edit-manual", "result:edit-manual")
   )
 })
+
+test_that("Auto-edit sends structuredPatch hunks when originalFile is null", {
+  messages <- edit_stream_messages(id = "edit-patch")
+  result <- messages[[4L]]$tool_use_result
+  result$originalFile <- NULL
+  result$structuredPatch <- list(list(
+    oldStart = 12, oldLines = 3, newStart = 12, newLines = 3,
+    lines = list(" a", "-target <- old", "+target <- new", " b")
+  ))
+  messages[[4L]]$tool_use_result <- result
+  captured <- run_edit_race_batch(messages)
+
+  expect_null(captured$error)
+  expect_length(captured$tool_calls, 2L)
+  recovered <- captured$tool_calls[[2L]]$annotations
+  expect_null(recovered$diffStartLine)
+  expect_length(recovered$diffHunks, 1L)
+  expect_identical(recovered$diffHunks[[1L]]$oldStart, 12L)
+  expect_identical(
+    captured$order[seq_len(3L)],
+    c("call:edit-patch", "call:edit-patch", "result:edit-patch")
+  )
+})

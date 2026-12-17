@@ -3,6 +3,7 @@
 // Pure helpers; the components live in tool-fallback.tsx and tool-run.tsx.
 import { isPlainObject, sendMessageResultSummary } from "../tool-views/fields";
 import { parseBashResult } from "../tool-views/bash-result";
+import { editDiffStats } from "../tool-views/edit-diff";
 
 export type ToolKind =
   | "terminal" | "file" | "edit" | "search" | "web" | "code-search"
@@ -53,18 +54,6 @@ const resultText = (result: unknown): string | null => {
 };
 
 const lines = (s: string): string[] => (s === "" ? [] : s.replace(/\n$/, "").split("\n"));
-
-/** Lines added and removed, outside the common prefix and suffix. */
-export function lineChange(oldText: string, newText: string): { added: number; removed: number } {
-  const a = lines(oldText);
-  const b = lines(newText);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
-  return { removed: Math.max(0, endA - start + 1), added: Math.max(0, endB - start + 1) };
-}
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
@@ -137,6 +126,7 @@ export function toolResultSummary(
   result: unknown,
   isError: boolean,
   pending: boolean,
+  annotations?: Record<string, unknown>,
 ): ToolSummary {
   if (pending) return null;
   const a = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
@@ -168,23 +158,12 @@ export function toolResultSummary(
       const numbered = text.split("\n").filter((l) => /^\s*\d+(\t|→)/.test(l)).length;
       return numbered > 0 ? { text: `${numbered} ${numbered === 1 ? "line" : "lines"}`, tone: "default" } : null;
     }
-    case "Edit": {
-      if (isError) return null;
-      const o = str(a.old_string); const n = str(a.new_string);
-      if (o === null || n === null) return null;
-      const { added, removed } = lineChange(o, n);
-      return { text: `+${added} −${removed}`, tone: "default" };
-    }
+    case "Edit":
     case "MultiEdit": {
-      if (isError || !Array.isArray(a.edits)) return null;
-      let added = 0; let removed = 0;
-      for (const e of a.edits) {
-        const o = str((e as Record<string, unknown>)?.old_string);
-        const n = str((e as Record<string, unknown>)?.new_string);
-        if (o === null || n === null) return null;
-        const d = lineChange(o, n); added += d.added; removed += d.removed;
-      }
-      return { text: `+${added} −${removed}`, tone: "default" };
+      // Same computation as the diff body (srcjs/tool-views/edit-diff.ts).
+      if (isError) return null;
+      const d = editDiffStats(name, a, annotations);
+      return d ? { text: `+${d.additions} −${d.deletions}`, tone: "default" } : null;
     }
     case "Write": {
       if (isError) return null;

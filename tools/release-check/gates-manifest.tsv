@@ -62,6 +62,7 @@ verify_diagnostics.R	run	26
 verify_e2e.R	run	35	
 verify_edit_diff_line_numbers.R	run	7	
 verify_edit.R	run	18	
+verify_edit_line_numbers.R	run	30	
 verify_examples.R	run	531	
 verify_examples_range.R	skip-not-standalone	90	needs arguments
 verify_excel_upload.R	run	20	

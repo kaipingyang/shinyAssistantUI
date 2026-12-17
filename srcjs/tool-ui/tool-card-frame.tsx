@@ -207,7 +207,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     kind: toolKind(toolName),
     name: toolHeaderName(toolName),
     args: argsSummary || undefined,
-    summary: toolResultSummary(toolName, args, result, failed, pending),
+    summary: toolResultSummary(toolName, args, result, failed, pending, ann),
     failed,
   };
 
