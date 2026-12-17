@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9057
+
+- **Stop 会同时结束后台子代理时先确认**（`srcjs/components/assistant-ui/stop-confirm.tsx`、`srcjs/task-monitor.ts` 的 `countInterruptEndedAgents()`、`thread.tsx` 的 Stop 按钮、`composer-input.tsx` 的 `EscapeStopPlugin`）。Stop 经 SDK `interrupt` 打断回复（`R/handlers.R` 的 `begin_interrupt` → `client$interrupt()`），Claude Code 随后结束这个对话的全部后台子代理（CLI 2.1.351 的说明：“the sweep of background subagents when an SDK or IDE client interrupts”，系统消息 `agents_killed`），没有保留它们的选项；子代理自己开的 shell 随之结束（`killRunningShellTasksOwnedBy … owner_ended`）。主对话开的后台 shell 与 Monitor 不在这次清理里。
+  - 现在当前对话有后台子代理在跑时，点 Stop 先弹出页面内确认框 “Stop this reply? / Stopping will also end N background agent(s). Stop anyway?”，按钮 [Cancel] [Stop]；焦点在 Cancel，Esc 等同 Cancel。没有后台子代理时 Stop 照旧立即生效。
+  - 输入框里按 Esc（运行中时等同 Stop，原来由 `LexicalComposerInput` 的 `cancelOnEscape` 直接打断）走同一个确认；打开的 `/`、`@` 菜单仍先收到 Esc。
+  - N 只数页面已有的后台活动数据（`selectBackgroundActivity`）：任务类型含 agent（`local_agent` / `remote_agent`）、出现在 CLI `background_tasks_changed` 快照里（前台 Agent 调用从不在快照里，本来就随回复结束）、未结束、未在 Stop 中的任务，嵌套的子代理也算；shell（`local_bash`）、Monitor 不算。不新增 R 消息、输入或定时器。Kiro 后端没有后台任务事件，N 恒为 0，行为不变。
+  - 测试：`srcjs/components/assistant-ui/stop-confirm.test.tsx`。门禁 `verify_stop_confirm.R`（`stop_confirm_app.R`：无后台任务、只有前台 Agent 时立即停止；2 个后台子代理 + shell + Monitor 时弹框、文案为 2、Cancel / Esc 不停、输入框 Esc 也弹框、确认后才停）。
+
 # shinyAssistantUI 0.5.8.9056
 
 - **空闲回收不再关掉还有无人值守工作的 Claude Code 进程**（`R/cli-idle-unattended.R`、`R/handlers.R` 的 `thread_busy` / `retire_consumer`）。关闭 CLI 会结束它的整个进程树（`.disconnect_claude_client_safely()` 结束残留后代），会话级定时任务也只活在这个进程里，所以过夜的后台 shell、Monitor、后台子代理、CronCreate / `/loop` / ScheduleWakeup 都会被一起杀掉。原来只看 task_started / task_notification 建的任务表；现在一个对话在以下情况也算忙，不回收（只用 handler 已经收到的消息，不新增对 CLI 的轮询或定时器）：
