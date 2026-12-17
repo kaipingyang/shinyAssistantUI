@@ -2494,6 +2494,15 @@
 #'   save-before-edit) still works from the job via child-process `rstudioapi`. Falls back to the
 #'   classic blocking gadget when background jobs aren't available (e.g. plain R / browser). Set
 #'   `FALSE` to force the classic gadget.
+#' @section Idle Claude Code processes:
+#' A conversation's Claude Code process is closed after
+#' `getOption("shinyAssistantUI.cli_idle_minutes", 30)` minutes without
+#' activity (`0` turns this off); the next message resumes the conversation.
+#' It is never closed while a reply runs, an approval waits, or the process
+#' still has unattended work: background shells and monitors, background
+#' subagents, or jobs scheduled with `CronCreate`, `/loop` or `ScheduleWakeup`
+#' (counted until deleted, until a one-shot job's time, or for
+#' `getOption("shinyAssistantUI.cli_idle_schedule_max_days", 7)` days).
 #' @return Invisibly, the result of [shiny::runGadget()].
 #' @export
 #' @examples

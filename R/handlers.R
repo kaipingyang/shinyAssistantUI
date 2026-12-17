@@ -4258,7 +4258,11 @@ make_claude_handler <- function(options       = NULL,
       (!is.null(record) && !isTRUE(record$retired) &&
          isTRUE(tryCatch(record$coordinator$is_busy(), error = function(error) TRUE))) ||
       (!is.null(route) && length(tryCatch(route$background_tasks$active_ids(),
-                                          error = function(error) "unknown")) > 0L)
+                                          error = function(error) "unknown")) > 0L) ||
+      # 0.5.8.9056: background shells, monitors, subagents and scheduled jobs
+      # in the CLI's own snapshot or from its Cron/ScheduleWakeup calls.
+      (!is.null(route) && is.list(route$unattended) &&
+         isTRUE(tryCatch(route$unattended$busy(), error = function(error) TRUE)))
   }
   emit_handler_diagnostics <- function(event, metrics) {
     callbacks <- .diagnostics_unique_callbacks(lapply(persistent_routes, function(route) route$on_diagnostics))
@@ -4573,6 +4577,8 @@ make_claude_handler <- function(options       = NULL,
     route$background_tasks <- .new_claude_background_task_ownership()
     # LOCAL-018: output files the CLI named for this thread's background shells.
     route$task_outputs <- .new_claude_task_outputs()
+    # 0.5.8.9056: unattended work (task snapshot, scheduled jobs) keeps the CLI.
+    route$unattended <- .new_claude_unattended_tracker()
     persistent_routes[[thread_id]] <<- route
     route
   }
@@ -4903,6 +4909,7 @@ make_claude_handler <- function(options       = NULL,
       message, foreground = FALSE,
       continuation = isTRUE(route$has_foreground_context)
     )
+    route$unattended$observe(message)
     safely <- function(callback, ...) {
       if (is.function(callback)) tryCatch(callback(...), error = function(error) NULL)
       invisible(NULL)
@@ -5014,14 +5021,40 @@ make_claude_handler <- function(options       = NULL,
     pending$promise
   }
 
+  # 0.5.8.9056: the CLI ended by itself (not closed by us). Say how, in the
+  # Job output and the lifecycle log; the idle failure shows the same line in
+  # the conversation (`record$exit_note`).
+  note_cli_exit <- function(thread_id, record) {
+    status <- .claude_client_exit_status(record$client)
+    if (is.null(status$exit_code) && is.null(status$signal)) return(invisible(FALSE))
+    record$exit_note <- .claude_cli_exit_note(status)
+    project <- tryCatch(record$project %||% persistent_routes[[thread_id]]$project,
+                        error = function(error) NULL)
+    sid <- tryCatch(as.character(record$session_id %||% read_session_id(thread_id) %||% "")[1L],
+                    error = function(error) "")
+    title <- tryCatch(.claude_short_title(.claude_cached_session_title(sid), sid),
+                      error = function(error) "")
+    folder <- if (is.character(project) && length(project) == 1L && !is.na(project)) basename(project) else ""
+    message(sprintf("[CLAUDE] %s %s (\"%s\")", format(Sys.time(), "%H:%M"), record$exit_note,
+                    if (nzchar(folder)) paste0(folder, " \u00b7 ", title) else title))
+    log_path <- .aui_stall_state$log_path
+    if (!is.null(log_path)) tryCatch(.claude_bg_log_event(
+      log_path, "cli_exited", exit_code = status$exit_code, signal = status$signal,
+      project_key = .claude_short_key(project), session_key = .claude_short_key(sid)
+    ), error = function(error) NULL)
+    invisible(TRUE)
+  }
+
   retire_consumer <- function(thread_id, record, reason = NULL) {
     if (isTRUE(record$retired)) return(invisible(FALSE))
     record$retired <- TRUE
+    if (!isTRUE(record$closing)) note_cli_exit(thread_id, record)
     if (identical(clients[[thread_id]], record$client)) clients[[thread_id]] <<- NULL
     commands_discovered[[thread_id]] <<- NULL
     route <- route_for(thread_id)
     task_ids <- route$background_tasks$active_ids()
     route$background_tasks$clear()
+    route$unattended$clear()
     if (is.function(route$on_task)) {
       for (task_id in task_ids) {
         tryCatch(route$on_task(
@@ -5448,7 +5481,7 @@ make_claude_handler <- function(options       = NULL,
           record$idle_needs_continuation <- FALSE
           if (is.function(failure_route$on_status)) {
             tryCatch(failure_route$on_status(
-              "proactive-error", text = conditionMessage(reason)
+              "proactive-error", text = record$exit_note %||% conditionMessage(reason)
             ), error = function(error) NULL)
           }
           on_complete()
@@ -5609,6 +5642,7 @@ make_claude_handler <- function(options       = NULL,
           record$coordinator$invalidate()
           record$reconciler$invalidate()
           route_for(thread_id)$background_tasks$clear()
+          route_for(thread_id)$unattended$clear()
         }
         if (identical(clients[[thread_id]], client)) clients[[thread_id]] <<- NULL
         if (identical(consumer_records[[thread_id]], record)) {
@@ -6085,6 +6119,7 @@ make_claude_handler <- function(options       = NULL,
       route$pending_messages <- NULL
       for (target in names(persistent_callback_aliases)) route[[target]] <- NULL
       tryCatch(route$background_tasks$clear(), error = function(error) NULL)
+      tryCatch(route$unattended$clear(), error = function(error) NULL)
     }
     for (reconciler in transcript_reconcilers) {
       if (!is.null(reconciler) && is.function(reconciler$invalidate)) {
@@ -6684,6 +6719,7 @@ make_claude_handler <- function(options       = NULL,
 
     process_message <- function(msg) {
       route$background_tasks$observe(msg, foreground = TRUE)
+      route$unattended$observe(msg)
       route$task_outputs$observe(msg)
       if (!is.null(on_task) && !is.null(log_event <- .claude_task_log_event(msg))) {
         tryCatch(.claude_call_task(on_task, log_event), error = function(error) NULL)
@@ -7624,6 +7660,7 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "cleanup") <- cleanup
   # Plan 204 test hooks.
   attr(handler_fn, ".reap_idle_clients") <- reap_idle_clients
+  attr(handler_fn, ".dispatch_idle_event") <- dispatch_idle_event
   # 0.5.8.9048: pages report the conversation they show (`.bind_cli_viewing()`).
   attr(handler_fn, "note_viewing") <- view_registry$note
   attr(handler_fn, ".touch_client") <- function(thread_id, at = Sys.time()) {
