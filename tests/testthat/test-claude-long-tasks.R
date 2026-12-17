@@ -730,7 +730,9 @@ test_that("an idle Assistant already present in the foreground baseline is still
   expect_true(f$wait(function() f$state$done == 1L))
   expect_true(f$wait(function() length(f$state$histories) > 0L, timeout = 0.75))
   if (length(f$state$histories)) {
-    expect_identical(f$state$histories[[1L]], f$state$transcript)
+    # The idle turn is still open (no Result yet): its last row is marked running.
+    expect_identical(f$state$histories[[1L]],
+                     shinyAssistantUI:::.mark_last_still_running(f$state$transcript))
   }
 })
 
@@ -987,7 +989,9 @@ test_that("a thinking-only idle assistant row does not start a history preview",
   f$state$transcript <- list(f$row("bg-visible", "Background answer"))
   f$state$queue <- list(f$visible("bg-visible", "Background answer"))
   expect_true(f$wait(function() length(f$state$histories) > 0L, timeout = 1.5))
-  expect_identical(f$state$histories[[1L]], f$state$transcript)
+  # The idle turn is still open (no Result yet): its last row is marked running.
+  expect_identical(f$state$histories[[1L]],
+                   shinyAssistantUI:::.mark_last_still_running(f$state$transcript))
   statuses <- vapply(f$state$statuses, function(status) {
     paste(unlist(status), collapse = " ")
   }, character(1))

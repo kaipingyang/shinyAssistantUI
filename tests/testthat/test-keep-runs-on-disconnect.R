@@ -321,3 +321,42 @@ test_that("opening the history of a kept thread announces the background reply (
     expect_false("chat_input:background-run" %in% vapply(sent, `[[`, "", "type"))
   })
 })
+
+test_that("history opened during a CLI-initiated turn is not marked interrupted", {
+  handler <- function(...) NULL
+  attr(handler, "attach_ui_owner") <- function(...) TRUE
+  attr(handler, "thread_running") <- function(thread_id) FALSE
+  attr(handler, "thread_background_turn") <- function(thread_id) identical(thread_id, "cli-t")
+  history <- list(
+    list(id = "h-u1", role = "user", content = list(list(type = "text", text = "q"))),
+    list(id = "h-a1", role = "assistant",
+         content = list(list(type = "tool-call", toolCallId = "c1", toolName = "Bash")),
+         metadata = list(custom = list(endedAt = "2026-12-16T18:16:10Z")))
+  )
+  loader <- function(session_id, thread_id, send_thread, ...) send_thread(history)
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = handler, on_session_load = loader)
+  }, {
+    sent <- list()
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    load_thread <- function(thread_id, request_id) {
+      sent <<- list()
+      session$setInputs(chat_input = list(type = "load_session", sessionId = "s",
+                                          threadId = thread_id, requestId = request_id))
+      session$flushReact(); later::run_now(0.02)
+      types <- vapply(sent, `[[`, "", "type")
+      expect_false("chat_input:background-run" %in% types)
+      msgs <- sent[[which(types == "chat_input:load-thread")[1L]]]$message$messages
+      msgs[[length(msgs)]]$metadata$custom
+    }
+    custom <- load_thread("cli-t", "r1")
+    expect_true(isTRUE(custom$stillRunning))
+    expect_null(custom$endedAt)
+    custom <- load_thread("other-t", "r2")
+    expect_null(custom$stillRunning)
+    expect_identical(custom$endedAt, "2026-12-16T18:16:10Z")
+  })
+})
