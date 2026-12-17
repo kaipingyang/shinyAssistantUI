@@ -6,10 +6,20 @@
   - N 只数页面已有的后台活动数据（`selectBackgroundActivity`）：任务类型含 agent（`local_agent` / `remote_agent`）、出现在 CLI `background_tasks_changed` 快照里（前台 Agent 调用从不在快照里，本来就随回复结束）、未结束、未在 Stop 中的任务，嵌套的子代理也算；shell（`local_bash`）、Monitor 不算。不新增 R 消息、输入或定时器。Kiro 后端没有后台任务事件，N 恒为 0，行为不变。
   - 测试：`srcjs/components/assistant-ui/stop-confirm.test.tsx`。门禁 `verify_stop_confirm.R`（`stop_confirm_app.R`：无后台任务、只有前台 Agent 时立即停止；2 个后台子代理 + shell + Monitor 时弹框、文案为 2、Cancel / Esc 不停、输入框 Esc 也弹框、确认后才停）。
 
-# shinyAssistantUI 0.5.8.9056
-
 - **审批卡出现后不再跳动**（`srcjs/components/assistant-ui/markdown-text.tsx`）。回复先发一段文字、紧接着发工具调用时，文字消息在审批卡第一次绘制时还是空的：逐字显示（`useSmooth`）只在 effect 里补上已结束消息的全文，所以文字晚一帧才出现，把下面的卡片推下 26 px，下一帧视图跟随到底部又把它推回原位。点卡片按钮的人或门禁会点到旧位置（`verify_tool_approval.R` 在 Pod 上约 60% 失败，12-14 起）。现在不是最后一条的消息关闭逐字显示与延迟渲染（`markdownRevealProps()`），在同一次提交里显示全文；最后一条消息的流式效果不变，消息外（文件预览、测试）照旧。逐帧记录（Pod，各 3 次）：改前卡片第一帧 “Deny & tell Claude…” 中心 y = 267.5，约 16–20 ms 后文字消息（“checking...”）从 0 变为 26 px 高，按钮到 293.5，再约 33 ms 视图跟随到底部回到 267.5；改后从第一帧起就在 267.5，1.5 s 内不再变化。消息列表里的 “Generating…” 卡片（`aui_warming`，38 px）和 “●” 指示（17 px）全程高度不变、只随内容整体移动，这个夹具里没有 “requesting” 状态行，所以它们都不是原因。
   - 测试：`srcjs/components/assistant-ui/markdown-text.settled.test.tsx`。门禁 `verify_tool_approval.R` 的 `click_sel` 改为瞬时 `scrollIntoView`，并等目标位置连续 2 次 100 ms 采样不变（最多 2 s）再点击（视口是 `scroll-smooth`，原来测完位置后滚动还在进行）。
+
+- **桌面通知新增 “When to notify”**（`srcjs/desktop-notify.ts`、`srcjs/components/assistant-ui/settings-controls.tsx`、`srcjs/runtime.ts`）。Settings “Desktop notifications” 下方新增选择框，默认 `other`。
+  - 何时发：回复结束、出错、出现审批卡时，按 Settings 里 “When to notify” 决定（存在本浏览器 localStorage `aui-desktop-notify:v1:mode`，与开关同一命名空间；没存或值不认识时为 `other`；开关的存值与默认开不变）：
+    - `other`（默认，“Other conversations, or when I'm away”）：事件所属对话不是本页当前显示的对话；或是当前对话但用户离开了。用于在项目 A 的对话里工作时，项目 B（Workspace）或同一插件里另一个对话的回复结束。
+    - `always`：每次都发，包括正在看的对话。
+    - `away`（“Only when I'm away”，即原规则）：只在离开时发。
+    “离开”指页面隐藏（`document.visibilityState === "hidden"`）或 IDE 窗口没有焦点（同源时看 `window.top.document.hasFocus()`，否则看本页）。在 RStudio 里切到 Console 等别的窗格不算离开，IDE 顶层窗口仍有焦点。用户点 Stop 的回复不发。开关关闭时选择框禁用，选项保留。
+    其他对话的事件怎样到达本页：回复的结束/出错走 bridge 按对话存的 run 回调，切到别的对话后发起回复的页面照样收到（不清回调）；审批卡在有 run 时走 run 回调，没有 run 的对话（例如 Plan 207 重开后接回的后台回复）走已有的后台工具回调（bridge 只为已知 threadId 的无 runId 工具事件使用）。没有新增消息、定时器或轮询。点击其他对话的通知会切到该对话，Workspace 下经已有的 `onSwitchToThread` 一并切换项目（`<id>_set_working_dir`）。
+  - 多个页面：结束、出错与审批事件只发给发起回复的页面，其他页面收不到，所以 `other` / `always` 下也只有那一页发；补发记录只被消费一次；tag 兜底去重。门禁实测同一 Job 两个标签页、`always`：一次回复一条通知。
+  - 测试：`desktop-notify.test.ts` 的决策表（模式 × 是否当前对话 × 可见性 × 顶层焦点 × 种类，72 例）、模式读写与默认、没有当前对话读取函数时 `other` 退回离开规则、`setMode` 立即生效、开关关时不读当前对话、可见页面补发只在 `always`；`runtime.desktop-notify.test.tsx` 覆盖切到别的对话后原对话回复结束（可见且有焦点）在 `other`/`always` 发、`away` 不发，当前对话只在 `always` 发，Workspace 里另一项目对话的后台审批在可见页面发、点击切到该对话并切换项目；`settings-controls.test.tsx` 覆盖选择框；门禁新增：可见且有焦点、显示 Beta 时 Alpha 的回复结束在 `other`/`always` 发一条、`away` 不发，Beta 自己的回复只在 `always` 发，Settings 选择框写入模式，同一 Job 两个标签页 `always` 只发一条。
+
+# shinyAssistantUI 0.5.8.9056
 
 - **空闲回收不再关掉还有无人值守工作的 Claude Code 进程**（`R/cli-idle-unattended.R`、`R/handlers.R` 的 `thread_busy` / `retire_consumer`）。关闭 CLI 会结束它的整个进程树（`.disconnect_claude_client_safely()` 结束残留后代），会话级定时任务也只活在这个进程里，所以过夜的后台 shell、Monitor、后台子代理、CronCreate / `/loop` / ScheduleWakeup 都会被一起杀掉。原来只看 task_started / task_notification 建的任务表；现在一个对话在以下情况也算忙，不回收（只用 handler 已经收到的消息，不新增对 CLI 的轮询或定时器）：
   - CLI 最近一次 `background_tasks_changed` 快照里还有任务（shell 与 Monitor 是 `local_bash`，子代理是 `local_agent` / `remote_agent`，其他类型也算）。
@@ -28,19 +38,14 @@
 
 - **桌面通知（默认开，可在 Settings 关闭）**（`srcjs/desktop-notify.ts`、`srcjs/runtime.ts`、`srcjs/components/assistant-ui/settings-controls.tsx`，addon `desktopNotify`，Plan 214）。Settings 新增 “Notifications → Desktop notifications”，默认勾选；下方一行显示状态：on、等待浏览器权限、被浏览器阻止（说明在网站设置里允许通知后重载页面）、浏览器不支持（复选框禁用）。
   - 默认开：浏览器已授权（`Notification.permission === "granted"`，含同源 `window.top`）时不需要任何操作；从未询问过（`"default"`）时，用户第一次点 Send（或回车发送）在这次操作里同步调用一次 `Notification.requestPermission()`，不等待、不推迟发送，并在 localStorage `aui-desktop-notify:v1:asked` 记下已问过，以后不再自动询问（之后在 Settings 里关掉再打开会再问一次）；已拒绝（`"denied"`）时从不询问；浏览器不支持时不询问。用户在 Settings 里关掉会存为 `"0"` 并一直有效；没有存过偏好的用户（含 9055 之前关着的，那时“关”就是不存）按默认开。
-  - 何时发：回复结束、出错、出现审批卡时，按 Settings 里 “When to notify” 决定（存在本浏览器 localStorage `aui-desktop-notify:v1:mode`，与开关同一命名空间；没存或值不认识时为 `other`；开关的存值与默认开不变）：
-    - `other`（默认，“Other conversations, or when I'm away”）：事件所属对话不是本页当前显示的对话；或是当前对话但用户离开了。用于在项目 A 的对话里工作时，项目 B（Workspace）或同一插件里另一个对话的回复结束。
-    - `always`：每次都发，包括正在看的对话。
-    - `away`（“Only when I'm away”，即原规则）：只在离开时发。
-    “离开”指页面隐藏（`document.visibilityState === "hidden"`）或 IDE 窗口没有焦点（同源时看 `window.top.document.hasFocus()`，否则看本页）。在 RStudio 里切到 Console 等别的窗格不算离开，IDE 顶层窗口仍有焦点。用户点 Stop 的回复不发。开关关闭时选择框禁用，选项保留。
-    其他对话的事件怎样到达本页：回复的结束/出错走 bridge 按对话存的 run 回调，切到别的对话后发起回复的页面照样收到（不清回调）；审批卡在有 run 时走 run 回调，没有 run 的对话（例如 Plan 207 重开后接回的后台回复）走已有的后台工具回调（bridge 只为已知 threadId 的无 runId 工具事件使用）。没有新增消息、定时器或轮询。点击其他对话的通知会切到该对话，Workspace 下经已有的 `onSwitchToThread` 一并切换项目（`<id>_set_working_dir`）。
+  - 何时发：回复结束、出错、出现审批卡，且页面隐藏（`document.visibilityState === "hidden"`）或 IDE 窗口没有焦点（同源时看 `window.top.document.hasFocus()`，否则看本页）。在 RStudio 里切到 Console 等别的窗格不算离开，IDE 顶层窗口仍有焦点。用户点 Stop 的回复不发。
   - 内容：标题是对话标题，没有标题时用 agent 名（`ui_capabilities.agent_label`，不写死 “Claude”）；正文是回复的第一行（≤ 120 字，去掉 `**`、`` ` `` 等标记），或 “Waiting for your approval: <工具>”，或 “Error: <错误第一行>”。`tag` 为 `aui:<对话>:<done|error|approval>`，同一对话的同类通知替换旧的而不是堆叠。点通知：聚焦窗口（含同源顶层窗口）、切到该对话、关闭通知。
   - 页面离开期间结束的回复（Viewer 被清空、重载）：发起回复的页面在 localStorage `aui-notify-runs:v1:<inputId>` 记下对话与 run id（结束时删掉），`pagehide` 时把自己的记录标为离开；下一个收到该对话完整历史（`load-thread` 或主动推送的历史）且回复已不在运行（无 `custom.stillRunning`）的页面补发一次并删除记录，再次刷新不会重复；页面可见时只删除不发。超过一天的记录忽略。重开时回复仍在后台跑（Plan 207）走正常的结束通知。
-  - 多个页面：结束、出错与审批事件只发给发起回复的页面，其他页面收不到，所以 `other` / `always` 下也只有那一页发；补发记录只被消费一次；tag 兜底去重。门禁实测同一 Job 两个标签页、`always`：一次回复一条通知。
+  - 多个页面：结束、出错与审批事件只发给发起回复的页面，其他页面收不到；补发记录只被消费一次；tag 兜底去重。
   - 偏好存在本浏览器（localStorage `aui-desktop-notify:v1`），不进服务端设置文件：通知权限本身按浏览器授予；而且设置文件 v2 要求字段列表完全一致，加字段会让共用 `~/.shinyassistantui` 的旧版本（稳定库/Dev 库）把文件判为损坏。公开的 `assistantUIServer()` 应用没有这个 addon，不显示该设置。
   - 性能：不新增定时器或轮询，只挂在已有的结束/错误/工具调用/历史事件上；偏好关时每个入口立即返回，不读写存储、不访问 `Notification`；默认开后发送时多一次 `Notification.permission` 读取（只在从未询问时再读一次 localStorage）。回复正文在 `messagesMap` 提交后的 effect 里读取（无待发项时为空操作）。
   - iframe：无头 Chrome 实测同源 iframe（含 `sandbox="allow-scripts allow-same-origin"`）与顶层窗口共享通知权限，能直接构造通知；所以优先用本页的 `Notification`，本页没有时才用同源 `window.top.Notification`。无头 Chrome 没有权限提示框（未授权时 `requestPermission()` 直接返回 denied），门禁用 CDP `Browser.grantPermissions` 授权；真实 RStudio Viewer 里的提示框未在真实 IDE 里验证。
-- 测试：`srcjs/desktop-notify.test.ts`（addon、偏好读写、Notification 来源、状态映射、离开判断（隐藏、顶层焦点、跨源）、第一行截断、标题/正文/tag、偏好关时零写入、只发一次、可见不发、Stop 不发、错误与审批、无权限不发、点击、开启时请求权限、拒绝为 blocked、离开补发与不重复、超过一天的记录、构造函数抛错）、`srcjs/runtime.desktop-notify.test.tsx`（运行时接线：结束正文取已提交的文字、审批、错误、可见/偏好关/无 addon 不发）、`settings-controls.test.tsx`（设置项）、`tests/testthat/test-contract-notify-inputs.R`（Claude 与 Kiro：审批卡带工具名、错误信息非空）、`test-addin.R` / `test-kiro-addin.R`（两种后端都声明 addon）。新门禁 `tests/verify/verify_desktop_notify.R`（假 CLI `fixtures/claude_desktop_notify.py`）。通知时机：`desktop-notify.test.ts` 的决策表（模式 × 是否当前对话 × 可见性 × 顶层焦点 × 种类，72 例）、模式读写与默认、没有当前对话读取函数时 `other` 退回离开规则、`setMode` 立即生效、开关关时不读当前对话、可见页面补发只在 `always`；`runtime.desktop-notify.test.tsx` 覆盖切到别的对话后原对话回复结束（可见且有焦点）在 `other`/`always` 发、`away` 不发，当前对话只在 `always` 发，Workspace 里另一项目对话的后台审批在可见页面发、点击切到该对话并切换项目；`settings-controls.test.tsx` 覆盖选择框；门禁新增：可见且有焦点、显示 Beta 时 Alpha 的回复结束在 `other`/`always` 发一条、`away` 不发，Beta 自己的回复只在 `always` 发，Settings 选择框写入模式，同一 Job 两个标签页 `always` 只发一条。默认开的检查：单元测试覆盖无存值即开、显式关存 `"0"`、已授权不需操作即发、从未询问时第一次 Send 只问一次（第二次 Send、新页面都不再问）、denied/不支持/关闭时 Send 不问；运行时测试覆盖默认开即发、第一次 Send 问一次；门禁覆盖已授权无操作即发、显式关后隐藏页面不发且重载后仍关、denied 不问不发且显示 blocked、从未询问时第一次 Send 问一次且不耽误回复、第二次 Send 与重载后都不再问。
+- 测试：`srcjs/desktop-notify.test.ts`（addon、偏好读写、Notification 来源、状态映射、离开判断（隐藏、顶层焦点、跨源）、第一行截断、标题/正文/tag、偏好关时零写入、只发一次、可见不发、Stop 不发、错误与审批、无权限不发、点击、开启时请求权限、拒绝为 blocked、离开补发与不重复、超过一天的记录、构造函数抛错）、`srcjs/runtime.desktop-notify.test.tsx`（运行时接线：结束正文取已提交的文字、审批、错误、可见/偏好关/无 addon 不发）、`settings-controls.test.tsx`（设置项）、`tests/testthat/test-contract-notify-inputs.R`（Claude 与 Kiro：审批卡带工具名、错误信息非空）、`test-addin.R` / `test-kiro-addin.R`（两种后端都声明 addon）。新门禁 `tests/verify/verify_desktop_notify.R`（假 CLI `fixtures/claude_desktop_notify.py`）。默认开的检查：单元测试覆盖无存值即开、显式关存 `"0"`、已授权不需操作即发、从未询问时第一次 Send 只问一次（第二次 Send、新页面都不再问）、denied/不支持/关闭时 Send 不问；运行时测试覆盖默认开即发、第一次 Send 问一次；门禁覆盖已授权无操作即发、显式关后隐藏页面不发且重载后仍关、denied 不问不发且显示 blocked、从未询问时第一次 Send 问一次且不耽误回复、第二次 Send 与重载后都不再问。
 - **抽屉 Files 标签可以后退，路径行改为可点击的面包屑**（`srcjs/files-tab-history.ts`、`srcjs/components/assistant-ui/file-preview-ui.tsx` 的 `FilesTab` / `PathLine`）。原来在 Files 标签里打开文件夹后再点其中的文件，预览替换了列表，回不到该文件夹，也到不了上级文件夹。
   - 标题行左侧的 ← 按钮（aria-label “Back”）回到上一个视图（文件夹列表或文件），可连续后退；后面没有内容时禁用。焦点在抽屉内时 Alt+Left 等同 Back（在输入框里不拦截）。历史按插件页面保存在内存里（不写 localStorage），最多 50 条；最近 10 条连同列表/文件内容一起缓存，Back 到这些不发请求，更早的只记路径，Back 时再读一次；切换对话时随 Files 标签一起清空。
   - Back 恢复文件夹列表的滚动位置和表头排序，文件预览恢复所选视图（Rendered/Source/Changes）。新打开的文件夹沿用当前列表的排序（同以前），从顶部开始；Files 标签关闭后再打开的新文件夹用默认排序（同以前）。
