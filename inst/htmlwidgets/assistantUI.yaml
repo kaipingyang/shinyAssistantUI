@@ -1,6 +1,6 @@
 dependencies:
   - name: shinyAssistantUI
-    version: 0.5.8.9057
+    version: 0.5.8.9058
     src: www
     script: shinyAssistantUI.js
     stylesheet: style.css

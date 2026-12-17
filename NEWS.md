@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.8.9058 (unreleased)
+# shinyAssistantUI 0.5.8.9058
 
 - **R 热路径提速：回复流处理与大会话历史**（`R/handlers.R`、`R/history-pager.R`；基准脚本 `tools/bench/`，不进包）。先用 Rprof + `bench::mark` 在合成数据上测量（5,036 条 CLI 消息的回复流；20 MB / 100 MB 的合成 transcript，形状仿真实会话：逐块的 assistant 记录、带 `toolUseResult` 的工具结果、progress/system/attachment、compact 与 sidechain；不读用户 transcript），只改测出来的瓶颈，结果与原实现逐值相同（`tools/bench/compare-history.R` 在 20 MB 与 100 MB 上逐项 `identical()`）。以下数字为 Workbench Pod（large）上的中位数。
   - **回复结束时的文字去重是 O(流式文字长度 × 消息文字长度)**（`.claude_terminal_suffix()`）：每条 AssistantMessage 与回合结束时都要找“已流式文字的结尾”与“消息文字开头”的最长重叠，原实现从最大长度逐个试，每次对整段流式文字取两次 `substr()`。消息文字与流式文字不一致时（例如两轮之间的分隔不同），一轮 80 KB 的回复要几十秒，期间 Job 主线程阻塞。现在只取流式文字末尾 `min(两者长度)` 个字符，先试完全重叠（常见情况，一次比较），否则用码点多项式哈希一次算出所有可能的重叠长度，再逐个用原来的 `identical()` 确认（非 UTF-8 / latin1 文本退回按首字符筛选的精确比较）。`identical(trimws(a), trimws(b))` 改为只扫两端空白的等价比较。5,036 条消息的回放：消息文字与流式文字不一致时 101 s → 1.95 s；一致时（CLI 的正常情况）2.28 s → 1.62 s（454 → 321 µs/条）。单次调用（本机）：流式 68 KB、600 字符的消息不重叠 134 ms → 0.9 ms；流式 136 KB、末尾 2 KB 与 22 KB 消息的开头重叠 10.5 s → 36 ms。
