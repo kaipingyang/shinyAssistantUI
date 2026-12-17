@@ -16,6 +16,7 @@ peer <- file.path(repo, "tests", "testthat", "fixtures", "fake_kiro_peer.R")
 if (!file.exists(peer)) stop("Run from the repository root.")
 source(file.path(repo, "tests", "verify", "ide_isolation.R"))
 source(file.path(repo, "tests", "verify", "owned_process_cleanup.R")); register_owned_process_cleanup()
+source(file.path(repo, "tests", "verify", "browser_nav.R"))
 shots <- Sys.getenv("AUI_SHOTS", "")
 if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
 
@@ -75,17 +76,12 @@ waitf <- function(js, secs = 10) { t <- Sys.time() + secs; while (Sys.time() < t
 shot <- function(name) if (nzchar(shots)) writeBin(
   jsonlite::base64_dec(b$Page$captureScreenshot(format = "png")$data), file.path(shots, paste0(name, ".png")))
 click <- function(sel) ev(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return false;e.click();return true})()", toJSON(sel, auto_unbox = TRUE)))
-send <- function(text) {
-  ev("(()=>{const e=document.querySelector('.aui-lexical-input[contenteditable=true]');e.focus();return 1})()"); Sys.sleep(0.2)
-  b$Input$insertText(text = text); Sys.sleep(0.2)
-  b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
-  b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
-}
+send <- function(text) aui_send(b, text)
 chip <- "document.querySelector('[data-slot=aui_mcp_status]')"
 drawer <- "document.querySelector('[data-slot=aui_inspector]')"
 row <- function(name) sprintf("document.querySelector('[data-slot=aui_inspector] [data-server=%s]')", name)
 
-b$Page$navigate(sprintf("http://127.0.0.1:%d/", port)); b$Page$loadEventFired()
+aui_navigate(b, sprintf("http://127.0.0.1:%d/", port))
 waitf("!!document.querySelector('.aui-lexical-input[contenteditable=true]')", 40)
 chk("the MCP entry is offered with Kiro", waitf(paste0("!!", chip), 10))
 send("mcp-servers")

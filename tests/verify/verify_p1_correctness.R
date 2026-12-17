@@ -11,6 +11,7 @@ suppressPackageStartupMessages({
 main <- function() {
   source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
+  source("tests/verify/browser_nav.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/")
   home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
@@ -129,8 +130,9 @@ main <- function() {
       paste0(
         "(function(){const a=Array.from(document.querySelectorAll(%s));",
         "if(!a.length)return null;const e=%s==='first'?a[0]:a[a.length-1];",
-        "e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();",
-        "return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2,",
+        "e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();",
+        "const cx=r.left+r.width/2,cy=r.top+r.height/2,h=document.elementFromPoint(cx,cy);",
+        "return JSON.stringify({x:cx,y:cy,hit:!!h&&(h===e||e.contains(h)),",
         "visible:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&",
         "r.top<innerHeight&&r.left<innerWidth});})()"
       ),
@@ -143,11 +145,26 @@ main <- function() {
     }
     jsonlite::fromJSON(raw)
   }
+  # OPT-054: click only once the target has stopped moving (same rect on three reads)
+  # and is the element hit at its centre; hover it first like a real pointer.
   click_element <- function(selector, index = "last") {
-    point <- point_for(selector, index)
-    if (is.null(point) || !isTRUE(point$visible)) {
+    point <- NULL
+    previous <- NULL
+    same <- 0L
+    deadline <- Sys.time() + 3
+    repeat {
+      point <- point_for(selector, index)
+      if (is.null(point)) return(FALSE)
+      key <- paste(point$x, point$y, point$hit)
+      same <- if (identical(key, previous)) same + 1L else 0L
+      previous <- key
+      if ((same >= 2L && isTRUE(point$hit)) || Sys.time() >= deadline) break
+      Sys.sleep(0.05)
+    }
+    if (!isTRUE(point$visible)) {
       return(FALSE)
     }
+    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = point$x, y = point$y)
     browser$Input$dispatchMouseEvent(
       type = "mousePressed", x = point$x, y = point$y,
       button = "left", clickCount = 1L
@@ -168,14 +185,7 @@ main <- function() {
   }
   send_message <- function(root, text) {
     selector <- paste0(root, " .aui-lexical-input[contenteditable='true']")
-    if (!click_element(selector)) {
-      return(FALSE)
-    }
-    Sys.sleep(0.15)
-    browser$Input$insertText(text = text)
-    Sys.sleep(0.15)
-    press_enter()
-    TRUE
+    aui_send(browser, text, composer = selector)
   }
   last_reply <- function(root) {
     value(sprintf(
@@ -192,8 +202,7 @@ main <- function() {
     unname(values[2:4])
   }
 
-  browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
-  browser$Page$loadEventFired()
+  aui_navigate(browser, sprintf("http://127.0.0.1:%d/", port))
   check("both widgets mounted", wait_for(
     "document.querySelectorAll('.aui-root').length===2", 15
   ))
@@ -273,8 +282,10 @@ main <- function() {
     paste(fingerprint_before %||% "missing", collapse = "/")
   )
 
-  check("Refresh action exists for latest assistant response", wait_for(
-    "document.querySelectorAll('#chat_on button:has(svg.lucide-refresh-cw)').length>=1", 5
+  # The reply text can arrive before the run ends; Refresh is ignored while it runs.
+  check("Refresh action exists for latest assistant response", wait_for(paste0(
+    "(()=>{const b=[...document.querySelectorAll('#chat_on button:has(svg.lucide-refresh-cw)')].at(-1);",
+    "return !!b&&!b.disabled&&!document.querySelector('#chat_on [aria-label=\"Stop generating\"]')})()"), 15
   ))
   check("Refresh clicked in viewport", click_element("#chat_on button:has(svg.lucide-refresh-cw)"))
   reload_condition <- paste0(

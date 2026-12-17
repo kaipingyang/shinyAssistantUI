@@ -9,6 +9,7 @@ suppressPackageStartupMessages({
 })
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
+source("tests/verify/browser_nav.R")
 
 main <- function() {
   project <- normalizePath(".")
@@ -141,8 +142,7 @@ main <- function() {
   settings <- "[data-slot=aui_settings_dialog]"
   permission <- 'select[aria-label="Permission mode"]'
 
-  browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
-  browser$Page$loadEventFired()
+  aui_navigate(browser, sprintf("http://127.0.0.1:%d/", port))
   check("installed composer is ready", wait_for("!!document.querySelector('.aui-lexical-input[contenteditable=true]')"))
   check("unreported usage is unknown, not invented", isTRUE(value("!!document.querySelector('[aria-label=\"Context usage unavailable\"]')")))
   check("current mode starts Manual with Bypass visible and YOLO hidden", isTRUE(value(
@@ -258,8 +258,7 @@ main <- function() {
   )))
   check("history uses the confirmed text-size setting", wait_for("document.body.innerText.includes('HISTORY BODY')") && isTRUE(font_size() == 16))
 
-  browser$Page$reload()
-  browser$Page$loadEventFired()
+  aui_reload(browser)
   check("history remains available after a real browser reload", wait_for(
     "[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Settings history')"
   ))

@@ -22,6 +22,7 @@ source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file
 setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
+source("tests/verify/browser_nav.R")
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x) || !length(x) || is.na(x[1])) y else x
 shots <- path.expand(Sys.getenv("AUI_SHOTS", ""))
@@ -140,7 +141,7 @@ reset_notes <- function() ev("localStorage.removeItem('__aui_test_notes'); true"
 # and the notifier looks `Notification` up at each call).
 respy <- function() ev(sprintf("(%s, true)", spy))
 open_page <- function(path = "/") {
-  b$Page$navigate(paste0(origin, path)); b$Page$loadEventFired()
+  aui_navigate(b, paste0(origin, path))
   ok <- waitf(sprintf("!!%s?.querySelector('[contenteditable=true]')", D), 40)
   respy()
   ok
@@ -149,12 +150,7 @@ select <- function(title) {
   waitf(sprintf("(()=>{const row=[...%s.querySelectorAll('[data-slot=aui_thread-list-item]')].find(x=>x.innerText.includes(%s));const btn=row?.querySelector('[data-slot=aui_thread-list-item-trigger]');if(!btn)return false;btn.click();return true})()",
                 D, q(title)), 20) && waitf(has(paste0("HISTORY_READY_", title)), 20)
 }
-send <- function(text) {
-  ev(sprintf("%s.querySelector('[contenteditable=true]').focus(); true", D)); Sys.sleep(0.2)
-  b$Input$insertText(text = text); Sys.sleep(0.2)
-  b$Input$dispatchKeyEvent(type = "keyDown", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
-  b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
-}
+send <- function(text) aui_send(b, text, composer = "[contenteditable=true]", doc = D)
 # Away = another tab in front (real `visibilityState === "hidden"`, no focus).
 go_away <- function() {
   b$Emulation$setFocusEmulationEnabled(enabled = FALSE)
@@ -167,6 +163,11 @@ come_back <- function() {
   identical(ev("document.visibilityState"), "visible") && isTRUE(ev("document.hasFocus()"))
 }
 wait_notes <- function(n, secs = 30) { t <- Sys.time() + secs; while (Sys.time() < t) { if (length(notes()) >= n) return(TRUE); Sys.sleep(0.3) }; FALSE }
+# Hold the end of the next SLOW_STREAM reply until release_stream() (see the fixture),
+# so "the reply ends while the page is hidden" does not depend on timing.
+hold_file <- file.path(root, "hold_stream")
+hold_stream <- function() writeLines("hold", hold_file)
+release_stream <- function() unlink(hold_file)
 tag_of <- function(title, kind) sprintf("aui:%s:%s", sessions[[title]], kind)
 
 asks <- function() as.integer(ev("Number(localStorage.getItem('__aui_test_asks')||0)") %||% -1L)
@@ -205,9 +206,12 @@ chk("visible page: no notification", length(notes()) == 0L, sprintf("(%d)", leng
 
 # 3) Hidden page: the reply ends -> one notification (title, first line, tag).
 chk("Beta opens", select("Beta"))
+hold_stream()
 send("SLOW_STREAM")
 chk("Beta streaming", waitf(has("PART_01"), 30))
 chk("page hidden (other tab in front)", go_away())
+chk("reply still running when the page is hidden", !isTRUE(ev(has("SLOW_STREAM_DONE"))))
+release_stream()
 chk("hidden: one notification when the reply ends", wait_notes(1, 30))
 n <- notes()
 first <- if (length(n)) n[[1L]] else list()
@@ -271,7 +275,7 @@ chk("catch-up: thread title and the reply's first line",
     length(cu) == 1L && identical(cu[[1L]]$title, "Alpha") && startsWith(cu[[1L]]$body %||% "", "PART_00"),
     if (length(cu)) paste(cu[[1L]]$title, cu[[1L]]$body) else "-")
 chk("catch-up page was hidden", length(cu) == 1L && identical(cu[[1L]]$visibility, "hidden"))
-b$Page$reload(); Sys.sleep(2)
+aui_reload(b)
 chk("page reloads", waitf("!!document.querySelector('[contenteditable=true]')", 40))
 respy()
 chk("Alpha reopens again", select("Alpha"))
@@ -295,9 +299,11 @@ ev("document.body.focus(); window.focus(); true")
 Sys.sleep(1.5)
 chk("iframe, IDE window focused: no notification", length(notes()) == 0L)
 chk("Delta opens in the iframe", select("Delta"))
+hold_stream()
 send("SLOW_STREAM")
 chk("iframe streaming", waitf(has("PART_01"), 30))
-go_away()
+chk("iframe page hidden", go_away())
+release_stream()
 chk("iframe hidden: notification", wait_notes(1, 30))
 fr <- notes()
 chk("iframe: created in the frame, right tag",
@@ -368,7 +374,7 @@ tab2 <- b$new_session()
 tab2$Page$enable()
 tab2$Page$addScriptToEvaluateOnNewDocument(source = spy)
 ev2 <- function(js) tryCatch(tab2$Runtime$evaluate(js, returnByValue = TRUE)$result$value, error = function(e) NULL)
-tab2$Page$navigate(origin); tab2$Page$loadEventFired()
+aui_navigate(tab2, origin)
 t <- Sys.time() + 40
 while (Sys.time() < t && !isTRUE(ev2("!!document.querySelector('[contenteditable=true]')"))) Sys.sleep(0.2)
 ev2(sprintf("(%s, true)", spy))

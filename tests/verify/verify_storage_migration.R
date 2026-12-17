@@ -30,9 +30,13 @@ if (!file.exists(peer)) stop("Run from the repository root (fake_kiro_peer.R not
 source(file.path(repo, "tests", "verify", "ide_isolation.R"))
 source(file.path(repo, "tests", "verify", "window_error_capture.R"))
 source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
+source(file.path(repo, "tests", "verify", "browser_nav.R"))
 register_owned_process_cleanup()
-port <- as.integer(Sys.getenv("AUI_STORAGE_MIGRATION_PORT", "9591"))
-migration_delay <- Sys.getenv("AUI_STORAGE_MIGRATION_DELAY", "6")
+port <- as.integer(Sys.getenv("AUI_STORAGE_MIGRATION_PORT", httpuv::randomPort()))
+# The migration starts this many seconds after the app serves (onStart). It must stay
+# pending until the page has mounted, also on a busy pod (page mount took > 6 s there,
+# OPT-054), so the window is wide; step 4 waits for completion with its own timeout.
+migration_delay <- Sys.getenv("AUI_STORAGE_MIGRATION_DELAY", "30")
 
 root <- tempfile("aui-storage-migration-")
 home <- file.path(root, "home"); bin <- file.path(root, "bin")
@@ -172,7 +176,7 @@ layout_complete <- function() isTRUE(fromJSON(file.path(parent, "layout.json"))$
 permission_value <- "document.querySelector('.aui-permission-mode select')?.value"
 
 # ── first launch: old layout, migration pending ─────────────────────────────
-b$Page$navigate(sprintf("http://127.0.0.1:%d", port)); Sys.sleep(1)
+aui_navigate(b, sprintf("http://127.0.0.1:%d", port))
 mounted <- waitf(sprintf("!!document.querySelector(%s)", toJSON(composer, auto_unbox = TRUE)), 40)
 chk("1. composer mounts", mounted)
 chk("1. UI usable before migration finished (layout.json absent at mount)",
@@ -192,7 +196,7 @@ kiro_settings <- file.path(parent, "kiro", "settings.json")
 chk("3. composer switch persisted to kiro/settings.json", wait_file(function()
   identical(fromJSON(kiro_settings)$permissionMode, "trust_all"), 20))
 
-chk("4. background migration completes", wait_file(layout_complete, 90))
+chk("4. background migration completes", wait_file(layout_complete, 90 + as.numeric(migration_delay)))
 chk("4. MIGRATED.txt left in the old folder", file.exists(file.path(old, "MIGRATED.txt")))
 now_old <- tools::md5sum(names(old_snapshot))
 chk("4. old folder files unchanged", identical(unname(now_old), unname(old_snapshot)))
@@ -207,7 +211,7 @@ chk("4. running app still usable after migration", {
 # ── relaunch: new process, new layout ───────────────────────────────────────
 try(app$proc$kill_tree(), silent = TRUE); try(app$proc$wait(5000), silent = TRUE)
 app <- launch("second")
-b$Page$navigate(sprintf("http://127.0.0.1:%d", port)); Sys.sleep(1)
+aui_navigate(b, sprintf("http://127.0.0.1:%d", port))
 chk("5. composer mounts after relaunch",
     waitf(sprintf("!!document.querySelector(%s)", toJSON(composer, auto_unbox = TRUE)), 40))
 chk("5. history still listed", waitf(body_has("Storage history alpha"), 30))

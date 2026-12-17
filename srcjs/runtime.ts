@@ -2527,8 +2527,16 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const runSuperseded = !isOlderPage && requestedAtRunSeq !== undefined &&
         (runSeqRef.current[threadId] ?? 0) !== requestedAtRunSeq;
       if (runSuperseded) {
+        // OPT-054: the request cleared hasMore/cursor. The snapshot is not applied,
+        // but when the shown messages still contain its first message, its cursor
+        // continues the shown window, so older pages stay reachable during the run.
+        const incoming = Array.isArray(data.messages) ? data.messages as ThreadMessageLike[] : [];
+        const firstId = incoming[0]?.id;
+        const contiguous = data.hasMore === true && data.cursor != null && firstId != null &&
+          (messagesMapRef.current[threadId] ?? []).some((message) => message.id === firstId);
         updateHistoryPage(threadId, (previous) => ({
           ...previous, reading: false, loadingOlder: false, indexing: false,
+          ...(contiguous ? { hasMore: true, cursor: data.cursor ?? null } : {}),
         }));
         return;
       }
