@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  ASKED_KEY, PREF_KEY, RUNS_KEY_PREFIX, buildNotification, createDesktopNotifier, firstLine,
+  ASKED_KEY, MODE_KEY, PREF_KEY, RUNS_KEY_PREFIX, buildNotification, createDesktopNotifier, firstLine,
   isUserAway, lastAssistantText, notificationState, parseDesktopNotifyAddon,
-  readPref, resolveNotificationApi, writePref,
+  readMode, readPref, resolveNotificationApi, shouldNotify, writeMode, writePref,
+  type NotifyKind, type NotifyMode,
 } from "./desktop-notify";
 
 const memoryStore = () => {
@@ -401,5 +402,135 @@ describe("createDesktopNotifier", () => {
       getThreadTitle: () => undefined, getAgentLabel: () => "Claude", onActivate: () => undefined,
     });
     expect(() => notifier.approval("t1", "c1", "Bash")).not.toThrow();
+  });
+});
+
+describe("notify mode (when to notify)", () => {
+  it("stores the mode next to the switch; no stored value or a bad one = other", () => {
+    const store = memoryStore();
+    expect(MODE_KEY.startsWith(`${PREF_KEY}:`)).toBe(true);
+    expect(readMode(store)).toBe("other");
+    for (const mode of ["always", "away", "other"] as NotifyMode[]) {
+      writeMode(store, mode);
+      expect(store.data.get(MODE_KEY)).toBe(mode);
+      expect(readMode(store)).toBe(mode);
+    }
+    store.setItem(MODE_KEY, "sometimes");
+    expect(readMode(store)).toBe("other");
+    expect(readMode(undefined)).toBe("other");
+    const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("x"); }, removeItem: () => undefined };
+    expect(readMode(broken)).toBe("other");
+    expect(() => writeMode(broken, "always")).not.toThrow();
+    // The on/off switch keeps its own value and default.
+    expect(readPref(store)).toBe(true);
+  });
+
+  it("decides per mode: always fires, away only when away, other also for a conversation not shown", () => {
+    for (const shown of [true, false]) for (const away of [true, false]) {
+      expect(shouldNotify("always", { shown, away })).toBe(true);
+      expect(shouldNotify("away", { shown, away })).toBe(away);
+      expect(shouldNotify("other", { shown, away })).toBe(away || !shown);
+    }
+  });
+
+  type Row = { mode: NotifyMode; shown: boolean; hidden: boolean; topFocused: boolean; kind: NotifyKind };
+  const rows: Row[] = [];
+  for (const mode of ["other", "always", "away"] as NotifyMode[])
+    for (const shown of [true, false]) for (const hidden of [true, false])
+      for (const topFocused of [true, false]) for (const kind of ["done", "error", "approval"] as NotifyKind[])
+        rows.push({ mode, shown, hidden, topFocused, kind });
+
+  it.each(rows)("mode=$mode shown=$shown hidden=$hidden topFocused=$topFocused kind=$kind", (row) => {
+    const store = memoryStore();
+    if (row.mode !== "other") writeMode(store, row.mode);
+    const { api, made } = fakeApi("granted");
+    const win = fakeWindow({ api, hidden: row.hidden, topFocused: row.topFocused });
+    const notifier = createDesktopNotifier({
+      inputId: "chat_input", win: win as never, storage: store, pageId: "page-a",
+      getThreadTitle: () => "B", getAgentLabel: () => "Claude", onActivate: () => undefined,
+      getShownThread: () => (row.shown ? "tB" : "tA"),
+    });
+    if (row.kind === "done") {
+      notifier.runStarted("tB", "r1");
+      notifier.markDone("tB", "r1");
+      notifier.flush(() => [text("finished")]);
+    } else if (row.kind === "error") {
+      notifier.runError("tB", "r1", "bad");
+    } else {
+      notifier.approval("tB", "c1", "Bash");
+    }
+    const away = row.hidden || !row.topFocused;
+    const expected = row.mode === "always" || away || (row.mode === "other" && !row.shown);
+    expect(made).toHaveLength(expected ? 1 : 0);
+    if (expected) expect(made[0].options.tag).toBe(`aui:tB:${row.kind}`);
+  });
+
+  it("without a shown-thread reader, other falls back to the away rule", () => {
+    const { api, made } = fakeApi("granted");
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({ api, hidden: false, topFocused: true }) as never, storage: memoryStore(),
+      getThreadTitle: () => undefined, getAgentLabel: () => "Claude", onActivate: () => undefined,
+    });
+    notifier.approval("t1", "c1", "Bash");
+    expect(made).toHaveLength(0);
+  });
+
+  it("setMode stores the choice, tells listeners and applies at once", () => {
+    const store = memoryStore();
+    const { api, made } = fakeApi("granted");
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({ api, hidden: false, topFocused: true }) as never, storage: store,
+      getThreadTitle: () => undefined, getAgentLabel: () => "Claude", onActivate: () => undefined,
+      getShownThread: () => "t1",
+    });
+    const listener = vi.fn();
+    notifier.subscribe(listener);
+    expect(notifier.mode()).toBe("other");
+    notifier.approval("t1", "c1", "Bash");
+    expect(made).toHaveLength(0);
+    notifier.setMode("always");
+    expect(listener).toHaveBeenCalled();
+    expect(store.data.get(MODE_KEY)).toBe("always");
+    expect(notifier.mode()).toBe("always");
+    notifier.approval("t1", "c2", "Bash");
+    expect(made).toHaveLength(1);
+  });
+
+  it("while off, the shown-thread reader is never called", () => {
+    const store = memoryStore();
+    writePref(store, false);
+    writeMode(store, "always");
+    const shown = vi.fn(() => "t1");
+    const { api, made } = fakeApi("granted");
+    const notifier = createDesktopNotifier({
+      inputId: "x", win: fakeWindow({ api, hidden: false }) as never, storage: store,
+      getThreadTitle: () => undefined, getAgentLabel: () => "Claude", onActivate: () => undefined,
+      getShownThread: shown,
+    });
+    notifier.runStarted("t2", "r1");
+    notifier.markDone("t2", "r1");
+    notifier.flush(() => [text("x")]);
+    notifier.runError("t2", "r2", "bad");
+    notifier.approval("t2", "c1", "Bash");
+    expect(shown).not.toHaveBeenCalled();
+    expect(made).toHaveLength(0);
+  });
+
+  it("the shown conversation's catch-up on a visible page fires only in always", () => {
+    for (const mode of ["other", "always", "away"] as NotifyMode[]) {
+      const store = memoryStore();
+      writeMode(store, mode);
+      const a = setup({ store, pageId: "page-a" });
+      a.notifier.runStarted("t1", "r1");
+      a.win.fire("pagehide");
+      const { api, made } = fakeApi("granted");
+      const b = createDesktopNotifier({
+        inputId: "chat_input", win: fakeWindow({ api, hidden: false, topFocused: true }) as never, storage: store,
+        pageId: "page-b", getThreadTitle: () => undefined, getAgentLabel: () => "Claude",
+        onActivate: () => undefined, getShownThread: () => "t1",
+      });
+      b.history("t1", [text("done")]);
+      expect(made).toHaveLength(mode === "always" ? 1 : 0);
+    }
   });
 });

@@ -1,7 +1,15 @@
 // 0.5.8.9056 (Plan 214): desktop (OS) notifications, addin only (addon `desktopNotify`).
 //
-// When a reply ends, fails, or waits for approval while the user is away (page
-// hidden, or the IDE window has no focus), show one browser notification. The
+// When a reply ends, fails, or waits for approval, show one browser notification,
+// subject to the mode (Settings "When to notify"; same localStorage namespace as
+// the switch, `MODE_KEY`, missing = "other"):
+//   other  (default) the event's conversation is not the one shown on this page, or
+//          the user is away (page hidden, or the IDE window has no focus);
+//   always every event, even for the conversation being watched;
+//   away   only when the user is away (the rule before the mode existed).
+// Only the page that receives the run's events fires: run callbacks are per thread
+// in the bridge, so a reply of another conversation still ends on the page that
+// sent it, whichever conversation that page shows by then. The
 // preference is per browser (localStorage), like the notification permission
 // itself. It is on by default (0.5.8.9056, user decision): with the permission
 // already granted it works without any action; with the permission never asked,
@@ -24,12 +32,16 @@
 export const PREF_KEY = "aui-desktop-notify:v1";
 /** Set once the permission was asked automatically (first Send); never asked again. */
 export const ASKED_KEY = "aui-desktop-notify:v1:asked";
+/** When to notify ("other" | "always" | "away"); missing or unknown = "other". */
+export const MODE_KEY = "aui-desktop-notify:v1:mode";
 export const RUNS_KEY_PREFIX = "aui-notify-runs:v1:";
 const RECORD_MAX_AGE_MS = 24 * 3600_000;
 const FIRED_LIMIT = 200;
 const BODY_MAX = 120;
 
 export type NotifyKind = "done" | "error" | "approval";
+export type NotifyMode = "other" | "always" | "away";
+export const NOTIFY_MODES: readonly NotifyMode[] = ["other", "always", "away"];
 export type NotifyState = "unsupported" | "blocked" | "off" | "needs_permission" | "on";
 
 type NotificationLike = { close(): void; onclick: ((event?: unknown) => void) | null };
@@ -67,6 +79,22 @@ export function readPref(storage: StorageLike | undefined): boolean {
 
 export function writePref(storage: StorageLike | undefined, on: boolean): void {
   safe(() => storage?.setItem(PREF_KEY, on ? "1" : "0"), undefined);
+}
+
+export function readMode(storage: StorageLike | undefined): NotifyMode {
+  const value = safe(() => storage?.getItem(MODE_KEY), null);
+  return (NOTIFY_MODES as readonly string[]).includes(value ?? "") ? value as NotifyMode : "other";
+}
+
+export function writeMode(storage: StorageLike | undefined, mode: NotifyMode): void {
+  safe(() => storage?.setItem(MODE_KEY, mode), undefined);
+}
+
+/** `shown`: the event's conversation is the one this page shows. */
+export function shouldNotify(mode: NotifyMode, input: { shown: boolean; away: boolean }): boolean {
+  if (mode === "always") return true;
+  if (mode === "away") return input.away;
+  return input.away || !input.shown;
 }
 
 const isApi = (value: unknown): value is NotificationApi =>
@@ -145,6 +173,9 @@ export type DesktopNotifier = {
   preference(): boolean;
   /** Called from the Settings click: asks for the permission when turning on. */
   setPreference(on: boolean): Promise<void>;
+  /** When to notify (stored per browser). */
+  mode(): NotifyMode;
+  setMode(mode: NotifyMode): void;
   /** Called synchronously from the user's Send (a gesture): asks once when never asked. */
   userSent(): void;
   subscribe(listener: () => void): () => void;
@@ -169,6 +200,8 @@ export function createDesktopNotifier(options: {
   getThreadTitle(threadId: string): string | undefined;
   getAgentLabel(): string | undefined;
   onActivate(threadId: string): void;
+  /** The conversation this page shows; without it "other" behaves like "away". */
+  getShownThread?(): string | undefined;
 }): DesktopNotifier {
   const { win, storage } = options;
   const now = options.now ?? Date.now;
@@ -178,6 +211,7 @@ export function createDesktopNotifier(options: {
   const fired = new Set<string>();
   const pendingDone = new Map<string, string>();
   let pref = readPref(storage);
+  let mode = readMode(storage);
   let disposed = false;
 
   const api = () => resolveNotificationApi(win);
@@ -213,7 +247,9 @@ export function createDesktopNotifier(options: {
   const show = (key: string, kind: NotifyKind, threadId: string, extra: { text?: string; toolName?: string }) => {
     if (fired.has(key)) return;
     remember(key);
-    if (!win || !isUserAway(win)) return;
+    if (!win) return;
+    const shownThread = options.getShownThread ? safe(() => options.getShownThread!(), undefined) : threadId;
+    if (!shouldNotify(mode, { shown: shownThread === threadId, away: isUserAway(win) })) return;
     const Api = api();
     if (!Api) return;
     const content = buildNotification({
@@ -255,6 +291,13 @@ export function createDesktopNotifier(options: {
     enabled,
     state: () => notificationState(pref, api()),
     preference: () => pref,
+    mode: () => mode,
+    setMode(next) {
+      if (!(NOTIFY_MODES as readonly string[]).includes(next)) return;
+      mode = next;
+      writeMode(storage, next);
+      notify();
+    },
     async setPreference(on) {
       pref = on;
       writePref(storage, on);

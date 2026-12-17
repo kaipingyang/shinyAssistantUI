@@ -13,6 +13,10 @@
 # approval card, error; click switches the thread; a reply that ends while its page
 # is gone notifies once on the next page (no duplicate on a further reload); a
 # same-origin parent page with the addin in an iframe (as the RStudio Viewer).
+# Notify mode (0.5.8.9056, "When to notify"): on a visible, focused page showing B,
+# A's reply notifies in "other" (default) and "always", not in "away"; B's own reply
+# notifies only in "always"; the Settings select stores the mode; two tabs of the
+# same Job with "always" fire one notification for one reply (the tab that ran it).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
 setwd(aui_source_root())
@@ -302,8 +306,89 @@ chk("iframe: created in the frame, right tag",
 come_back()
 shot("04-iframe")
 
-# 8) Explicit Off in Settings is stored and respected.
+# 8a) Notify mode on a visible, focused page.
 D <- "document"
+mode_key <- "aui-desktop-notify:v1:mode"
+jsonl_of <- function(title) Sys.glob(file.path(root, "claude-config", "projects", "*", paste0(sessions[[title]], ".jsonl")))[1L]
+done_count <- function(title) sum(grepl("SLOW_STREAM_DONE", readLines(jsonl_of(title), warn = FALSE), fixed = TRUE))
+wait_done <- function(title, before, secs = 30) {
+  t <- Sys.time() + secs
+  while (Sys.time() < t) { if (done_count(title) > before) return(TRUE); Sys.sleep(0.3) }
+  FALSE
+}
+tags <- function() vapply(notes(), function(x) x$tag %||% "", "")
+for (mode in c("other", "always", "away")) {
+  ev(sprintf("localStorage.setItem(%s, %s); true", q(mode_key), q(mode)))
+  chk(sprintf("[%s] page opens", mode), open_page())
+  chk(sprintf("[%s] page visible and focused", mode), come_back())
+  if (identical(mode, "always")) {
+    open_settings()
+    chk("Settings shows When to notify = always",
+        waitf("document.querySelector('[data-slot=aui_desktop_notify_mode] select')?.value==='always'", 10))
+    shot("06-settings-mode")
+    close_settings()
+  }
+  reset_notes()
+  chk(sprintf("[%s] Alpha opens", mode), select("Alpha"))
+  before <- done_count("Alpha")
+  send("SLOW_STREAM")
+  chk(sprintf("[%s] Alpha streaming", mode), waitf(has("PART_01"), 30))
+  chk(sprintf("[%s] page now shows Beta", mode), select("Beta"))
+  chk(sprintf("[%s] Alpha's reply ends in the background", mode), wait_done("Alpha", before))
+  Sys.sleep(2)
+  want <- !identical(mode, "away")
+  got <- sum(tags() == tag_of("Alpha", "done"))
+  chk(sprintf("[%s] other conversation's reply, visible page: %s", mode, if (want) "one notification" else "none"),
+      got == as.integer(want), sprintf("(%d)", got))
+  if (identical(mode, "other")) shot("07-mode-other-background-reply")
+  reset_notes()
+  b4 <- as.integer(ev(sprintf("(%s.body?.innerText??'').split(%s).length-1", D, q("QUICK_DONE"))) %||% 0L)
+  send("QUICK_REPLY")
+  chk(sprintf("[%s] Beta's own reply finishes", mode),
+      waitf(sprintf("(%s.body?.innerText??'').split(%s).length-1>%d", D, q("QUICK_DONE"), b4), 30))
+  Sys.sleep(2)
+  want <- identical(mode, "always")
+  got <- sum(tags() == tag_of("Beta", "done"))
+  chk(sprintf("[%s] shown conversation's reply, visible page: %s", mode, if (want) "one notification" else "none"),
+      got == as.integer(want), sprintf("(%d)", got))
+}
+# The Settings select writes the mode.
+chk("page opens for the mode select", open_page())
+come_back()
+open_settings()
+ev("(()=>{const s=document.querySelector('[data-slot=aui_desktop_notify_mode] select');
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'always');
+  s.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+chk("Settings select stores 'always'", waitf(sprintf("localStorage.getItem(%s)==='always'", q(mode_key)), 10))
+close_settings()
+
+# 8b) Two tabs of the same Job, mode "always": one reply, one notification.
+reset_notes()
+tab2 <- b$new_session()
+tab2$Page$enable()
+tab2$Page$addScriptToEvaluateOnNewDocument(source = spy)
+ev2 <- function(js) tryCatch(tab2$Runtime$evaluate(js, returnByValue = TRUE)$result$value, error = function(e) NULL)
+tab2$Page$navigate(origin); tab2$Page$loadEventFired()
+t <- Sys.time() + 40
+while (Sys.time() < t && !isTRUE(ev2("!!document.querySelector('[contenteditable=true]')"))) Sys.sleep(0.2)
+ev2(sprintf("(%s, true)", spy))
+t <- Sys.time() + 20
+while (Sys.time() < t && !isTRUE(ev2(sprintf("(()=>{const row=[...document.querySelectorAll('[data-slot=aui_thread-list-item]')].find(x=>x.innerText.includes(%s));const btn=row?.querySelector('[data-slot=aui_thread-list-item-trigger]');if(!btn)return false;btn.click();return true})()", q("Alpha"))))) Sys.sleep(0.2)
+chk("second tab shows Alpha", isTRUE({ t <- Sys.time() + 20; ok <- FALSE
+  while (Sys.time() < t && !(ok <- isTRUE(ev2(sprintf("(document.body?.innerText??'').includes(%s)", q("HISTORY_READY_Alpha")))))) Sys.sleep(0.2); ok }))
+b$Page$bringToFront(); Sys.sleep(0.5)
+chk("first tab shows Alpha", select("Alpha"))
+before <- done_count("Alpha")
+send("SLOW_STREAM")
+chk("two tabs: Alpha's reply ends", wait_done("Alpha", before))
+Sys.sleep(3)
+got <- sum(tags() == tag_of("Alpha", "done"))
+chk("two tabs: exactly one notification for the reply", got == 1L,
+    sprintf("(%d; frames %s)", got, paste(vapply(notes(), function(x) x$visibility %||% "-", ""), collapse = ",")))
+try(tab2$close(), silent = TRUE)
+ev(sprintf("localStorage.removeItem(%s); true", q(mode_key)))
+
+# 8) Explicit Off in Settings is stored and respected.
 reset_notes()
 chk("page opens for Off", open_page())
 come_back()

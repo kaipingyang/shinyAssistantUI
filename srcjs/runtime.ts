@@ -383,6 +383,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         getThreadTitle: (threadId) => notifyThreadTitlesRef.current(threadId),
         getAgentLabel: () => resolveAgentLabel(config),
         onActivate: (threadId) => notifyActivateRef.current(threadId),
+        // Notify mode "other": events of a conversation this page does not show.
+        getShownThread: () => currentThreadIdRef.current,
       })
       : null;
   }
