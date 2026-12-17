@@ -1,5 +1,8 @@
 # shinyAssistantUI 0.5.8.9056
 
+- **审批卡出现后不再跳动**（`srcjs/components/assistant-ui/markdown-text.tsx`）。回复先发一段文字、紧接着发工具调用时，文字消息在审批卡第一次绘制时还是空的：逐字显示（`useSmooth`）只在 effect 里补上已结束消息的全文，所以文字晚一帧才出现，把下面的卡片推下 26 px，下一帧视图跟随到底部又把它推回原位。点卡片按钮的人或门禁会点到旧位置（`verify_tool_approval.R` 在 Pod 上约 60% 失败，12-14 起）。现在不是最后一条的消息关闭逐字显示与延迟渲染（`markdownRevealProps()`），在同一次提交里显示全文；最后一条消息的流式效果不变，消息外（文件预览、测试）照旧。逐帧记录（Pod，各 3 次）：改前卡片第一帧 “Deny & tell Claude…” 中心 y = 267.5，约 16–20 ms 后文字消息（“checking...”）从 0 变为 26 px 高，按钮到 293.5，再约 33 ms 视图跟随到底部回到 267.5；改后从第一帧起就在 267.5，1.5 s 内不再变化。消息列表里的 “Generating…” 卡片（`aui_warming`，38 px）和 “●” 指示（17 px）全程高度不变、只随内容整体移动，这个夹具里没有 “requesting” 状态行，所以它们都不是原因。
+  - 测试：`srcjs/components/assistant-ui/markdown-text.settled.test.tsx`。门禁 `verify_tool_approval.R` 的 `click_sel` 改为瞬时 `scrollIntoView`，并等目标位置连续 2 次 100 ms 采样不变（最多 2 s）再点击（视口是 `scroll-smooth`，原来测完位置后滚动还在进行）。
+
 - **空闲回收不再关掉还有无人值守工作的 Claude Code 进程**（`R/cli-idle-unattended.R`、`R/handlers.R` 的 `thread_busy` / `retire_consumer`）。关闭 CLI 会结束它的整个进程树（`.disconnect_claude_client_safely()` 结束残留后代），会话级定时任务也只活在这个进程里，所以过夜的后台 shell、Monitor、后台子代理、CronCreate / `/loop` / ScheduleWakeup 都会被一起杀掉。原来只看 task_started / task_notification 建的任务表；现在一个对话在以下情况也算忙，不回收（只用 handler 已经收到的消息，不新增对 CLI 的轮询或定时器）：
   - CLI 最近一次 `background_tasks_changed` 快照里还有任务（shell 与 Monitor 是 `local_bash`，子代理是 `local_agent` / `remote_agent`，其他类型也算）。
   - 定时任务：CLI 的消息流里不报告定时任务，所以成功的 `CronCreate` 一直算，直到对应 id 的 `CronDelete`（结果里读不出 id 时，下一次 `CronDelete` 去掉最早的一个）；只固定一个时刻（分、时、日、月）的一次性任务在那个时刻后 30 分钟结束；其余在 `shinyAssistantUI.cli_idle_schedule_max_days` 天后结束（默认 7，即 CLI 自己让循环任务过期的期限）。`ScheduleWakeup` 算到它的延时过后 30 分钟，之后的调用替换前一个，`stop: true` 立即结束。失败的调用不算。连接关闭时一并清空（新的 CLI 没有会话级任务）。
