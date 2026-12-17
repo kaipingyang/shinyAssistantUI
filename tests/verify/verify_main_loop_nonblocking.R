@@ -19,6 +19,13 @@
 # stall_log_names_blocking_call (a 3 s blocking call lands in <log>.stall).
 # 0.5.8.9053 adds warmup_resume_cli_init_8s (fake CLI answers initialize after
 # AUI_SLOW_INIT_SECS, default 8; needs python3 and AUI_SOURCE_ROOT).
+# 0.5.8.9056 adds ide_context_send_fast_ide / ide_context_send_slow_ide_3s: a fake
+# RStudio (a child R process answering rstudioapi's Job IPC files after
+# AUI_SLOW_IDE_SECS, default 3) while the addin's IDE context provider runs twice,
+# as one Send does (composer preview + submit); ide_context_send_after_slow checks
+# the context comes back once the IDE answers in time again. The IPC files live in the
+# temporary HOME; the real IDE variables stay unset. A library without
+# `.addin_ide_context_provider` runs the old provider and only records numbers.
 # Optional: AUI_GATE_SIZES="80,150" (MB), AUI_GATE_ONLY=<regex of scenario names>.
 `%||%` <- function(a, b) if (is.null(a)) b else a
 lib <- Sys.getenv("AUI_GATE_LIB")
@@ -494,6 +501,98 @@ if (file.exists(slow_cli_src) && nzchar(Sys.which("python3"))) {
     results[["warmup_resume_cli_init_8s"]]$error <- "warm client missing"
   }
   attr(warm_handler, "cleanup")()
+}
+
+# ── 0.5.8.9056: IDE context on Send while the IDE is slow ─────────────────────
+ide_after <- exists(".addin_ide_context_provider", envir = ns, inherits = FALSE)
+if (!nzchar(only) || grepl(only, "ide_context_send_fast_ide") ||
+    grepl(only, "ide_context_send_slow_ide_3s")) {
+  ide_delay <- as.numeric(Sys.getenv("AUI_SLOW_IDE_SECS", "3"))
+  ide_dir <- file.path(home, "fake-ide")
+  dir.create(ide_dir, recursive = TRUE, showWarnings = FALSE)
+  ide_req <- file.path(ide_dir, "request.rds")
+  ide_resp <- file.path(ide_dir, "response.rds")
+  ide_delay_file <- file.path(ide_dir, "delay")
+  ide_log <- file.path(ide_dir, "calls.log")
+  ide_doc <- file.path(ide_dir, "doc.R")
+  writeLines(c("x <- 1", "y <- 2", "z <- 3"), ide_doc)
+  writeLines("0", ide_delay_file)
+  file.create(ide_log)
+  responder <- callr::r_bg(function(req, resp, delay_file, doc, log) {
+    repeat {
+      if (file.exists(req)) {
+        data <- tryCatch(readRDS(req), error = function(e) NULL)
+        if (!is.null(data)) {
+          unlink(req)
+          call <- data$call
+          fn <- as.character(call[[1L]])
+          fn <- fn[length(fn)]
+          if (identical(fn, "callFun")) fn <- as.character(call[[2L]])
+          cat(fn, "\n", sep = "", file = log, append = TRUE)
+          Sys.sleep(as.numeric(readLines(delay_file, warn = FALSE)[1L]))
+          value <- switch(fn,
+            isAvailable = TRUE,
+            getSourceEditorContext = list(
+              id = "doc-1", path = doc, contents = readLines(doc, warn = FALSE),
+              selection = list(list(range = c(2, 1, 2, 7), text = "y <- 2"))),
+            documentSave = TRUE,
+            NULL)
+          tmp <- paste0(resp, ".tmp")
+          saveRDS(value, tmp)
+          file.rename(tmp, resp)
+        }
+      }
+      Sys.sleep(0.02)
+    }
+  }, args = list(ide_req, ide_resp, ide_delay_file, ide_doc, ide_log))
+  options(shinyAssistantUI.ide_slow_cooldown_secs = 2)
+  Sys.setenv(RSTUDIOAPI_IPC_REQUESTS_FILE = ide_req, RSTUDIOAPI_IPC_RESPONSE_FILE = ide_resp,
+             RSTUDIOAPI_IPC_SHARED_SECRET = "gate-secret")
+  if (ide_after) ns$.addin_ide_reset()
+  provider <- if (ide_after) ns$.addin_ide_context_provider(reuse_secs = 1) else
+    function(thread_id = NULL, project = NULL) {
+      ns$.addin_save_dirty_docs()
+      ns$.addin_editor_context(project)
+    }
+  ide_sends <- 0L
+  ide_send <- function(st) {
+    ide_sends <<- ide_sends + 1L
+    thread <- paste0("thread-ide-", ide_sends)  # each Send is its own reading
+    before <- length(readLines(ide_log, warn = FALSE))
+    preview <- provider(thread, ide_dir)
+    submit <- provider(thread, ide_dir)
+    st$selection <- submit$selection %||% "none"
+    st$preview <- !is.null(preview)
+    st$calls <- length(readLines(ide_log, warn = FALSE)) - before
+    invisible(NULL)
+  }
+  ide_note <- function(st) sprintf("selection=%s preview=%s ide_round_trips=%d",
+                                   st$selection %||% "?", isTRUE(st$preview), st$calls %||% -1L)
+  st <- measure("ide_context_send_fast_ide", ide_send, timeout = 120, note = ide_note)
+  if (!is.null(st) && !identical(st$selection, "y <- 2") &&
+      !is.null(results[["ide_context_send_fast_ide"]])) {
+    results[["ide_context_send_fast_ide"]]$error <- "IDE context missing with a fast IDE"
+  }
+  writeLines(format(ide_delay), ide_delay_file)
+  measure("ide_context_send_slow_ide_3s", ide_send, timeout = 300, note = ide_note)
+  # The IDE is fast again: after the cooldown (2 s here) and the late answer to
+  # the timed-out request, the next Send has its context again.
+  writeLines("0", ide_delay_file)
+  Sys.sleep(ide_delay + 1)
+  st <- measure("ide_context_send_after_slow", ide_send, timeout = 120, note = ide_note)
+  if (ide_after && !is.null(st) && !identical(st$selection, "y <- 2") &&
+      !is.null(results[["ide_context_send_after_slow"]])) {
+    results[["ide_context_send_after_slow"]]$error <- "IDE context missing after the IDE recovered"
+  }
+  Sys.unsetenv(c("RSTUDIOAPI_IPC_REQUESTS_FILE", "RSTUDIOAPI_IPC_RESPONSE_FILE",
+                 "RSTUDIOAPI_IPC_SHARED_SECRET"))
+  responder$kill()
+  if (!ide_after) {
+    for (name in c("ide_context_send_fast_ide", "ide_context_send_slow_ide_3s",
+                   "ide_context_send_after_slow")) {
+      if (!is.null(results[[name]])) results[[name]]$gap <- 0  # recorded only (baseline)
+    }
+  }
 }
 
 gaps <- vapply(results, `[[`, numeric(1), "gap")

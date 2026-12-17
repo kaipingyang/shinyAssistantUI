@@ -48,7 +48,7 @@
   isTRUE(viewer_pane) &&
     requireNamespace("rstudioapi", quietly = TRUE) &&
     "executeCommand" %in% getNamespaceExports("rstudioapi") &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+    .addin_ide_available()
 }
 
 .bind_viewer_zoom <- function(session, input_id, execute = NULL) {
