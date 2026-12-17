@@ -854,18 +854,110 @@
   terminal <- scalar(terminal)
   if (!nzchar(terminal)) return("")
   if (!nzchar(streamed)) return(terminal)
-  if (identical(trimws(streamed), trimws(terminal))) return("")
+  streamed_chars <- nchar(streamed)
+  terminal_chars <- nchar(terminal)
+  if (.claude_same_trimmed(streamed, streamed_chars, terminal, terminal_chars)) return("")
 
-  max_overlap <- min(nchar(streamed), nchar(terminal))
+  max_overlap <- min(streamed_chars, terminal_chars)
   if (max_overlap > 0L) {
-    for (size in seq.int(max_overlap, 1L)) {
-      streamed_end <- substr(streamed, nchar(streamed) - size + 1L, nchar(streamed))
+    # 0.5.8.9058: only the last `max_overlap` characters of the stream can
+    # overlap, and only sizes whose first character is the terminal's first
+    # character can match. The old loop took two substr() of the whole stream
+    # per size, O(stream x terminal): a long turn spent most of its time here.
+    tail <- substr(streamed, streamed_chars - max_overlap + 1L, streamed_chars)
+    # The usual case: the terminal text repeats the end of the stream.
+    if (identical(tail, substr(terminal, 1L, max_overlap)))
+      return(substr(terminal, max_overlap + 1L, terminal_chars))
+    sizes <- .claude_overlap_sizes(tail, terminal, max_overlap)
+    for (size in sizes) {
+      streamed_end <- substr(tail, max_overlap - size + 1L, max_overlap)
       terminal_start <- substr(terminal, 1L, size)
       if (identical(streamed_end, terminal_start))
-        return(substr(terminal, size + 1L, nchar(terminal)))
+        return(substr(terminal, size + 1L, terminal_chars))
     }
   }
   terminal
+}
+
+# identical(trimws(a), trimws(b)) for two strings of `na` and `nb` characters,
+# without trimws()'s two regular-expression passes over long streamed text.
+.CLAUDE_TRIM_SPACE <- c(" ", "\t", "\r", "\n")
+
+.claude_trim_bounds <- function(x, n) {
+  first <- 1L
+  while (first <= n && substr(x, first, first) %in% .CLAUDE_TRIM_SPACE) first <- first + 1L
+  last <- n
+  while (last >= first && substr(x, last, last) %in% .CLAUDE_TRIM_SPACE) last <- last - 1L
+  c(first, last)
+}
+
+.claude_same_trimmed <- function(a, na, b, nb) {
+  bounds_a <- .claude_trim_bounds(a, na)
+  bounds_b <- .claude_trim_bounds(b, nb)
+  if (bounds_a[[2L]] - bounds_a[[1L]] != bounds_b[[2L]] - bounds_b[[1L]]) return(FALSE)
+  identical(substr(a, bounds_a[[1L]], bounds_a[[2L]]), substr(b, bounds_b[[1L]], bounds_b[[2L]]))
+}
+
+# TRUE where nzchar(trimws(text)): the text has a character other than
+# space, tab, CR or LF (NA counts as visible, as nzchar(NA) does).
+.claude_has_visible_text <- function(text) {
+  visible <- grepl("[^\t\r\n ]", text, perl = TRUE)
+  visible[is.na(text)] <- TRUE
+  visible
+}
+
+# Sizes k (largest first) for which the last k characters of `tail` may equal
+# the first k characters of `terminal`; `.claude_terminal_suffix()` confirms
+# each with identical(), so a size may be a false candidate but a real overlap
+# is never left out. Valid UTF-8 text is compared through polynomial hashes of
+# its code points, all sizes at once (O(length)); otherwise the sizes are
+# those whose first character matches.
+.CLAUDE_OVERLAP_HASH_MOD <- 1000003
+.CLAUDE_OVERLAP_HASH_BASE <- 131
+
+.claude_hash_powers <- function(exponents, base) {
+  mod <- .CLAUDE_OVERLAP_HASH_MOD
+  result <- rep(1, length(exponents))
+  square <- base %% mod
+  exponents <- as.numeric(exponents)
+  while (any(exponents > 0)) {
+    odd <- exponents %% 2 == 1
+    result[odd] <- (result[odd] * square) %% mod
+    square <- (square * square) %% mod
+    exponents <- exponents %/% 2
+  }
+  result
+}
+
+.claude_overlap_sizes <- function(tail, terminal, max_overlap) {
+  plain <- function(x) validUTF8(x) && !(Encoding(x) %in% c("latin1", "bytes"))
+  if (plain(tail) && plain(terminal) &&
+      (identical(Encoding(tail), Encoding(terminal)) || isTRUE(l10n_info()[["UTF-8"]]))) {
+    mod <- .CLAUDE_OVERLAP_HASH_MOD
+    base <- .CLAUDE_OVERLAP_HASH_BASE
+    s <- utf8ToInt(tail) %% mod
+    t <- utf8ToInt(terminal)[seq_len(max_overlap)] %% mod
+    if (length(s) == max_overlap && !anyNA(s) && !anyNA(t)) {
+      m <- max_overlap
+      powers <- .claude_hash_powers(seq_len(m) - 1L, base)
+      # Prefix hashes of the terminal: sum t[i] * base^(i - 1).
+      prefix_t <- cumsum((t * powers) %% mod) %% mod
+      # Tail window [m - k + 1, m]: sum s[q] * base^(q - 1), which equals the
+      # terminal's prefix hash times base^(m - k) when the texts match.
+      prefix_s <- c(0, cumsum((s * powers) %% mod) %% mod)
+      k <- seq_len(m)
+      window <- (prefix_s[[m + 1L]] - prefix_s[m - k + 1L]) %% mod
+      shifted <- (prefix_t * powers[m - k + 1L]) %% mod
+      return(rev(k[window == shifted]))
+    }
+  }
+  starts <- tryCatch(
+    gregexpr(substr(terminal, 1L, 1L), tail, fixed = TRUE)[[1L]],
+    error = function(error) NULL
+  )
+  if (is.null(starts)) return(seq.int(max_overlap, 1L))
+  if (starts[[1L]] < 0L) return(integer())
+  max_overlap - as.integer(starts) + 1L
 }
 
 .claude_result_error_message <- function(message) {
@@ -1950,11 +2042,14 @@ make_ellmer_session_loader <- function(store) {
                           "cancelled", "canceled", "errored", "disconnected")
 }
 
+.CLAUDE_PASSIVE_CLASSES <- c(
+  "TaskStartedMessage", "TaskProgressMessage", "TaskNotificationMessage",
+  "TaskUpdatedMessage", "RateLimitEvent", "HookEventMessage", "SystemMessage"
+)
+
+# Called for every CLI message; one inherits() over the class list.
 .claude_passive_message <- function(message) {
-  any(vapply(c(
-    "TaskStartedMessage", "TaskProgressMessage", "TaskNotificationMessage",
-    "TaskUpdatedMessage", "RateLimitEvent", "HookEventMessage", "SystemMessage"
-  ), function(kind) inherits(message, kind), logical(1)))
+  inherits(message, .CLAUDE_PASSIVE_CLASSES)
 }
 
 .cancel_claude_approval <- function(promise) {
@@ -6618,7 +6713,7 @@ make_claude_handler <- function(options       = NULL,
       flush_tool_blocks(mark_completed = TRUE)
       chunk_count <<- chunk_count + 1L
       streamed_text$append(text)
-      has_visible_text <- nzchar(trimws(text))
+      has_visible_text <- .claude_has_visible_text(text)
       if (has_visible_text) {
         visible_text_seen <<- TRUE
         if (isTRUE(resolves_post_tool)) awaiting_post_tool_text <<- FALSE
@@ -6642,7 +6737,10 @@ make_claude_handler <- function(options       = NULL,
     }
 
     flush_tool_blocks <- function(mark_completed = FALSE) {
-      for (key in ls(tb)) {
+      # Runs for every emitted text chunk; usually there is no tool block.
+      keys <- ls(tb)
+      if (!length(keys)) return(invisible(NULL))
+      for (key in keys) {
         blk <- tb[[key]]
         if (isTRUE(blk$approval_handled)) next
         if (!isTRUE(blk$emitted)) next
@@ -8475,11 +8573,14 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   ")"
 )
 
+# The pattern with trimws()'s leading whitespace allowed, so long user texts
+# (compact summaries) are not copied twice by trimws() first. Every alternative
+# starts with a non-blank character, so blank text still never matches.
+.SYNTHETIC_SYSTEM_USER_LEADING_RE <- paste0("^[\\t\\r\\n ]*", substring(.SYNTHETIC_SYSTEM_USER_RE, 2L))
+
 .is_synthetic_system_user_text <- function(text) {
   if (!is.character(text) || length(text) != 1L) return(FALSE)
-  trimmed <- trimws(text)
-  if (!nzchar(trimmed)) return(FALSE)
-  grepl(.SYNTHETIC_SYSTEM_USER_RE, trimmed, perl = TRUE)
+  grepl(.SYNTHETIC_SYSTEM_USER_LEADING_RE, text, perl = TRUE)
 }
 
 # ── 任务 D：编辑揭示 tracker ─────────────────────────────────────────────────
@@ -8526,6 +8627,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
 # ── ClaudeAgentSDK JSONL → ThreadMessageLike（内部辅助）──────────────────────
 .claude_msgs_to_thread <- function(msgs, decisions = list(), metadata = list()) {
   result <- list()
+  # Tool-call args and their (message, part) positions; argsText is serialized
+  # once for all of them after the loop.
+  args_pending <- list()
+  args_at <- list()
   # 预扫:收集 user 轮里的 tool_result(按 tool_use_id),供历史工具卡显示真实结果/审批态
   # (之前一律写死 "Session ended",看不出跑了什么/是否被拒)。
   tool_results <- new.env(parent = emptyenv())
@@ -8632,6 +8737,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
               if (!is.null(dec_status)) list(approvalResult = dec_status) else list(),
               if (!is.null(diff_start_line)) list(diffStartLine = diff_start_line) else list()
             )
+            args_pending[[length(args_pending) + 1L]] <- args_val
+            args_at[[length(args_at) + 1L]] <- c(length(result) + 1L, length(parts) + 1L)
             parts[[length(parts) + 1L]] <- list(
               type       = "tool-call",
               toolCallId = blk[["id"]] %||% paste0("h-tool-", length(parts)),
@@ -8640,7 +8747,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
               # 必须 as.character():jsonlite::toJSON 返回 "json" 类对象,直接放进
               # sendCustomMessage 会被 Shiny 当【原样 JSON】序列化 → 浏览器收到的是
               # 对象而非字符串 → ToolFallback.Args 渲染 {argsText} 触发 React #31。
-              argsText   = tryCatch(as.character(jsonlite::toJSON(args_val, auto_unbox=TRUE)), error=function(e) "{}"),
+              # Filled after the loop by one batched toJSON() (.claude_json_texts()).
+              argsText   = "{}",
               result     = res_txt,
               isError    = is_err,
               artifact   = artifact_h
@@ -8665,7 +8773,71 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       result[[length(result) + 1L]] <- entry
     }
   }
+  if (length(args_pending)) {
+    texts <- .claude_json_texts(args_pending)
+    for (k in seq_along(args_at)) {
+      at <- args_at[[k]]
+      result[[at[[1L]]]]$content[[at[[2L]]]]$argsText <- texts[[k]]
+    }
+  }
   result
+}
+
+# argsText of history tool calls: the same text as
+#   tryCatch(as.character(jsonlite::toJSON(v, auto_unbox = TRUE)), error = function(e) "{}")
+# for every value, but with one toJSON() call for the whole list. Each call
+# costs ~0.2 ms of argument matching and dispatch, the bulk of converting a
+# long history. The batch is split at its top-level commas; anything unusual
+# (non-list values, attributes, an error, a count mismatch) falls back to the
+# per-value calls.
+.claude_json_text_one <- function(value) {
+  tryCatch(as.character(jsonlite::toJSON(value, auto_unbox = TRUE)), error = function(e) "{}")
+}
+
+.claude_json_texts <- function(values) {
+  count <- length(values)
+  if (!count) return(character())
+  plain <- vapply(values, function(value) {
+    is.list(value) && !is.object(value) &&
+      all(names(attributes(value)) %in% "names")
+  }, logical(1))
+  if (count == 1L || !all(plain)) return(vapply(values, .claude_json_text_one, character(1)))
+  batch <- tryCatch(
+    as.character(jsonlite::toJSON(unname(values), auto_unbox = TRUE)),
+    error = function(error) NULL
+  )
+  texts <- if (is.character(batch)) .claude_json_array_elements(batch) else NULL
+  if (length(texts) != count) return(vapply(values, .claude_json_text_one, character(1)))
+  texts
+}
+
+# Top-level elements of a compact JSON array (no whitespace between tokens, as
+# jsonlite::toJSON() writes it). Strings are matched as whole tokens, so
+# brackets and commas inside them do not count. Works on bytes: UTF-8
+# continuation bytes are never `"`, `\` or a structural character.
+.claude_json_array_elements <- function(json) {
+  bytes <- charToRaw(json)
+  size <- length(bytes)
+  if (size < 2L || bytes[[1L]] != charToRaw("[") || bytes[[size]] != charToRaw("]")) {
+    return(NULL)
+  }
+  tokens <- gregexpr('"(?:[^"\\\\]++|\\\\.)*+"|[][{},]', json, perl = TRUE,
+                     useBytes = TRUE)[[1L]]
+  if (tokens[[1L]] < 0L) return(NULL)
+  at <- as.integer(tokens)
+  kind <- bytes[at]
+  depth <- cumsum((kind == charToRaw("[") | kind == charToRaw("{")) -
+                    (kind == charToRaw("]") | kind == charToRaw("}")))
+  if (depth[[length(depth)]] != 0L || at[[length(at)]] != size) return(NULL)
+  commas <- at[kind == charToRaw(",") & depth == 1L]
+  starts <- c(2L, commas + 1L)
+  ends <- c(commas - 1L, size - 1L)
+  if (any(ends < starts)) return(NULL)
+  texts <- vapply(seq_along(starts), function(index) {
+    rawToChar(bytes[starts[[index]]:ends[[index]]])
+  }, character(1))
+  Encoding(texts) <- "UTF-8"
+  texts
 }
 
 # The CLI writes this assistant entry itself when it repairs a transcript that
