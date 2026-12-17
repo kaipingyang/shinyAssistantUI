@@ -363,7 +363,9 @@ const EscapeStopPlugin: FC<{ gate: StopConfirmGate }> = ({ gate }) => {
         }
       }
       if (!aui.composer.getState().canCancel) return false;
+      // Stop the key here too, or the opened dialog's Escape listener closes it.
       event?.preventDefault();
+      event?.stopPropagation();
       gate.requestStop();
       return true;
     },

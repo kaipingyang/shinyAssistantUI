@@ -1307,7 +1307,12 @@ const ComposerSendGroup: FC = () => {
           asChild
           onClick={(event) => {
             // 0.5.8.9057: ask first when Stop would also end background agents.
-            if (stopGate?.confirmStop()) event.preventDefault();
+            // The dialog's outside-press listener is added while this click still
+            // bubbles; stopping it here keeps the click from closing the dialog at once.
+            if (stopGate?.confirmStop()) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
           }}
         >
           <Button
