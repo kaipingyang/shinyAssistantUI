@@ -577,3 +577,32 @@ R 端 `.file_preview_read()` 复用 `.addin_resolve_file_path`，限项目内、
 改动对比由工具参数计算（`srcjs/file-preview.ts` 的 LCS 行对比），不读磁盘历史。文件引用确认对项目外绝对路径也返回已确认，眼睛按钮因此另判项目内。
 未做：只认 Read/Edit/Write/MultiEdit/NotebookEdit/NotebookRead 这些工具名，其他后端工具名不同时不显示眼睛、不进卡片；大文件只截断，不分页。
 
+### OPT-054 完整发布检查里的时好时坏门禁　【待定，P1；0.5.8.9057 后】
+完整检查（`tools/release-check/release-check.sh`）里反复出现、重跑一波后通过的门禁：
+`verify_settings_ux`、`verify_long_task_lifecycle`、`verify_history_search`、`verify_foreground_pump`、
+`verify_connection_recovery`、`verify_p1_correctness`；偶发：`verify_storage_migration`、`verify_timestamps`、
+`verify_desktop_notify`、`verify_inspector_mcp_kiro`、`verify_cpu_pressure`。
+做法：逐个看失败那一项的断言与当时负载（区分门禁时序问题与产品问题；0.5.8.9057 的 `verify_tool_approval` 偶发查明是产品问题，
+见回归清单 #64）。按回归清单规则不删门禁：门禁时序问题改为等状态稳定再断言、加重试与负载记录；产品问题修复并登记回归。
+完成标准：连续 3 次完整检查首轮都不出现这些门禁。
+
+### OPT-055 CLI 自己开始的回合没有流式与 Stop　【待定，P2；0.5.8.9056 后】
+`<task-notification>` 等唤醒的一轮由空闲消费者处理（`on_idle_event`），0.5.8.9056 起不再误显示中断提示（回归清单 #62），
+但仍只按完整的助手消息逐条预览：没有逐字流式，也没有 Stop 按钮，用户无法打断这一轮。
+可能做法：`record$idle_turn_open` 期间把这一轮接到页面的运行态（类似 Plan 207 的 `background-run`），转发流式事件，Stop 走同一个 interrupt。
+注意 OPT-056：interrupt 会结束全部后台子代理，Stop 需同样走确认。
+
+### OPT-056 SDK interrupt 结束全部后台子代理　【待定，P3；上游 Claude Code】
+Stop 经 SDK `interrupt` 打断回复后，Claude Code 结束这个对话的全部后台子代理（CLI 2.1.351：“the sweep of background subagents when an SDK or IDE client interrupts”，
+系统消息 `agents_killed`），子代理开的 shell 随之结束；没有保留它们的选项。0.5.8.9057 只能在 Stop 前确认（回归清单 #65）。
+后续：向上游提功能请求，要一种只打断前台回复、保留后台任务的 interrupt；上游支持后插件改用它并去掉或改写确认框。对外内容按用户规则先给用户审阅草稿。
+
+### OPT-057 审批等待时隐藏 “Generating…” 卡片　【待定，P3；UX 选择，非 bug】
+有审批卡等待回答时，下方仍显示 “Generating…”，而回复实际在等用户。可选：审批待答期间隐藏或改写这张卡片。先由用户决定要不要改。
+
+### OPT-058 bslib 页面里其他 `grid gap-*` 容器的间距　【待定，P2；0.5.8.9055/9056 后】
+Bootstrap 未分层的 `.grid { gap: var(--bs-gap, 1.5rem) }` 盖过 Tailwind `gap-*`（`globals.css` 的 `.aui-root .grid` 只回退了列模板与 `--bs-gap` 变量）。
+9055 修了 Files 列表、9056 修了 Files/Project 标签标题区（改为 `flex flex-col` 或行内 gap）。仍用 `grid` + `gap-*` 的地方（dev @987097c6 行号）：
+`srcjs/components/assistant-ui/file-preview-ui.tsx` 416（本轮改动卡片行）、516、570（`aui_turn_files` 卡片）、662、770（Changed 悬停卡）；
+`context-display.tsx:214`；`context-view.tsx:109`；`thread.tsx:1744`（9056 记录时为 1727）；`srcjs/components/ui/` 的 dialog、card、alert、chart。
+做法：逐个在 bslib 页面量实际间距，确有多出的改为 flex 或行内 gap；或在 `globals.css` 里 `.aui-root .grid` 回退 `gap`（需确认不影响有意依赖 1.5rem 的地方）。门禁：间距断言加进 `verify_ui_polish.R` 或对应组件门禁。
