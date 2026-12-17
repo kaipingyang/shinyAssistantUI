@@ -233,7 +233,11 @@ const parentOf = (p: PartLike): string => {
  * the same tool under the same parent share a key; an internal step (ToolSearch)
  * takes the key of the next real tool in the sequence, else the previous one.
  */
+// 0.5.8.9059: AskUserQuestion cards stay open (questions + answers), so they are
+// never merged into a collapsed "×N" run either.
+const ALWAYS_OPEN_TOOLS = new Set(["AskUserQuestion"]);
 const showsOpen = (p: PartLike): boolean =>
+  ALWAYS_OPEN_TOOLS.has(p.toolName ?? "") ||
   (p.artifact as { defaultOpen?: unknown } | undefined)?.defaultOpen === true;
 
 export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {

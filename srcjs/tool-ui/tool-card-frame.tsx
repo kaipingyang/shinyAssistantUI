@@ -128,6 +128,8 @@ type ToolCardOptions = {
   collapseOnSettle?: boolean;
   completedDefaultOpen?: boolean;
   pendingDefaultOpen?: boolean;
+  /** 0.5.8.9059: open when the user decides and when the result arrives (AskUserQuestion). */
+  openOnSettle?: boolean;
 };
 
 // 共享工具卡状态 + 审批决策派发(供外壳与各交互体消费)。
@@ -152,7 +154,9 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     ? false
     : options.completedDefaultOpen === false && !pending
       ? false
-      : toolHistoryDefaultOpen(
+      : options.completedDefaultOpen === true && !pending
+        ? true
+        : toolHistoryDefaultOpen(
         ann as { defaultOpen?: boolean } | undefined,
         status?.type === "requires-action" || (pending && needsApproval) || editLikeTool,
       );
@@ -196,9 +200,12 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     } else if (options.collapseOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
       settlementClosed.current = true;
       setOpen(false);
+    } else if (options.openOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
+      settlementClosed.current = true;
+      setOpen(true);
     }
     wasAwaitingDecision.current = awaitingDecision;
-  }, [awaitingDecision, options.collapseOnSettle, options.pendingDefaultOpen]);
+  }, [awaitingDecision, options.collapseOnSettle, options.openOnSettle, options.pendingDefaultOpen]);
 
   const argsSummary = toolCallSummary(toolName, args);
   const displayTitle = argsSummary ? `${toolName}(${argsSummary})` : toolName;
@@ -232,6 +239,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   const decide = (approved: boolean, opts?: ToolDecideOpts) => {
     // Persist before dispatch: the message update can remount this card.
     if (options.collapseOnSettle) setOpen(false);
+    if (options.openOnSettle) setOpen(true);
     resolveApprovalHandler(ann?.inputId as string | undefined)?.(toolCallId, approved, opts);
     _decisionRegistry.set(registryKey, approved ? "approved" : "denied");
     if (opts) _decisionOptsRegistry.set(registryKey, opts);
@@ -258,7 +266,14 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 
 // 工具卡外壳:头部(图标/server badge/文件路径)+ 折叠 chrome(参数 + 结果)+ 审批区
 // (pending && needsApproval && 未决策 时显示 meta + 传入的 approvalBody)+ 决策指示。
-export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approvalBody?: ReactNode }) {
+export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: {
+  card: ToolCard;
+  approvalBody?: ReactNode;
+  /** 0.5.8.9059: replaces the Result block once the call has a result (null = none). */
+  resultBody?: ReactNode;
+  /** 0.5.8.9059: the card body shows the decision itself (AskUserQuestion). */
+  hideDecision?: boolean;
+}) {
   const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
   const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
   const filePreview = useFilePreview();
@@ -552,7 +567,8 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
             />
           )}
 
-          {!pending && (
+          {!pending && resultBody !== undefined && resultBody}
+          {!pending && resultBody === undefined && (
             <div className="aui-shiny-tool-result">
               <p className="text-muted-foreground text-xs font-medium">Result:</p>
               <div
@@ -654,7 +670,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
           {approvalBody}
         </div>
       )}
-      {decision && (
+      {decision && !hideDecision && (
         <div
           data-approval-result={decision}
           className={"aui-shiny-approval-result mt-1 text-xs font-medium " + (decision === "approved" ? "text-green-600" : "text-destructive")}

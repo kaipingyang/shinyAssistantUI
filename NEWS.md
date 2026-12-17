@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.8.9059 (unreleased)
+
+- **AskUserQuestion 卡片回答后保持展开，去掉原始结果**（`srcjs/tool-ui/ask-user-question-tool.tsx`、新文件 `srcjs/tool-ui/ask-user-question-result.ts`、`srcjs/tool-views/ToolArgsView.tsx`、`srcjs/tool-ui/tool-card-frame.tsx`、`srcjs/tool-ui/tool-header.ts`）。仅 Claude 后端（Kiro 没有对应工具）；不新增 R 消息、输入或定时器，R 端不变。
+  - 回答（Submit）或跳过后卡片展开，结果到达时也保持展开；历史里这个工具默认展开（`useToolCard` 新选项 `openOnSettle` 与 `completedDefaultOpen: true`）。用户仍可手动收起。连续多个 AskUserQuestion 不再并进收起的 “AskUserQuestion ×N” 组（`toolRunKeys` 与 9056 的 `defaultOpen` 同样处理）。
+  - 选中的选项后面加 ✓（`data-question-check`）；“Other” 里输入的文字显示为单独一行 “Other: …”（带勾）；选择题不再重复显示 “Answer:” 行（文字/数字题仍显示）。结果里的用户备注（notes）与所选 preview 显示在对应问题下（`data-question-notes` / `data-question-preview`）。答案与 ✓ 已表示批准，卡片下的 “✓ Approved” 行不再显示。
+  - 原来的 Result 块（实时是 CLI 的 `tool_use_result` JSON，历史是 “Your questions have been answered: …” 文字）不再显示。只在以下情况加一行说明（`data-ask-result-note`）：被拒绝/跳过 → “Declined”；出错或中断 → 错误第一行；结果里记录的答案与卡片显示的不同 → “Recorded answer differs — Color: Red”。卡片本身没有答案时（例如在终端里回答），用结果里的答案补上，不加说明。结果格式认不出时照旧显示原 Result 块，不丢信息。
+  - 结果解析：结构化结果读 `answers` / `annotations`；文字结果认 CLI 2.1.x 的三种开头（“Your questions have been answered: ” / “The user answered: ” / “User has answered your questions: ”），按已知问题文字定位每个 `"问题"="答案"`（答案里可以有引号和逗号），再读 ` selected preview:` 与 ` user notes: `。多选答案的逗号串与数组视为相同。
+  - 测试：`srcjs/tool-ui/ask-user-question-result.test.tsx`（解析与显示规则；实时回答后与结果到达后保持展开、历史从文字补答案、拒绝、答案不同、Other 文字与备注、多选、未知结果保留原块、不并组）；更新 `ask-user-question-tool.test.tsx`、`ToolArgsView.test.tsx`。门禁 `verify_askuser_card.R`（新夹具 `askuser_card_app.R`）；`verify_askquestion.R` 按新显示更新断言。
+
 # shinyAssistantUI 0.5.8.9058
 
 - **R 热路径提速：回复流处理与大会话历史**（`R/handlers.R`、`R/history-pager.R`；基准脚本 `tools/bench/`，不进包）。先用 Rprof + `bench::mark` 在合成数据上测量（5,036 条 CLI 消息的回复流；20 MB / 100 MB 的合成 transcript，形状仿真实会话：逐块的 assistant 记录、带 `toolUseResult` 的工具结果、progress/system/attachment、compact 与 sidechain；不读用户 transcript），只改测出来的瓶颈，结果与原实现逐值相同（`tools/bench/compare-history.R` 在 20 MB 与 100 MB 上逐项 `identical()`）。以下数字为 Workbench Pod（large）上的中位数。

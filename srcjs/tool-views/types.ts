@@ -20,6 +20,9 @@ export type QuestionSummary = {
   defaultValue?: number;
   unit?: string;
   answer?: string | string[];
+  /** 0.5.8.9059: the user's notes and the preview they picked (input/result annotations). */
+  notes?: string;
+  selectedPreview?: string;
 };
 
 /** One field of the generic view: a short scalar, a long string (Markdown) or nested JSON. */
