@@ -415,3 +415,22 @@ export function selectBackgroundActivity(
     visible: agents.length + shellCount + finished > 0,
   };
 }
+
+// 0.5.8.9057: an SDK interrupt (the Stop button) makes Claude Code end every
+// background sub-agent of the conversation (CLI 2.1.351: "the sweep of background
+// subagents when an SDK or IDE client interrupts", system message `agents_killed`);
+// shells and Monitors the main conversation started are not part of that sweep.
+// Counts the running agents listed in the CLI background snapshot (foreground
+// agents end with the reply anyway), nested ones included; agents already being
+// stopped are left out.
+export function countInterruptEndedAgents(activity: BackgroundActivity | undefined): number {
+  if (!activity) return 0;
+  const counts = (task: MonitoredTask) =>
+    isAgent(task) && task.inSnapshot === true && !task.stopping && !isTerminal(task.status);
+  let total = 0;
+  for (const group of activity.agents) {
+    if (counts(group.task)) total += 1;
+    for (const child of group.children) if (counts(child)) total += 1;
+  }
+  return total;
+}

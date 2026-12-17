@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.8.9057
+
+- **Stop 会同时结束后台子代理时先确认**（`srcjs/components/assistant-ui/stop-confirm.tsx`、`srcjs/task-monitor.ts` 的 `countInterruptEndedAgents()`、`thread.tsx` 的 Stop 按钮、`composer-input.tsx` 的 `EscapeStopPlugin`）。Stop 经 SDK `interrupt` 打断回复（`R/handlers.R` 的 `begin_interrupt` → `client$interrupt()`），Claude Code 随后结束这个对话的全部后台子代理（CLI 2.1.351 的说明：“the sweep of background subagents when an SDK or IDE client interrupts”，系统消息 `agents_killed`），没有保留它们的选项；子代理自己开的 shell 随之结束（`killRunningShellTasksOwnedBy … owner_ended`）。主对话开的后台 shell 与 Monitor 不在这次清理里。
+  - 现在当前对话有后台子代理在跑时，点 Stop 先弹出页面内确认框 “Stop this reply? / Stopping will also end N background agent(s). Stop anyway?”，按钮 [Cancel] [Stop]；焦点在 Cancel，Esc 等同 Cancel。没有后台子代理时 Stop 照旧立即生效。
+  - 输入框里按 Esc（运行中时等同 Stop，原来由 `LexicalComposerInput` 的 `cancelOnEscape` 直接打断）走同一个确认；打开的 `/`、`@` 菜单仍先收到 Esc。
+  - N 只数页面已有的后台活动数据（`selectBackgroundActivity`）：任务类型含 agent（`local_agent` / `remote_agent`）、出现在 CLI `background_tasks_changed` 快照里（前台 Agent 调用从不在快照里，本来就随回复结束）、未结束、未在 Stop 中的任务，嵌套的子代理也算；shell（`local_bash`）、Monitor 不算。不新增 R 消息、输入或定时器。Kiro 后端没有后台任务事件，N 恒为 0，行为不变。
+  - 测试：`srcjs/components/assistant-ui/stop-confirm.test.tsx`。门禁 `verify_stop_confirm.R`（`stop_confirm_app.R`：无后台任务、只有前台 Agent 时立即停止；2 个后台子代理 + shell + Monitor 时弹框、文案为 2、Cancel / Esc 不停、输入框 Esc 也弹框、确认后才停）。
+
 # shinyAssistantUI 0.5.8.9056
 
 - **审批卡出现后不再跳动**（`srcjs/components/assistant-ui/markdown-text.tsx`）。回复先发一段文字、紧接着发工具调用时，文字消息在审批卡第一次绘制时还是空的：逐字显示（`useSmooth`）只在 effect 里补上已结束消息的全文，所以文字晚一帧才出现，把下面的卡片推下 26 px，下一帧视图跟随到底部又把它推回原位。点卡片按钮的人或门禁会点到旧位置（`verify_tool_approval.R` 在 Pod 上约 60% 失败，12-14 起）。现在不是最后一条的消息关闭逐字显示与延迟渲染（`markdownRevealProps()`），在同一次提交里显示全文；最后一条消息的流式效果不变，消息外（文件预览、测试）照旧。逐帧记录（Pod，各 3 次）：改前卡片第一帧 “Deny & tell Claude…” 中心 y = 267.5，约 16–20 ms 后文字消息（“checking...”）从 0 变为 26 px 高，按钮到 293.5，再约 33 ms 视图跟随到底部回到 267.5；改后从第一帧起就在 267.5，1.5 s 内不再变化。消息列表里的 “Generating…” 卡片（`aui_warming`，38 px）和 “●” 指示（17 px）全程高度不变、只随内容整体移动，这个夹具里没有 “requesting” 状态行，所以它们都不是原因。

@@ -24,6 +24,7 @@ import {
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
+import { StopConfirmContext, StopConfirmProvider } from "@/components/assistant-ui/stop-confirm";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
 import { VirtualizedMessages, scrollViewportInstant, useMessageFooterOverlay, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
@@ -748,8 +749,11 @@ const IdeContextIndicator: FC = () => {
 };
 
 const Composer: FC = () => {
-  const { refreshIdeContext, composerDensity, blockingAction } = useShinyConfig();
+  const { refreshIdeContext, composerDensity, blockingAction, backgroundActivity } = useShinyConfig();
+  const aui = useAui();
+  const cancel = useCallback(() => aui.composer.cancel(), [aui]);
   return (
+    <StopConfirmProvider cancel={cancel} getActivity={backgroundActivity}>
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <ShinyAgentProgress />
       <ComposerPrimitive.AttachmentDropzone asChild>
@@ -767,6 +771,7 @@ const Composer: FC = () => {
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
+    </StopConfirmProvider>
   );
 };
 
@@ -1229,6 +1234,7 @@ const ShinyTimestamp: FC = () => {
 
 const ComposerSendGroup: FC = () => {
   const { blockingAction } = useShinyConfig();
+  const stopGate = useContext(StopConfirmContext);
   if (blockingAction?.kind === "compact") {
     return (
       <div className="flex items-center gap-1.5">
@@ -1297,7 +1303,13 @@ const ComposerSendGroup: FC = () => {
       </AuiIf>
       <AuiIf condition={(s) => s.thread.isRunning}>
         <ComposerQueue />
-        <ComposerPrimitive.Cancel asChild>
+        <ComposerPrimitive.Cancel
+          asChild
+          onClick={(event) => {
+            // 0.5.8.9057: ask first when Stop would also end background agents.
+            if (stopGate?.confirmStop()) event.preventDefault();
+          }}
+        >
           <Button
             type="button"
             variant="default"

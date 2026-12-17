@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -34,6 +35,7 @@ import {
   $isElementNode,
   $nodesOfType,
   COMMAND_PRIORITY_HIGH,
+  KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   PASTE_COMMAND,
   type PasteCommandType,
@@ -42,6 +44,7 @@ import "@/lexical.css";
 import { useShinyConfig, type ShinyActionItem, type ShinyCommand } from "@/shiny-config-context";
 import { mentionInsertText, rankMentionItems } from "@/helpers";
 import { ComposerTriggerPopover } from "./composer-trigger-popover";
+import { StopConfirmContext, type StopConfirmGate } from "./stop-confirm";
 
 type TriggerAdapter = NonNullable<
   ComponentPropsWithoutRef<
@@ -343,6 +346,32 @@ const TabTriggerPlugin: FC<{
   return null;
 };
 
+// 0.5.8.9057: Esc while a reply runs stops it like the Stop button, so it goes
+// through the same confirmation when background agents would end too. Replaces
+// LexicalComposerInput's own cancelOnEscape (turned off when a gate exists) and
+// keeps its order: an open trigger popover gets the key first.
+const EscapeStopPlugin: FC<{ gate: StopConfirmGate }> = ({ gate }) => {
+  const [editor] = useLexicalComposerContext();
+  const aui = useAui();
+  const pluginRegistry = INTERNAL.useComposerInputPluginRegistryOptional();
+  useEffect(() => editor.registerCommand(
+    KEY_ESCAPE_COMMAND,
+    (event) => {
+      if (event && pluginRegistry) {
+        for (const plugin of pluginRegistry.getPlugins()) {
+          if (plugin.handleKeyDown(event)) return true;
+        }
+      }
+      if (!aui.composer.getState().canCancel) return false;
+      event?.preventDefault();
+      gate.requestStop();
+      return true;
+    },
+    COMMAND_PRIORITY_HIGH,
+  ), [editor, aui, pluginRegistry, gate]);
+  return null;
+};
+
 // Paste screenshots/images (Ctrl/Cmd+V) straight into the composer as attachments.
 // The custom Lexical input bypasses the stock ComposerPrimitive.Input paste handler,
 // so re-add it here: image files on the clipboard -> composer.addAttachment(),
@@ -463,6 +492,7 @@ const ShinyLexicalInput: FC<{
   blocked?: boolean;
 }> = ({ formatter, slashCompletionRef, onFocus, blocked = false }) => {
   const shellRef = useRef<HTMLDivElement>(null);
+  const stopGate = useContext(StopConfirmContext);
 
   useLayoutEffect(() => {
     const shell = shellRef.current;
@@ -507,7 +537,9 @@ const ShinyLexicalInput: FC<{
       directiveChip={BlueDirectiveChip}
       aria-label="Message input"
       onFocus={onFocus}
+      cancelOnEscape={!stopGate}
     >
+      {stopGate && <EscapeStopPlugin gate={stopGate} />}
       <TabTriggerPlugin slashCompletionRef={slashCompletionRef} />
       <PasteAttachmentPlugin />
       <CommandHintPlugin />
