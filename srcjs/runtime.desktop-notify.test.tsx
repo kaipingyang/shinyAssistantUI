@@ -4,11 +4,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useShinyRuntime } from "./runtime";
-import { PREF_KEY } from "./desktop-notify";
+import { MODE_KEY, PREF_KEY } from "./desktop-notify";
 
 type Handler = (data: unknown) => void;
 let handlers: Map<string, Handler>;
-let made: Array<{ title: string; body?: string; tag?: string }>;
+let made: Array<{ title: string; body?: string; tag?: string; onclick?: (() => void) | null }>;
+let inputs: Array<{ id: string; value: { path?: string } | undefined }>;
 
 const setVisibility = (state: "visible" | "hidden") =>
   Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
@@ -16,15 +17,21 @@ const setVisibility = (state: "visible" | "hidden") =>
 beforeEach(() => {
   handlers = new Map();
   made = [];
+  inputs = [];
   localStorage.clear();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (globalThis as any).Shiny = {
     addCustomMessageHandler: (t: string, h: Handler) => handlers.set(t, h),
-    setInputValue: () => undefined,
+    setInputValue: (id: string, value: { path?: string } | undefined) => { inputs.push({ id, value }); },
   };
   const FakeNotification = function (title: string, options?: NotificationOptions) {
-    made.push({ title, body: options?.body, tag: options?.tag });
-    return { close: () => undefined, onclick: null };
+    const record: (typeof made)[number] = { title, body: options?.body, tag: options?.tag, onclick: null };
+    made.push(record);
+    return {
+      close: () => undefined,
+      set onclick(fn: (() => void) | null) { record.onclick = fn; },
+      get onclick() { return record.onclick ?? null; },
+    };
   } as unknown as typeof Notification;
   Object.assign(FakeNotification, { permission: "granted", requestPermission: async () => "granted" });
   vi.stubGlobal("Notification", FakeNotification);
@@ -124,5 +131,62 @@ describe("runtime desktop notifications", () => {
     await send(result);
     expect(ask).toHaveBeenCalledTimes(1);
     expect(made).toHaveLength(0);
+  });
+
+  it("notify mode: a reply of a conversation no longer shown fires while visible and focused", async () => {
+    setVisibility("visible");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    for (const mode of [null, "always", "away"] as const) {
+      made = [];
+      localStorage.clear();
+      if (mode) localStorage.setItem(MODE_KEY, mode);
+      const { result } = setup(addinConfig);
+      const a = await send(result);
+      // Switch to a new conversation B while A's run is still going.
+      await act(async () => { await result.current.runtime.threads.switchToNewThread(); });
+      const b = result.current.runtime.threads.getState().mainThreadId;
+      expect(b).not.toBe(a);
+      await fireR("chunk", { threadId: a, text: "A finished" });
+      await fireR("done", { threadId: a });
+      expect(made.map((n) => n.tag)).toEqual(mode === "away" ? [] : [`aui:${a}:done`]);
+      cleanup();
+    }
+    focus.mockRestore();
+  });
+
+  it("notify mode: the shown conversation's reply fires while visible only in always", async () => {
+    setVisibility("visible");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    for (const mode of [null, "always", "away"] as const) {
+      made = [];
+      localStorage.clear();
+      if (mode) localStorage.setItem(MODE_KEY, mode);
+      const { result } = setup(addinConfig);
+      const a = await send(result);
+      await fireR("chunk", { threadId: a, text: "A finished" });
+      await fireR("done", { threadId: a });
+      expect(made).toHaveLength(mode === "always" ? 1 : 0);
+      cleanup();
+    }
+    focus.mockRestore();
+  });
+
+  it("notify mode: another project's approval fires on a visible page; the click opens it and its project", async () => {
+    setVisibility("visible");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { result } = setup({ ...addinConfig, persistence: "server", workspace_mode: true, working_dir: "/proj/one" });
+    await fireR("sessions", { sessions: [
+      { id: "sess-o", title: "O", project: "/proj/one" }, { id: "sess-p", title: "P", project: "/proj/two" },
+    ] });
+    await act(async () => { await result.current.runtime.threads.switchToThread("sess-o"); });
+    await fireR("tool-call", {
+      threadId: "sess-p", toolCallId: "c-p", toolName: "Bash", args: {}, argsText: "{}",
+      annotations: { requiresApproval: true, inputId: "test" },
+    });
+    expect(made.map((n) => [n.title, n.tag])).toEqual([["P", "aui:sess-p:approval"]]);
+    await act(async () => { made[0].onclick?.(); });
+    expect(result.current.runtime.threads.getState().mainThreadId).toBe("sess-p");
+    expect(inputs.some((i) => i.id === "test_set_working_dir" && i.value?.path === "/proj/two")).toBe(true);
+    focus.mockRestore();
   });
 });

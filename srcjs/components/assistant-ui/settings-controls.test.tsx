@@ -413,8 +413,11 @@ describe("Desktop notifications setting (Plan 214)", () => {
   const fakeNotifier = (initial: { pref: boolean; state: string }) => {
     let pref = initial.pref;
     let state = initial.state;
+    let mode = "other";
     const listeners = new Set<() => void>();
     return {
+      mode: () => mode,
+      setMode: vi.fn((next: string) => { mode = next; listeners.forEach((fn) => fn()); }),
       preference: () => pref,
       state: () => state,
       subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -459,5 +462,21 @@ describe("Desktop notifications setting (Plan 214)", () => {
     cleanup();
     open(fakeNotifier({ pref: false, state: "unsupported" }));
     expect((screen.getByLabelText("Desktop notifications") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it("offers when to notify: other conversations by default, always, or only when away", () => {
+    const notifier = fakeNotifier({ pref: true, state: "on" });
+    open(notifier);
+    const select = screen.getByLabelText("When to notify") as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe("other");
+    expect([...select.options].map((o) => o.value)).toEqual(["other", "always", "away"]);
+    fireEvent.change(select, { target: { value: "always" } });
+    expect(notifier.setMode).toHaveBeenCalledWith("always");
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).value).toBe("always");
+    // Off: the choice stays visible but cannot be changed.
+    fireEvent.click(screen.getByLabelText("Desktop notifications"));
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).disabled).toBe(true);
   });
 });

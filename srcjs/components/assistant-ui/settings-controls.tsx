@@ -7,7 +7,7 @@ import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { RunROutputReviewToggle } from "@/components/assistant-ui/run-r-review-panel";
-import type { NotifyState } from "../../desktop-notify";
+import type { NotifyMode, NotifyState } from "../../desktop-notify";
 import type {
   AssistantTextSize,
   PermissionModeOption,
@@ -382,33 +382,61 @@ function ShowClaudeEditsInRStudioToggle() {
   );
 }
 
-// Plan 214 (addin only): OS notifications while the user is away from the page.
+// Plan 214 (addin only): OS notifications; "When to notify" picks other conversations (default), always, or away.
 // On by default (0.5.8.9056); the first Send asks the browser once. Turning it on here
 // asks from this click (a user gesture); an explicit Off is stored and respected.
 const DESKTOP_NOTIFY_HINTS: Record<NotifyState, string> = {
-  off: "Notify when a reply ends, fails or waits for approval while this page is hidden or the IDE window is not focused.",
-  on: "On. Shown when a reply ends, fails or waits for approval while you are away from this page.",
+  off: "Notify when a reply ends, fails or waits for approval.",
+  on: "On. Shown when a reply ends, fails or waits for approval, as chosen below.",
   needs_permission: "Waiting for the browser's permission. Your first message asks once; turning this off and on asks again.",
   blocked: "Blocked by the browser. Allow notifications for this site in the browser's site settings (the icon left of the address), then reload the page.",
   unsupported: "This browser does not support desktop notifications.",
 };
 
+// "When to notify" (stored with the switch in localStorage; default "other").
+const DESKTOP_NOTIFY_MODES: Array<{ value: NotifyMode; label: string; hint: string }> = [
+  { value: "other", label: "Other conversations, or when I'm away",
+    hint: "Any conversation not shown here, and the one shown while this page is hidden or the IDE window is not focused." },
+  { value: "always", label: "Always", hint: "Every reply, error and approval, also for the conversation you are watching." },
+  { value: "away", label: "Only when I'm away", hint: "Only while this page is hidden or the IDE window is not focused." },
+];
+
 function DesktopNotificationsControl() {
   const { desktopNotifier } = useShinyConfig();
   const [, setRevision] = useState(0);
+  const modeId = useId();
   useEffect(() => desktopNotifier?.subscribe(() => setRevision((value) => value + 1)), [desktopNotifier]);
   if (!desktopNotifier) return null;
   const state = desktopNotifier.state();
+  const checked = desktopNotifier.preference() && state !== "unsupported";
+  const mode = desktopNotifier.mode();
+  const modeHint = DESKTOP_NOTIFY_MODES.find((option) => option.value === mode)?.hint;
   return (
+    <>
     <SettingCheck
       className="aui-desktop-notify"
       slot="aui_desktop_notify"
-      checked={desktopNotifier.preference() && state !== "unsupported"}
+      checked={checked}
       disabled={state === "unsupported"}
       onChange={(on) => { void desktopNotifier.setPreference(on); }}
       label="Desktop notifications"
       description={<span data-slot="aui_desktop_notify_state" data-state={state}>{DESKTOP_NOTIFY_HINTS[state]}</span>}
     />
+    <SettingField className="aui-desktop-notify-mode mt-2 pl-5" slot="aui_desktop_notify_mode"
+      label="When to notify" htmlFor={modeId} description={modeHint}>
+      <select
+        id={modeId}
+        value={mode}
+        disabled={!checked}
+        onChange={(event) => desktopNotifier.setMode(event.target.value as NotifyMode)}
+        className={SELECT_CLASS}
+      >
+        {DESKTOP_NOTIFY_MODES.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </SettingField>
+    </>
   );
 }
 
