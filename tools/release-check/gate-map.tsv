@@ -30,6 +30,7 @@ srcjs/test-setup.ts	-
 srcjs/test-support/*	-
 tools/release-check/*	-
 tools/screenshots/*	-
+tools/bench/*	-
 tools/build-pkgdown.R	-
 tools/js-dependency-snapshot*	-
 tools/protocol*.R	-

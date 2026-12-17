@@ -221,7 +221,8 @@
       }
     }
     joined <- paste(text, collapse = "")
-    renderable <- nzchar(trimws(joined)) &&
+    # Same as nzchar(trimws(joined)) without copying the text twice.
+    renderable <- nzchar(joined) && grepl("[^\t\r\n ]", joined, perl = TRUE) &&
       (compact || !.is_synthetic_system_user_text(joined))
   } else if (identical(entry[["type"]], "assistant")) {
     if (is.character(content)) renderable <- any(nzchar(content))
@@ -250,8 +251,10 @@
 # Parse one complete JSONL record (without its line terminator) into index
 # metadata. Returns NULL for records the history never renders or links.
 .history_parse_index_line <- function(line, start, end) {
+  # parse_json(): fromJSON() first validates short strings and treats invalid
+  # ones as a URL or file path; a transcript line is always JSON text.
   entry <- tryCatch(
-    jsonlite::fromJSON(line, simplifyVector = FALSE),
+    jsonlite::parse_json(line, simplifyVector = FALSE),
     error = function(error) NULL
   )
   if (is.null(entry) || !is.list(entry) || is.null(names(entry)) ||
@@ -306,7 +309,8 @@
     position <- position + length(bytes)
     buffer <- if (length(carry)) c(carry, bytes) else bytes
     buffer_start <- position - length(buffer)
-    breaks <- which(buffer == as.raw(10L))
+    # grepRaw() scans without the 4-byte-per-byte logical vector of `==`.
+    breaks <- grepRaw(as.raw(10L), buffer, fixed = TRUE, all = TRUE)
     if (!length(breaks)) {
       carry <- buffer
       next
@@ -336,6 +340,11 @@
 # Column vectors over index entries, kept alongside `entries` so chain/unit
 # selection is vectorized instead of walking 10^4-10^5 entry lists per read.
 .history_index_columns <- function(entries) {
+  # Entries written by `.history_parse_index_line()` always have these field
+  # types, so the columns are read with the primitive `[[`; anything else (an
+  # old or damaged sidecar) takes the per-entry checks below.
+  fast <- tryCatch(.history_index_columns_fast(entries), error = function(error) NULL)
+  if (!is.null(fast)) return(fast)
   list(
     uuid = vapply(entries, function(entry) entry$uuid, character(1)),
     parent = vapply(entries, function(entry) {
@@ -351,6 +360,32 @@
     start = vapply(entries, function(entry) as.numeric(entry$start), numeric(1)),
     end = vapply(entries, function(entry) as.numeric(entry$end), numeric(1)),
     results = vapply(entries, function(entry) length(entry$tool_results), integer(1))
+  )
+}
+
+.history_index_columns_fast <- function(entries) {
+  flag <- function(name) {
+    value <- vapply(entries, `[[`, NA, name)
+    value[is.na(value)] <- FALSE
+    value
+  }
+  parent_raw <- lapply(entries, `[[`, "parent")
+  parent <- rep(NA_character_, length(entries))
+  one <- lengths(parent_raw) == 1L
+  if (any(one)) {
+    if (!all(vapply(parent_raw[one], is.character, NA))) stop("parent is not character")
+    parent[one] <- unlist(parent_raw[one], use.names = FALSE)
+  }
+  list(
+    uuid = vapply(entries, `[[`, character(1), "uuid"),
+    parent = parent,
+    type = vapply(entries, `[[`, character(1), "type"),
+    main = !flag("is_sidechain") & !flag("is_meta") & !flag("has_team"),
+    renderable = flag("renderable"),
+    compact = flag("compact"),
+    start = vapply(entries, `[[`, numeric(1), "start"),
+    end = vapply(entries, `[[`, numeric(1), "end"),
+    results = lengths(lapply(entries, `[[`, "tool_results"))
   )
 }
 
@@ -958,7 +993,7 @@
     seek(connection, where = item$start, origin = "start")
     bytes <- readBin(connection, what = "raw", n = item$end - item$start)
     while (length(bytes) && tail(bytes, 1L) %in% as.raw(c(10L, 13L))) bytes <- head(bytes, -1L)
-    entry <- jsonlite::fromJSON(rawToChar(bytes), simplifyVector = FALSE)
+    entry <- jsonlite::parse_json(rawToChar(bytes), simplifyVector = FALSE)
     out <- list(
       type = entry[["type"]], uuid = entry[["uuid"]] %||% "",
       session_id = entry[["sessionId"]] %||% "",
@@ -1065,15 +1100,31 @@
   tools_of <- function(position) {
     unique(unlist(lapply(units[[position]], `[[`, "tool_uses"), use.names = FALSE))
   }
-  bytes_of <- function(position) {
-    rows <- indexed$unit_positions[[position]]
-    own <- sum(columns$end[rows] - columns$start[rows])
-    tools <- tools_of(position)
-    own + if (length(tools) && length(result_ids)) {
-      sum(result_sizes[!is.na(match(result_ids, tools))])
-    } else 0
-  }
   upper <- length(units)
+  # Bytes of each unit the loop below can reach (the newest `max_units`): its
+  # own records plus the results of its tool calls. Computed together, with the
+  # result bytes summed per tool id once, instead of matching every result id
+  # against each unit's tools (0.5.8.9058).
+  reach <- seq.int(max(1L, upper - as.integer(ceiling(min(max_units, upper))) + 1L), upper)
+  own <- vapply(reach, function(position) {
+    rows <- indexed$unit_positions[[position]]
+    sum(columns$end[rows] - columns$start[rows])
+  }, numeric(1))
+  dependent <- numeric(length(reach))
+  if (length(result_ids)) {
+    by_id <- rowsum(result_sizes, result_ids, reorder = FALSE)
+    reach_tools <- lapply(reach, tools_of)
+    counts <- lengths(reach_tools)
+    sizes <- by_id[match(unlist(reach_tools, use.names = FALSE), rownames(by_id)), 1L]
+    sizes[is.na(sizes)] <- 0
+    # Byte counts are whole numbers, so the cumulative differences are exact.
+    totals <- c(0, cumsum(sizes))
+    ends <- cumsum(counts)
+    dependent <- totals[ends + 1L] - totals[ends - counts + 1L]
+  }
+  unit_bytes <- numeric(upper)
+  unit_bytes[reach] <- own + dependent
+  bytes_of <- function(position) unit_bytes[[position]]
   lower <- upper
   total <- bytes_of(upper)
   while (lower > 1L && (upper - lower + 1L) < max_units) {
