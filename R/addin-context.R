@@ -144,8 +144,17 @@
 
   ln <- suppressWarnings(as.integer(line))
   if (length(ln) != 1L || is.na(ln) || ln < 1L) ln <- -1L
+  # Automatic reveal (focus = FALSE) is skipped while the IDE is slow and waits
+  # at most the bounded time; a click keeps rstudioapi's own timeout.
+  if (!isTRUE(focus) && .addin_ide_in_job()) {
+    if (.addin_ide_slow()) return(invisible(FALSE))
+    old_timeout <- options(rstudioapi.remote.timeout = .addin_ide_timeout_secs())
+    on.exit(options(old_timeout), add = TRUE)
+  }
   if (!isTRUE(focus) && ln < 0L) {
-    current <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) NULL)
+    # Automatic reveal (not a click): bounded wait, see R/addin-ide-ipc.R.
+    current <- .addin_ide_call("ide_reveal_context",
+                               function() rstudioapi::getSourceEditorContext()$path)
     if (!is.null(current) && nzchar(current)) {
       current_norm <- tryCatch(normalizePath(current, winslash = "/", mustWork = FALSE),
                                error = function(e) current)
@@ -160,7 +169,7 @@
     return(invisible(FALSE))
   }
   ok <- tryCatch({
-    result <- rstudioapi::navigateToFile(abs_path, line = ln)
+    result <- .aui_timed("ide_navigate", rstudioapi::navigateToFile(abs_path, line = ln))
     if (identical(result, FALSE)) {
       shiny::showNotification("The editor did not accept file navigation.", type = "error")
       FALSE
@@ -185,12 +194,13 @@
 
 # 提交前保存活动编辑器文档（有路径的），让 Claude 的 Edit/Write 基于最新已保存内容、
 # 且不丢用户未保存改动。untitled 脚本跳过。全程 guard，非 RStudio 为 no-op。
+# 0.5.8.9056: the addin's provider is `.addin_ide_context_provider()` (one
+# editor-context round trip per send, bounded wait); this stays for direct callers.
 .addin_save_dirty_docs <- function() {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(invisible(NULL))
-  ctx <- tryCatch(rstudioapi::getSourceEditorContext(), error = function(e) NULL)
-  id <- .addin_savable_doc_id(ctx)
-  if (!is.null(id)) tryCatch(rstudioapi::documentSave(id), error = function(e) NULL)
+      !.addin_ide_available(bounded = TRUE)) return(invisible(NULL))
+  ctx <- .addin_ide_call("ide_context", function() rstudioapi::getSourceEditorContext())
+  .addin_save_doc_if_dirty(ctx)
   invisible(NULL)
 }
 
@@ -210,8 +220,13 @@
 # 只采样第一段 selection，确保文本与行范围属于同一个选区。
 .addin_editor_context <- function(project = NULL) {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(NULL)
-  ctx <- tryCatch(rstudioapi::getSourceEditorContext(), error = function(e) NULL)
+      !.addin_ide_available(bounded = TRUE)) return(NULL)
+  ctx <- .addin_ide_call("ide_context", function() rstudioapi::getSourceEditorContext())
+  .addin_editor_context_from(ctx, project)
+}
+
+# Build the context from one `getSourceEditorContext()` reply.
+.addin_editor_context_from <- function(ctx, project = NULL) {
   if (is.null(ctx)) return(NULL)
   path <- tryCatch(ctx$path, error = function(e) "")
   if (is.null(path) || !nzchar(path)) path <- NULL

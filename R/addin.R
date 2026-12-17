@@ -25,10 +25,10 @@
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
       !dir.exists(path)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
+    .addin_ide_available() &&
     ("filesPaneNavigate" %in% getNamespaceExports("rstudioapi"))
   if (!ok) return(invisible(FALSE))
-  moved <- tryCatch({ rstudioapi::filesPaneNavigate(path); TRUE },
+  moved <- tryCatch({ .aui_timed("ide_files_pane", rstudioapi::filesPaneNavigate(path)); TRUE },
                     error = function(e) FALSE)
   if (moved && isTRUE(activate)) {
     tryCatch(rstudioapi::executeCommand("activateFiles", quiet = TRUE), error = function(e) NULL)
@@ -89,7 +89,7 @@
 .addin_send_to_console <- function(code) {
   if (is.null(code) || !nzchar(code)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
+    .addin_ide_available() &&
     ("sendToConsole" %in% getNamespaceExports("rstudioapi"))
   if (!ok) return(invisible(FALSE))
   tryCatch({ rstudioapi::sendToConsole(code, execute = TRUE); TRUE },
@@ -122,7 +122,7 @@
 .addin_project <- function() {
   proj <- NULL
   if (requireNamespace("rstudioapi", quietly = TRUE) &&
-      isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) {
+      .addin_ide_available()) {
     proj <- tryCatch(rstudioapi::getActiveProject(), error = function(e) NULL)
   }
   if (is.null(proj) || !nzchar(proj)) getwd() else proj
@@ -650,7 +650,7 @@
 
     # 工作目录选择器：RStudio 有原生目录弹窗；apply_working_dir 由下方定义（惰性引用 ctrl/push_sessions）。
     native_picker <- requireNamespace("rstudioapi", quietly = TRUE) &&
-      isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+      .addin_ide_available()
     on_pick_wd <- function() {
       if (!native_picker) return(invisible(NULL))
       d <- .addin_select_directory(path = cur_dir())
@@ -1113,8 +1113,7 @@
                           on_partial = on_partial)
       },
       on_run_in_console =if (requireNamespace("rstudioapi", quietly = TRUE) &&
-                              isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),
-                                              error = function(e) FALSE))) {
+                              .addin_ide_available()) {
         if (!is.null(console_url))
           function(code) .addin_run_r_remote(console_url, code)          # 主会话 .GlobalEnv + 捕获回传
         else
@@ -1166,11 +1165,9 @@
         ok
         }
       },
-      ide_context_provider = function(thread_id = NULL, project = NULL) {
-        # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
-        .addin_save_dirty_docs()
-        .addin_editor_context(project_for(thread_id, project))
-      },
+      # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
+      # 0.5.8.9056: one bounded IDE round trip per send (R/addin-ide-ipc.R).
+      ide_context_provider = .addin_ide_context_provider(project_for),
       workspace_search_provider = workspace_search,
       warming_label    = if (is_claude) "Starting Claude Code\u2026" else "Starting Kiro\u2026",
       prewarm          = prewarm,
@@ -1489,12 +1486,12 @@
 # 把本轮编辑推进 RStudio Markers 面板（可点击跳转）。非 RStudio/空则 no-op。
 .addin_show_edit_markers <- function(edits, project) {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(invisible(NULL))
+      !.addin_ide_available()) return(invisible(NULL))
   markers <- .addin_edit_markers(edits, project)
   if (!length(markers)) return(invisible(NULL))
   tryCatch(
-    rstudioapi::sourceMarkers(name = "Claude edits", markers = markers,
-                              basePath = project, autoSelect = "none"),
+    .aui_timed("ide_markers", rstudioapi::sourceMarkers(name = "Claude edits", markers = markers,
+                                                         basePath = project, autoSelect = "none")),
     error = function(e) NULL
   )
   invisible(NULL)
@@ -2573,7 +2570,7 @@ claude_workspace_addin <- function(
   }
   project <- project %||% .addin_project()
   in_rstudio <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+    .addin_ide_available()
   # Plan 176: merge old-file drift before reading launch settings (no pin: the
   # main session follows layout.json; only app processes pin).
   .aui_storage_startup(pin = FALSE)

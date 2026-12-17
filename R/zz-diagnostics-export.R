@@ -170,7 +170,7 @@
 
 .diagnostics_export_capability <- function(
     rstudio_available = function() requireNamespace("rstudioapi", quietly = TRUE) &&
-      isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(error) FALSE)) &&
+      .addin_ide_available() &&
       "selectFile" %in% getNamespaceExports("rstudioapi"),
     supervision = .worker_supervision_capability) {
   schema <- .diagnostics_schema()
