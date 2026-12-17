@@ -10,6 +10,7 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
+import { useAuiState } from "@assistant-ui/react";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -46,7 +47,24 @@ export const timedOwnedMarkdownPreprocess = (
   return result;
 };
 
+/**
+ * Reveal settings for an assistant text part. The last message keeps the
+ * typewriter reveal and the deferred markdown render. A message that is no
+ * longer last (a tool call or a newer reply was added below it) renders its
+ * text in full in the same commit: otherwise the reveal fills the bubble one
+ * or more frames after the new message below has painted, and that message
+ * moves down (then up again when the view follows the bottom). Seen as the
+ * approval card's buttons moving 26 px after the card first appeared.
+ */
+export const markdownRevealProps = (isLast: boolean): { smooth: boolean; defer: boolean } =>
+  isLast ? { smooth: true, defer: true } : { smooth: false, defer: false };
+
 const MarkdownTextImpl = () => {
+  // Outside a message (file preview, tests) there is no message scope: keep the defaults.
+  const isLast = useAuiState((state) => {
+    try { return state.message.isLast !== false; } catch { return true; }
+  });
+  const reveal = markdownRevealProps(isLast);
   // LaTeX 数学(Plan 34,opt-in via assistantUIServer(latex=TRUE))。默认关。
   const { latex, recordOwnedMarkdownPreprocess } = useShinyConfig();
   const remarkPlugins = useMemo(
@@ -76,7 +94,8 @@ const MarkdownTextImpl = () => {
         diff: { SyntaxHighlighter: DiffCodeBlock },
         patch: { SyntaxHighlighter: DiffCodeBlock },
       }}
-      defer
+      smooth={reveal.smooth}
+      defer={reveal.defer}
     />
   );
 };
