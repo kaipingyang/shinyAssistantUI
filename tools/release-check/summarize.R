@@ -57,6 +57,11 @@ man <- read.delim(file.path(run, "gates-manifest.tsv"), stringsAsFactors = FALSE
 i <- match(man$gate, res$gate)
 ran <- !is.na(i) & !is.na(res$first_secs[i])
 man$last_secs[ran] <- res$first_secs[i[ran]]
+# Gates that ran but are not in the manifest yet (new gates) get a row too.
+extra <- res[!res$gate %in% man$gate & !is.na(res$first_secs), ]
+if (nrow(extra)) man <- rbind(man, data.frame(gate = extra$gate, category = extra$category,
+                                              last_secs = extra$first_secs, note = "", stringsAsFactors = FALSE))
+man <- man[order(man$gate), ]
 write.table(man, file.path(run, "gates-manifest.next.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
 
 # R CMD check
@@ -122,6 +127,7 @@ out <- c(
   sprintf("提交：%s　模式：%s", paste(rd("state", "sha"), collapse = ""), mode), "",
   sprintf("**总体：%s**（PASS 全部通过；FAIL 有测试、检查或门禁失败；INFRA 只有 Chrome 起不来的门禁）", overall),
   if (length(unit_fail)) paste0("- 失败项：", paste(unit_fail, collapse = "、")), "",
+  if (length(rd("state", "changed.txt"))) c("## 变更选择（--changed）", "```", rd("state", "changed.txt"), "```", ""),
   "## R CMD check --as-cran",
   if (length(chk_lines)) c(paste0("- ", chk_status), tab(chk_items)) else "- 未运行（quick 模式）或没有 00check.log",
   "", "## 单元测试", tab(c(rt_lines, js_lines)),
