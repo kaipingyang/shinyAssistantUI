@@ -3050,6 +3050,52 @@ describe("useShinyRuntime — historical session lazy load state", () => {
     expect(result.current.historyHasMore).toBe(false);
   });
 
+  it("keeps older pages reachable when a send supersedes a history refresh (OPT-054)", async () => {
+    const { result } = setup();
+    const initialThread = currentThreadId(result);
+    const historicalThread = "session-history-send-during-refresh";
+    await fireR("sessions", {
+      sessions: [{ id: historicalThread, title: "Send during refresh", createdAt: "2026-07-05T00:00:00Z" }],
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(historicalThread));
+    const firstRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session",
+    ).at(-1)!.value;
+    await fireR("load-thread", {
+      threadId: historicalThread, requestId: firstRequest.requestId,
+      messages: [{ id: "recent-1", role: "user", content: [{ type: "text", text: "recent" }] }],
+      cursor: 1, hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(true);
+    // Switching back starts a refresh; the user sends before its reply arrives.
+    await act(async () => result.current.runtime.threads.switchToThread(initialThread));
+    await act(async () => result.current.runtime.threads.switchToThread(historicalThread));
+    const refreshRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session",
+    ).at(-1)!.value;
+    expect(refreshRequest.requestId).not.toBe(firstRequest.requestId);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("send during refresh");
+      await result.current.runtime.thread.composer.send();
+    });
+    await fireR("load-thread", {
+      threadId: historicalThread, requestId: refreshRequest.requestId,
+      messages: [{ id: "recent-1", role: "user", content: [{ type: "text", text: "recent" }] }],
+      cursor: 1, hasMore: true,
+    });
+    // The superseded snapshot is not applied, but the shown window still starts at
+    // the same message, so "Load older messages" stays available during the run.
+    expect(messages(result).some((message) => message.role === "user" &&
+      message.content.some((part) => part.type === "text" && part.text === "send during refresh"))).toBe(true);
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyHasMore).toBe(true);
+    await act(async () => result.current.loadOlderHistory());
+    const pageRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session_page",
+    ).at(-1)?.value;
+    expect(pageRequest?.cursor).toBe(1);
+  });
+
   it("ignores timed-out history responses after a retry starts a newer live run", async () => {
     vi.useFakeTimers();
     try {
@@ -3297,6 +3343,26 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     const state = result.current.runtime.threads.getState();
     expect(state.threadIds).not.toContain("server-history");
     expect(state.mainThreadId).not.toBe("server-history");
+  });
+
+  it("an empty first sessions snapshot keeps a message sent before it arrived (OPT-054)", async () => {
+    const { result } = setup({ persistence: "server" });
+    const thread = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("sent before the catalog");
+      await result.current.runtime.thread.composer.send();
+    });
+    const sent = inputs.filter((input) => input.id === "test" && input.value?.text === "sent before the catalog");
+    expect(sent).toHaveLength(1);
+
+    await fireR("sessions", { sessions: [] });
+
+    expect(currentThreadId(result)).toBe(thread);
+    expect(messages(result).some((message) => message.role === "user" &&
+      message.content.some((part) => part.type === "text" && part.text === "sent before the catalog"))).toBe(true);
+    await fireR("chunk", { text: "reply arrives", threadId: thread });
+    expect(messages(result).some((message) => message.role === "assistant" &&
+      message.content.some((part) => part.type === "text" && part.text.includes("reply arrives")))).toBe(true);
   });
 
   it("keeps large replayed session catalogs metadata-only without formatting unused dates", async () => {

@@ -147,7 +147,7 @@ app <- callr::r_bg(
             later::later(function() {
               report("PSI_CLEAR")
               say("BLOCK_START")
-              Sys.sleep(2)            # Phase 2: artificial 2 s blocking R task
+              Sys.sleep(3)            # Phase 2: artificial 3 s blocking R task
               say("BLOCK_END")
               later::later(function() {
                 report("LAG")
@@ -168,7 +168,9 @@ app <- callr::r_bg(
     guard_config <- list(
       enabled = TRUE,
       active_interval = 0.2, idle_interval = 0.2, settle_delay = 0.1,
-      loop_lag_high_seconds = 1, loop_lag_hold_seconds = 600,
+      # 1.5 s, not 1 s: a busy pod produces real loop lag just over 1 s around page load
+      # (OPT-054); the 3 s block below stays well above it.
+      loop_lag_high_seconds = 1.5, loop_lag_hold_seconds = 600,
       cpu_psi_some_high = 50
     )
     app <- shinyAssistantUI:::.claude_chat_app(
@@ -280,10 +282,17 @@ check("high CPU PSI pauses background warmup", has("PSI_WARMUP_ALLOWED=FALSE") &
 check("high CPU PSI keeps foreground admitted", has("PSI_FOREGROUND_ALLOWED=TRUE"))
 check("warmup attribute refuses with the CPU message", any(grepl(
   "PSI_WARMUP_RESULT=Background warmup was paused because the R session is busy", log, fixed = TRUE)))
-check("PSI recovery re-admits warmup", has("PSI_CLEAR_WARMUP_ALLOWED=TRUE"))
+# PSI clearing must lift the PSI pause. On a busy pod a REAL event-loop lag above the
+# threshold can hold warmup in the same window; that is the guard working, so it is
+# accepted only with the guard's own evidence (reason loop_lag, measured lag max).
+psi_clear_lag <- suppressWarnings(as.numeric(sub("^PSI_CLEAR_LAG_MAX_MS=", "",
+  grep("^PSI_CLEAR_LAG_MAX_MS=", log, value = TRUE)[1])))
+check("PSI recovery re-admits warmup", has("PSI_CLEAR_WARMUP_ALLOWED=TRUE") ||
+        (has("PSI_CLEAR_CPU_STATE=high reason=loop_lag") && isTRUE(psi_clear_lag >= 1500)),
+      if (has("PSI_CLEAR_WARMUP_ALLOWED=TRUE")) "" else paste0("held by real loop lag ", psi_clear_lag, " ms"))
 lag_line <- grep("^LAG_LAG_MAX_MS=", log, value = TRUE)
 lag_ms <- suppressWarnings(as.numeric(sub("^LAG_LAG_MAX_MS=", "", lag_line[1])))
-check("2 s block measured as event-loop lag >= 1500 ms", isTRUE(lag_ms >= 1500), paste0(lag_ms, " ms"))
+check("3 s block measured as event-loop lag >= 2000 ms", isTRUE(lag_ms >= 2000), paste0(lag_ms, " ms"))
 check("event-loop lag pauses background warmup", has("LAG_WARMUP_ALLOWED=FALSE") &&
         has("LAG_CPU_STATE=high reason=loop_lag"))
 check("event-loop lag keeps foreground admitted", has("LAG_FOREGROUND_ALLOWED=TRUE"))
@@ -316,8 +325,8 @@ check("Orb negotiates snapshot protocol v6", wait_js(
 # The lag max is a 60 s window: open the drawer first, right after the guard phases.
 check("Open in panel shows the Performance tab", click_selector("[data-slot=aui_performance_open_panel]") &&
       wait_js("!!document.querySelector('[data-slot=aui_performance_drawer] [data-slot=aui_backend_cpu]')", 8))
-check("drawer loop-lag max >= 1500 ms", wait_js(
-  "Number(document.querySelector('[data-slot=aui_loop_lag]')?.getAttribute('data-max-ms')) >= 1500", 8),
+check("drawer loop-lag max >= 2000 ms", wait_js(
+  "Number(document.querySelector('[data-slot=aui_loop_lag]')?.getAttribute('data-max-ms')) >= 2000", 8),
   value(q_text("aui_loop_lag")))
 check("drawer shows background work paused", wait_js(sprintf("%s === 'paused'", q_attr("aui_cpu_admission", "data-state")), 8),
   value(q_text("aui_cpu_admission")))

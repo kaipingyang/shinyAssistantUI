@@ -1,3 +1,17 @@
+# shinyAssistantUI 0.5.8.9059 (unreleased)
+
+- **页面刚打开就发送的第一条消息不再消失**（`srcjs/runtime.ts` 的 `onSessions`）。server 持久化模式下，空的会话目录快照（新用户、新项目）原来一律清空全部对话并新建一个空白对话；如果用户在第一份目录到达前（页面挂载后几百毫秒内）已经发送，刚发出的消息和回复被一起丢掉（回复仍在后台跑完，页面上看不到）。现在本页新建、已有消息或正在运行的对话保留，只去掉快照覆盖的服务端对话。门禁 `verify_inspector_mcp_kiro` 在发送不再有固定等待后 4/5 次复现（消息 313 ms 出现、398 ms 消失，紧接着页面换到新对话 id）。测试：`runtime.test.tsx` “an empty first sessions snapshot keeps a message sent before it arrived”。
+- **发送打断进行中的历史刷新后，“Load older messages” 仍可用**（`srcjs/runtime.ts` 的 `onLoadThread`）。切回一个对话会重新读取历史（请求时先把 hasMore 清掉），若回复到达前用户已发送，这份历史因 run 已更新而不应用，但 hasMore 也没恢复，本轮结束前无法上翻。现在显示的消息里仍有这份历史的第一条时，沿用它的 cursor。门禁 `verify_long_task_lifecycle` 的 “active foreground can request older history” 偶发失败（12-17 一次）与此一致，未单独复现。测试：`runtime.test.tsx` “keeps older pages reachable when a send supersedes a history refresh”。
+- **门禁时好时坏（OPT-054）**：按首轮失败日志逐个查明并改成按状态等待，不加长固定等待。
+  - 新 `tests/verify/browser_nav.R`：`aui_navigate()` / `aui_reload()` 先注册 load 监听再导航、不等 Page.navigate 回复、以新文档 readyState 兜底，一个超时（原来 `navigate(); loadEventFired()` 在负载下错过已发生的 load，报 “timed out waiting for event Page.loadEventFired” / “… Page.navigate”）；`aui_send()` 等焦点、文字进入输入框、Send 可用，再按 Enter，并等输入框清空。用于 settings_ux、timestamps、connection_recovery、desktop_notify、inspector_mcp_kiro、storage_migration、history_search、p1_correctness。
+  - `verify_desktop_notify`：假 CLI 的 SLOW_STREAM 支持 `hold_stream` 文件，页面确实隐藏后才放行回复结束（原来 4 s 的回复可能在页面隐藏前就结束）。
+  - `verify_storage_migration`：迁移延迟 6 s → 30 s（应用一开始服务就计时，Pod 上页面挂载曾超过 6 s），完成等待相应加长；端口改随机。
+  - `verify_p1_correctness`：点击先等目标位置连续不变且命中，悬停后再确认仍命中才按下（曾点到回复的 `<p>` 而不是 Refresh）；Refresh 等本轮真正结束再点。
+  - `verify_history_search`：时延阈值改为每个查询 3 次重复取最小值（单次在 Pod 上波动 100–300 ms）；点击只滚动一次再判稳定、悬停后复核（曾点到 “Show more” 上一行）。
+  - `verify_cpu_pressure`：阻塞 2 s → 3 s、事件循环滞后阈值 1 s → 1.5 s（Pod 上真实滞后略超 1 s 把 PSI 恢复判为未恢复）；PSI 已清除但被真实滞后挡住时，凭 guard 自己的证据（reason loop_lag、滞后 ≥ 1.5 s）判通过。
+  - `compare_sdk_memory.R`（`verify_foreground_pump`）：启动、浏览器、历史加载有自己的上限（180 s），`events × interval + 45 s` 只算被测的那一轮。
+  - `verify_timestamps`：随机端口、等 Listening、失败时退出码 1。
+
 # shinyAssistantUI 0.5.8.9058
 
 - **R 热路径提速：回复流处理与大会话历史**（`R/handlers.R`、`R/history-pager.R`；基准脚本 `tools/bench/`，不进包）。先用 Rprof + `bench::mark` 在合成数据上测量（5,036 条 CLI 消息的回复流；20 MB / 100 MB 的合成 transcript，形状仿真实会话：逐块的 assistant 记录、带 `toolUseResult` 的工具结果、progress/system/attachment、compact 与 sidechain；不读用户 transcript），只改测出来的瓶颈，结果与原实现逐值相同（`tools/bench/compare-history.R` 在 20 MB 与 100 MB 上逐项 `identical()`）。以下数字为 Workbench Pod（large）上的中位数。

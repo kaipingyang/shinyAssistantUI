@@ -5,7 +5,8 @@ Derived from claude_keep_runs.py. It never executes tools or contacts a
 provider. Prompts:
   QUICK_REPLY    answers at once with a two-line reply.
   FAIL_REPLY     ends the turn with an error result.
-  SLOW_STREAM    streams text for ~AUI_KEEP_SECONDS seconds, then finishes.
+  SLOW_STREAM    streams text for ~AUI_KEEP_SECONDS seconds, then finishes
+                 (waits while ROOT/hold_stream exists, at most 60 s).
   SLOW_APPROVAL  asks for one tool approval; after the decision, finishes.
   LATE_APPROVAL  the same, 3 s later (so the gate can hide the page first).
 """
@@ -109,6 +110,15 @@ def slow_stream():
         text = f"PART_{index:02d} "
         parts.append(text)
         delta(text)
+    # The gate holds the end of the reply with ROOT/hold_stream until it has hidden
+    # the page (deterministic "the reply ends while hidden"); bounded to 60 s.
+    hold = ROOT / "hold_stream"
+    deadline = time.monotonic() + 60
+    while hold.exists() and time.monotonic() < deadline:
+        if STOP.wait(0.1):
+            observe("stream_interrupted", step=len(parts))
+            result("Interrupted", error=True)
+            return
     assistant_text("".join(parts) + "SLOW_STREAM_DONE")
     result("SLOW_STREAM_DONE")
     observe("stream_completed")
