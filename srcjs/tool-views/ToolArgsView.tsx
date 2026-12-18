@@ -13,6 +13,7 @@ import { markdownBody } from "@/markdown-front-matter";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { DiffViewer } from "@/components/assistant-ui/diff-viewer";
+import { editDiffLines } from "./edit-diff";
 import {
   SyntaxHighlighter,
   JsonHighlighter,
@@ -316,10 +317,21 @@ const DiffToolView: FC<{ view: DiffView; isRunning: boolean; progressive?: Progr
   // Stable file objects: the diff is recomputed only when its inputs change.
   const oldFile = useMemo(() => ({ content: view.oldContent, name: view.fileName }), [view.oldContent, view.fileName]);
   const newFile = useMemo(() => ({ content: view.newContent, name: view.fileName }), [view.newContent, view.fileName]);
+  // One computation for the header count and this body (edit-diff.ts). Line
+  // numbers only when they are file positions (patch hunks or a known start
+  // line); a 1-based count inside the snippet would read as file lines.
+  const diff = useMemo(
+    () => editDiffLines({
+      oldContent: view.oldContent, newContent: view.newContent,
+      startLine: view.startLine, hunks: view.hunks,
+    }),
+    [view.oldContent, view.newContent, view.startLine, view.hunks],
+  );
   const [eligibleAtMount] = useState(() => !!progressive?.enabled && !isRunning);
   return (
     <div
       data-arg-view="diff"
+      data-diff-source={view.hunks?.length ? "patch" : view.startLine !== undefined ? "start-line" : "snippet"}
       data-slot="aui_edit_diff"
       data-tool-scroll-region="diff"
       className="mt-1 max-h-96 overflow-y-auto"
@@ -328,8 +340,8 @@ const DiffToolView: FC<{ view: DiffView; isRunning: boolean; progressive?: Progr
         oldFile={oldFile}
         newFile={newFile}
         viewMode="unified"
-        startLine={view.startLine}
-        showLineNumbers={view.startLine !== undefined}
+        diff={diff}
+        showLineNumbers={diff.numbered}
         progressive={progressive && { ...progressive, enabled: eligibleAtMount }}
         isRunning={false}
       />

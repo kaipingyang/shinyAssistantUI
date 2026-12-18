@@ -3,6 +3,7 @@
 import type { ArgsViewHint, ToolView, TodoItem, QueryField } from "./types";
 import { parseAskUserQuestionInput } from "./ask-user-question-args";
 import { getEditDiff, formatToolArgs } from "../helpers";
+import { diffStartLineOf, parsePatchHunks } from "./edit-diff";
 import {
   TASK_ID_KEY_SET, TASK_TOOLS, fieldEntry, fieldsFromObject, isPlainObject, prettyJson, taskIdFromArgs,
 } from "./fields";
@@ -193,10 +194,7 @@ export function resolveToolView(
   annotations?: Record<string, unknown>,
 ): ToolView {
   const a = (args ?? {}) as Record<string, unknown>;
-  const startLine =
-    typeof annotations?.diffStartLine === "number"
-      ? (annotations.diffStartLine as number)
-      : undefined;
+  const startLine = diffStartLineOf(annotations);
 
   // 1) 扩展点:R / MCP 工具声明的 argsView(最高优先级)。
   const hint = annotations?.argsView as ArgsViewHint | undefined;
@@ -242,7 +240,10 @@ export function resolveToolView(
 
   // 2) 内建 diff:Edit / MultiEdit(复用现有 helper)。
   const diff = getEditDiff(toolName, args);
-  if (diff) return { kind: "diff", ...diff, startLine };
+  if (diff) {
+    const hunks = parsePatchHunks(annotations?.diffHunks) ?? undefined;
+    return { kind: "diff", ...diff, startLine, ...(hunks ? { hunks } : {}) };
+  }
 
   // 3) 内建 code 工具。
   if (toolName === "Bash") {

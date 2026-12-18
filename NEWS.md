@@ -17,6 +17,14 @@
   - 原来的 Result 块（实时是 CLI 的 `tool_use_result` JSON，历史是 “Your questions have been answered: …” 文字）不再显示。只在以下情况加一行说明（`data-ask-result-note`）：被拒绝/跳过 → “Declined”；出错或中断 → 错误第一行；结果里记录的答案与卡片显示的不同 → “Recorded answer differs — Color: Red”。卡片本身没有答案时（例如在终端里回答），用结果里的答案补上，不加说明。结果格式认不出时照旧显示原 Result 块，不丢信息。
   - 结果解析：结构化结果读 `answers` / `annotations`；文字结果认 CLI 2.1.x 的三种开头（“Your questions have been answered: ” / “The user answered: ” / “User has answered your questions: ”），按已知问题文字定位每个 `"问题"="答案"`（答案里可以有引号和逗号），再读 ` selected preview:` 与 ` user notes: `。多选答案的逗号串与数组视为相同。
   - 测试：`srcjs/tool-ui/ask-user-question-result.test.tsx`（解析与显示规则；实时回答后与结果到达后保持展开、历史从文字补答案、拒绝、答案不同、Other 文字与备注、多选、未知结果保留原块、不并组）；更新 `ask-user-question-tool.test.tsx`、`ToolArgsView.test.tsx`。门禁 `verify_askuser_card.R`（新夹具 `askuser_card_app.R`）；`verify_askquestion.R` 按新显示更新断言。
+- **Edit 工具卡：真实文件行号，标题与正文的增删数一致**（`srcjs/tool-views/edit-diff.ts`、`R/tool-view.R` 的 `.claude_edit_patch()`）。
+  - **行号缺失的原因**：卡片只在已知真实起始行（`annotations.diffStartLine`）时显示行号列；该行号在工具执行后由 `tool_use_result$originalFile` 推出。当前 Claude Code 的 Edit 结果常把 `originalFile` 置为 `null`（本机近两天的会话里约六成是 null），自动编辑又在插件读盘前已执行，于是行号列被隐藏。结果里始终带有 `structuredPatch`（jsdiff 的 hunk：`oldStart/oldLines/newStart/newLines/lines`）。
+  - **现在**：Edit / MultiEdit 的成功结果把 `structuredPatch` 校验后作为 `annotations.diffHunks` 发给页面（实时：结果到达时重发一次工具卡；历史：索引读取只保留 Edit/MultiEdit 的 hunk，`.claude_msgs_to_thread()` 放进 artifact）。正文按 hunk 显示 git 风格的 diff：上下文行、每行真实的旧/新行号，不相邻的 hunk 之间是一行 `⋯`（`data-slot="diff-viewer-gap"`）；`replace_all` 的多处替换也各自带行号。超过 `shinyAssistantUI.edit_patch_max_lines`（默认 4000 行）或格式不对的 patch 不发送。
+  - **没有 patch 时**（工具还在运行、出错、旧的 SDK 历史路径）：仍用 `diffStartLine`；两者都没有就继续隐藏行号列，不显示从 1 开始的片段内序号（看起来像文件行号但不是）。
+  - **增删数**：标题的 “+N −M” 原来按公共前后缀之外的行数算（`lineChange()`，已删除），正文用 jsdiff `diffLines()`，而 `diffLines()` 把末尾没有换行的 “b” 与 “b\n” 当成不同行，例如 `a\nb` → `a\nb\nc\nd` 标题 +2 −0、正文 +3 −1。现在两者都来自 `editDiffLines()`（有 hunk 时按 hunk 计数），片段比较前统一补末尾换行；分散的改动标题也不再把中间未变的行算进去。
+  - 行号列只有一列：删除行显示旧行号，其他行显示编辑后文件里的行号（原来未变的行显示旧行号，插入几行之后的上下文会和新增行的行号重复）。
+  - Write 卡片仍是代码视图，不用 patch。
+  - 测试：`srcjs/tool-views/edit-diff.test.ts`、`ToolArgsView.test.tsx`、`resolve.test.ts`；`tests/testthat/test-edit-patch-hunks.R`、`test-edit-diff-live-race.R`（`originalFile = null` 的自动编辑）。门禁 `tests/verify/verify_edit_line_numbers.R`（假 CLI `fixtures/claude_edit_patch.py`）。
 
 # shinyAssistantUI 0.5.8.9058
 

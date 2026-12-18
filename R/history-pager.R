@@ -1002,9 +1002,13 @@
       is_visible_in_transcript_only = entry[["isVisibleInTranscriptOnly"]]
     )
     # 0.5.8.9034: only a Bash result's output fields; other tool_use_result
-    # values (file contents, patches) stay out of memory.
+    # values (file contents) stay out of memory.
     bash <- .claude_bash_tool_result(entry[["toolUseResult"]])
     if (!is.null(bash)) out$tool_use_result <- bash
+    # 0.5.8.9059: Edit/MultiEdit patch hunks only (line-budgeted), for real
+    # line numbers in history diffs.
+    patch <- if (is.null(bash)) .claude_edit_patch(entry[["toolUseResult"]])
+    if (!is.null(patch)) out$edit_patch <- patch
     out
   })
 }

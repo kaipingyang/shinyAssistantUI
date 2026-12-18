@@ -42,6 +42,15 @@ describe("resolveToolView", () => {
     if (v.kind === "diff") expect(v.startLine).toBe(42);
   });
 
+  it("Edit diff carries annotations.diffHunks (structuredPatch) when valid", () => {
+    const args = { file_path: "a.R", old_string: "x", new_string: "y" };
+    const hunks = [{ oldStart: 9, oldLines: 1, newStart: 9, newLines: 1, lines: ["-x", "+y"] }];
+    const v = resolveToolView("Edit", args, at(args), { diffHunks: hunks });
+    expect(v.kind === "diff" && v.hunks).toEqual(hunks);
+    const bad = resolveToolView("Edit", args, at(args), { diffHunks: [{ oldStart: "9" }] });
+    expect(bad.kind === "diff" && bad.hunks).toBeUndefined();
+  });
+
   it("diff startLine is undefined without the annotation", () => {
     const args = { file_path: "a.R", old_string: "x<-1", new_string: "x<-2" };
     const v = resolveToolView("Edit", args, at(args));

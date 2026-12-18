@@ -1,5 +1,6 @@
 // Tool-card 参数区的富渲染模型(解耦:解析 = 纯数据,渲染 = dumb 组件)。
 // 内建结构化参数视图；未知工具仍回落 json。
+import type { PatchHunk } from "./edit-diff";
 
 export type TodoItem = { content: string; status: string; activeForm?: string };
 export type QueryField = { label: string; value: string; href?: string };
@@ -32,7 +33,11 @@ export type FieldEntry =
   | { key: string; type: "json"; value: string; size: string };
 
 export type ToolView =
-  | { kind: "diff"; oldContent: string; newContent: string; fileName?: string; startLine?: number }
+  | {
+      kind: "diff"; oldContent: string; newContent: string; fileName?: string; startLine?: number;
+      /** Claude Code's structuredPatch: real file line numbers for every hunk. */
+      hunks?: PatchHunk[];
+    }
   | { kind: "code"; code: string; lang: string; fileName?: string }
   | {
       kind: "table";

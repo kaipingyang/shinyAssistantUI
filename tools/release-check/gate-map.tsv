@@ -135,7 +135,7 @@ R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_re
 R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
 R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
 R/handler-kiro.R	verify_backend_stream_latency.R verify_kiro_addin.R verify_inspector_mcp_kiro.R
-R/history-pager.R	verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R
+R/history-pager.R	verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R
 R/kiro-api-key.R	verify_kiro_onboarding.R verify_claude_kiro_notice.R
 R/kiro-cli-version.R	verify_kiro_cli_version.R verify_kiro_onboarding.R
 R/kiro-mcp-status.R	verify_inspector_mcp_kiro.R
@@ -151,7 +151,7 @@ R/skills.R	verify_skill_hint.R verify_slash_context_history.R verify_commands_re
 R/stall-recorder.R	verify_main_loop_nonblocking.R verify_whitescreen_watch.R
 R/task-logs.R	verify_bg_task_logs.R verify_background_activity.R verify_inspector_activity_output.R verify_task_progress.R
 R/theme.R	verify_styles.R verify_theme.R verify_theming_tabs.R
-R/tool-view.R	verify_tool_view_annotation.R verify_tool_views.R
+R/tool-view.R	verify_tool_view_annotation.R verify_tool_views.R verify_edit_line_numbers.R
 R/turn-files.R	verify_turn_files.R verify_file_preview.R
 #
 # --- srcjs: feature modules --------------------------------------------------------------
@@ -241,12 +241,12 @@ srcjs/viewport-roots.ts	verify_plan88_auto_scroll.R verify_stream_follow_visibil
 srcjs/widget-theme.ts	verify_theme.R verify_ui_polish.R verify_styles.R
 srcjs/workspace-threads.ts	verify_claude_workspace.R verify_workspace_at.R verify_history_search.R
 srcjs/components/assistant-ui/working-dir-bar.tsx	verify_working_dir.R verify_working_dir_native.R
-srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R
+srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R verify_edit_line_numbers.R
 srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-group.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-run.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R
-srcjs/tool-views/*	verify_tool_views.R verify_tool_view_annotation.R verify_tool_fields_bubbles.R verify_bash_result.R verify_lazy_tool_args.R verify_task_progress.R
-srcjs/components/assistant-ui/diff-viewer.tsx	verify_edit.R verify_edit_diff_line_numbers.R
+srcjs/tool-views/*	verify_tool_views.R verify_tool_view_annotation.R verify_tool_fields_bubbles.R verify_bash_result.R verify_lazy_tool_args.R verify_task_progress.R verify_edit_line_numbers.R
+srcjs/components/assistant-ui/diff-viewer.tsx	verify_edit.R verify_edit_diff_line_numbers.R verify_edit_line_numbers.R
 srcjs/components/assistant-ui/fast-prism-renderer.tsx	verify_markdown.R verify_typing_cpu_profile.R
 srcjs/components/assistant-ui/syntax-highlighter.tsx	verify_markdown.R verify_delete_archive.R
 srcjs/components/assistant-ui/flow-canvas.tsx	verify_data_ui.R

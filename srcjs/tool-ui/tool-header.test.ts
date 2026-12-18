@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  lineChange, runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys, webSearchLinks,
+  runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys, webSearchLinks,
 } from "./tool-header";
 
 describe("toolKind / toolHeaderName", () => {
@@ -53,10 +53,6 @@ describe("toolResultSummary", () => {
   });
   it("leaves other tools without a summary", () => {
     expect(toolResultSummary("WebSearch", { query: "q" }, "results", false, false)).toBeNull();
-  });
-  it("lineChange keeps common prefix and suffix out", () => {
-    expect(lineChange("a\nb", "a\nb")).toEqual({ added: 0, removed: 0 });
-    expect(lineChange("", "x")).toEqual({ added: 1, removed: 0 });
   });
 });
 
