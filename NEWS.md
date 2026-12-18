@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.8.9059 (unreleased)
+# shinyAssistantUI 0.5.8.9059
 
 - **页面刚打开就发送的第一条消息不再消失**（`srcjs/runtime.ts` 的 `onSessions`）。server 持久化模式下，空的会话目录快照（新用户、新项目）原来一律清空全部对话并新建一个空白对话；如果用户在第一份目录到达前（页面挂载后几百毫秒内）已经发送，刚发出的消息和回复被一起丢掉（回复仍在后台跑完，页面上看不到）。现在本页新建、已有消息或正在运行的对话保留，只去掉快照覆盖的服务端对话。门禁 `verify_inspector_mcp_kiro` 在发送不再有固定等待后 4/5 次复现（消息 313 ms 出现、398 ms 消失，紧接着页面换到新对话 id）。测试：`runtime.test.tsx` “an empty first sessions snapshot keeps a message sent before it arrived”。
 - **发送打断进行中的历史刷新后，“Load older messages” 仍可用**（`srcjs/runtime.ts` 的 `onLoadThread`）。切回一个对话会重新读取历史（请求时先把 hasMore 清掉），若回复到达前用户已发送，这份历史因 run 已更新而不应用，但 hasMore 也没恢复，本轮结束前无法上翻。现在显示的消息里仍有这份历史的第一条时，沿用它的 cursor。门禁 `verify_long_task_lifecycle` 的 “active foreground can request older history” 偶发失败（12-17 一次）与此一致，未单独复现。测试：`runtime.test.tsx` “keeps older pages reachable when a send supersedes a history refresh”。
@@ -11,6 +11,12 @@
   - `verify_cpu_pressure`：阻塞 2 s → 3 s、事件循环滞后阈值 1 s → 1.5 s（Pod 上真实滞后略超 1 s 把 PSI 恢复判为未恢复）；PSI 已清除但被真实滞后挡住时，凭 guard 自己的证据（reason loop_lag、滞后 ≥ 1.5 s）判通过。
   - `compare_sdk_memory.R`（`verify_foreground_pump`）：启动、浏览器、历史加载有自己的上限（180 s），`events × interval + 45 s` 只算被测的那一轮。
   - `verify_timestamps`：随机端口、等 Listening、失败时退出码 1。
+- **AskUserQuestion 卡片回答后保持展开，去掉原始结果**（`srcjs/tool-ui/ask-user-question-tool.tsx`、新文件 `srcjs/tool-ui/ask-user-question-result.ts`、`srcjs/tool-views/ToolArgsView.tsx`、`srcjs/tool-ui/tool-card-frame.tsx`、`srcjs/tool-ui/tool-header.ts`）。仅 Claude 后端（Kiro 没有对应工具）；不新增 R 消息、输入或定时器，R 端不变。
+  - 回答（Submit）或跳过后卡片展开，结果到达时也保持展开；历史里这个工具默认展开（`useToolCard` 新选项 `openOnSettle` 与 `completedDefaultOpen: true`）。用户仍可手动收起。连续多个 AskUserQuestion 不再并进收起的 “AskUserQuestion ×N” 组（`toolRunKeys` 与 9056 的 `defaultOpen` 同样处理）。
+  - 选中的选项后面加 ✓（`data-question-check`）；“Other” 里输入的文字显示为单独一行 “Other: …”（带勾）；选择题不再重复显示 “Answer:” 行（文字/数字题仍显示）。结果里的用户备注（notes）与所选 preview 显示在对应问题下（`data-question-notes` / `data-question-preview`）。答案与 ✓ 已表示批准，卡片下的 “✓ Approved” 行不再显示。
+  - 原来的 Result 块（实时是 CLI 的 `tool_use_result` JSON，历史是 “Your questions have been answered: …” 文字）不再显示。只在以下情况加一行说明（`data-ask-result-note`）：被拒绝/跳过 → “Declined”；出错或中断 → 错误第一行；结果里记录的答案与卡片显示的不同 → “Recorded answer differs — Color: Red”。卡片本身没有答案时（例如在终端里回答），用结果里的答案补上，不加说明。结果格式认不出时照旧显示原 Result 块，不丢信息。
+  - 结果解析：结构化结果读 `answers` / `annotations`；文字结果认 CLI 2.1.x 的三种开头（“Your questions have been answered: ” / “The user answered: ” / “User has answered your questions: ”），按已知问题文字定位每个 `"问题"="答案"`（答案里可以有引号和逗号），再读 ` selected preview:` 与 ` user notes: `。多选答案的逗号串与数组视为相同。
+  - 测试：`srcjs/tool-ui/ask-user-question-result.test.tsx`（解析与显示规则；实时回答后与结果到达后保持展开、历史从文字补答案、拒绝、答案不同、Other 文字与备注、多选、未知结果保留原块、不并组）；更新 `ask-user-question-tool.test.tsx`、`ToolArgsView.test.tsx`。门禁 `verify_askuser_card.R`（新夹具 `askuser_card_app.R`）；`verify_askquestion.R` 按新显示更新断言。
 
 # shinyAssistantUI 0.5.8.9058
 

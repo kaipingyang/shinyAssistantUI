@@ -122,6 +122,16 @@ export function parseAskUserQuestionInput(value: unknown): AskUserQuestionInput 
     }
   }
 
+  if (value.annotations !== undefined) {
+    const itemByQuestion = new Map(items.map((item) => [item.question, item]));
+    for (const [question, raw] of Object.entries(value.annotations)) {
+      const item = itemByQuestion.get(question);
+      if (!item || !isRecord(raw)) continue;
+      if (typeof raw.notes === "string" && raw.notes.trim()) item.notes = raw.notes;
+      if (typeof raw.preview === "string" && raw.preview.trim()) item.selectedPreview = raw.preview;
+    }
+  }
+
   return {
     ...(typeof value.title === "string" && value.title.trim() ? { title: value.title } : {}),
     items,

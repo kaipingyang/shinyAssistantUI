@@ -281,14 +281,15 @@ main <- function() {
   if (length(c(console_errors, runtime_errors))) {
     cat("PAGE_ERRORS ", paste(c(console_errors, runtime_errors), collapse = " | "), "\n")
   }
+  # 0.5.8.9059: an answered AskUserQuestion card stays open; the user can still close it.
   assert(
-    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'false'", ask_trigger)),
-    "answered AskUserQuestion closes once"
+    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'true'", ask_trigger)),
+    "answered AskUserQuestion stays open"
   )
   ev(sprintf("(%s).click(); true", ask_trigger))
   assert(
-    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'true'", ask_trigger)),
-    "answered AskUserQuestion can be manually reopened"
+    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'false'", ask_trigger)),
+    "answered AskUserQuestion can be manually closed"
   )
 
   # Restore history and prove its large result is also metadata-only until opened.

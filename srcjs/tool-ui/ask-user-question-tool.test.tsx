@@ -126,7 +126,7 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     expect(hostile.container.querySelector("[data-ask-questions-invalid]")).not.toBeNull();
   });
 
-  it("renders historical answers without restoring the interactive form", () => {
+  it("renders historical answers open, without restoring the interactive form", () => {
     const args = {
       questions: [{ question: "Fav color?", options: [{ label: "Blue" }] }],
       answers: { "Fav color?": "Teal" },
@@ -134,15 +134,15 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     const { container, getByText } = renderTool(args, "Answers submitted");
 
     const trigger = container.querySelector('[data-slot="tool-fallback-trigger"]')!;
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(trigger);
+    // 0.5.8.9059: answered AskUserQuestion cards open by default in history.
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(container.querySelector('[data-arg-view="questions"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="ask-user-question"]')).toBeNull();
-    expect(getByText("Answer:")).toBeTruthy();
-    expect(getByText("Teal")).toBeTruthy();
+    expect(container.querySelector("[data-question-option-other]")?.textContent).toContain("Teal");
+    expect(container.querySelector("[data-question-answer]")).toBeNull();
   });
 
-  it("keeps the pending card collapsed while choices remain operable, then permits manual reopen", () => {
+  it("keeps the pending card collapsed while choices remain operable, then opens it on submit", () => {
     const decide = vi.fn();
     registerApprovalHandler("chat-settle", decide);
     const args = {
@@ -157,15 +157,14 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(view.getByLabelText("Yes"));
     fireEvent.click(view.getByText("Submit answer"));
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-
-    fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(view.container.querySelector('[data-question-option="Yes"]')?.getAttribute("data-question-selected"))
       .toBe("true");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("closes once after skip and can be reopened", () => {
+  it("opens once after skip and can be closed", () => {
     const decide = vi.fn();
     registerApprovalHandler("chat-skip", decide);
     const args = {
@@ -174,12 +173,12 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     const view = renderTool(args, undefined, "ask-skip", "chat-skip");
     const trigger = view.container.querySelector('[data-slot="tool-fallback-trigger"]')!;
     fireEvent.click(view.getByText("Skip"));
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it.each(["approve", "skip"])("persists settlement before a %s remount and still permits reopening", (action) => {
+  it.each(["approve", "skip"])("persists settlement before a %s remount and still permits closing", (action) => {
     const inputId = `chat-remount-${action}`;
     const args = {
       questions: [{ question: "Continue?", options: [{ label: "Yes" }] }],
@@ -217,13 +216,13 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     expect(decide).toHaveBeenCalledOnce();
     const remountedTrigger = view.container.querySelector('[data-slot="tool-fallback-trigger"]')!;
     expect(remountedTrigger).not.toBe(trigger);
-    expect(remountedTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(remountedTrigger.getAttribute("aria-expanded")).toBe("true");
     expect(view.container.querySelector('[data-slot="ask-user-question"]')).toBeNull();
     expect(props.addResult).not.toHaveBeenCalled();
 
     fireEvent.click(remountedTrigger);
     view.rerender(<Harness />);
-    expect(remountedTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(remountedTrigger.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps submitted options visibly selected in the tool record and across remount", () => {
@@ -246,8 +245,7 @@ describe("AskUserQuestionToolUI runtime validation", () => {
     });
     expect(first.container.querySelector('[data-slot="ask-user-question"]')).toBeNull();
     const firstTrigger = first.container.querySelector('[data-slot="tool-fallback-trigger"]')!;
-    expect(firstTrigger.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(firstTrigger);
+    expect(firstTrigger.getAttribute("aria-expanded")).toBe("true");
     const selected = first.container.querySelector('[data-question-option="R"]');
     expect(selected?.getAttribute("data-question-selected")).toBe("true");
     expect(selected?.textContent).toContain("☑");
@@ -259,8 +257,7 @@ describe("AskUserQuestionToolUI runtime validation", () => {
 
     const isolated = renderTool(args, "Answers submitted", "ask-other", "chat-live");
     const isolatedTrigger = isolated.container.querySelector('[data-slot="tool-fallback-trigger"]')!;
-    expect(isolatedTrigger.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(isolatedTrigger);
+    expect(isolatedTrigger.getAttribute("aria-expanded")).toBe("true");
     expect(isolated.container.querySelector('[data-question-option="R"]')?.getAttribute("data-question-selected")).toBe("false");
   });
 

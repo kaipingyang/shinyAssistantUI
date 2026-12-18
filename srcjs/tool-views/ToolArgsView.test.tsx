@@ -36,7 +36,7 @@ describe("ToolArgsView questions", () => {
 
 describe("ToolArgsView historical AskUserQuestion answers", () => {
   it("renders single and multiple submitted answers readably", () => {
-    const { container, getByText } = render(
+    const { container } = render(
       <ToolArgsView
         view={{
           kind: "questions",
@@ -58,7 +58,10 @@ describe("ToolArgsView historical AskUserQuestion answers", () => {
       />,
     );
 
-    expect(getByText("R, SQL")).toBeTruthy();
+    // 0.5.8.9059: choice answers are checked options (✓); free text is an "Other" row.
+    expect(container.querySelector("[data-question-answer]")).toBeNull();
+    expect(container.querySelector("[data-question-option-other]")?.textContent).toContain("SQL");
+    expect(container.querySelectorAll("[data-question-check]")).toHaveLength(3);
     const blue = container.querySelector('[data-question-option="Blue"]');
     const r = container.querySelector('[data-question-option="R"]');
     const sql = container.querySelector('[data-question-option="SQL"]');

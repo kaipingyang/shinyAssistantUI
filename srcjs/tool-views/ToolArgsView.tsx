@@ -431,14 +431,17 @@ export const ToolArgsView: FC<{
             </div>
             <p className="text-foreground font-medium">{q.question}</p>
             {q.description && <p className="text-muted-foreground">{q.description}</p>}
-            {q.options.length > 0 && (
+            {q.options.length > 0 && (() => {
+              const answers = q.answer === undefined
+                ? []
+                : q.multiSelect
+                  ? splitMultiSelectAnswer(q.answer)
+                  : Array.isArray(q.answer) ? q.answer : [q.answer];
+              // 0.5.8.9059: free text typed under "Other" gets its own checked row.
+              const others = answers.filter((a) => a.trim() && !q.options.some((o) => o.label === a));
+              return (
               <ul className="flex flex-col gap-0.5 ps-1">
                 {q.options.map((option, oi) => {
-                  const answers = q.answer === undefined
-                    ? []
-                    : q.multiSelect
-                      ? splitMultiSelectAnswer(q.answer)
-                      : Array.isArray(q.answer) ? q.answer : [q.answer];
                   const selected = answers.includes(option.label);
                   return (
                     <li
@@ -454,20 +457,54 @@ export const ToolArgsView: FC<{
                         {selected ? (q.multiSelect ? "\u2611" : "\u25C9") : (q.multiSelect ? "\u2610" : "\u25CB")}
                       </span>
                       <span className="text-foreground/90">{option.label}</span>
+                      {selected && (
+                        <span data-question-check aria-hidden="true" className="text-green-600 dark:text-green-400">{"\u2713"}</span>
+                      )}
                       {option.description && (
                         <span className="text-muted-foreground">{option.description}</span>
                       )}
                     </li>
                   );
                 })}
+                {others.map((text, oi) => (
+                  <li
+                    key={`other-${oi}`}
+                    data-question-option-other
+                    data-question-selected="true"
+                    className="flex items-start gap-1.5 font-medium"
+                  >
+                    <span aria-label="Selected" className="text-green-600 dark:text-green-400">
+                      {q.multiSelect ? "\u2611" : "\u25C9"}
+                    </span>
+                    <span className="text-foreground/90">
+                      <span className="text-muted-foreground">Other: </span>
+                      <span className="whitespace-pre-wrap">{text}</span>
+                    </span>
+                    <span data-question-check aria-hidden="true" className="text-green-600 dark:text-green-400">{"\u2713"}</span>
+                  </li>
+                ))}
               </ul>
-            )}
-            {q.answer !== undefined && (
+              );
+            })()}
+            {/* 0.5.8.9059: choice answers are the checked options above. */}
+            {q.answer !== undefined && q.options.length === 0 && (
               <div data-question-answer className="bg-background/70 mt-0.5 flex gap-1.5 rounded px-2 py-1">
                 <span className="text-muted-foreground font-medium">Answer:</span>
                 <span className="text-foreground">
                   {Array.isArray(q.answer) ? q.answer.join(", ") : q.answer}
                 </span>
+              </div>
+            )}
+            {q.selectedPreview && (
+              <div data-question-preview className="flex flex-col gap-0.5">
+                <span className="text-muted-foreground font-medium">Selected preview:</span>
+                <pre className="bg-background/70 max-h-48 overflow-auto rounded px-2 py-1 font-mono text-[11px] whitespace-pre-wrap">{q.selectedPreview}</pre>
+              </div>
+            )}
+            {q.notes && (
+              <div data-question-notes className="bg-background/70 flex gap-1.5 rounded px-2 py-1">
+                <span className="text-muted-foreground font-medium">Notes:</span>
+                <span className="text-foreground whitespace-pre-wrap">{q.notes}</span>
               </div>
             )}
           </div>

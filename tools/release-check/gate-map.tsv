@@ -166,8 +166,9 @@ srcjs/approval-registry.ts	verify_approval.R verify_approval_dedup.R verify_tool
 srcjs/artifact-panel.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/components/assistant-ui/artifacts-tab.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/ask-question-card.tsx	verify_askquestion.R verify_askquestion_extended.R verify_ask_form.R
-srcjs/tool-ui/ask-user-question-tool.tsx	verify_askquestion.R verify_askquestion_extended.R
-srcjs/tool-views/ask-user-question-args.ts	verify_askquestion.R verify_askquestion_extended.R
+srcjs/tool-ui/ask-user-question-tool.tsx	verify_askquestion.R verify_askquestion_extended.R verify_askuser_card.R
+srcjs/tool-ui/ask-user-question-result.ts	verify_askuser_card.R verify_askquestion.R
+srcjs/tool-views/ask-user-question-args.ts	verify_askquestion.R verify_askquestion_extended.R verify_askuser_card.R
 srcjs/tool-ui/generative-prompt-tool.tsx	verify_prompt_form.R
 srcjs/checklist-reducer.ts	verify_agent_state.R
 srcjs/claude-kiro-addon.ts	verify_claude_kiro_notice.R verify_kiro_onboarding.R
@@ -240,7 +241,7 @@ srcjs/viewport-roots.ts	verify_plan88_auto_scroll.R verify_stream_follow_visibil
 srcjs/widget-theme.ts	verify_theme.R verify_ui_polish.R verify_styles.R
 srcjs/workspace-threads.ts	verify_claude_workspace.R verify_workspace_at.R verify_history_search.R
 srcjs/components/assistant-ui/working-dir-bar.tsx	verify_working_dir.R verify_working_dir_native.R
-srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R
+srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R
 srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-group.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-run.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R

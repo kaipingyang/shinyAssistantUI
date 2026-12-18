@@ -136,7 +136,7 @@ if (!isTRUE(value("document.querySelector('button[aria-label=\"Used tool: AskUse
 chk("live tool record keeps submitted option selected", wait_for(
     "!!document.querySelector('[data-question-option=R][data-question-selected=true]') && !document.querySelector('[data-slot=ask-user-question]')", 8))
 chk("live tool record keeps custom and multiple answers", isTRUE(value(
-    "(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v&&v.innerText.includes('Teal')&&v.innerText.includes('R, SQL')&&v.querySelector('[data-question-option=R]')?.innerText.includes('☑')})()"
+    "(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v&&v.innerText.includes('Other: Teal')&&v.innerText.includes('Other: SQL')&&v.querySelector('[data-question-option=R]')?.innerText.includes('☑')&&!!v.querySelector('[data-question-option=R] [data-question-check]')})()"
 )))
 chk("long Ask result scrolls inside shared result viewport", wait_for(
     "(function(){const v=document.querySelector('[data-slot=tool-result-scroll]');if(!v)return false;const r=v.getBoundingClientRect(),c=getComputedStyle(v);return c.overflowY==='auto'&&r.height<=385&&v.scrollHeight>v.clientHeight&&(v.textContent||'').includes('answer result line 160')})()", 8))
@@ -150,13 +150,14 @@ if (!isTRUE(value("document.querySelector('[data-slot=tool-fallback-trigger]')?.
   wait_for("document.querySelector('[data-slot=tool-fallback-trigger]')?.getAttribute('aria-expanded') === 'true'", 4)
 }
 chk("history keeps structured questions and submitted answers",
-    isTRUE(value("(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v && !document.querySelector('[data-args-format=json]') && v.innerText.includes('Answer:') && v.innerText.includes('Teal') && v.innerText.includes('R, SQL');})()")))
+    isTRUE(value("(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v && !document.querySelector('[data-args-format=json]') && v.innerText.includes('Other: Teal') && v.innerText.includes('Other: SQL');})()")))
 chk("history marks the corresponding option selected",
     isTRUE(value("document.querySelector('[data-arg-view=questions] [data-question-option=R]')?.getAttribute('data-question-selected')==='true' && document.querySelector('[data-arg-view=questions] [data-question-option=R]')?.innerText.includes('☑')")))
 chk("history does not restore interactive question form",
     isTRUE(value("!document.querySelector('[data-slot=ask-user-question]')")))
-chk("history preserves approved completion state",
-    isTRUE(value("document.querySelector('[data-approval-result=approved]')?.innerText.includes('Approved')")))
+# 0.5.8.9059: the checked answers stand for the approval; no separate Approved line.
+chk("history shows the answers checked instead of an Approved line",
+    isTRUE(value("!document.querySelector('[data-approval-result]') && !!document.querySelector('[data-arg-view=questions] [data-question-option=R] [data-question-check]')")))
 
 chk("no invalid AskUserQuestion warning appeared through history restore",
     isTRUE(value("window.__askInvalidSeen===false && !document.querySelector('[data-ask-questions-invalid]')")))
