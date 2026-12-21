@@ -2,9 +2,14 @@
 # assistantUIServer app. Headless: send a file-creating prompt -> approval card
 # renders in DOM -> in viewport -> click Approve -> tool executes (file appears).
 # Asserts the MAIN app process never loaded curl/ellmer/codeagent + 0 console err.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9871L
+PROJ <- aui_source_root(); PORT <- 9871L
 NSFILE <- "/tmp/sau_app_ns.txt"; PROOF <- "/tmp/sau_remote_proof_browser.txt"
 file.remove(Filter(file.exists, c(NSFILE, PROOF)))
 

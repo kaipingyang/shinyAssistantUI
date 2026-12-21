@@ -9,6 +9,10 @@
 # are 0 console/window errors. Uses one Kiro model request. Isolated HOME for the
 # addin's own files; kiro-cli runs through a wrapper with the real HOME (sign-in).
 # Opt-in: AUI_ALLOW_REAL_KIRO=1 Rscript tests/verify/verify_kiro_addin_real.R (after R CMD INSTALL .)
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 if (!identical(Sys.getenv("AUI_ALLOW_REAL_KIRO"), "1")) {
   cat("SKIP: set AUI_ALLOW_REAL_KIRO=1 (uses one real Kiro request)\n"); quit(save = "no")
 }
@@ -16,6 +20,7 @@ real_kiro <- Sys.which("kiro-cli")
 if (!nzchar(real_kiro)) { cat("SKIP: kiro-cli is not on PATH\n"); quit(save = "no") }
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 repo <- normalizePath(Sys.getenv("AUI_REPO", "."), mustWork = TRUE)
+source(file.path(repo, "tests", "verify", "ide_isolation.R"))
 source(file.path(repo, "tests", "verify", "window_error_capture.R"))
 source(file.path(repo, "tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()

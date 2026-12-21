@@ -83,9 +83,14 @@ describe("BackgroundActivityBar", () => {
     const activity = selectBackgroundActivity(s, T, 2_000);
     expect(summarizeActivity(activity)).toBe("1 just finished");
     const view = render(<BackgroundActivityBar activity={activity} now={2_000} defaultOpen />);
+    // 0.5.8.9017: folded into one line until opened; the summary is in the tooltip.
+    expect(view.container.querySelector('[data-slot="aui_task_recent"]')).toBeNull();
+    const toggle = view.container.querySelector('[data-slot="aui_task_recent_toggle"]')!;
+    expect(toggle.textContent).toBe("1 finished · Show");
+    act(() => fireEvent.click(toggle));
     const recent = view.container.querySelector('[data-slot="aui_task_recent"]')!;
     expect(recent.getAttribute("data-task-status")).toBe("completed");
-    expect(recent.textContent).toContain("Distinct-count query is 4x faster");
+    expect(recent.querySelector('[data-slot="aui_task_title"]')!.getAttribute("title")).toContain("Distinct-count query is 4x faster");
     expect(view.container.textContent).toContain("Nothing is running in the background.");
   });
 

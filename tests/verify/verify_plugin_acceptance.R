@@ -2,14 +2,19 @@
 # Headless acceptance of the installed addin (real Claude CLI) from a chosen library.
 #   AUI_LIB  library root to load shinyAssistantUI/ClaudeAgentSDK from (e.g. Dev Shared)
 # Each scenario drives the real composer and answers the cards the model produces.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
 main <- function() {
   project_root <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  lib <- Sys.getenv("AUI_LIB", "$AUI_DEV_LIB")
+  lib <- Sys.getenv("AUI_LIB", Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]))
   evidence <- Sys.getenv("AUI_PLUGIN_OUT", file.path(project_root, ".kiro/verification-evidence",
     paste0("plugin-acceptance-", format(Sys.time(), "%Y%m%d-%H%M%S"))))
   dir.create(evidence, recursive = TRUE, showWarnings = FALSE)

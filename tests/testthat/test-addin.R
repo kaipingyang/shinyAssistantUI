@@ -65,6 +65,8 @@ test_that(".claude_chat_app injects project sessions into the sidebar", {
     make_claude_handler = function(options, cwd_provider = NULL, models = NULL, session_map_path) function(...) NULL,
     load_claude_skills = function(project_dir) list(),
     make_claude_session_loader = function(session_map_path) function(...) NULL,
+    # The support-bundle action depends on a reachable RStudio; keep this test independent of it.
+    .diagnostics_export_capability = function(...) list(available = FALSE),
     .stop_claude_gadget_normally = function() {
       normal_stop_calls <<- normal_stop_calls + 1L
       invisible(NULL)
@@ -229,7 +231,7 @@ test_that("Background Job memory guard exposes the addin monitor without diagnos
     session$flushReact()
     expect_true(is.function(memory_observer))
     addon <- attr(server_args$handler, "ui_addons")$memoryMonitor
-    expect_identical(addon$version, 5L)  # OPT-007 protocol v5
+    expect_identical(addon$version, 6L)  # protocol v6 (cpu.max core limit)
     expect_named(addon, c("version", "ownerSeed", "lastRevision"))
     expect_gt(addon$ownerSeed, 0)
     expect_null(server_args$diagnostics)
@@ -261,15 +263,18 @@ test_that("Background Job memory guard exposes the addin monitor without diagnos
     }, logical(1))))
     launch_addon <- attr(server_args$handler, "ui_addons")$diagnosticsLaunch
     expect_named(launch_addon, c(
-      "version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup"
+      "version", "launchEnabled", "environmentOverride", "launchKind", "writerStartup",
+      if (!is.null(launch_addon$writerReason)) "writerReason"
     ))
     expect_identical(launch_addon$version, 2L)
     expect_true(is.logical(launch_addon$launchEnabled) && length(launch_addon$launchEnabled) == 1L)
     expect_true(launch_addon$environmentOverride %in% c("none", "on", "off"))
     expect_true(launch_addon$launchKind %in% c("job", "foreground"))
-    expect_true(launch_addon$writerStartup %in% c("pending", "started", "off", "failed"))
+    expect_true(launch_addon$writerStartup %in% c("pending", "started", "off", "failed", "busy"))
     expect_null(attr(server_args$handler, "ui_addons")$settings)
     expect_null(attr(server_args$handler, "ui_addons")$performanceOrb)
+    # Plan 214: desktop notifications are offered by every addin backend.
+    expect_identical(attr(server_args$handler, "ui_addons")$desktopNotify, list(version = 1L))
     expect_named(sent[[1L]]$message$sample, c(
       "state", "pssBytes", "rssBytes", "treeRssBytes", "treeProcessCount",
       "cgroupCurrentBytes", "cgroupMaxBytes",

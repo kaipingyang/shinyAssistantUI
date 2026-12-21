@@ -1,6 +1,11 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project <- "<shared>/shinyAssistantUI"
+project <- aui_source_root()
 port <- 9229L
 unlink(c("/tmp/aui-repro.out", "/tmp/aui-repro.err"))
 report <- function(name, detail) cat(sprintf("[OBSERVE] %-42s %s\n", name, detail))
@@ -191,8 +196,13 @@ value("(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Ap
 # task-read 的真实 terminal 只移除自己；task-tests 继续运行。
 chk("one terminal event removes only its own active task", wait_for(panel_js(paste0(
   active_cards, ".length===1&&", active_cards, "[0].getAttribute('data-task-id')==='task-tests'")), 8))
-chk("the finished task is listed under recently finished", wait_for(panel_js(
-  "!!document.querySelector('[data-slot=aui_task_recent][data-task-id=task-read]')"), 4))
+# 0.5.8.9017: the popover folds Recently finished into "N finished · Show"; open it first
+# (same as verify_background_activity.R).
+recent_js <- paste0(
+  "(()=>{const t=document.querySelector('[data-slot=aui_background_panel] [data-slot=aui_task_recent_toggle]');",
+  "if(t&&t.getAttribute('aria-expanded')==='false')t.click();",
+  "return !!document.querySelector('[data-slot=aui_background_panel] [data-slot=aui_task_recent][data-task-id=task-read]')})()")
+chk("the finished task is listed under recently finished", wait_for(panel_js(recent_js), 4))
 chk("background turn completes", wait_for("document.body.innerText.includes('background turn done')", 8))
 # on_done 不得伪完成仍为 running 的 background task。
 chk("non-terminal background task remains active after done", wait_for(panel_js(paste0(

@@ -1,5 +1,7 @@
 # Long-lived patched-memory soak harness. Test-only; never reads project files.
 # Usage: Rscript soak_patched_memory.R <target_cwd> <output_dir> <duration_s>
+# Keep R children away from the user's RStudio (helper sits next to this script).
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) != 3L) stop("Expected: <target_cwd> <output_dir> <duration_s>")
 target_cwd <- normalizePath(args[[1L]], mustWork = TRUE)
@@ -9,7 +11,7 @@ stopifnot(is.finite(duration_s), duration_s >= 30)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 setwd(target_cwd)
 
-home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 .libPaths(c(home_lib, .libPaths()))
 suppressPackageStartupMessages({
   library(ClaudeAgentSDK)

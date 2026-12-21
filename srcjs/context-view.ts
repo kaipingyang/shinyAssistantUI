@@ -15,6 +15,8 @@ export type ContextView = {
   breakdown: { label: string; tokens: number }[];
   memoryFiles: { name: string; tokens?: number }[];
   mcpToolCount?: number;
+  /** 0.5.8.9021: per-tool rows, largest first (R keeps at most 200). */
+  mcpTools: { name: string; server?: string; tokens?: number }[];
   skillCount?: number;
 };
 export type ContextViewState = {
@@ -33,6 +35,8 @@ export const EMPTY_CONTEXT_STATE: ContextViewState = {
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const str = (value: unknown) => typeof value === "string" && value.length > 0 ? value : undefined;
 const list = (value: unknown) => Array.isArray(value) ? value.filter((item) => item && typeof item === "object") as Record<string, unknown>[] : [];
+
+const MCP_ROWS_MAX = 200;
 
 export function parseContextValue(value: unknown): { view: ContextView | null; connected: boolean } | null {
   if (!value || typeof value !== "object") return null;
@@ -63,6 +67,10 @@ export function parseContextValue(value: unknown): { view: ContextView | null; c
         return name ? [{ name, tokens: num(m.tokens) }] : [];
       }),
       mcpToolCount: num(v.mcpToolCount),
+      mcpTools: list(v.mcpTools).slice(0, MCP_ROWS_MAX).flatMap((m) => {
+        const name = str(m.name);
+        return name ? [{ name, server: str(m.server), tokens: num(m.tokens) }] : [];
+      }),
       skillCount: num(v.skillCount),
     },
   };
@@ -85,6 +93,156 @@ export function contextPercent(used?: number, window?: number, reported?: number
   if (reported !== undefined) return Math.max(0, Math.min(100, reported));
   if (used === undefined || !window || window <= 0) return undefined;
   return Math.max(0, Math.min(100, Math.round((used / window) * 100)));
+}
+
+// ---------------------------------------------------------------------------
+// 0.5.8.9021: one context status for the composer entry, popover and drawer.
+// Basis = used ÷ auto-compact threshold (the window when auto-compact is off or
+// unknown): Normal < 80 %, Warning 80–95 %, Critical ≥ 95 %.
+// ---------------------------------------------------------------------------
+export type ContextStatus = "normal" | "warning" | "critical" | "unknown";
+export const CONTEXT_WARNING_AT = 0.8;
+export const CONTEXT_CRITICAL_AT = 0.95;
+
+export function contextStatusFor(used?: number, limit?: number): ContextStatus {
+  if (used === undefined || !limit || limit <= 0) return "unknown";
+  const basis = used / limit;
+  if (basis >= CONTEXT_CRITICAL_AT) return "critical";
+  if (basis >= CONTEXT_WARNING_AT) return "warning";
+  return "normal";
+}
+
+export type ContextUsageLike = {
+  contextTokens?: number; contextWindow?: number; receivedAt?: number;
+};
+export type ContextLevel = {
+  status: ContextStatus;
+  used?: number;
+  window?: number;
+  /** Auto-compact threshold when auto-compact is on and known. */
+  threshold?: number;
+  /** threshold ?? window: the denominator of the status. */
+  limit?: number;
+  /** Tokens before the limit (never negative). */
+  left?: number;
+  /** Percent of the window in use. */
+  percent?: number;
+  source: "view" | "usage" | "none";
+};
+
+/** Combine the latest context_view reply and usage event; the newer reading wins. */
+export function contextLevel(
+  view: ContextView | null | undefined, updatedAt: number | null | undefined, usage?: ContextUsageLike,
+): ContextLevel {
+  const usageUsed = usage?.contextTokens;
+  const usageNewer = usageUsed !== undefined &&
+    (!view || view.totalTokens === undefined || (usage?.receivedAt ?? 0) > (updatedAt ?? 0));
+  const source: ContextLevel["source"] = usageNewer ? "usage" : view?.totalTokens !== undefined ? "view" : "none";
+  const used = source === "usage" ? usageUsed : source === "view" ? view!.totalTokens : undefined;
+  const window = (source === "usage" ? usage?.contextWindow ?? view?.maxTokens : view?.maxTokens ?? usage?.contextWindow) || undefined;
+  const threshold = view?.autoCompact.enabled && view.autoCompact.threshold ? view.autoCompact.threshold : undefined;
+  const limit = threshold ?? window;
+  const percent = source === "view"
+    ? contextPercent(used, window, view?.percentage)
+    : contextPercent(used, window);
+  return {
+    status: contextStatusFor(used, limit), used, window, threshold, limit,
+    left: used !== undefined && limit ? Math.max(0, limit - used) : undefined,
+    percent, source,
+  };
+}
+
+/** Token counts: 15899 → "15.9k", 200000 → "200k", 1e6 → "1M". */
+export function formatTokens(value?: number): string {
+  if (value === undefined || !Number.isFinite(value)) return "—";
+  const trim = (text: string) => text.replace(/\.0$/, "");
+  if (Math.abs(value) >= 1_000_000) return `${trim((value / 1_000_000).toFixed(1))}M`;
+  if (Math.abs(value) >= 1000) return `${trim((value / 1000).toFixed(1))}k`;
+  return String(Math.round(value));
+}
+
+/** Composer entry label: percent while Normal, tokens left in Warning / Critical. */
+export function contextEntryLabel(level: ContextLevel): string {
+  if (level.status === "warning" || level.status === "critical") return `${formatTokens(level.left)} left`;
+  return level.percent !== undefined ? `${level.percent}%` : "Context";
+}
+
+// Category colours follow the prototype's validated series order.
+export type ContextCategoryTone = "sys" | "tools" | "mcp" | "mem" | "msg" | "other" | "free" | "buffer";
+export function categoryTone(name: string): ContextCategoryTone {
+  if (/autocompact buffer|reserved/i.test(name)) return "buffer";
+  if (/free space/i.test(name)) return "free";
+  if (/^system prompt/i.test(name)) return "sys";
+  if (/^system tools/i.test(name)) return "tools";
+  if (/^mcp/i.test(name)) return "mcp";
+  if (/memory/i.test(name)) return "mem";
+  if (/^messages/i.test(name)) return "msg";
+  return "other";
+}
+
+export type WindowSegment = { name: string; tokens: number; tone: ContextCategoryTone; reserve: boolean };
+/** Window segments: used categories, then free space and the auto-compact buffer
+ *  (taken from the CLI when it sends them, else derived from window and threshold). */
+export function windowSegments(view: ContextView, level: ContextLevel): {
+  segments: WindowSegment[]; used: number; free?: number; buffer?: number; derivedReserve: boolean;
+} {
+  const usedCats = view.categories.filter((c) => !isReserveCategory(c) && c.tokens > 0);
+  const used = level.source === "view" && view.totalTokens !== undefined
+    ? view.totalTokens : usedCats.reduce((sum, c) => sum + c.tokens, 0);
+  const segments: WindowSegment[] = usedCats.map((c) => ({ name: c.name, tokens: c.tokens, tone: categoryTone(c.name), reserve: false }));
+  const freeCat = view.categories.find((c) => /free space/i.test(c.name));
+  const bufferCat = view.categories.find((c) => /autocompact buffer/i.test(c.name));
+  let free = freeCat?.tokens;
+  let buffer = bufferCat?.tokens;
+  let derivedReserve = false;
+  const window = view.maxTokens;
+  if (window && (free === undefined || buffer === undefined)) {
+    const autoBuffer = level.threshold !== undefined ? Math.max(0, window - level.threshold) : 0;
+    if (buffer === undefined && level.threshold !== undefined) { buffer = autoBuffer; derivedReserve = true; }
+    if (free === undefined) { free = Math.max(0, window - used - (buffer ?? 0)); derivedReserve = true; }
+  }
+  if (free !== undefined && free > 0) segments.push({ name: "Free space", tokens: free, tone: "free", reserve: true });
+  if (buffer !== undefined && buffer > 0) segments.push({ name: "Autocompact buffer", tokens: buffer, tone: "buffer", reserve: true });
+  return { segments, used, free, buffer, derivedReserve };
+}
+
+// ---------------------------------------------------------------------------
+// 0.5.8.9021: per-turn usage history kept on the page (newest last, ≤ 60).
+// The backend can publish a turn twice (before and after the context probe);
+// a repeat of the same result merges into the last point.
+// ---------------------------------------------------------------------------
+export const USAGE_HISTORY_MAX = 60;
+export type UsagePoint = {
+  t: number;
+  costUsd?: number; tokens?: number; turns?: number; durationMs?: number;
+  contextTokens?: number; contextWindow?: number;
+  inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number;
+};
+const sameResult = (a: UsagePoint, b: UsagePoint) =>
+  a.costUsd === b.costUsd && a.tokens === b.tokens && a.turns === b.turns && a.durationMs === b.durationMs;
+
+export function appendUsagePoint(
+  history: readonly UsagePoint[] | undefined, point: UsagePoint, max = USAGE_HISTORY_MAX,
+): UsagePoint[] {
+  const previous = history ?? [];
+  const last = previous[previous.length - 1];
+  if (last && sameResult(last, point)) {
+    const merged: UsagePoint = { ...last };
+    for (const [key, value] of Object.entries(point) as [keyof UsagePoint, number | undefined][]) {
+      if (key !== "t" && value !== undefined) (merged as Record<string, number | undefined>)[key] = value;
+    }
+    return [...previous.slice(0, -1), merged];
+  }
+  const next = [...previous, point];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
+/** Cache figures of one usage event; hit = cache read ÷ all input (derived). */
+export function cacheSplit(usage?: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }) {
+  const read = usage?.cacheReadTokens; const write = usage?.cacheWriteTokens; const input = usage?.inputTokens;
+  if (read === undefined && write === undefined && input === undefined) return null;
+  const total = (read ?? 0) + (write ?? 0) + (input ?? 0);
+  return { read, write, input, hitPercent: total > 0 && read !== undefined ? Math.round((read / total) * 100) : undefined };
 }
 
 type SendAction = (actionId: string, threadId: string, options: { requestId: string; silent: boolean }) => void;

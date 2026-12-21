@@ -1857,6 +1857,53 @@ describe("useShinyRuntime — model acknowledgement correlation", () => {
     expect(result.current.model?.value).toBe("opus");
   });
 });
+describe("useShinyRuntime — CLI model list (0.5.8.9019)", () => {
+  const modelConfig = {
+    ui_capabilities: {
+      model: {
+        value: "default",
+        options: [
+          { value: "default", label: "Default" },
+          { value: "haiku", label: "Haiku" },
+          { value: "sonnet", label: "Sonnet" },
+        ],
+      },
+    },
+  };
+  it("replaces the built-in options when R sends models and sends CLI values unchanged", async () => {
+    const { result } = setup(modelConfig);
+    const thread = currentThreadId(result);
+    expect(result.current.model?.options.map((o) => o.value)).toEqual(["default", "haiku", "sonnet"]);
+    // A server-commands frame without models keeps the built-in list.
+    await fireR("server-commands", { threadId: thread, commands: [] });
+    expect(result.current.model?.options.map((o) => o.value)).toEqual(["default", "haiku", "sonnet"]);
+    await fireR("server-commands", {
+      threadId: thread, commands: [],
+      models: [
+        { value: "default", label: "Default (recommended)", description: "Use the default model" },
+        { value: "claude-opus-5.5[1m]", label: "Opus 1M" },
+        { value: "fable", label: "Fable" },
+      ],
+    });
+    expect(result.current.model?.options.map((o) => o.label))
+      .toEqual(["Default (recommended)", "Opus 1M", "Fable"]);
+    await act(async () => { result.current.model?.setValue("claude-opus-5.5[1m]"); });
+    const sent = inputs.find((item) => item.id === "test_action")!.value;
+    expect(sent).toMatchObject({ id: "model:claude-opus-5.5[1m]" });
+  });
+  it("keeps a selection the CLI does not offer, marked as not offered", async () => {
+    const { result } = setup({ ui_capabilities: { model: { ...modelConfig.ui_capabilities.model, value: "haiku" } } });
+    const thread = currentThreadId(result);
+    await fireR("server-commands", {
+      threadId: thread, commands: [], models: [{ value: "default", label: "Default" }, { value: "fable", label: "Fable" }],
+    });
+    expect(result.current.model?.value).toBe("haiku");
+    const last = result.current.model?.options.at(-1);
+    expect(last).toMatchObject({ value: "haiku", label: "Haiku (not offered by the CLI)" });
+    await act(async () => { result.current.model?.setValue("haiku"); });
+    expect(inputs.filter((item) => item.id === "test_action")).toHaveLength(0);
+  });
+});
 describe("useShinyRuntime — ordinary action correlation", () => {
   it("keeps user/ack bubbles and updates concurrent actions by requestId", async () => {
     const { result } = setup();
@@ -2307,6 +2354,22 @@ describe("useShinyRuntime — live IDE context capability", () => {
       requestId: second.requestId, threadId: second.threadId,
       items: [{ kind: "file", path: "R/app.R", insertText: "@R/app.R" }],
     });
+    expect(result.current.workspaceMentions.items[0].path).toBe("R/app.R");
+  });
+
+  it("0.5.8.9042: indexing results keep the menu waiting until the same request is answered again", async () => {
+    const { result } = setup(config);
+    await act(async () => { result.current.searchWorkspace("app"); await new Promise((r) => setTimeout(r, 160)); });
+    const request = inputs.filter((x) => x.id === "test_workspace_search").at(-1)!.value;
+    await fireR("workspace-results", {
+      requestId: request.requestId, threadId: request.threadId, items: [], indexing: true,
+    });
+    expect(result.current.workspaceMentions).toMatchObject({ indexing: true, items: [] });
+    await fireR("workspace-results", {
+      requestId: request.requestId, threadId: request.threadId,
+      items: [{ kind: "file", path: "R/app.R", insertText: "@R/app.R" }],
+    });
+    expect(result.current.workspaceMentions.indexing).toBe(false);
     expect(result.current.workspaceMentions.items[0].path).toBe("R/app.R");
   });
 
@@ -2987,6 +3050,52 @@ describe("useShinyRuntime — historical session lazy load state", () => {
     expect(result.current.historyHasMore).toBe(false);
   });
 
+  it("keeps older pages reachable when a send supersedes a history refresh (OPT-054)", async () => {
+    const { result } = setup();
+    const initialThread = currentThreadId(result);
+    const historicalThread = "session-history-send-during-refresh";
+    await fireR("sessions", {
+      sessions: [{ id: historicalThread, title: "Send during refresh", createdAt: "2026-07-05T00:00:00Z" }],
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(historicalThread));
+    const firstRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session",
+    ).at(-1)!.value;
+    await fireR("load-thread", {
+      threadId: historicalThread, requestId: firstRequest.requestId,
+      messages: [{ id: "recent-1", role: "user", content: [{ type: "text", text: "recent" }] }],
+      cursor: 1, hasMore: true,
+    });
+    expect(result.current.historyHasMore).toBe(true);
+    // Switching back starts a refresh; the user sends before its reply arrives.
+    await act(async () => result.current.runtime.threads.switchToThread(initialThread));
+    await act(async () => result.current.runtime.threads.switchToThread(historicalThread));
+    const refreshRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session",
+    ).at(-1)!.value;
+    expect(refreshRequest.requestId).not.toBe(firstRequest.requestId);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("send during refresh");
+      await result.current.runtime.thread.composer.send();
+    });
+    await fireR("load-thread", {
+      threadId: historicalThread, requestId: refreshRequest.requestId,
+      messages: [{ id: "recent-1", role: "user", content: [{ type: "text", text: "recent" }] }],
+      cursor: 1, hasMore: true,
+    });
+    // The superseded snapshot is not applied, but the shown window still starts at
+    // the same message, so "Load older messages" stays available during the run.
+    expect(messages(result).some((message) => message.role === "user" &&
+      message.content.some((part) => part.type === "text" && part.text === "send during refresh"))).toBe(true);
+    expect(result.current.readingHistory).toBe(false);
+    expect(result.current.historyHasMore).toBe(true);
+    await act(async () => result.current.loadOlderHistory());
+    const pageRequest = inputs.filter(
+      (input) => input.id === "test" && input.value?.type === "load_session_page",
+    ).at(-1)?.value;
+    expect(pageRequest?.cursor).toBe(1);
+  });
+
   it("ignores timed-out history responses after a retry starts a newer live run", async () => {
     vi.useFakeTimers();
     try {
@@ -3065,7 +3174,9 @@ describe("useShinyRuntime — historical session lazy load state", () => {
       ).at(-1)!.value;
       await act(async () => { vi.advanceTimersByTime(15_001); });
       expect(result.current.loadingOlder).toBe(false);
-      await act(async () => result.current.loadOlderHistory());
+      // 0.5.8.9036: after the wait only the explicit Retry asks again.
+      expect(result.current.historyOlderStalled).toBe(true);
+      await act(async () => result.current.retryOlderHistory());
       const retryPageRequest = inputs.filter(
         (input) => input.id === "test" && input.value?.type === "load_session_page",
       ).at(-1)!.value;
@@ -3234,6 +3345,26 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     expect(state.mainThreadId).not.toBe("server-history");
   });
 
+  it("an empty first sessions snapshot keeps a message sent before it arrived (OPT-054)", async () => {
+    const { result } = setup({ persistence: "server" });
+    const thread = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("sent before the catalog");
+      await result.current.runtime.thread.composer.send();
+    });
+    const sent = inputs.filter((input) => input.id === "test" && input.value?.text === "sent before the catalog");
+    expect(sent).toHaveLength(1);
+
+    await fireR("sessions", { sessions: [] });
+
+    expect(currentThreadId(result)).toBe(thread);
+    expect(messages(result).some((message) => message.role === "user" &&
+      message.content.some((part) => part.type === "text" && part.text === "sent before the catalog"))).toBe(true);
+    await fireR("chunk", { text: "reply arrives", threadId: thread });
+    expect(messages(result).some((message) => message.role === "assistant" &&
+      message.content.some((part) => part.type === "text" && part.text.includes("reply arrives")))).toBe(true);
+  });
+
   it("keeps large replayed session catalogs metadata-only without formatting unused dates", async () => {
     const { result } = setup({ persistence: "server" });
     const selected = currentThreadId(result);
@@ -3316,6 +3447,53 @@ describe("useShinyRuntime — explicit persistence modes", () => {
     const del = inputs.find((i) => i.id === "test_delete_session");
     expect(del).toBeTruthy();
     expect(del!.value).toMatchObject({ sessionId: "active-2" });
+  });
+
+  it("0.5.8.9042: with the result protocol the row says Deleting… until R confirms", async () => {
+    const { result } = setup({ persistence: "server", delete_session_protocol: 1 });
+    await fireR("sessions", {
+      sessions: [
+        { id: "active-1", title: "One", createdAt: "2026-07-01T00:00:00Z" },
+        { id: "active-2", title: "Two", createdAt: "2026-07-02T00:00:00Z" },
+      ],
+    });
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-2").delete();
+    });
+    const del = inputs.find((i) => i.id === "test_delete_session");
+    const requestId = (del!.value as { requestId?: string }).requestId;
+    expect(requestId).toMatch(/^delete-/);
+    const item = () => result.current.runtime.threads.getItemById("active-2").getState();
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-2");
+    expect((item() as { custom?: { deleting?: string } }).custom?.deleting).toBe("deleting");
+    // A second click while deleting sends nothing.
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-2").delete();
+    });
+    expect(inputs.filter((i) => i.id === "test_delete_session")).toHaveLength(0);
+    await fireR("delete-session-result", { sessionId: "active-2", requestId, ok: true });
+    expect(result.current.runtime.threads.getState().threadIds).not.toContain("active-2");
+  });
+
+  it("0.5.8.9042: a refused delete brings the row back and says it failed", async () => {
+    const { result } = setup({ persistence: "server", delete_session_protocol: 1 });
+    await fireR("sessions", {
+      sessions: [{ id: "active-1", title: "One", createdAt: "2026-07-01T00:00:00Z" },
+        { id: "active-2", title: "Two", createdAt: "2026-07-02T00:00:00Z" }],
+    });
+    inputs.length = 0;
+    await act(async () => {
+      await result.current.runtime.threads.getItemById("active-1").delete();
+    });
+    const requestId = (inputs.find((i) => i.id === "test_delete_session")!.value as { requestId: string }).requestId;
+    await fireR("delete-session-result", { sessionId: "active-1", requestId: "other", ok: true });
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-1");
+    await fireR("delete-session-result", { sessionId: "active-1", requestId, ok: false });
+    expect(result.current.runtime.threads.getState().threadIds).toContain("active-1");
+    const custom = (result.current.runtime.threads.getItemById("active-1").getState() as { custom?: { deleting?: string } }).custom;
+    expect(custom?.deleting).toBe("failed");
   });
 });
 
@@ -5176,6 +5354,95 @@ describe("useShinyRuntime — OPT-012 large-session history follow-ups", () => {
     await act(async () => result.current.runtime.threads.switchToThread(otherId));
     expect(result.current.historyIndexing).toBe(false);
   });
+
+  // 0.5.8.9036: Load older never stays on "Loading…".
+  async function openPaged(threadId: string) {
+    const hook = await openHistory(threadId);
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session").requestId,
+      messages: [text("h-u5", "q5"), text("h-b5", "a5", "assistant")],
+      cursor: "c5", hasMore: true,
+    });
+    return hook;
+  }
+
+  it("an older page that outlives its wait shows stalled + Retry and still takes the late page", async () => {
+    vi.useFakeTimers();
+    const threadId = "older-stalled";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    expect(result.current.loadingOlder).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    expect(result.current.loadingOlder).toBe(false);
+    expect(result.current.historyOlderStalled).toBe(true);
+    // Scrolling to the top does not ask again by itself.
+    const before = inputs.length;
+    await act(async () => result.current.loadOlderHistory());
+    expect(inputs.length).toBe(before);
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true,
+      messages: [text("h-u4", "q4")], cursor: "c4", hasMore: true,
+    });
+    expect(ids(result)).toEqual(["h-u4", "h-u5", "h-b5"]);
+    expect(result.current.historyOlderStalled).toBe(false);
+    expect(result.current.historyCursor).toBe("c4");
+  });
+
+  it("Retry after a stalled older page sends the same cursor with a new request id", async () => {
+    vi.useFakeTimers();
+    const threadId = "older-retry";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const first = lastRequest("load_session_page");
+    await act(async () => { vi.advanceTimersByTime(16_000); });
+    await act(async () => result.current.retryOlderHistory());
+    const retry = lastRequest("load_session_page");
+    expect(retry.requestId).not.toBe(first.requestId);
+    expect(retry.cursor).toBe("c5");
+    expect(result.current.loadingOlder).toBe(true);
+    await fireR("load-thread", {
+      threadId, requestId: first.requestId, prepend: true, messages: [text("old", "old")],
+    });
+    expect(ids(result)).not.toContain("old");
+    await fireR("load-thread", {
+      threadId, requestId: retry.requestId, prepend: true,
+      messages: [text("h-u4", "q4")], cursor: null, hasMore: false,
+    });
+    expect(ids(result)[0]).toBe("h-u4");
+    expect(result.current.loadingOlder).toBe(false);
+  });
+
+  it("an error from R ends the older page, keeps the messages and the cursor for Retry", async () => {
+    const threadId = "older-error";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    const page = lastRequest("load_session_page");
+    await fireR("load-thread", {
+      threadId, requestId: page.requestId, prepend: true, messages: [],
+      cursor: "c5", hasMore: true, error: "index-failed",
+    });
+    expect(result.current.loadingOlder).toBe(false);
+    expect(result.current.historyOlderError).toBe("index-failed");
+    expect(ids(result)).toEqual(["h-u5", "h-b5"]);
+    await act(async () => result.current.retryOlderHistory());
+    expect(lastRequest("load_session_page").cursor).toBe("c5");
+    expect(result.current.historyOlderError).toBeUndefined();
+  });
+
+  it("a stale older page offers Reload, which reloads the conversation", async () => {
+    const threadId = "older-stale";
+    const { result } = await openPaged(threadId);
+    await act(async () => result.current.loadOlderHistory());
+    await fireR("load-thread", {
+      threadId, requestId: lastRequest("load_session_page").requestId, prepend: true,
+      messages: [], cursor: null, hasMore: false, error: "stale",
+    });
+    expect(result.current.historyOlderError).toBe("stale");
+    const loads = inputs.filter((input) => input.value?.type === "load_session").length;
+    await act(async () => result.current.retryOlderHistory());
+    expect(inputs.filter((input) => input.value?.type === "load_session").length).toBe(loads + 1);
+  });
 });
 
 describe("Plan 207: a reply kept running in the background", () => {
@@ -5416,5 +5683,46 @@ describe("Plan 209: a blank new chat is reused, not stacked", () => {
     expect(currentThreadId(result)).toBe(first);
     expect(listed(result).filter((id) => id === first)).toHaveLength(1);
     expect(blankRows(result)).toHaveLength(1);
+  });
+});
+
+describe("useShinyRuntime — Bash result shapes (0.5.8.9034)", () => {
+  const bash = { stdout: "out", stderr: "err", interrupted: false, isImage: false };
+
+  it("live tool-result keeps the structured Bash result as an object", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("run it");
+      await result.current.runtime.thread.composer.send();
+    });
+    const tid = currentThreadId(result);
+    await fireR("tool-call", { toolCallId: "live-bash", toolName: "Bash", args: { command: "x" },
+      argsText: "{\"command\":\"x\"}", threadId: tid });
+    await fireR("tool-result", { toolCallId: "live-bash", result: bash, isError: false, threadId: tid });
+    const tc = messages(result).flatMap((m) => (m.content as any[]) ?? [])
+      .find((p) => p.type === "tool-call" && p.toolCallId === "live-bash");
+    expect(tc.result).toEqual(bash);
+  });
+
+  it("history load keeps string, text-block and structured Bash results unchanged", async () => {
+    const { result } = setup({ persistence: "server" });
+    await fireR("sessions", { sessions: [{ id: "bash-history", title: "Bash history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread("bash-history"));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    const shapes: Record<string, unknown> = {
+      "h-str": "plain output", "h-arr": [{ type: "text", text: "block" }], "h-obj": bash,
+    };
+    await fireR("load-thread", {
+      threadId: "bash-history", requestId: request.requestId,
+      messages: Object.entries(shapes).map(([id, value]) => ({
+        id: `m-${id}`, role: "assistant",
+        content: [{ type: "tool-call", toolCallId: id, toolName: "Bash", args: { command: "x" }, result: value }],
+      })),
+    });
+    const parts = messages(result).flatMap((m) => (m.content as any[]) ?? [])
+      .filter((p) => p.type === "tool-call");
+    for (const [id, value] of Object.entries(shapes)) {
+      expect(parts.find((p) => p.toolCallId === id)?.result).toEqual(value);
+    }
   });
 });

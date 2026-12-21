@@ -1,6 +1,12 @@
+# Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressPackageStartupMessages({ library(callr); library(chromote) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-proj <- "<shared>/shinyAssistantUI"
+proj <- aui_source_root()
 failures <- character()
 chk <- function(name, cond, detail = "") {
   ok <- isTRUE(cond); cat(sprintf("[%s] %-48s %s\n", if (ok) "PASS" else "FAIL", name, detail))

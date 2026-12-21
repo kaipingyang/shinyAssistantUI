@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -34,6 +35,7 @@ import {
   $isElementNode,
   $nodesOfType,
   COMMAND_PRIORITY_HIGH,
+  KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   PASTE_COMMAND,
   type PasteCommandType,
@@ -42,6 +44,7 @@ import "@/lexical.css";
 import { useShinyConfig, type ShinyActionItem, type ShinyCommand } from "@/shiny-config-context";
 import { mentionInsertText, rankMentionItems } from "@/helpers";
 import { ComposerTriggerPopover } from "./composer-trigger-popover";
+import { StopConfirmContext, type StopConfirmGate } from "./stop-confirm";
 
 type TriggerAdapter = NonNullable<
   ComponentPropsWithoutRef<
@@ -306,8 +309,9 @@ const MentionPopover: FC<{ formatter: Unstable_DirectiveFormatter }> = ({ format
       adapter={adapter}
       directive={{ formatter }}
       className="aui-mention-popover max-h-72 overflow-auto p-1"
-      isLoading={workspaceMentions.loading}
-      loadingLabel="Searching workspace…"
+      isLoading={workspaceMentions.loading ||
+        (workspaceMentions.indexing === true && workspaceMentions.items.length === 0)}
+      loadingLabel={workspaceMentions.indexing ? "Indexing project files…" : "Searching workspace…"}
       emptyItemsLabel="No matching mentions"
       onQueryChange={onQueryChange}
       onMouseDown={(event) => event.preventDefault()}
@@ -339,6 +343,34 @@ const TabTriggerPlugin: FC<{
     COMMAND_PRIORITY_HIGH,
   ), [editor, pluginRegistry, slashCompletionRef]);
 
+  return null;
+};
+
+// 0.5.8.9057: Esc while a reply runs stops it like the Stop button, so it goes
+// through the same confirmation when background agents would end too. Replaces
+// LexicalComposerInput's own cancelOnEscape (turned off when a gate exists) and
+// keeps its order: an open trigger popover gets the key first.
+const EscapeStopPlugin: FC<{ gate: StopConfirmGate }> = ({ gate }) => {
+  const [editor] = useLexicalComposerContext();
+  const aui = useAui();
+  const pluginRegistry = INTERNAL.useComposerInputPluginRegistryOptional();
+  useEffect(() => editor.registerCommand(
+    KEY_ESCAPE_COMMAND,
+    (event) => {
+      if (event && pluginRegistry) {
+        for (const plugin of pluginRegistry.getPlugins()) {
+          if (plugin.handleKeyDown(event)) return true;
+        }
+      }
+      if (!aui.composer.getState().canCancel) return false;
+      // Stop the key here too, or the opened dialog's Escape listener closes it.
+      event?.preventDefault();
+      event?.stopPropagation();
+      gate.requestStop();
+      return true;
+    },
+    COMMAND_PRIORITY_HIGH,
+  ), [editor, aui, pluginRegistry, gate]);
   return null;
 };
 
@@ -462,6 +494,7 @@ const ShinyLexicalInput: FC<{
   blocked?: boolean;
 }> = ({ formatter, slashCompletionRef, onFocus, blocked = false }) => {
   const shellRef = useRef<HTMLDivElement>(null);
+  const stopGate = useContext(StopConfirmContext);
 
   useLayoutEffect(() => {
     const shell = shellRef.current;
@@ -506,7 +539,9 @@ const ShinyLexicalInput: FC<{
       directiveChip={BlueDirectiveChip}
       aria-label="Message input"
       onFocus={onFocus}
+      cancelOnEscape={!stopGate}
     >
+      {stopGate && <EscapeStopPlugin gate={stopGate} />}
       <TabTriggerPlugin slashCompletionRef={slashCompletionRef} />
       <PasteAttachmentPlugin />
       <CommandHintPlugin />

@@ -6,6 +6,38 @@ export type SnapshotTask = {
   parentTaskId?: string;
 };
 
+/** LOCAL-018: one line of a sub-agent's mini log. */
+export type TaskLogEntry = {
+  /** Tool call id (tool entries) or a running number (text entries). */
+  id: string;
+  type: "tool" | "text";
+  name?: string;
+  detail?: string;
+  /** Tool entries: undefined while running, then ok / failed. */
+  ok?: boolean;
+  error?: string;
+  text?: string;
+  at: number;
+  /** 0.5.8.9020: Edit/Write/MultiEdit entries — the file and +/- line counts. */
+  filePath?: string;
+  added?: number;
+  removed?: number;
+  created?: boolean;
+};
+
+/** What R sends per entry of a `log` event. */
+export type TaskLogWireEntry = {
+  id: string;
+  type: "tool" | "result";
+  name?: string;
+  detail?: string;
+  ok?: boolean;
+  path?: string;
+  added?: number;
+  removed?: number;
+  created?: boolean;
+};
+
 export type TaskMonitorEvent = {
   threadId: string;
   taskId: string;
@@ -26,6 +58,8 @@ export type TaskMonitorEvent = {
   // sub-agent text (kind "output", matched by toolUseId).
   toolUseId?: string;
   text?: string;
+  // LOCAL-018: kind "log" — the sub-agent's tool calls and their results.
+  entries?: TaskLogWireEntry[];
 };
 
 export type MonitoredTask = Omit<TaskMonitorEvent, "tasks"> & {
@@ -36,6 +70,9 @@ export type MonitoredTask = Omit<TaskMonitorEvent, "tasks"> & {
   // Plan 198: the sub-agent's latest forwarded text (bounded).
   output?: string;
   outputAt?: number;
+  // LOCAL-018: tool calls and text of a sub-agent, oldest first (bounded).
+  log?: TaskLogEntry[];
+  logSeq?: number;
   // Seen in a CLI background snapshot: leaving a later snapshot ends it.
   inSnapshot?: boolean;
 };
@@ -79,6 +116,7 @@ export function reduceTaskMonitorEvent(
 ): TaskMonitorState {
   if (event.kind === "snapshot") return reduceSnapshot(state, event, now);
   if (event.kind === "output") return reduceOutput(state, event, now);
+  if (event.kind === "log") return reduceLog(state, event, now);
   if (!event.threadId || !event.taskId) return state;
   const previousThread = state.byThread[event.threadId] ?? {};
   const previous = previousThread[event.taskId];
@@ -93,7 +131,7 @@ export function reduceTaskMonitorEvent(
     : previousTerminal && !incomingTerminal
       ? previous.status
       : event.status ?? previous?.status ?? "running";
-  const { tasks: _tasks, ...fields } = event;
+  const { tasks: _tasks, entries: _entries, ...fields } = event;
   const task: MonitoredTask = {
     ...(previous ?? fields),
     ...fields,
@@ -138,12 +176,60 @@ function reduceOutput(state: TaskMonitorState, event: TaskMonitorEvent, now: num
   if (!task) return state;
   let output = task.output ? `${task.output}\n\n${text}` : text;
   if (output.length > SUBAGENT_OUTPUT_MAX_CHARS) output = `…${output.slice(-(SUBAGENT_OUTPUT_MAX_CHARS - 1))}`;
+  const logSeq = (task.logSeq ?? 0) + 1;
+  const clipped = text.length > TASK_LOG_TEXT_MAX_CHARS ? `${text.slice(0, TASK_LOG_TEXT_MAX_CHARS - 1)}…` : text;
+  const log = boundLog([...(task.log ?? []), { id: `text-${logSeq}`, type: "text", text: clipped, at: now }]);
   return {
     ...state,
     byThread: {
       ...state.byThread,
-      [event.threadId]: { ...thread, [task.taskId]: { ...task, output, outputAt: now } },
+      [event.threadId]: { ...thread, [task.taskId]: { ...task, output, outputAt: now, log, logSeq } },
     },
+  };
+}
+
+export const TASK_LOG_MAX_ENTRIES = 80;
+export const TASK_LOG_TEXT_MAX_CHARS = 600;
+const boundLog = (log: TaskLogEntry[]) =>
+  log.length > TASK_LOG_MAX_ENTRIES ? log.slice(-TASK_LOG_MAX_ENTRIES) : log;
+const shortText = (value: unknown, max = 160) =>
+  typeof value === "string" ? (value.length > max ? `${value.slice(0, max - 1)}…` : value) : undefined;
+
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
+
+// LOCAL-018: the sub-agent's tool calls (and their results) go to the task its
+// Agent call started. A result marks its call ok / failed.
+function reduceLog(state: TaskMonitorState, event: TaskMonitorEvent, now: number): TaskMonitorState {
+  if (!event.threadId || !event.toolUseId || !Array.isArray(event.entries) || !event.entries.length) return state;
+  const thread = state.byThread[event.threadId];
+  const task = thread && Object.values(thread).find((candidate) => candidate.toolUseId === event.toolUseId);
+  if (!task) return state;
+  let log = [...(task.log ?? [])];
+  let changed = false;
+  for (const entry of event.entries) {
+    if (!entry || typeof entry.id !== "string" || !entry.id) continue;
+    const index = log.findIndex((item) => item.type === "tool" && item.id === entry.id);
+    if (entry.type === "tool" && typeof entry.name === "string" && entry.name) {
+      if (index >= 0) continue;
+      const item: TaskLogEntry = { id: entry.id, type: "tool", name: shortText(entry.name, 80), detail: shortText(entry.detail), at: now };
+      if (typeof entry.path === "string" && entry.path && entry.path.length <= 4096) {
+        item.filePath = entry.path;
+        item.added = count(entry.added);
+        item.removed = count(entry.removed);
+      }
+      log.push(item);
+      changed = true;
+    } else if (entry.type === "result" && index >= 0) {
+      log[index] = { ...log[index], ok: entry.ok !== false, error: entry.ok === false ? shortText(entry.detail) : undefined,
+        ...(entry.created === true ? { created: true } : {}) };
+      changed = true;
+    }
+  }
+  if (!changed) return state;
+  log = boundLog(log);
+  return {
+    ...state,
+    byThread: { ...state.byThread, [event.threadId]: { ...thread, [task.taskId]: { ...task, log } } },
   };
 }
 
@@ -261,6 +347,8 @@ export type BackgroundActivity = {
   agents: AgentGroup[];
   shells: MonitoredTask[];
   recent: MonitoredTask[];
+  /** 0.5.8.9017: finished tasks kept, before `recent` is cut to the newest 5. */
+  recentTotal?: number;
   counts: { agents: number; shells: number; finished: number; failed: number };
   visible: boolean;
 };
@@ -322,7 +410,27 @@ export function selectBackgroundActivity(
     agents,
     shells,
     recent: recent.slice(0, RECENT_LIMIT),
+    recentTotal: recent.length,
     counts: { agents: agents.length, shells: shellCount, finished, failed },
     visible: agents.length + shellCount + finished > 0,
   };
+}
+
+// 0.5.8.9057: an SDK interrupt (the Stop button) makes Claude Code end every
+// background sub-agent of the conversation (CLI 2.1.351: "the sweep of background
+// subagents when an SDK or IDE client interrupts", system message `agents_killed`);
+// shells and Monitors the main conversation started are not part of that sweep.
+// Counts the running agents listed in the CLI background snapshot (foreground
+// agents end with the reply anyway), nested ones included; agents already being
+// stopped are left out.
+export function countInterruptEndedAgents(activity: BackgroundActivity | undefined): number {
+  if (!activity) return 0;
+  const counts = (task: MonitoredTask) =>
+    isAgent(task) && task.inSnapshot === true && !task.stopping && !isTerminal(task.status);
+  let total = 0;
+  for (const group of activity.agents) {
+    if (counts(group.task)) total += 1;
+    for (const child of group.children) if (counts(child)) total += 1;
+  }
+  return total;
 }

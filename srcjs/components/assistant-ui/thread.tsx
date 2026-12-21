@@ -1,6 +1,9 @@
 "use client";
 import { safeUrl as shinySafeUrl } from "@/helpers";
 import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
+import {
+  USER_BUBBLE_PREVIEW_LINES, useUserBubbleExpanded, userBubbleCollapsible, userMessageText,
+} from "@/user-bubble";
 import { ClaudeKiroNotice, openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ShinyKiroCliNotice } from "./kiro-cli-notice";
 import type { CopilotServiceState } from "@/copilot-service-addon";
@@ -21,8 +24,9 @@ import {
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
+import { StopConfirmContext, StopConfirmProvider } from "@/components/assistant-ui/stop-confirm";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
-import { VirtualizedMessages, scrollViewportInstant, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
+import { VirtualizedMessages, scrollViewportInstant, useMessageFooterOverlay, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
@@ -32,6 +36,8 @@ import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/t
 import { renderDataPart } from "@/generative/data-ui";
 import { A2uiRuntimeView } from "@/a2ui/render";
 import { useFooterHeightVar } from "@/footer-height-var";
+import { turnSummaryFor } from "@/turn-files";
+import { TurnFilesCard, TurnRefsContext, useTurnFiles } from "./file-preview-ui";
 import {
   classifyCanonicalPart,
   normalizeCanonicalA2uiPart,
@@ -51,7 +57,7 @@ import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-pa
 import { cn } from "@/lib/utils";
 import { ShinyBackgroundActivity } from "./background-activity";
 import { ShinyMcpStatus } from "./mcp-status";
-import { ShinyContextStatus } from "./context-view";
+import { ShinyContextEntry } from "./context-view";
 import { ArtifactsStatusEntry } from "./artifacts-tab";
 import { useInspector } from "../../inspector";
 import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
@@ -319,6 +325,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 
   const requestOlder = () => {
     if (!historyHasMore || loadingOlder || !loadOlderHistory) return;
+    // loadOlderHistory() itself ignores scroll requests after a stalled/failed page.
     followingRef.current = false;
     loadOlderHistory();
   };
@@ -511,7 +518,11 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 };
 
 const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) => {
-  const { readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory } = useShinyConfig();
+  const {
+    readingHistory, historyIndexing, historyHasMore, loadingOlder, historyStalled, retryHistory,
+    historyReadFailed,
+    historyOlderStalled, historyOlderError, retryOlderHistory,
+  } = useShinyConfig();
   if (historyStalled && !readingHistory) {
     // Plan 193: R did not answer within the normal wait (busy with a large
     // transcript or another reply). The late history is still shown when it
@@ -519,12 +530,17 @@ const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) 
     return (
       <div
         data-slot="aui_history_stalled"
+        data-error={historyReadFailed ? "read-failed" : undefined}
         role="status"
         aria-live="polite"
         className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
       >
-        <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        <span>History is taking longer than expected…</span>
+        {!historyReadFailed && (
+          <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        )}
+        <span>{historyReadFailed
+          ? "Could not read this conversation's history."
+          : "History is taking longer than expected…"}</span>
         {retryHistory && (
           <button type="button" data-slot="aui_history_retry" onClick={retryHistory}
             className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">
@@ -557,6 +573,37 @@ const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) 
       >
         <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         <span>Loading history…</span>
+      </div>
+    );
+  }
+  // 0.5.8.9036: an older page never leaves "Loading…" up: after its wait it
+  // says so (a late page is still shown), and an error from R says why.
+  if (!readingHistory && (historyOlderStalled || historyOlderError)) {
+    const text = historyOlderError === "stale"
+      ? "The conversation changed since it was opened."
+      : historyOlderError === "index-failed"
+        ? "Could not read older messages (indexing this conversation failed)."
+        : historyOlderError
+          ? "Could not read older messages in time."
+          : "Older messages are taking longer than expected…";
+    return (
+      <div
+        data-slot="aui_history_older_error"
+        data-error={historyOlderError ?? "stalled"}
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 py-3 text-sm"
+      >
+        {!historyOlderError && (
+          <span className="inline-block size-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        )}
+        <span>{text}</span>
+        {retryOlderHistory && (
+          <button type="button" data-slot="aui_history_older_retry" onClick={retryOlderHistory}
+            className="hover:bg-accent rounded-full border px-3 py-0.5 text-xs">
+            {historyOlderError === "stale" ? "Reload" : "Retry"}
+          </button>
+        )}
       </div>
     );
   }
@@ -702,8 +749,11 @@ const IdeContextIndicator: FC = () => {
 };
 
 const Composer: FC = () => {
-  const { refreshIdeContext, composerDensity, blockingAction } = useShinyConfig();
+  const { refreshIdeContext, composerDensity, blockingAction, backgroundActivity } = useShinyConfig();
+  const aui = useAui();
+  const cancel = useCallback(() => aui.composer.cancel(), [aui]);
   return (
+    <StopConfirmProvider cancel={cancel} getActivity={backgroundActivity}>
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <ShinyAgentProgress />
       <ComposerPrimitive.AttachmentDropzone asChild>
@@ -721,6 +771,7 @@ const Composer: FC = () => {
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
+    </StopConfirmProvider>
   );
 };
 
@@ -1029,11 +1080,11 @@ const ShinyUsageFooter: FC = () => {
   if (usage.durationMs != null) parts.push(`${(usage.durationMs / 1000).toFixed(1)}s`);
   return (
     <div
-      className="aui-usage-footer ms-auto flex shrink-0 items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground"
+      className="aui-usage-footer ms-auto flex min-w-0 shrink items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground"
       data-slot="aui_usage_footer"
       data-cost-usd={usage.costUsd ?? ""}
     >
-      <span>{parts.join(" · ")}</span>
+      <span className="truncate" title={parts.join(" · ")}>{parts.join(" · ")}</span>
     </div>
   );
 };
@@ -1089,9 +1140,12 @@ export const ProjectPathFooter: FC<{ path?: string }> = ({ path }) => {
       {copied ? (
         <span data-slot="aui_project_path_copied">Copied</span>
       ) : (
-        <span className="flex min-w-0">
-          <span className="truncate" dir="ltr">{parent}</span>
-          <span className="shrink-0">{name}</span>
+        <span className="flex min-w-0" data-slot="aui_project_path_text">
+          {/* The parent path gives way first; the folder name truncates only
+              once the parent is gone, so it never spills over the entries
+              on the right (0.5.8.9022). */}
+          <span className="min-w-0 truncate" dir="ltr">{parent}</span>
+          <span className="max-w-full shrink-0 truncate">{name}</span>
         </span>
       )}
     </button>
@@ -1119,17 +1173,18 @@ const ShinyComposerMetaFooter: FC = () => {
     <div
       data-slot="aui_composer_meta_footer"
       data-layout="inline"
-      className="flex min-h-5 items-center justify-between gap-3 px-1"
+      className="flex min-h-5 items-center justify-between gap-x-3 gap-y-0.5 px-1 @max-[360px]:flex-wrap"
     >
-      <div className="flex min-w-0 items-center gap-3" data-slot="aui_composer_meta_location">
+      {/* Location shrinks (path truncates); the status entries keep their
+          width and wrap to a second line on very narrow panes. */}
+      <div className="flex min-w-[min(6rem,40%)] shrink items-center gap-3" data-slot="aui_composer_meta_location">
         <ShinyProjectPathFooter />
         <ShinyGitBranchFooter />
       </div>
       <ShinyServiceReadyLine />
-      <div className="ms-auto flex shrink-0 items-center gap-2" data-slot="aui_composer_meta_status">
+      <div className="ms-auto flex min-w-0 shrink-[0.25] items-center gap-2 @max-[360px]:shrink" data-slot="aui_composer_meta_status">
         <ShinyArtifactsStatus />
         <ShinyMcpStatus />
-        <ShinyContextStatus />
         <ShinyUsageFooter />
       </div>
     </div>
@@ -1179,6 +1234,7 @@ const ShinyTimestamp: FC = () => {
 
 const ComposerSendGroup: FC = () => {
   const { blockingAction } = useShinyConfig();
+  const stopGate = useContext(StopConfirmContext);
   if (blockingAction?.kind === "compact") {
     return (
       <div className="flex items-center gap-1.5">
@@ -1247,7 +1303,18 @@ const ComposerSendGroup: FC = () => {
       </AuiIf>
       <AuiIf condition={(s) => s.thread.isRunning}>
         <ComposerQueue />
-        <ComposerPrimitive.Cancel asChild>
+        <ComposerPrimitive.Cancel
+          asChild
+          onClick={(event) => {
+            // 0.5.8.9057: ask first when Stop would also end background agents.
+            // The dialog's outside-press listener is added while this click still
+            // bubbles; stopping it here keeps the click from closing the dialog at once.
+            if (stopGate?.confirmStop()) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
           <Button
             type="button"
             variant="default"
@@ -1263,6 +1330,13 @@ const ComposerSendGroup: FC = () => {
   );
 };
 
+// 0.5.8.9021: one context entry. Backends with the structured context view (Claude)
+// get the ring with the quick popover and drawer link; others keep the usage ring.
+const ShinyComposerContext: FC = () => {
+  const { contextView } = useShinyConfig();
+  return contextView ? <ShinyContextEntry /> : <ShinyContextDisplay />;
+};
+
 const ComposerAction: FC = () => {
   return (
     // OPT-020 (Plan 186): at narrow widths (RStudio Viewer ~420 px with the sidebar open)
@@ -1274,7 +1348,7 @@ const ComposerAction: FC = () => {
         <ComposerAddAttachment />
         <PermissionModeControl compact />
         <ModelPickerDialog />
-        <ShinyContextDisplay />
+        <ShinyComposerContext />
       </div>
       <div className="aui-composer-action-send ml-auto shrink-0">
         <ComposerSendGroup />
@@ -1335,6 +1409,18 @@ const AssistantMessage: FC = () => {
   ));
   const runInfo = useMemo(() => (runKey ? JSON.parse(runKey) as RunInfo : null), [runKey]);
   const runOpen = useRunOpen(runInfo?.run);
+  // 0.5.8.9003 / 0.5.8.9020: the turn's last row lists the files the turn changed
+  // (its Edit/Write calls, its agents' and, after a git check, its commands').
+  const turnSummary = useAuiState((s) => turnSummaryFor(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    s.thread.messages as any, s.message.id, s.thread.isRunning,
+  ));
+  const isTurnEnd = useAuiState((s) => turnSummary?.endId === s.message.id);
+  const turnFiles = useTurnFiles(turnSummary);
+  const turnRefs = useMemo(
+    () => (turnSummary ? { rows: turnFiles.rows, project: turnFiles.project } : null),
+    [turnSummary, turnFiles.rows, turnFiles.project],
+  );
   const {
     assistantTextSize = "medium",
     currentThreadId,
@@ -1348,6 +1434,9 @@ const AssistantMessage: FC = () => {
   // Plan 172: inside the message list only a turn's last row owns the footer, open on the
   // last turn and on hover/focus of an earlier turn. Outside the list keep the text-only footer.
   const footerState = useMessageFooterState();
+  // 0.5.8.9006: a hover-only footer floats in the row gap (reserved by the list), so
+  // showing or hiding it never changes the row's height.
+  const footerOverlay = useMessageFooterOverlay();
   const showFooter = footerState === null ? hasActionableText : footerState === "open";
 
   // reserves space for action bar and compensates with `-mb` for consistent msg spacing
@@ -1397,7 +1486,7 @@ const AssistantMessage: FC = () => {
       data-tool-run-open={runInfo ? (runOpen ? "true" : "false") : undefined}
       className={cn(
         "fade-in slide-in-from-bottom-1 animate-in relative duration-150",
-        showFooter && "-mb-7.5 pb-7.5",
+        showFooter && !footerOverlay && "-mb-7.5 pb-7.5",
       )}
     >
       <div
@@ -1419,6 +1508,7 @@ const AssistantMessage: FC = () => {
             depth={runInfo.depth}
           />
         )}
+        <TurnRefsContext.Provider value={turnRefs}>
         <MessagePrimitive.GroupedParts groupBy={toolRunGroupBy}>
           {({ part, children }) => {
             if (typeof part.type === "string" && part.type.startsWith("group-run:")) {
@@ -1516,13 +1606,20 @@ const AssistantMessage: FC = () => {
             }
           }}
         </MessagePrimitive.GroupedParts>
+        </TurnRefsContext.Provider>
         <MessageError />
+        {isTurnEnd && <TurnFilesCard summary={turnSummary} />}
       </div>
 
       {showFooter && (
         <div
           data-slot="aui_assistant-message-footer"
-          className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
+          data-footer-overlay={footerOverlay ? "true" : undefined}
+          className={cn(
+            "ms-2 flex items-center",
+            ACTION_BAR_HEIGHT,
+            footerOverlay && "absolute start-0 top-full z-10",
+          )}
         >
           <BranchPicker />
           <AssistantActionBar
@@ -1609,7 +1706,38 @@ const AssistantActionBar: FC<{
   );
 };
 
+// 0.5.8.9012: a long prompt shows its first lines with a fade and Show more.
+// Decided from the text (never measured), so the row height is stable until a click.
+const UserMessageBody: FC = () => {
+  const messageId = useAuiState((s) => s.message.id);
+  const collapsible = useAuiState((s) => userBubbleCollapsible(userMessageText(s.message.content)));
+  const [expanded, setExpanded] = useUserBubbleExpanded(messageId);
+  if (!collapsible) return <MessagePrimitive.Parts />;
+  const collapsed = !expanded;
+  return (
+    <div data-slot="aui_user-message-collapsible" data-collapsed={collapsed ? "true" : "false"}>
+      <div
+        data-slot="aui_user-message-clip"
+        className={collapsed ? "aui-user-message-clip overflow-hidden" : undefined}
+        style={collapsed ? { maxHeight: `${USER_BUBBLE_PREVIEW_LINES}lh` } : undefined}
+      >
+        <MessagePrimitive.Parts />
+      </div>
+      <button
+        type="button"
+        data-slot="aui_user-message-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="text-muted-foreground hover:text-foreground mt-1 rounded text-xs font-medium"
+      >
+        {expanded ? "Show less" : "Show more"}
+      </button>
+    </div>
+  );
+};
+
 const UserMessage: FC = () => {
+  const { assistantTextSize = "medium" } = useShinyConfig();
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -1619,11 +1747,15 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden">
+        <div
+          data-slot="aui_user-message-content"
+          data-assistant-text-size={assistantTextSize}
+          className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden"
+        >
           <MessagePrimitive.Quote>
             {(quote) => <QuoteBlock {...quote} />}
           </MessagePrimitive.Quote>
-          <MessagePrimitive.Parts />
+          <UserMessageBody />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
           <UserActionBar />

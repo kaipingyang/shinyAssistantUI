@@ -7,6 +7,7 @@ import { useAgentLabel, useShinyConfig } from "../../shiny-config-context";
 import { openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { RunROutputReviewToggle } from "@/components/assistant-ui/run-r-review-panel";
+import type { NotifyMode, NotifyState } from "../../desktop-notify";
 import type {
   AssistantTextSize,
   PermissionModeOption,
@@ -136,6 +137,7 @@ export function ModelPickerDialog() {
         searchable={models.length > 8}
         variant="ghost"
         size="sm"
+        className="max-w-[16rem]"
       />
       {model.pending && (
         <span data-slot="aui_model_pending" role="status" className="text-muted-foreground text-[11px]">
@@ -380,6 +382,64 @@ function ShowClaudeEditsInRStudioToggle() {
   );
 }
 
+// Plan 214 (addin only): OS notifications; "When to notify" picks other conversations (default), always, or away.
+// On by default (0.5.8.9056); the first Send asks the browser once. Turning it on here
+// asks from this click (a user gesture); an explicit Off is stored and respected.
+const DESKTOP_NOTIFY_HINTS: Record<NotifyState, string> = {
+  off: "Notify when a reply ends, fails or waits for approval.",
+  on: "On. Shown when a reply ends, fails or waits for approval, as chosen below.",
+  needs_permission: "Waiting for the browser's permission. Your first message asks once; turning this off and on asks again.",
+  blocked: "Blocked by the browser. Allow notifications for this site in the browser's site settings (the icon left of the address), then reload the page.",
+  unsupported: "This browser does not support desktop notifications.",
+};
+
+// "When to notify" (stored with the switch in localStorage; default "other").
+const DESKTOP_NOTIFY_MODES: Array<{ value: NotifyMode; label: string; hint: string }> = [
+  { value: "other", label: "Other conversations, or when I'm away",
+    hint: "Any conversation not shown here, and the one shown while this page is hidden or the IDE window is not focused." },
+  { value: "always", label: "Always", hint: "Every reply, error and approval, also for the conversation you are watching." },
+  { value: "away", label: "Only when I'm away", hint: "Only while this page is hidden or the IDE window is not focused." },
+];
+
+function DesktopNotificationsControl() {
+  const { desktopNotifier } = useShinyConfig();
+  const [, setRevision] = useState(0);
+  const modeId = useId();
+  useEffect(() => desktopNotifier?.subscribe(() => setRevision((value) => value + 1)), [desktopNotifier]);
+  if (!desktopNotifier) return null;
+  const state = desktopNotifier.state();
+  const checked = desktopNotifier.preference() && state !== "unsupported";
+  const mode = desktopNotifier.mode();
+  const modeHint = DESKTOP_NOTIFY_MODES.find((option) => option.value === mode)?.hint;
+  return (
+    <>
+    <SettingCheck
+      className="aui-desktop-notify"
+      slot="aui_desktop_notify"
+      checked={checked}
+      disabled={state === "unsupported"}
+      onChange={(on) => { void desktopNotifier.setPreference(on); }}
+      label="Desktop notifications"
+      description={<span data-slot="aui_desktop_notify_state" data-state={state}>{DESKTOP_NOTIFY_HINTS[state]}</span>}
+    />
+    <SettingField className="aui-desktop-notify-mode mt-2 pl-5" slot="aui_desktop_notify_mode"
+      label="When to notify" htmlFor={modeId} description={modeHint}>
+      <select
+        id={modeId}
+        value={mode}
+        disabled={!checked}
+        onChange={(event) => desktopNotifier.setMode(event.target.value as NotifyMode)}
+        className={SELECT_CLASS}
+      >
+        {DESKTOP_NOTIFY_MODES.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </SettingField>
+    </>
+  );
+}
+
 // Addin only: which service runs the Claude models.
 export function BackendSelect() {
   const { claudeKiro } = useShinyConfig();
@@ -446,6 +506,8 @@ function DiagnosticsControls() {
   const restartNeeded = diagnosticsLogging && diagnosticsLogging.desired !== diagnosticsLogging.launchEnabled;
   const logStatus = diagnosticsLogging && (
     diagnosticsLogging.saving ? "Saving…" : diagnosticsLogging.saveFailed ? "Setting was not saved." :
+      startup === "busy" ? `Logging is waiting for another addin to finish pruning old logs (${diagnosticsLogging.writerReason ?? "busy"}).` :
+      startup === "failed" && diagnosticsLogging.writerReason ? `Logging stopped or could not start (${diagnosticsLogging.writerReason}). Restart the addin to log again.` :
       startup === "failed" ? "Logging could not start for this browser session." :
       restartNeeded && diagnosticsLogging.environmentOverride === "none" ? `Restart ${diagnosticsLogging.launchKind === "job" ? "Background Job" : "the addin"} to apply this change.` :
       diagnosticsLogging.launchEnabled ? "Logging started for this process." : "Logging was not requested for this process.");
@@ -500,9 +562,10 @@ function PerformancePanelLink({ onOpen }: { onOpen?: () => void }) {
   );
 }
 
-type SectionKey = "permissions" | "model" | "r" | "appearance" | "diagnostics";
+type SectionKey = "permissions" | "model" | "r" | "appearance" | "notifications" | "diagnostics";
 const SECTION_LABELS: Record<SectionKey, string> = {
-  permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance", diagnostics: "Diagnostics",
+  permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance",
+  notifications: "Notifications", diagnostics: "Diagnostics",
 };
 
 export function SidebarSettings() {
@@ -511,6 +574,7 @@ export function SidebarSettings() {
     permissionMode, thinking, composerDensity, assistantTextSize, autoStartCopilotApi,
     showClaudeEditsInRStudio, memoryMonitor, diagnosticsLogging, showPerformanceOrb,
     runROutputReview, defaultPermissionMode, modeVisibility, claudeKiro, runREnabled,
+    desktopNotifier,
   } = config;
   const inspector = useInspector();
   const [open, setOpen] = useState(false);
@@ -526,6 +590,7 @@ export function SidebarSettings() {
   if (thinking || claudeKiro?.state?.backend || autoStartCopilotApi !== undefined) sections.push("model");
   if (runREnabled !== undefined || runROutputReview || showClaudeEditsInRStudio !== undefined) sections.push("r");
   if (composerDensity !== undefined || assistantTextSize !== undefined) sections.push("appearance");
+  if (desktopNotifier) sections.push("notifications");
   if (diagnosticsLogging || showPerformanceOrb !== undefined || inspector?.available.includes("performance")) {
     sections.push("diagnostics");
   }
@@ -558,7 +623,7 @@ export function SidebarSettings() {
       assistantTextSize === undefined && autoStartCopilotApi === undefined &&
       showClaudeEditsInRStudio === undefined && memoryMonitor === undefined &&
       diagnosticsLogging === undefined && showPerformanceOrb === undefined &&
-      runROutputReview === undefined) return null;
+      runROutputReview === undefined && !desktopNotifier) return null;
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus();
@@ -658,6 +723,13 @@ export function SidebarSettings() {
                 <SettingsSection title="Appearance">
                   <ComposerDensityControl />
                   <AssistantTextSizeControl />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("notifications") && (
+              <div data-settings-key="notifications">
+                <SettingsSection title="Notifications">
+                  <DesktopNotificationsControl />
                 </SettingsSection>
               </div>
               )}

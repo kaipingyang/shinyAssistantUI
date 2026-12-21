@@ -3,9 +3,14 @@
 # Before the fix: completion left "/cmd" with no trailing space -> "/cmdarg" (one token)
 # -> never sent. Fix: TrailingSpacePlugin appends a space on the chip's "created"
 # mutation + moves the caret after it.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9895L
+PROJ <- aui_source_root(); PORT <- 9895L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("tests/verify/skill_hint_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/ss.o",stderr="/tmp/ss.e")
 on.exit({try(p$kill(),silent=TRUE);system("rm -f /tmp/ss.*")},add=TRUE); Sys.sleep(10)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/ss.e"),15),sep="\n");quit(status=1)}

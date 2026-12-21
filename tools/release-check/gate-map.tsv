@@ -1,0 +1,265 @@
+# gate-map.tsv: which gates a changed file needs in `release-check.sh <ref> --changed`.
+# Columns: glob <TAB> gates. Globs match the repository path (bash pattern; * also crosses /).
+# gates: space-separated tests/verify/ file names; "-" = nothing beyond the core set
+# (smoke-gates.txt, always run); "ALL" = the full gate set.
+# Every row whose glob matches a changed file adds its gates. A changed file that matches no
+# row makes the run a full one, so keep new source files mapped (or covered by a broad row).
+# Built-in rules (select-gates.R, before this table): tests/verify/verify_*.R runs itself;
+# other files under tests/verify/ and examples/ run the gates whose script names their file;
+# a DESCRIPTION change that only touches Version:/Date: runs the version gates.
+#
+# --- no gate: documentation, unit tests, tooling ---------------------------------------
+*.md	-
+docs/*	-
+documents/*	-
+man/*	-
+vignettes/*	-
+_pkgdown.yml	-
+.claude/*	-
+.kiro/*	-
+dependency-snapshots/*	-
+LICENSE	-
+.gitignore	-
+.gitattributes	-
+.Renviron.example	-
+.Rbuildignore	-
+tests/testthat/*	-
+srcjs/*.test.ts	-
+srcjs/*.test.tsx	-
+srcjs/test-setup.ts	-
+srcjs/test-support/*	-
+tools/release-check/*	-
+tools/screenshots/*	-
+tools/bench/*	-
+tools/build-pkgdown.R	-
+tools/js-dependency-snapshot*	-
+tools/protocol*.R	-
+inst/protocol/*	-
+vitest.config.ts	-
+# The compiled bundle is rebuilt from srcjs/: the srcjs/ rows below decide.
+inst/www/shinyAssistantUI.js	-
+inst/www/style.css	-
+inst/www/bundle-stats.html	-
+#
+# --- everything: build, package metadata, core runtime ----------------------------------
+DESCRIPTION	ALL
+NAMESPACE	ALL
+package.json	ALL
+package-lock.json	ALL
+vite.config.mts	ALL
+tsconfig.json	ALL
+inst/htmlwidgets/*	ALL
+src/*	ALL
+R/server.R	ALL
+R/assistantUI.R	ALL
+R/page.R	ALL
+R/addin.R	ALL
+R/addin-ui.R	ALL
+R/handlers.R	ALL
+R/claude-backend.R	ALL
+R/backend-adapter.R	ALL
+R/backend-adapter-claude.R	ALL
+R/addin-backend-adapter.R	ALL
+R/handler-contract.R	ALL
+R/storage-layout.R	ALL
+R/shinyAssistantUI-package.R	ALL
+R/run-scheduler.R	ALL
+R/async-worker.R	ALL
+R/addin-shiny-loop.R	ALL
+R/addin-ide-ipc.R	ALL
+srcjs/index.tsx	ALL
+srcjs/AssistantUI.tsx	ALL
+srcjs/runtime.ts	ALL
+srcjs/bridge.ts	ALL
+srcjs/helpers.ts	ALL
+srcjs/globals.css	ALL
+srcjs/lexical.css	ALL
+srcjs/shiny-config-context.tsx	ALL
+srcjs/shiny-events.ts	ALL
+srcjs/lib/*	ALL
+srcjs/hooks/*	ALL
+srcjs/components/ui/*	ALL
+srcjs/components/assistant-ui/virtualized-messages.tsx	ALL
+srcjs/components/assistant-ui/message-window.ts	ALL
+srcjs/components/assistant-ui/tool-fallback.tsx	ALL
+srcjs/tool-ui/tool-card-frame.tsx	ALL
+srcjs/tool-ui/registry.tsx	ALL
+srcjs/message-repository.ts	ALL
+srcjs/error-boundary.tsx	ALL
+#
+# --- central UI files: the gates for their own features (the core set covers the basics). ---
+# They change with most UI work; mapping them to ALL would make --changed a full run nearly
+# every time. runtime.ts, bridge.ts and the bundle entry stay ALL.
+srcjs/components/assistant-ui/thread.tsx	verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
+srcjs/components/assistant-ui/composer-input.tsx	verify_slash_submit.R verify_composer_density.R verify_composer_flat.R verify_attach_dnd_paste.R verify_queue.R verify_workspace_at.R verify_inline_hint.R verify_skill_hint.R verify_cancel_edit.R verify_typing_lag_synthetic_history.R verify_desktop_notify.R
+srcjs/components/assistant-ui/markdown-text.tsx	verify_markdown.R verify_latex.R verify_front_matter.R verify_write_markdown.R verify_sources_image.R verify_file_reference_confirmation.R verify_theme.R
+#
+# --- R: addin ----------------------------------------------------------------------------
+R/a2ui.R	verify_a2ui.R
+R/acp-client.R	verify_kiro_addin.R verify_backend_stream_latency.R verify_kiro_cli_version.R verify_kiro_onboarding.R verify_inspector_mcp_kiro.R
+R/addin-ask-form.R	verify_ask_form.R
+R/addin-claude-kiro.R	verify_claude_kiro_notice.R verify_kiro_onboarding.R
+R/addin-context.R	verify_addin.R verify_file_reference_confirmation.R verify_openfile_cwd_prefix.R verify_openfile_reveal.R verify_project_tab.R verify_working_dir.R verify_working_dir_native.R
+R/addin-copilot.R	verify_addin_runtime_refresh.R verify_cpu_pressure.R
+R/addin-diagnostics-settings.R	verify_diagnostics.R verify_memory_breakdown.R verify_performance_observability.R verify_settings_ux.R
+R/addin-instance.R	verify_instance_remote_host.R verify_background_job_lifecycle.R verify_viewer_restore.R verify_addin_quit.R
+R/addin-job-watchdog.R	verify_viewer_restore.R verify_whitescreen_watch.R
+R/addin-kiro.R	verify_claude_kiro_notice.R verify_kiro_addin.R verify_kiro_onboarding.R verify_kiro_cli_version.R verify_inspector_mcp_kiro.R
+R/addin-memory-monitor.R	verify_diagnostics.R verify_memory_breakdown.R verify_performance_observability.R verify_cpu_pressure.R
+R/addin-network-watch.R	verify_network_watch.R verify_whitescreen_watch.R
+R/addin-package-watch.R	verify_package_reinstall.R
+R/addin-quit.R	verify_addin_quit.R
+R/addin-r-console.R	verify_background_job_lifecycle.R verify_plugin_acceptance.R verify_run_r_review.R
+R/addin-run-r-review.R	verify_ask_form.R verify_run_r_review.R
+R/addin-settings.R	verify_memory_guard_browser.R verify_no_duplicate_threads.R verify_storage_migration.R verify_settings_ux.R verify_desktop_notify.R
+R/addin-version.R	verify_boot_and_version.R
+R/addin-viewer-restore.R	verify_boot_and_version.R verify_network_watch.R verify_viewer_restore.R verify_whitescreen_watch.R
+R/addin-viewer-zoom.R	verify_viewer_zoom_sync.R
+R/addin-workspace-mode.R	verify_claude_workspace.R verify_workspace_at.R
+R/addin-workspace.R	verify_git_branch_idle_lazy.R verify_workspace_at.R verify_claude_workspace.R verify_main_loop_nonblocking.R
+R/backend-adapter-kiro.R	verify_kiro_addin.R verify_kiro_onboarding.R verify_kiro_cli_version.R verify_inspector_mcp_kiro.R verify_claude_kiro_notice.R
+R/claude-context-view.R	verify_inspector_context.R verify_inspector_mcp.R
+R/claude-mcp-status.R	verify_inspector_context.R verify_inspector_mcp.R
+R/cli-idle-unattended.R	verify_idle_cli_reclaim.R
+R/cli-idle-viewing.R	verify_idle_cli_reclaim.R verify_main_loop_nonblocking.R
+R/codeagent-worker.R	verify_codeagent_remote.R verify_codeagent_remote_browser.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_backend_handlers.R
+R/diagnostics.R	verify_diagnostics.R verify_foreground_pump.R verify_handler_performance.R verify_performance_observability.R verify_sdk_memory_compare_contract.R verify_network_watch.R verify_whitescreen_watch.R
+R/diagnostics-isolated.R	verify_diagnostics.R verify_performance_observability.R
+R/zz-diagnostics-export.R	verify_diagnostics.R
+R/zz-diagnostics-storage.R	verify_diagnostics.R verify_storage_migration.R
+R/dir-list.R	verify_project_tab.R verify_file_preview.R
+R/ellmer_store.R	verify_backend_handlers.R
+R/file-download.R	verify_preview_width_download.R verify_file_preview.R
+R/file-preview.R	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_front_matter.R verify_tool_card_fixes.R
+R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_reveal.R verify_project_tab.R
+R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
+R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
+R/handler-kiro.R	verify_backend_stream_latency.R verify_kiro_addin.R verify_inspector_mcp_kiro.R
+R/history-pager.R	verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R
+R/kiro-api-key.R	verify_kiro_onboarding.R verify_claude_kiro_notice.R
+R/kiro-cli-version.R	verify_kiro_cli_version.R verify_kiro_onboarding.R
+R/kiro-mcp-status.R	verify_inspector_mcp_kiro.R
+R/kiro-session-files.R	verify_kiro_addin.R
+R/lazy-tool-results.R	verify_lazy_tool_ui.R verify_lazy_tool_args.R verify_large_history_sync.R
+R/memory-guard.R	verify_cpu_pressure.R verify_diagnostics.R verify_memory_breakdown.R verify_memory_guard_browser.R verify_performance_observability.R verify_main_loop_nonblocking.R
+R/native-secure.R	verify_codeagent_shield.R verify_codeagent_isolation.R
+R/plot-image.R	verify_sources_image.R verify_image_only.R
+R/project-tree.R	verify_project_tab.R verify_file_list_perf.R
+R/session-aliases.R	verify_no_duplicate_threads.R verify_session_load.R verify_delete_archive.R
+R/session-list-cache.R	verify_no_duplicate_threads.R verify_session_load.R verify_history_search.R verify_large_history_sync.R
+R/skills.R	verify_skill_hint.R verify_slash_context_history.R verify_commands_reload.R
+R/stall-recorder.R	verify_main_loop_nonblocking.R verify_whitescreen_watch.R
+R/task-logs.R	verify_bg_task_logs.R verify_background_activity.R verify_inspector_activity_output.R verify_task_progress.R
+R/theme.R	verify_styles.R verify_theme.R verify_theming_tabs.R
+R/tool-view.R	verify_tool_view_annotation.R verify_tool_views.R verify_edit_line_numbers.R
+R/turn-files.R	verify_turn_files.R verify_file_preview.R
+#
+# --- srcjs: feature modules --------------------------------------------------------------
+srcjs/a2ui/*	verify_a2ui.R verify_handler_protocol.R verify_progressive_tool_render.R
+srcjs/generative/*	verify_data_ui.R verify_prompt_form.R
+srcjs/addin-quit-addon.ts	verify_addin_quit.R
+srcjs/components/assistant-ui/quit-addin-button.tsx	verify_addin_quit.R
+srcjs/addin-version-addon.ts	verify_boot_and_version.R
+srcjs/components/assistant-ui/addin-version-line.tsx	verify_boot_and_version.R
+srcjs/boot-screen.ts	verify_boot_and_version.R verify_viewer_restore.R
+srcjs/approval-registry.ts	verify_approval.R verify_approval_dedup.R verify_tool_approval.R verify_bg_subagent_approval.R
+srcjs/artifact-panel.tsx	verify_artifacts.R verify_inspector_artifacts.R
+srcjs/components/assistant-ui/artifacts-tab.tsx	verify_artifacts.R verify_inspector_artifacts.R
+srcjs/ask-question-card.tsx	verify_askquestion.R verify_askquestion_extended.R verify_ask_form.R
+srcjs/tool-ui/ask-user-question-tool.tsx	verify_askquestion.R verify_askquestion_extended.R verify_askuser_card.R
+srcjs/tool-ui/ask-user-question-result.ts	verify_askuser_card.R verify_askquestion.R
+srcjs/tool-views/ask-user-question-args.ts	verify_askquestion.R verify_askquestion_extended.R verify_askuser_card.R
+srcjs/tool-ui/generative-prompt-tool.tsx	verify_prompt_form.R
+srcjs/checklist-reducer.ts	verify_agent_state.R
+srcjs/claude-kiro-addon.ts	verify_claude_kiro_notice.R verify_kiro_onboarding.R
+srcjs/components/assistant-ui/claude-kiro-notice.tsx	verify_claude_kiro_notice.R verify_kiro_onboarding.R
+srcjs/kiro-cli-addon.ts	verify_kiro_cli_version.R verify_kiro_onboarding.R
+srcjs/components/assistant-ui/kiro-cli-notice.tsx	verify_kiro_cli_version.R verify_kiro_onboarding.R
+srcjs/connection-recovery.ts	verify_connection_recovery.R verify_whitescreen_watch.R
+srcjs/components/assistant-ui/connection-lost-banner.tsx	verify_connection_recovery.R verify_whitescreen_watch.R
+srcjs/context-view.ts	verify_inspector_context.R
+srcjs/components/assistant-ui/context-view.tsx	verify_inspector_context.R
+srcjs/components/assistant-ui/context-display.tsx	verify_usage_ring.R verify_token_usage.R verify_inspector_context.R
+srcjs/copilot-service-addon.ts	verify_addin_runtime_refresh.R
+srcjs/csv-preview.ts	verify_file_preview.R verify_file_preview_render.R
+srcjs/desktop-notify.ts	verify_desktop_notify.R
+srcjs/diagnostics.ts	verify_diagnostics.R verify_window_error_observability.R
+srcjs/diagnostics-schema.generated.ts	verify_diagnostics.R
+srcjs/diagnostics-settings-addon.ts	verify_diagnostics.R verify_settings_ux.R
+srcjs/dir-reference.ts	verify_project_tab.R
+srcjs/file-attachment-adapter.ts	verify_attach_dnd_paste.R verify_excel_upload.R verify_pdf_upload.R
+srcjs/image-attachment-adapter.ts	verify_attach_dnd_paste.R verify_image_only.R
+srcjs/components/assistant-ui/attachment.tsx	verify_attach_dnd_paste.R verify_excel_upload.R verify_pdf_upload.R verify_image_only.R
+srcjs/image-fit.ts	verify_sources_image.R verify_image_only.R
+srcjs/file-list.ts	verify_project_tab.R verify_file_list_perf.R
+srcjs/file-menu.ts	verify_project_tab.R
+srcjs/components/assistant-ui/file-context-menu.tsx	verify_project_tab.R
+srcjs/file-open.ts	verify_openfile_reveal.R verify_openfile_cwd_prefix.R verify_file_reference_confirmation.R
+srcjs/file-preview.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
+srcjs/components/assistant-ui/file-preview-ui.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/front-matter-block.tsx	verify_front_matter.R
+srcjs/markdown-front-matter.ts	verify_front_matter.R
+srcjs/file-reference.ts	verify_file_reference_confirmation.R verify_openfile_reveal.R verify_project_tab.R
+srcjs/components/assistant-ui/file.tsx	verify_file_reference_confirmation.R verify_openfile_cwd_prefix.R verify_openfile_reveal.R verify_typing_cpu_profile.R
+srcjs/files-tab-history.ts	verify_project_tab.R
+srcjs/project-tree.ts	verify_project_tab.R verify_file_list_perf.R
+srcjs/components/assistant-ui/project-tab.tsx	verify_project_tab.R verify_file_list_perf.R
+srcjs/footer-height-var.ts	verify_message_spacing.R verify_orb_clearance.R verify_ui_polish.R
+srcjs/inspector.tsx	verify_inspector_activity_output.R verify_inspector_artifacts.R verify_inspector_context.R verify_inspector_drawer.R verify_inspector_mcp_kiro.R verify_inspector_mcp.R verify_drawer_tab_widths.R verify_panel_resize.R
+srcjs/panel-resize.tsx	verify_panel_resize.R verify_drawer_tab_widths.R
+srcjs/interrupted-turn.ts	verify_interrupted_resume.R verify_keep_runs_on_disconnect.R
+srcjs/components/assistant-ui/interrupted-turn-notice.tsx	verify_interrupted_resume.R
+srcjs/lazy-full-text.ts	verify_lazy_tool_ui.R verify_large_history_sync.R
+srcjs/lazy-tool-result.ts	verify_lazy_tool_ui.R verify_lazy_tool_args.R
+srcjs/mcp-status.ts	verify_inspector_mcp.R verify_inspector_mcp_kiro.R
+srcjs/components/assistant-ui/mcp-status.tsx	verify_inspector_mcp.R verify_inspector_mcp_kiro.R
+srcjs/memory-monitor-addon.ts	verify_memory_breakdown.R verify_memory_guard_browser.R verify_performance_observability.R verify_cpu_pressure.R
+srcjs/performance-*	verify_performance_observability.R verify_memory_breakdown.R verify_cpu_pressure.R verify_orb_clearance.R
+srcjs/message-jump.ts	verify_history_jump.R
+srcjs/thread-search.ts	verify_history_search.R verify_history_jump.R
+srcjs/model-options.ts	verify_model_position.R verify_model_switch_ack.R verify_cli_models.R
+srcjs/components/assistant-ui/model-selector.tsx	verify_model_position.R verify_model_switch_ack.R verify_cli_models.R
+srcjs/network-watch.ts	verify_network_watch.R verify_viewer_restore.R verify_whitescreen_watch.R
+srcjs/viewer-restore.ts	verify_viewer_restore.R verify_whitescreen_watch.R
+srcjs/package-watch-addon.ts	verify_package_reinstall.R
+srcjs/components/assistant-ui/package-changed-banner.tsx	verify_package_reinstall.R
+srcjs/run-r-review-addon.ts	verify_run_r_review.R
+srcjs/components/assistant-ui/run-r-review-panel.tsx	verify_run_r_review.R
+srcjs/shiny-tool-fallback.tsx	verify_tool_views.R verify_server_tool.R verify_html_sandbox.R verify_html_lazy_mount.R
+srcjs/shiny-tool-result.tsx	verify_tool_views.R verify_server_tool.R verify_html_sandbox.R verify_html_lazy_mount.R
+srcjs/task-log-view.ts	verify_bg_task_logs.R verify_inspector_activity_output.R
+srcjs/task-monitor.ts	verify_background_activity.R verify_task_progress.R verify_bg_task_logs.R
+srcjs/task-output.ts	verify_inspector_activity_output.R verify_bg_task_logs.R
+srcjs/components/assistant-ui/background-activity.tsx	verify_background_activity.R verify_task_progress.R
+srcjs/turn-files.ts	verify_turn_files.R verify_file_preview.R
+srcjs/turn-segments.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_message_spacing.R
+srcjs/user-bubble.ts	verify_tool_fields_bubbles.R verify_message_spacing.R verify_quote.R
+srcjs/viewer-zoom-addon.ts	verify_viewer_zoom_sync.R
+srcjs/components/assistant-ui/viewer-zoom-button.tsx	verify_viewer_zoom_sync.R
+srcjs/viewport-bottom.ts	verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_toolscroll.R
+srcjs/viewport-roots.ts	verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_scrollspy_cost.R
+srcjs/widget-theme.ts	verify_theme.R verify_ui_polish.R verify_styles.R
+srcjs/workspace-threads.ts	verify_claude_workspace.R verify_workspace_at.R verify_history_search.R
+srcjs/components/assistant-ui/working-dir-bar.tsx	verify_working_dir.R verify_working_dir_native.R
+srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R verify_edit_line_numbers.R
+srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
+srcjs/components/assistant-ui/tool-group.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
+srcjs/components/assistant-ui/tool-run.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R
+srcjs/tool-views/*	verify_tool_views.R verify_tool_view_annotation.R verify_tool_fields_bubbles.R verify_bash_result.R verify_lazy_tool_args.R verify_task_progress.R verify_edit_line_numbers.R
+srcjs/components/assistant-ui/diff-viewer.tsx	verify_edit.R verify_edit_diff_line_numbers.R verify_edit_line_numbers.R
+srcjs/components/assistant-ui/fast-prism-renderer.tsx	verify_markdown.R verify_typing_cpu_profile.R
+srcjs/components/assistant-ui/syntax-highlighter.tsx	verify_markdown.R verify_delete_archive.R
+srcjs/components/assistant-ui/flow-canvas.tsx	verify_data_ui.R
+srcjs/components/assistant-ui/composer-trigger-popover.tsx	verify_slash_context_history.R verify_slash_submit.R verify_workspace_at.R verify_skill_hint.R
+srcjs/components/assistant-ui/current-question.tsx	verify_current_question.R
+srcjs/components/assistant-ui/message-spacing.ts	verify_message_spacing.R verify_reasoning_spacing.R
+srcjs/components/assistant-ui/popover-header.tsx	verify_inspector_drawer.R verify_performance_observability.R
+srcjs/components/assistant-ui/progressive-lines.tsx	verify_progressive_tool_render.R
+srcjs/components/assistant-ui/quote.tsx	verify_quote.R
+srcjs/components/assistant-ui/reasoning.tsx	verify_claude_reasoning_terminal.R verify_reasoning_spacing.R verify_thinking.R
+srcjs/components/assistant-ui/settings-controls.tsx	verify_settings_ux.R verify_assistant_text_settings.R verify_desktop_notify.R
+srcjs/components/assistant-ui/stop-confirm.tsx	verify_stop_confirm.R
+srcjs/components/assistant-ui/thread-list.tsx	verify_no_duplicate_threads.R verify_rename.R verify_delete_archive.R verify_history_search.R
+srcjs/components/assistant-ui/thread-sidebar.tsx	verify_no_duplicate_threads.R verify_delete_archive.R verify_history_search.R
+srcjs/components/assistant-ui/tooltip-icon-button.tsx	verify_ui_polish.R
+srcjs/components/icons/*	-

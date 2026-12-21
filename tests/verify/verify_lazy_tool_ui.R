@@ -1,10 +1,15 @@
 #!/usr/bin/env Rscript
 
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 main <- function() {
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
-  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
-  site_lib <- "/posit_share/site_library_u/4.4.3"
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
+  site_lib <- .libPaths()
   .libPaths(c(home_lib, site_lib, .libPaths()))
   stopifnot(
     requireNamespace("callr", quietly = TRUE),
@@ -276,14 +281,15 @@ main <- function() {
   if (length(c(console_errors, runtime_errors))) {
     cat("PAGE_ERRORS ", paste(c(console_errors, runtime_errors), collapse = " | "), "\n")
   }
+  # 0.5.8.9059: an answered AskUserQuestion card stays open; the user can still close it.
   assert(
-    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'false'", ask_trigger)),
-    "answered AskUserQuestion closes once"
+    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'true'", ask_trigger)),
+    "answered AskUserQuestion stays open"
   )
   ev(sprintf("(%s).click(); true", ask_trigger))
   assert(
-    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'true'", ask_trigger)),
-    "answered AskUserQuestion can be manually reopened"
+    wait_for(sprintf("(%s).getAttribute('aria-expanded') === 'false'", ask_trigger)),
+    "answered AskUserQuestion can be manually closed"
   )
 
   # Restore history and prove its large result is also metadata-only until opened.

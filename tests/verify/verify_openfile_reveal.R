@@ -1,8 +1,13 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
 })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 
@@ -96,8 +101,18 @@ main <- function() {
     "(()=>{const p=JSON.parse(document.getElementById('host_probe').textContent);return ",
     js, "})()"
   )
+  # A confirmed reference shows a hover/focus card (file name, Preview, Open in RStudio;
+  # 0.5.8.9020 NEWS "files touched in a turn"). It is fixed-position and can cover the next
+  # reference, so move the pointer away as a user would; the card must close on its own.
+  dismiss_ref_card <- function() {
+    if (!isTRUE(value("!!document.querySelector('[data-slot=aui_file_ref_card]')"))) return(invisible())
+    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = 2, y = 2)
+    check("file reference card closes when the pointer leaves",
+          wait_for("!document.querySelector('[data-slot=aui_file_ref_card]')", 3))
+  }
   click <- function(selector) {
     target <- quote_js(selector)
+    dismiss_ref_card()
     check(paste("visible target", selector), wait_for(sprintf(
       "!!document.querySelector(%s)", target
     )))
@@ -175,6 +190,10 @@ main <- function() {
   ))))
   check("only R and Rscript expose console actions", isTRUE(value(
     "document.querySelectorAll('#chat [data-run-in-console]').length===2&&[...document.querySelectorAll('#chat .aui-code-header-language')].some(e=>e.textContent==='markdown')"
+  )))
+  # 0.5.8.9043: the tool card's Open button sits in its title row (no separate path row).
+  check("tool path button is in the card's title row", isTRUE(value(
+    "(()=>{const b=document.querySelector(\"#chat [data-open-file='R/server.R']\");return !!b&&!!b.closest('[data-slot=tool-fallback-header-row]')&&!document.querySelector('#chat .aui-tool-file-path')})()"
   )))
   click("#chat [data-open-file='R/server.R']")
   check("tool path reaches current-thread callback", wait_for(probe(

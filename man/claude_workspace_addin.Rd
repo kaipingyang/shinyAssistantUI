@@ -43,8 +43,10 @@ completes. Set \code{FALSE} to defer connecting until the first message.}
 
 \item{models}{Optional character vector of model names/aliases to offer in the Settings
 "Model" selector (e.g. \code{c("sonnet", "opus")}). A "Default" option is always prepended.
-Omit to use the built-in tiers (Default/Haiku/Sonnet/Opus). Switching is a live
-\code{set_model} (no reconnect).}
+Omit to offer the models the Claude CLI reports once it is connected (the built-in
+tiers Default/Haiku/Sonnet/Opus are shown until then, or if the CLI reports none);
+a list given here always wins over the CLI's. Switching is a live \code{set_model}
+(no reconnect).}
 
 \item{options}{Optional \link[ClaudeAgentSDK:ClaudeAgentOptions]{ClaudeAgentSDK::ClaudeAgentOptions} to fully override all defaults.}
 

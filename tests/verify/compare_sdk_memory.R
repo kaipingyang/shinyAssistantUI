@@ -397,6 +397,7 @@ run_sdk_memory_comparison <- function(
     handler_factory = function_hash(shinyAssistantUI::make_claude_handler),
     foreground_pump = function_hash(shinyAssistantUI:::.claude_foreground_pump)
   ), file.path(output, "implementation-fingerprints.rds"))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   run_arm <- function(arm) {
     memory_check_headroom()
@@ -422,7 +423,11 @@ run_sdk_memory_comparison <- function(
       usage_delay_seconds = usage_delay_seconds, post_done_seconds = post_done_seconds
     )), stdout = out, stderr = err, supervise = TRUE,
     user_profile = FALSE, system_profile = FALSE)
-    deadline <- Sys.time() + timeout
+    # OPT-054: boot, browser start and history load get their own bounded budget;
+    # `timeout` is the budget of the measured turn and restarts when it is submitted
+    # (on a busy pod setup alone used up most of events * interval + 45 s).
+    setup_timeout <- as.numeric(Sys.getenv("AUI_MEMORY_SETUP_TIMEOUT", "180"))
+    deadline <- Sys.time() + setup_timeout
     console_errors <- 0L
     network_errors <- 0L
     samples <- list()
@@ -444,6 +449,7 @@ run_sdk_memory_comparison <- function(
     if (arm %in% c("sdk", "handler")) {
       wait_until(function() file.exists(file.path(root, "ready")))
       file.create(file.path(root, "go"))
+      deadline <- Sys.time() + timeout
     } else {
       wait_until(function() any(grepl(
         "Listening on", readLines(err, warn = FALSE), fixed = TRUE
@@ -486,6 +492,7 @@ run_sdk_memory_comparison <- function(
                                      windowsVirtualKeyCode = 13L)
       browser$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter",
                                      windowsVirtualKeyCode = 13L)
+      deadline <- Sys.time() + timeout
     }
     wait_until(function() {
       sample <- memory_proc(subject$get_pid())

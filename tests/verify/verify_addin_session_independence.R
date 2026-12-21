@@ -1,8 +1,12 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 run_addin_session_independence <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
   sdk <- normalizePath(find.package("ClaudeAgentSDK"))
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   stopifnot(
     identical(installed, file.path(home_library, "shinyAssistantUI")),
     identical(sdk, file.path(home_library, "ClaudeAgentSDK")),
@@ -15,6 +19,7 @@ run_addin_session_independence <- function() {
   root <- tempfile("addin-independence-")
   dir.create(root, mode = "0700")
   browser <- app <- NULL
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   cleanup <- make_verification_cleanup(function() browser, function() app)
   on.exit({
@@ -42,7 +47,8 @@ run_addin_session_independence <- function() {
   app <- callr::r_bg(function(project, root, sessions, port, installed, sdk) {
     config <- file.path(root, "claude-config")
     Sys.setenv(
-      HOME = root, CLAUDE_CONFIG_DIR = config, AUI_LONG_TASK_ROOT = root,
+      HOME = root, SHINYASSISTANTUI_HOME = file.path(root, ".shinyassistantui"),
+      CLAUDE_CONFIG_DIR = config, AUI_LONG_TASK_ROOT = root,
       AUI_LONG_TASK_SECONDS = "5", CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK = "1"
     )
     options(shiny.deepstacktrace = TRUE)
@@ -349,7 +355,9 @@ run_addin_session_independence <- function() {
   print(report)
   saveRDS(report, file.path(output, "independence-report.rds"))
   if (length(errors)) saveRDS(errors, file.path(output, "browser-errors.rds"))
-  diagnostics_dir <- file.path(root, ".claude_addin", "diagnostics")
+  # The app's HOME is `root`; resolve the diagnostics folder through the same
+  # storage layout the addin uses (new ~/.shinyassistantui, not ~/.claude_addin).
+  diagnostics_dir <- shinyAssistantUI:::.aui_storage_path("diagnostics", home = root)
   diagnostics_files <- list.files(
     diagnostics_dir, pattern = "^diag-v1-.*\\.jsonl$", full.names = TRUE
   )

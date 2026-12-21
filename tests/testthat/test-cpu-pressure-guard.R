@@ -242,3 +242,17 @@ test_that("CPU thresholds are normalized", {
   expect_identical(defaults$loop_lag_high_seconds, 1)
   expect_identical(defaults$loop_lag_hold_seconds, 30)
 })
+
+test_that("cpu.max gives the core limit; max means unlimited, bad lines stay unknown", {
+  path <- tempfile("cpu-max-")
+  on.exit(unlink(path), add = TRUE)
+  writeLines("400000 100000", path)
+  expect_identical(.memory_parse_cpu_max(path), list(quota = 4e5, period = 1e5))
+  writeLines("max 100000", path)
+  expect_identical(.memory_parse_cpu_max(path), list(quota = Inf, period = 1e5))
+  for (bad in c("", "max", "abc 100000", "400000 0", "-5 100000")) {
+    writeLines(bad, path)
+    expect_identical(.memory_parse_cpu_max(path), list(quota = NULL, period = NULL), info = bad)
+  }
+  expect_identical(.memory_parse_cpu_max(tempfile("absent-")), list(quota = NULL, period = NULL))
+})

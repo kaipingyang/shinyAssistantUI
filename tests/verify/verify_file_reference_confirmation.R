@@ -1,14 +1,19 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
   library(jsonlite)
 })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".")
-  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   root <- tempfile("confirmed-file-fixture-")
   dir.create(root, mode = "0700")
   root <- normalizePath(root)
@@ -222,8 +227,18 @@ main <- function() {
     }
     checks <<- checks + 1L
   }
+  # A confirmed reference shows a hover/focus card (file name, Preview, Open in RStudio;
+  # 0.5.8.9020 NEWS "files touched in a turn"). It is fixed-position and can cover the next
+  # reference, so move the pointer away as a user would; the card must close on its own.
+  dismiss_ref_card <- function() {
+    if (!isTRUE(value("!!document.querySelector('[data-slot=aui_file_ref_card]')"))) return(invisible())
+    browser$Input$dispatchMouseEvent(type = "mouseMoved", x = 2, y = 2)
+    check("file reference card closes when the pointer leaves",
+          wait_js("!document.querySelector('[data-slot=aui_file_ref_card]')", 3))
+  }
   click <- function(selector) {
     stopifnot(wait_js(paste0("!!document.querySelector(", quoted(selector), ")")))
+    dismiss_ref_card()
     value(paste0("document.querySelector(", quoted(selector), ").scrollIntoView({block:'center',behavior:'instant'});true"))
     Sys.sleep(0.1)
     point <- value(paste0(

@@ -1,12 +1,15 @@
+import type { DesktopNotifier } from "./desktop-notify";
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
+import type { TaskOutputClient } from "./task-output";
+import type { AgentLogFile, TurnFilesStore } from "./turn-files";
 import type { IdeContextMeta, WorkspaceMentionItem } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
 import type { ClaudeKiroAction, ClaudeKiroState } from "./claude-kiro-addon";
 import type { KiroCliView } from "./kiro-cli-addon";
 import type { RunRReviewBridge } from "./run-r-review-addon";
 import type { McpApi } from "./mcp-status";
-import type { ContextViewApi } from "./context-view";
+import type { ContextViewApi, UsagePoint } from "./context-view";
 import type {
   MemoryGuardState,
   MemoryMonitorFrame,
@@ -67,6 +70,8 @@ export interface WorkspaceMentionState {
   query: string;
   items: WorkspaceMentionItem[];
   loading: boolean;
+  /** 0.5.8.9042: the file index is still being built; results follow. */
+  indexing?: boolean;
 }
 
 export interface ShinyConfigCtx {
@@ -88,7 +93,15 @@ export interface ShinyConfigCtx {
   onRename: (threadId: string, title: string) => void;
   onInvokeAction: (item: ShinyActionItem) => void;
   onOpenFile?: (path: string, line?: number) => void | Promise<boolean>;
+  /** 0.5.8.9041: show a file in the IDE's Files pane (offered for images). */
+  onRevealFile?: (path: string) => void;
   fileReferences?: FileReferenceView;
+  /** 0.5.8.9046: R confirms folder candidates too (config dir_reference). */
+  dirReferences?: boolean;
+  /** 0.5.8.9046: open the Project tab unfolded at a project-relative folder ("" = root). */
+  onShowProjectDir?: (projectPath: string) => void;
+  /** 0.5.8.9020: command-change checks and background agents' file edits per Agent call. */
+  turnFiles?: { store: TurnFilesStore; agentFiles: Record<string, AgentLogFile[]> };
   /** Current ExternalStore thread owner for thread-scoped UI registries. */
   currentThreadId?: string;
   /** Dispatch a validated A2UI action bound to its owning thread and marker. */
@@ -122,12 +135,24 @@ export interface ShinyConfigCtx {
   historyIndexing?: boolean;
   /** Plan 193: the initial history request outlived its wait; offer Retry. */
   historyStalled?: boolean;
+  /** 0.5.8.9042: R could not read the history (shown with Retry). */
+  historyReadFailed?: boolean;
   retryHistory?: () => void;
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
+  /** 0.5.8.9036: the older page outlived its wait, or R could not read it ("stale", "index-failed", "index-timeout"). */
+  historyOlderStalled?: boolean;
+  historyOlderError?: string;
+  retryOlderHistory?: () => void;
   // ── ClaudeAgentSDK 能力对齐 ──
-  usage?: { costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number };
+  usage?: {
+    costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;
+    /** 0.5.8.9021: split of `tokens` (absent from older backends) and arrival time. */
+    inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; receivedAt?: number;
+  };
+  /** 0.5.8.9021: per-turn usage points of the current thread (newest last, bounded). */
+  usageHistory?: UsagePoint[];
   /** Plan 36: per-thread agent state pushed from R via on_state(). */
   agentState?: unknown;
   /** Plan 34: enable KaTeX math rendering (opt-in). */
@@ -166,7 +191,8 @@ export interface ShinyConfigCtx {
     launchEnabled: boolean;
     environmentOverride: "none" | "on" | "off";
     launchKind: "job" | "foreground";
-    writerStartup: "pending" | "started" | "off" | "failed";
+    writerStartup: "pending" | "started" | "off" | "failed" | "busy";
+    writerReason?: string;
     saving: boolean;
     saveFailed: boolean;
     category?: DiagnosticsSettingsCategory;
@@ -192,6 +218,8 @@ export interface ShinyConfigCtx {
   stopTask?: (taskId: string) => void;
   /** Plan 191: background agents/shells for the activity bar (tree + recent). */
   backgroundActivity?: (now: number) => BackgroundActivity;
+  /** LOCAL-018: background shell output tails (Claude handlers only). */
+  taskOutput?: { client: TaskOutputClient; threadId: string };
   /** Plan 191: restored history stopped mid-turn; resumed only after the user agrees. */
   interruptedTurn?: InterruptedTurn | null;
   resumeInterruptedTurn?: () => void;
@@ -242,6 +270,8 @@ export interface ShinyConfigCtx {
   lazyFullText?: LazyFullTextClient;
   /** CSS length capping chat content width; undefined = full width (default). */
   threadMaxWidth?: string;
+  /** Plan 214 (addin only): desktop notifications; undefined = not offered. */
+  desktopNotifier?: DesktopNotifier;
 }
 
 export const ShinyConfigContext = createContext<ShinyConfigCtx>({

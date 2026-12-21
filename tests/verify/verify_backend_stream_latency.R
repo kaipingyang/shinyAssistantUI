@@ -16,7 +16,12 @@
 #   node .kiro/skills/shinyassistantui-verify/scripts/run-verification-bounded.mjs \
 #     browser --files tests/verify/verify_backend_stream_latency.R --timeout 300
 # No network, no model, no user configuration: each app runs with a temporary HOME.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 
@@ -183,7 +188,7 @@ run_backend <- function(backend) {
 main <- function() {
   stopifnot(identical(
     normalizePath(find.package("shinyAssistantUI")),
-    file.path(Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
+    file.path(Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]), "shinyAssistantUI")
   ))
   which <- Sys.getenv("AUI_LATENCY_BACKEND", "all")
   backends <- if (identical(which, "all")) c("claude", "kiro") else which

@@ -177,3 +177,124 @@ describe("a page destroyed by a cleared Viewer", () => {
     expect(m).toEqual({ pings: 0, rttP50Ms: 0, rttMaxMs: 0, lastOkAgoMs: 0, offlineCount: 0, delayMs: 3_000, replay: "previous_page" });
   });
 });
+
+describe("Job responsiveness from the heartbeat (0.5.8.9039)", () => {
+  function timed() {
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const storage = new MemoryStorage();
+    const clock = { t: 1_000_000 };
+    const now = () => clock.t;
+    const rows: Array<{ event: string; metrics: Record<string, number | string> }> = [];
+    const pings: Array<Record<string, number>> = [];
+    const states: boolean[] = [];
+    const page = { hidden: false };
+    const log = createNetworkLog({ storage, key: KEY, pageId: "page-a", now });
+    const watch = createNetworkWatch({
+      log, now, heartbeatMs: 5_000, record: () => (event, metrics) => rows.push({ event, metrics }),
+      sendPing: (p) => pings.push(p),
+      onResponsive: (ok) => states.push(ok),
+      setTimer: (fn, ms) => { timers.push({ at: clock.t + ms, fn }); },
+      isHidden: () => page.hidden,
+    });
+    const advance = (ms: number) => {
+      clock.t += ms;
+      for (const timer of timers.splice(0).filter((x) => {
+        if (x.at <= clock.t) return true; timers.push(x); return false;
+      })) timer.fn();
+    };
+    return { watch, rows, pings, states, advance, log, page, timers };
+  }
+
+  it("marks the Job not responding when a ping has no pong within 5 s, once", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(4_999);
+    expect(h.states).toEqual([]);
+    h.advance(1);
+    expect(h.states).toEqual([false]);
+    h.watch.tick();
+    h.advance(5_000);
+    expect(h.states).toEqual([false]);
+    const kinds = h.rows.filter((r) => r.event === "network_event").map((r) => r.metrics.kind);
+    expect(kinds).toContain("not_responding");
+  });
+
+  it("reports the Job back with how long it was silent when a pong arrives", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(5_000);
+    h.advance(7_000);
+    h.watch.onPong({ seq: h.pings[0].seq });
+    expect(h.states).toEqual([false, true]);
+    h.watch.flush();
+    const back = h.rows.find((r) => r.event === "network_event" && r.metrics.kind === "responding");
+    expect(back?.metrics.downMs).toBe(12_000);
+  });
+
+  it("a pong in time keeps it quiet", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();
+    h.advance(300);
+    h.watch.onPong({ seq: h.pings[0].seq });
+    h.advance(10_000);
+    expect(h.states).toEqual([]);
+  });
+
+  // 0.5.8.9045: a hidden page's timers are throttled (down to one wake-up a minute),
+  // so a late pong timer is no sign of a stuck Job.
+  it("a hidden page still pings but never reports the Job not responding", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.page.hidden = true;
+    h.watch.onVisibility(true);
+    for (let i = 0; i < 5; i += 1) { h.watch.tick(); h.advance(60_000); }
+    expect(h.pings.length).toBe(5);
+    expect(h.timers.length).toBe(0);
+    expect(h.states).toEqual([]);
+  });
+
+  it("a pong timer that fires after the page was hidden is ignored", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.watch.tick();                       // visible: the timer starts
+    h.advance(1_000);
+    h.page.hidden = true;
+    h.watch.onVisibility(true);
+    h.advance(55_000);                    // the throttled timer runs late
+    h.page.hidden = false;
+    expect(h.states).toEqual([]);
+    const kinds = h.rows.filter((r) => r.event === "network_event").map((r) => r.metrics.kind);
+    expect(kinds).not.toContain("not_responding");
+  });
+
+  it("showing the page again pings at once, and a Job that does not answer then is reported", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.page.hidden = true;
+    h.watch.onVisibility(true);
+    h.watch.tick();
+    h.advance(60_000);
+    h.page.hidden = false;
+    const before = h.pings.length;
+    h.watch.onVisibility(false);
+    expect(h.pings.length).toBe(before + 1);
+    h.advance(5_000);
+    expect(h.states).toEqual([false]);
+  });
+
+  it("showing the page again with a Job that answers stays quiet", () => {
+    const h = timed();
+    h.watch.onConnected();
+    h.page.hidden = true;
+    h.watch.onVisibility(true);
+    h.page.hidden = false;
+    h.watch.onVisibility(false);
+    h.advance(200);
+    h.watch.onPong({ seq: h.pings[h.pings.length - 1].seq });
+    h.advance(10_000);
+    expect(h.states).toEqual([]);
+  });
+});

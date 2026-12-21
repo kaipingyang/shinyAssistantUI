@@ -3,9 +3,14 @@
 #       ③ 点 Approve → 工具执行(结果 42 + data-approval-result=approved);
 #       ④ 再次触发 → 点 Deny → data-approval-result=denied(deny 路径生效);
 #       ⑤ 全程 0 console error。真 LLM via :4141。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9865L
+PROJ <- aui_source_root(); PORT <- 9865L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));
       shiny::runApp("examples/27_codeagent_backend.R",host="127.0.0.1",port=port,launch.browser=FALSE)},
       args=list(proj=PROJ,port=PORT),stdout="/tmp/caap.o",stderr="/tmp/caap.e")

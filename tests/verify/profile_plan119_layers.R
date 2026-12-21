@@ -5,8 +5,13 @@
 #   AUI_PROFILE_LAYER=transport AUI_PROFILE_PASS=pss Rscript tests/verify/profile_plan119_layers.R
 #   AUI_PROFILE_LAYER=browser-full AUI_PROFILE_ARM=true AUI_PROFILE_PASS=alloc Rscript tests/verify/profile_plan119_layers.R
 
+# Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 `%||%` <- function(x, y) if (is.null(x) || !length(x)) y else x
-PROJECT <- "<shared>/shinyAssistantUI"
+PROJECT <- aui_source_root()
 OUT_DIR <- Sys.getenv("AUI_PROFILE_OUT_DIR", "/tmp/aui-plan119-profile")
 SCRIPT <- normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]), mustWork = TRUE)
 LAYERS <- c("transport", "handler", "production-handler", "shiny-discard", "browser-full")

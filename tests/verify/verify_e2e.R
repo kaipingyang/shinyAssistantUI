@@ -1,4 +1,8 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(chromote)
   library(callr)
@@ -6,12 +10,13 @@ suppressPackageStartupMessages({
 })
 
 main <- function() {
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
   # The Home library by default, or the temporary library R_LIBS points at.
   lib <- strsplit(Sys.getenv("R_LIBS", ""), ":", fixed = TRUE)[[1]][1]
-  if (is.na(lib) || !nzchar(lib)) lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  if (is.na(lib) || !nzchar(lib)) lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   home <- normalizePath(file.path(lib, "shinyAssistantUI"))
   stopifnot(
     identical(normalizePath(find.package("shinyAssistantUI")), home),
@@ -127,7 +132,7 @@ main <- function() {
     "JSON.stringify([...document.querySelectorAll('[data-tool-depth]')].map(e=>Number(e.dataset.toolDepth)))===JSON.stringify([0,1,1,2])"
   )))
   check("nested cards have increasing visual indentation", isTRUE(value(
-    "(()=>{const rows=[...document.querySelectorAll('[data-tool-depth]')];return parseFloat(getComputedStyle(rows[1]).marginInlineStart)>0&&parseFloat(getComputedStyle(rows[3]).marginInlineStart)>parseFloat(getComputedStyle(rows[1]).marginInlineStart)})()"
+    "(()=>{const rows=[...document.querySelectorAll('[data-tool-depth]')];return parseFloat(getComputedStyle(rows[1]).paddingInlineStart)>0&&parseFloat(getComputedStyle(rows[3]).paddingInlineStart)>parseFloat(getComputedStyle(rows[1]).paddingInlineStart)})()"
   )))
   value("document.querySelectorAll('[data-slot=tool-fallback-trigger][aria-expanded=false]').forEach(e=>e.click());true")
   check("synthetic tool results are readable", wait_for(

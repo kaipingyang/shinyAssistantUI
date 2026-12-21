@@ -1,9 +1,14 @@
 #!/usr/bin/env Rscript
 # 用 CDP Performance 指标区分成本到底在「样式重算」还是「布局」。
 # RecalcStyleCount/Duration vs LayoutCount/Duration,敲字前后取差值。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 PORT <- as.integer(Sys.getenv("PERFMETRIC_PORT", "9370"))
 CSS  <- Sys.getenv("PERFMETRIC_CSS", "")
 

@@ -1,5 +1,7 @@
 test_that(".addin_git_branch reports a symbolic branch and detached commit", {
   skip_if(Sys.which("git") == "", "git is required")
+  # 0.5.8.9048: lookups are asynchronous past git_wait_secs; give git time here.
+  withr::local_options(shinyAssistantUI.git_wait_secs = 10)
   project <- tempfile("branch project [safe] ")
   dir.create(project)
   system2("git", c("-C", shQuote(project), "init", "-q"))

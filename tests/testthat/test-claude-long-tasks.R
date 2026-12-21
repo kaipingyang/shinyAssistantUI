@@ -730,7 +730,9 @@ test_that("an idle Assistant already present in the foreground baseline is still
   expect_true(f$wait(function() f$state$done == 1L))
   expect_true(f$wait(function() length(f$state$histories) > 0L, timeout = 0.75))
   if (length(f$state$histories)) {
-    expect_identical(f$state$histories[[1L]], f$state$transcript)
+    # The idle turn is still open (no Result yet): its last row is marked running.
+    expect_identical(f$state$histories[[1L]],
+                     shinyAssistantUI:::.mark_last_still_running(f$state$transcript))
   }
 })
 
@@ -941,4 +943,141 @@ test_that("history handoff does not stamp new-owner background output with the o
   )
   expect_true(f$wait(function() is.function(f$state$decision)))
   expect_length(f$state$denied, 0L)
+})
+
+# 0.5.8.9031: a background turn the CLI runs after a task notification first
+# writes a thinking-only assistant row, then metadata rows. None of them change
+# the converted snapshot, so a preview that waits for a change never settles.
+idle_sync_fixture <- function(.env = parent.frame()) {
+  f <- long_handler_fixture(.env = .env)
+  f$state$summaries <- list()
+  f$callbacks$on_diagnostics <- function(event, metrics = NULL, ...) {
+    if (identical(event, "history_reconciliation_summary")) {
+      f$state$summaries <- c(f$state$summaries, list(metrics))
+    }
+    invisible(NULL)
+  }
+  f$start <- function(message = "synthetic", ...) {
+    do.call(f$handler, c(list(message = message), utils::modifyList(f$callbacks, list(...))))
+  }
+  f$thinking <- function(uuid) long_task_message(
+    "AssistantMessage", uuid = uuid, session_id = "synthetic-long",
+    content = list(list(type = "thinking", thinking = "internal"))
+  )
+  f$visible <- function(uuid, text) long_task_message(
+    "AssistantMessage", uuid = uuid, session_id = "synthetic-long",
+    content = list(list(type = "text", text = text))
+  )
+  f$row <- function(uuid, text) list(
+    id = paste0("h-", uuid), role = "assistant",
+    content = list(list(type = "text", text = text))
+  )
+  f$sleep <- function(seconds) f$wait(function() FALSE, timeout = seconds)
+  f
+}
+
+test_that("a thinking-only idle assistant row does not start a history preview", {
+  f <- idle_sync_fixture()
+  f$state$queue <- list(f$result())
+  f$start()
+  expect_true(f$wait(function() f$state$done == 1L))
+  reads <- f$state$history_reads
+  f$state$queue <- list(f$thinking("bg-thinking"))
+  f$sleep(0.6)
+  expect_identical(f$state$history_reads, reads)
+  expect_length(f$state$summaries, 0L)
+  f$state$transcript <- list(f$row("bg-visible", "Background answer"))
+  f$state$queue <- list(f$visible("bg-visible", "Background answer"))
+  expect_true(f$wait(function() length(f$state$histories) > 0L, timeout = 1.5))
+  # The idle turn is still open (no Result yet): its last row is marked running.
+  expect_identical(f$state$histories[[1L]],
+                   shinyAssistantUI:::.mark_last_still_running(f$state$transcript))
+  statuses <- vapply(f$state$statuses, function(status) {
+    paste(unlist(status), collapse = " ")
+  }, character(1))
+  expect_false(any(grepl("Synchronizing completed", statuses, fixed = TRUE)))
+})
+
+test_that("an idle turn of only thinking and metadata rows settles without waiting", {
+  f <- idle_sync_fixture()
+  f$state$queue <- list(f$result())
+  f$start()
+  expect_true(f$wait(function() f$state$done == 1L))
+  f$state$queue <- list(
+    f$thinking("bg-thinking"),
+    long_task_message("SystemMessage", subtype = "api_request", session_id = "synthetic-long"),
+    f$result()
+  )
+  expect_true(f$wait(function() length(f$state$summaries) > 0L, timeout = 1.5))
+  expect_identical(f$state$summaries[[1L]]$outcome, "success")
+  expect_lt(f$state$summaries[[1L]]$durationUs, 1.5e6)
+})
+
+test_that("an idle preview still in its turn reports background work, not a completed sync", {
+  h <- long_task_harness()
+  statuses <- character()
+  reconciler <- .new_claude_transcript_reconciler(
+    read_snapshot = function(...) list(),
+    publish = function(...) invisible(NULL),
+    schedule = h$schedule, now = function() h$state$clock,
+    on_deferred = function(thread_id, after_run_id, status, reason = NULL) {
+      statuses <<- c(statuses, status)
+    }
+  )
+  reconciler$reconcile(
+    "thread", "session", "/synthetic", "run", must_advance = TRUE,
+    observed_message_id = "h-never", pending_status = "working"
+  )
+  for (step in seq(0.1, 2.5, by = 0.1)) h$tick(step)
+  expect_true("working" %in% statuses)
+  expect_false("pending" %in% statuses)
+  reconciler$invalidate()
+})
+
+test_that("unchanged cached snapshots are fingerprinted once per reconcile job", {
+  h <- long_task_harness()
+  snapshot <- list(list(id = "h-a", role = "assistant", content = "a"))
+  hashes <- 0L
+  real <- .claude_transcript_fingerprint
+  local_mocked_bindings(.claude_transcript_fingerprint = function(value) {
+    hashes <<- hashes + 1L
+    real(value)
+  })
+  reconciler <- .new_claude_transcript_reconciler(
+    read_snapshot = function(...) snapshot,
+    publish = function(...) invisible(NULL),
+    schedule = h$schedule, now = function() h$state$clock
+  )
+  reconciler$reconcile(
+    "thread", "session", "/synthetic", "run", must_advance = TRUE,
+    observed_message_id = "h-missing"
+  )
+  for (step in seq(0.1, 1.5, by = 0.1)) h$tick(step)
+  # One hash for the empty initial state, one for the cached snapshot.
+  expect_identical(hashes, 2L)
+  reconciler$invalidate()
+})
+
+test_that("an interrupted foreground turn reconciles without requiring a change", {
+  f <- idle_sync_fixture()
+  f$state$queue <- list(f$result())
+  f$start()
+  expect_true(f$wait(function() f$state$done == 1L))
+  f$state$transcript <- list(f$row("bg-visible", "Background answer"))
+  f$state$queue <- list(f$visible("bg-visible", "Background answer"), f$result())
+  expect_true(f$wait(function() length(f$state$histories) > 0L, timeout = 1.5))
+  expect_true(f$wait(function() length(f$state$summaries) >= 2L, timeout = 1.5))
+  f$sleep(0.3)
+  summaries <- length(f$state$summaries)
+  cancelled <- FALSE
+  f$state$queue <- list(f$visible("fg-partial", "Partial"))
+  f$start(run_id = "run-interrupted", is_cancelled = function() cancelled)
+  f$sleep(0.2)
+  cancelled <- TRUE
+  f$state$queue <- list(f$result())
+  expect_true(f$wait(function() f$state$done + length(f$state$errors) == 2L, timeout = 1.5))
+  expect_true(f$wait(function() length(f$state$summaries) > summaries, timeout = 1.5))
+  latest <- f$state$summaries[[length(f$state$summaries)]]
+  expect_identical(latest$outcome, "success")
+  expect_lt(latest$durationUs, 1.5e6)
 })

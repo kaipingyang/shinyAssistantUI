@@ -134,4 +134,54 @@ describe("file reference confirmation", () => {
     expect(client.getSnapshot(next, "new.R")).toBeNull();
     client.clear();
   });
+
+  it("keeps folder confirmations apart from files (0.5.8.9046)", () => {
+    vi.useFakeTimers();
+    const send = vi.fn<(request: FileReferenceRequest) => void>();
+    const client = createFileReferenceClient(send);
+    const listener = vi.fn();
+    client.subscribe(scope, "R/", listener);
+    client.subscribe(scope, "~/out/", () => {});
+    client.subscribe(scope, "app.R", () => {});
+    vi.advanceTimersByTime(30);
+    const request = send.mock.calls[0][0];
+    expect(request.paths).toEqual(["R/", "~/out/", "app.R"]);
+    client.accept({ version: 1, requestId: request.requestId, threadId: scope.threadId, files: [
+      { path: "R/", resolvedPath: "/project/R", kind: "dir", projectPath: "R" },
+      { path: "~/out/", resolvedPath: "/home/u/out", kind: "dir" },
+      { path: "app.R", resolvedPath: "/project/app.R", kind: "file" },
+    ] });
+    // A folder is never handed to file consumers (editor, preview, mentions).
+    expect(client.getSnapshot(scope, "R/")).toBeNull();
+    expect(client.getDirSnapshot(scope, "R/")).toEqual({ path: "/project/R", projectPath: "R" });
+    const first = client.getDirSnapshot(scope, "R/");
+    expect(client.getDirSnapshot(scope, "R/")).toBe(first);
+    expect(client.getDirSnapshot(scope, "~/out/")).toEqual({ path: "/home/u/out" });
+    expect(client.getSnapshot(scope, "app.R")).toBe("/project/app.R");
+    expect(client.getDirSnapshot(scope, "app.R")).toBeNull();
+    expect(listener).toHaveBeenCalledOnce();
+    client.clear();
+  });
+
+  it("rejects a reply with an unknown kind or a bad project path", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const send = vi.fn<(request: FileReferenceRequest) => void>();
+    const client = createFileReferenceClient(send);
+    client.subscribe(scope, "R/", () => {});
+    vi.advanceTimersByTime(30);
+    let request = send.mock.calls[0][0];
+    client.accept({ version: 1, requestId: request.requestId, threadId: scope.threadId,
+      files: [{ path: "R/", resolvedPath: "/project/R", kind: "socket" }] });
+    expect(client.getDirSnapshot(scope, "R/")).toBeNull();
+    client.invalidate();
+    vi.advanceTimersByTime(30);
+    request = send.mock.calls[1][0];
+    client.accept({ version: 1, requestId: request.requestId, threadId: scope.threadId,
+      files: [{ path: "R/", resolvedPath: "/project/R", kind: "dir", projectPath: "../x" }] });
+    expect(client.getDirSnapshot(scope, "R/")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+    client.clear();
+  });
 });

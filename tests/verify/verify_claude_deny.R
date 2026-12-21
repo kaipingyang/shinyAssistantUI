@@ -1,5 +1,10 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
-project <- "<shared>/shinyAssistantUI"; port <- 9477L
+project <- aui_source_root(); port <- 9477L
 unlink(c("/tmp/aui-dny.out","/tmp/aui-dny.err","/tmp/deny_probe.txt"))
 fail<-character(); chk<-function(n,c,d=""){ok<-isTRUE(c);cat(sprintf("[%s] %-54s %s\n",if(ok)"PASS"else"FAIL",n,d));if(!ok)fail<<-c(fail,n)}
 app<-callr::r_bg(function(project,port){setwd(project);Sys.setenv(AUI_PORT=port);suppressPackageStartupMessages(library(shiny));shiny::runApp("tests/verify/claude_deny_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(project=project,port=port),stdout="/tmp/aui-dny.out",stderr="/tmp/aui-dny.err")

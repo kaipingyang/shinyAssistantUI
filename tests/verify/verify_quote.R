@@ -2,9 +2,14 @@
 # ComposerQuotePreview shows the quote -> type follow-up + send -> R receives the quote and
 # .prepend_quote injects it as a markdown blockquote before the message. Echo fixture
 # (handler replies GOT[<message>]) so the final reply reveals the injected "> <quote>".
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9931L
+PROJ <- aui_source_root(); PORT <- 9931L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("tests/verify/attach_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/vq.o",stderr="/tmp/vq.e")
 on.exit({try(p$kill(),silent=TRUE);system("rm -f /tmp/vq.*")},add=TRUE); Sys.sleep(10)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/vq.e"),15),sep="\n");quit(status=1)}

@@ -1,3 +1,7 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -6,9 +10,10 @@ suppressPackageStartupMessages({
 
 verify_memory_breakdown <- function() {
   project <- normalizePath(".")
-  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   expected <- file.path(home_lib, "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib)), expected))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   source(file.path(project, "tests/verify/window_error_capture.R"), local = TRUE)
   root <- tempfile("aui-memory-breakdown-")
@@ -185,7 +190,9 @@ verify_memory_breakdown <- function() {
   chromote::set_chrome_args(unique(c(
     chromote::default_chrome_args(), "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"
   )))
-  browser <- chromote::ChromoteSession$new(width = 1100, height = 900)
+  browser <- chromote::ChromoteSession$new(width = 1280, height = 900)
+  shots <- Sys.getenv("AUI_SHOTS", "")
+  if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
   phase <- "v4"
   window_errors <- capture_browser_window_errors(browser, function() phase)
   console_errors <- exceptions <- network_errors <- character()
@@ -263,6 +270,38 @@ verify_memory_breakdown <- function() {
     "return r.width>0&&r.height>0&&r.top>=Math.max(0,h.top)&&r.left>=Math.max(0,h.left)",
     "&&r.bottom<=innerHeight&&r.right<=innerWidth})()"
   )
+  # 0.5.8.9014: details live in the inspector drawer tab; the popover is the quick view.
+  drawer_fits <- paste0(
+    "(()=>{const d=document.querySelector('[data-slot=aui_inspector]');",
+    "if(!d||!d.querySelector('[data-slot=aui_performance_drawer]'))return false;const r=d.getBoundingClientRect();",
+    "return r.width>0&&r.height>0&&r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1})()"
+  )
+  no_horizontal_overflow <- paste0(
+    "(()=>{const b=document.querySelector('[data-slot=aui_inspector_body]');",
+    "return !!b&&b.scrollWidth<=b.clientWidth+1})()"
+  )
+  shot <- function(name, selector) {
+    if (!nzchar(shots)) return(invisible(NULL))
+    rect <- value(sprintf(paste0(
+      "(()=>{const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();",
+      "return {x:Math.max(0,r.x),y:Math.max(0,r.y),width:Math.min(r.width,innerWidth),height:Math.min(r.height,innerHeight)}})()"
+    ), as.character(toJSON(selector, auto_unbox = TRUE))))
+    if (is.null(rect)) return(invisible(NULL))
+    shot_data <- browser$Page$captureScreenshot(format = "png", clip = c(rect, list(scale = 1)))
+    writeBin(jsonlite::base64_dec(shot_data$data), file.path(shots, paste0(name, ".png")))
+    cat("SCREENSHOT ", name, ".png\n", sep = "")
+  }
+  open_popover <- function() {
+    if (!isTRUE(value("!!document.querySelector('[data-slot=aui_performance_quick]')")))
+      click("button[aria-label='Performance diagnostics']")
+    wait_js("!!document.querySelector('[data-slot=aui_performance_quick]')", 8)
+  }
+  open_drawer <- function() {
+    if (isTRUE(value("!!document.querySelector('[data-slot=aui_performance_drawer]')"))) return(TRUE)
+    open_popover()
+    click("[data-slot=aui_performance_open_panel]")
+    wait_js("!!document.querySelector('[data-slot=aui_performance_drawer]')", 8)
+  }
   browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
   check("real widget mounts", wait_js("!!document.querySelector('.aui-lexical-input[contenteditable=true]')", 25))
   check("window error listener is active", isTRUE(value("window.__auiWindowErrorProbeReady===true")))
@@ -285,17 +324,40 @@ verify_memory_breakdown <- function() {
   check("real composer receives a live reply after restore", wait_js("document.body.innerText.includes('MEMORY_LIVE_REPLY')"))
   check("closed monitor has not pushed any frames", identical(memory_frames, 0L))
 
-  click("button[aria-label='Performance diagnostics']")
+  check("quick popover opens with three tiles", open_popover() && isTRUE(value(
+    "['memory','cpu','ui'].every(k=>!!document.querySelector('[data-slot=aui_perf_mini_'+k+']'))")))
+  check("quick popover memory tile shows the working set", wait_js(
+    "document.querySelector('[data-slot=aui_perf_mini_memory]')?.textContent.includes('2.00 GiB of 30.00 GiB')"))
+  check("quick popover status is Normal with the circle icon", isTRUE(value(
+    "(()=>{const c=document.querySelector('[data-slot=aui_performance_quick] [data-slot=aui_performance_status]');return c?.dataset.status==='normal'&&c.textContent==='Normal'&&!!c.querySelector('svg[data-shape=circle]')})()")))
+  check("popover fits the viewport", isTRUE(value(panel_fits)))
+  check("popover keeps the details out", isTRUE(value(
+    "!document.querySelector('[data-slot=aui_performance_orb] [data-slot=aui_backend_memory]')")))
+  shot("perf-popover-1280", "[data-slot=aui_performance_orb] [role=status]")
+  check("Open in panel shows the Performance drawer tab", open_drawer())
   check("cache-heavy session estimates 2 GiB rather than raw 28 GiB", wait_until(function() {
     identical(metric("aui_session_working_set"), as.character(2 * 1024^3))
   }))
-  # OPT-007 bumped the default snapshot protocol to v5 (adds an allowlisted cpu block).
-  check("v5 input envelope is exact", isTRUE(value(
-    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===5&&v.sample===null&&Object.keys(v).length===6})()"
+  # 0.5.8.9014: default snapshot protocol v6 (cpu block plus cpu.max core limit).
+  check("v6 input envelope is exact", isTRUE(value(
+    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===6&&v.sample===null&&Object.keys(v).length===6})()"
   )))
-  check("v5 cpu block without cpu data stays honest (Unknown, Unavailable)", isTRUE(value(
-    "document.querySelector('[data-slot=aui_cpu_admission]')?.getAttribute('data-state')==='unknown'&&document.querySelector('[data-slot=aui_loop_lag]')?.textContent==='R event-loop lag Unavailable'"
+  check("cpu block without cpu data stays honest (Unknown, Unavailable, no core scale)", isTRUE(value(
+    "document.querySelector('[data-slot=aui_cpu_admission]')?.getAttribute('data-state')==='unknown'&&document.querySelector('[data-slot=aui_loop_lag]')?.textContent==='Unavailable'&&!document.querySelector('[data-slot=aui_cpu_cores_bar]')"
   )))
+  check("composition bar splits raw total, derived parts labelled", isTRUE(value(paste0(
+    "(()=>{const l=[...document.querySelectorAll('.aui-perf-legend span')].map(e=>e.textContent);",
+    "return l.length===4&&l[1].startsWith('File active (derived)')&&l[3].startsWith('Kernel & other (derived)')})()"))))
+  check("guard bar follows PSS with soft and hard markers", isTRUE(value(paste0(
+    "(()=>{const s=document.querySelector('[data-slot=aui_guard_bar] svg');",
+    "return Number(document.querySelector('[data-slot=aui_guard_bar]').dataset.value)===", 307200 * 1024,
+    "&&/^Plugin PSS 300 MiB; soft limit/.test(s.getAttribute('aria-label'))&&s.querySelectorAll('line').length===2})()"))))
+  check("info notes are focusable with a description", isTRUE(value(paste0(
+    "(()=>{const b=document.querySelector('button[aria-label=\"About raw headroom\"]');b.focus();",
+    "return document.activeElement===b&&/allocation budget/.test(document.getElementById(b.getAttribute('aria-describedby')).textContent)})()"))))
+  check("drawer fits the viewport without horizontal overflow", isTRUE(value(drawer_fits)) &&
+        isTRUE(value(no_horizontal_overflow)))
+  shot("perf-drawer-1280", "[data-slot=aui_inspector]")
   check("raw, file and anonymous metrics are separate",
         identical(metric("aui_session_raw_usage"), as.character(28 * 1024^3)) &&
         identical(metric("aui_session_file"), as.character(26.25 * 1024^3)) &&
@@ -307,7 +369,6 @@ verify_memory_breakdown <- function() {
   check("PSI and genuine zero values render", isTRUE(value(
     "document.querySelector('[data-slot=aui_session_stalls]').textContent.includes('some 0.25%')&&document.querySelector('[data-slot=aui_session_shmem]').textContent.includes('0 B')"
   )))
-  check("panel fits the viewport", isTRUE(value(panel_fits)))
   frozen_frames <- memory_frames
   click("#anon")
   check("anonymous-heavy fixture observed", wait_js("document.getElementById('stage').textContent==='anon'"))
@@ -342,11 +403,36 @@ verify_memory_breakdown <- function() {
   browser$Emulation$setDeviceMetricsOverride(
     width = 420L, height = 360L, deviceScaleFactor = 1, mobile = FALSE
   )
-  check("expanded panel fits a narrow short Viewer", wait_js(panel_fits, 5))
-  value("document.querySelector('[data-slot=aui_session_stalls]').scrollIntoView({block:'nearest'});true")
-  check("pressure rows remain reachable by scrolling", isTRUE(value(
-    "(()=>{const p=document.querySelector('[data-slot=aui_performance_orb] [role=status]'),r=document.querySelector('[data-slot=aui_session_stalls]').getBoundingClientRect();return p.scrollTop>0&&r.top>=0&&r.bottom<=innerHeight})()"
-  )))
+  check("drawer fits a narrow short Viewer without horizontal overflow",
+        wait_js(drawer_fits, 5) && isTRUE(value(no_horizontal_overflow)))
+  check("overview uses two columns when narrow", isTRUE(value(
+    "getComputedStyle(document.querySelector('[data-slot=aui_performance_overview]')).gridTemplateColumns.split(' ').length===2")))
+  value("document.querySelector('[data-slot=aui_inspector] [data-slot=aui_session_stalls]').scrollIntoView({block:'nearest'});true")
+  Sys.sleep(0.2)
+  reach <- paste0(
+    "(()=>{const e=document.querySelector('[data-slot=aui_inspector] [data-slot=aui_session_stalls]');",
+    "let p=e.parentElement;while(p&&!(p.scrollHeight>p.clientHeight+1&&/auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;",
+    "const r=e.getBoundingClientRect();return JSON.stringify({slot:p?.dataset.slot||p?.tagName||null,top:p?p.scrollTop:-1,",
+    "rt:Math.round(r.top),rb:Math.round(r.bottom),h:innerHeight})})()")
+  reach_state <- jsonlite::fromJSON(value(reach))
+  cat("REACH ", value(reach), "\n", sep = "")
+  check("pressure rows remain reachable by scrolling", isTRUE(reach_state$top > 0 &&
+    reach_state$rt >= 0 && reach_state$rb <= reach_state$h))
+  browser$Emulation$setDeviceMetricsOverride(
+    width = 420L, height = 760L, deviceScaleFactor = 1, mobile = FALSE
+  )
+  value("document.querySelector('[data-slot=aui_inspector_body]').scrollTop=0;true")
+  Sys.sleep(0.3)
+  shot("perf-drawer-420", "[data-slot=aui_inspector]")
+  click("[data-slot=aui_inspector_close]")
+  check("drawer closes", wait_js("!document.querySelector('[data-slot=aui_performance_drawer]')", 5))
+  check("quick popover opens in the narrow Viewer", open_popover())
+  check("quick popover fits the narrow Viewer", wait_js(panel_fits, 5))
+  # Received snapshots only: cache, anon and zero have a working set; the cached
+  # refresh repeats a sample (no point) and the missing sample has none to plot.
+  check("memory sparkline plots one point per distinct received sample", identical(value(
+    "document.querySelector('[data-slot=aui_perf_mini_memory] svg.aui-perf-spark')?.getAttribute('data-points')"), "3"))
+  shot("perf-popover-420", "[data-slot=aui_performance_orb] [role=status]")
   click("button[aria-label='Performance diagnostics']")
 
   phase <- "v3"
@@ -355,7 +441,7 @@ verify_memory_breakdown <- function() {
   )
   browser$Page$navigate(sprintf("http://127.0.0.1:%d/?protocol=3", port))
   check("legacy client remounts", wait_js("!!document.querySelector('.aui-lexical-input[contenteditable=true]')", 25))
-  click("button[aria-label='Performance diagnostics']")
+  open_drawer()
   check("v3 continues to display its raw snapshot", wait_js(
     "document.querySelector('[data-slot=aui_session_raw_usage]')?.textContent.includes('28.00 GiB / 30.00 GiB')"
   ))

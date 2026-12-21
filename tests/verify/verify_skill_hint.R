@@ -1,8 +1,13 @@
 # Plan A verify: typing "/" opens the slash menu and the command shows its
 # argument hint ("/greet [name]"). No LLM/backend needed.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9877L
+PROJ <- aui_source_root(); PORT <- 9877L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));
       shiny::runApp("tests/verify/skill_hint_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},
       args=list(proj=PROJ,port=PORT),stdout="/tmp/sh.o",stderr="/tmp/sh.e")

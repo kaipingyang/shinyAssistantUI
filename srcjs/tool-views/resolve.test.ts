@@ -42,6 +42,15 @@ describe("resolveToolView", () => {
     if (v.kind === "diff") expect(v.startLine).toBe(42);
   });
 
+  it("Edit diff carries annotations.diffHunks (structuredPatch) when valid", () => {
+    const args = { file_path: "a.R", old_string: "x", new_string: "y" };
+    const hunks = [{ oldStart: 9, oldLines: 1, newStart: 9, newLines: 1, lines: ["-x", "+y"] }];
+    const v = resolveToolView("Edit", args, at(args), { diffHunks: hunks });
+    expect(v.kind === "diff" && v.hunks).toEqual(hunks);
+    const bad = resolveToolView("Edit", args, at(args), { diffHunks: [{ oldStart: "9" }] });
+    expect(bad.kind === "diff" && bad.hunks).toBeUndefined();
+  });
+
   it("diff startLine is undefined without the annotation", () => {
     const args = { file_path: "a.R", old_string: "x<-1", new_string: "x<-2" };
     const v = resolveToolView("Edit", args, at(args));
@@ -244,11 +253,10 @@ describe("resolveToolView", () => {
     expect(v).toMatchObject({ kind: "query" });
   });
 
-  it("unknown tool -> json", () => {
+  it("unknown tool -> fields (0.5.8.9012)", () => {
     const args = { foo: 1, bar: [2, 3] };
     const v = resolveToolView("SomethingElse", args, at(args));
-    expect(v.kind).toBe("json");
-    if (v.kind === "json") expect(v.raw).toBe(false);
+    expect(v.kind).toBe("fields");
   });
 
   it("falls back to json when the expected field is missing/non-string", () => {

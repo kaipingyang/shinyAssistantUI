@@ -31,7 +31,7 @@ import { useViewerZoom } from "./viewer-zoom-addon";
 import { ViewerZoomButton } from "./components/assistant-ui/viewer-zoom-button";
 import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
-import { parseViewerRestoreTarget, useViewerRestore, usePageViewReport } from "./viewer-restore";
+import { initialRestoreTarget, parseViewerRestoreAddon, reloadViewScope, saveReloadView, useViewerRestore, usePageViewReport } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
 import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
 import { usePackageWatch } from "./package-watch-addon";
@@ -39,6 +39,11 @@ import {
   InspectorDrawer, InspectorProvider, InspectorToggleButton, useInspectorMode, useInspectorState, useReadingAnchorOnResize,
   type InspectorTab,
 } from "./inspector";
+import { FilePreviewContext, FilesTab, useFilePreviewStore, type FilePreviewOpenOptions } from "./components/assistant-ui/file-preview-ui";
+import { ProjectTab } from "./components/assistant-ui/project-tab";
+import { FileMenuProvider, type FileMenuActions } from "./components/assistant-ui/file-context-menu";
+import { createProjectTreeStore, dirsToRefresh } from "./project-tree";
+import { turnFileChanges } from "./file-preview";
 import { ShinyActivityTab } from "./components/assistant-ui/background-activity";
 import { PerformanceTab } from "./performance-orb";
 import { ShinyMcpTab } from "./components/assistant-ui/mcp-status";
@@ -100,7 +105,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   usePageViewReport(inputId, config, rt.runtime.thread.composer, rt.currentThreadId, rt.currentProject);
   // LOCAL-010: remove the addin page's boot screen once mounted (after the restored
   // conversation's history when this page came back through the Viewer restore).
-  const restoreThreadId = useMemo(() => parseViewerRestoreTarget(config)?.threadId ?? null, [config]);
+  const restoreThreadId = useMemo(() => initialRestoreTarget(config, inputId)?.threadId ?? null, [config, inputId]);
   const messageCount = useSyncExternalStore(
     useCallback((notify: () => void) => rt.runtime.thread.subscribe(notify), [rt.runtime]),
     () => rt.runtime.thread.getState().messages.length,
@@ -113,17 +118,115 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
   if (rt.mcp) inspectorTabs.push("mcp");
   if (rt.artifacts.length > 0) inspectorTabs.push("artifacts");
   if (rt.performanceOrbController) inspectorTabs.push("performance");
+  // 0.5.8.9003 (LOCAL-016): Files tab, shown once a file has been previewed.
+  const filePreview = useFilePreviewStore(rt.filePreviewEnabled ? rt.filePreviewClient : undefined, rt.filePreviewScope);
+  // 0.5.8.9011: Project tab (file tree), just before Files.
+  if (rt.projectTreeEnabled) inspectorTabs.push("project");
+  if (rt.filePreviewEnabled && filePreview.state.current) inspectorTabs.push("files");
+  const [projectTree] = useState(() => createProjectTreeStore(rt.projectTreeClient));
+  const projectScope = rt.filePreviewScope;
+  const projectScopeRef = useRef(projectScope);
+  projectScopeRef.current = projectScope;
+  // When a turn ends, reload only the loaded folders of the files it changed (no polling).
+  useEffect(() => {
+    if (!rt.projectTreeEnabled) return undefined;
+    const thread = rt.runtime.thread;
+    let running = thread.getState().isRunning;
+    return thread.subscribe(() => {
+      const state = thread.getState();
+      const was = running;
+      running = state.isRunning;
+      if (!was || running) return;
+      const messages = state.messages;
+      const last = [...messages].reverse().find((message) => message.role === "assistant");
+      if (!last) return;
+      const changes = turnFileChanges(messages, last.id, false);
+      if (!changes?.length) return;
+      const scope = projectScopeRef.current;
+      const dirs = dirsToRefresh(changes.map((change) => change.path), projectTree.get(scope.project), scope.project);
+      if (dirs.length) projectTree.refresh(scope, dirs);
+    });
+  }, [rt.projectTreeEnabled, rt.runtime, projectTree]);
   const inspector = useInspectorState(inspectorTabs);
   const inspectorMode = useInspectorMode(rootRef);
   // Plan 200: a new or reopened artifact shows in the inspector's Artifacts tab.
   const openInspectorTab = inspector.openTab;
+  const openFilesPreview = inspector.openFilesPreview;
   useEffect(() => {
     if (rt.activeArtifactId) openInspectorTab("artifacts");
   }, [rt.activeArtifactId, openInspectorTab]);
   useReadingAnchorOnResize(rootRef, inspector.open && inspectorMode === "push" ? "push-open" : "closed");
+  const openFilePreview = filePreview.open;
+  const openDirPreview = filePreview.openDir;
+  const resetFilePreview = filePreview.reset;
+  const pendingFilesTab = useRef(false);
+  const turnFilesView = useMemo(() => rt.turnFilesEnabled
+    ? { store: rt.turnFilesStore, agentFiles: rt.turnAgentFiles } : undefined,
+  [rt.turnFilesEnabled, rt.turnFilesStore, rt.turnAgentFiles]);
+  const filePreviewApi = useMemo(() => ({
+    enabled: rt.filePreviewEnabled,
+    project: rt.filePreviewScope.project,
+    open: (path: string, options?: FilePreviewOpenOptions) => { openFilePreview(path, options); pendingFilesTab.current = true; },
+    // 0.5.8.9050: a folder outside the project, listed one level deep.
+    openDir: rt.dirListEnabled
+      ? (path: string) => { openDirPreview(path); pendingFilesTab.current = true; }
+      : undefined,
+  }), [rt.filePreviewEnabled, rt.filePreviewScope.project, openFilePreview, rt.dirListEnabled, openDirPreview]);
+  // The tab exists only after the first open, so switch to it after that render.
+  useEffect(() => {
+    if (pendingFilesTab.current && inspectorTabs.includes("files")) {
+      pendingFilesTab.current = false;
+      // 0.5.8.9035: every preview opens the Files tab at its computed width again.
+      if (openFilesPreview) openFilesPreview(); else openInspectorTab("files");
+    }
+  });
+  // 0.5.8.9046: a folder reference in the project opens the Project tab unfolded at it.
+  const showProjectDir = useCallback((projectPath: string) => {
+    if (projectTree.reveal(projectScopeRef.current, projectPath)) openInspectorTab("project");
+  }, [projectTree, openInspectorTab]);
+  // 0.5.8.9055: the shared right-click menu for file and folder rows / references.
+  const openFileInEditor = rt.fileOpeningEnabled ? rt.openFile : undefined;
+  const revealInFilesPane = rt.fileRevealEnabled ? rt.revealFile : undefined;
+  const downloadFile = filePreview.download;
+  const composerRef = useRef(rt.runtime);
+  composerRef.current = rt.runtime;
+  const fileMenuActions = useMemo<FileMenuActions>(() => ({
+    preview: rt.filePreviewEnabled ? (target, source) => {
+      if (target.kind === "file") { filePreviewApi.open(target.path); return; }
+      // A folder: a reference in the project unfolds the Project tab (as its click does);
+      // otherwise the Files tab lists it.
+      if (source === "inline" && target.projectPath !== undefined && rt.projectTreeEnabled) showProjectDir(target.projectPath);
+      else filePreviewApi.openDir?.(target.path);
+    } : undefined,
+    canPreviewDir: (target, source) => !!filePreviewApi.openDir ||
+      (source === "inline" && target.projectPath !== undefined && rt.projectTreeEnabled),
+    open: openFileInEditor ? (path) => { void openFileInEditor(path); } : undefined,
+    reveal: revealInFilesPane,
+    insert: (text) => {
+      const composer = composerRef.current.thread.composer;
+      const current = composer.getState().text ?? "";
+      composer.setText(`${current}${current && !/\s$/.test(current) ? " " : ""}${text} `);
+      rootRef.current?.querySelector<HTMLElement>("[contenteditable=true]")?.focus();
+    },
+    download: rt.filePreviewEnabled ? downloadFile : undefined,
+  }), [rt.filePreviewEnabled, rt.projectTreeEnabled, filePreviewApi, showProjectDir, openFileInEditor, revealInFilesPane, downloadFile]);
+  // A different conversation starts with an empty Files tab.
+  useEffect(() => { resetFilePreview(); }, [rt.currentThreadId, resetFilePreview]);
   // Plan 194: a Quit disconnects on purpose; never try to reconnect then.
+  // 0.5.8.9045: Reconnect (and the automatic reload) reopen the conversation shown now.
+  const viewRef = useRef({ threadId: rt.currentThreadId, project: rt.currentProject });
+  viewRef.current = { threadId: rt.currentThreadId, project: rt.currentProject };
   const connection = useConnectionRecovery(
     config, addinQuit?.phase === "pending" || addinQuit?.phase === "stopped",
+    {
+      beforeReload: () => {
+        if (!parseViewerRestoreAddon(config)) return;
+        const { threadId, project } = viewRef.current;
+        saveReloadView(reloadViewScope(config, inputId), {
+          threadId, project, draft: rt.runtime.thread.composer.getState().text,
+        });
+      },
+    },
   );
   // OPT-008: one jump store per widget, shared by the sidebar search and the thread.
   const [jumpStore] = useState(createMessageJumpStore);
@@ -185,7 +288,11 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     onRename: rt.renameThread,
     onInvokeAction: rt.invokeAction,
     onOpenFile: rt.fileOpeningEnabled ? rt.openFile : undefined,
+    onRevealFile: rt.fileRevealEnabled ? rt.revealFile : undefined,
     fileReferences: rt.fileReferences,
+    dirReferences: rt.dirReferencesEnabled,
+    onShowProjectDir: rt.projectTreeEnabled ? showProjectDir : undefined,
+    turnFiles: turnFilesView,
     onRunInConsole: rt.consoleRunEnabled ? rt.runInConsole : undefined,
     blockingAction: rt.blockingAction,
     permissionMode: rt.permissionMode,
@@ -205,11 +312,16 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     readingHistory: rt.readingHistory,
     historyIndexing: rt.historyIndexing,
     historyStalled: rt.historyStalled,
+    historyReadFailed: rt.historyReadFailed,
     retryHistory: rt.retryHistory,
     historyHasMore: rt.historyHasMore,
     loadingOlder: rt.loadingOlder,
     loadOlderHistory: rt.loadOlderHistory,
+    historyOlderStalled: rt.historyOlderStalled,
+    historyOlderError: rt.historyOlderError,
+    retryOlderHistory: rt.retryOlderHistory,
     usage: rt.usage,
+    usageHistory: rt.usageHistory,
     agentState: rt.agentState,
     latex: config?.latex === true,
     showUsage: config?.show_usage === true,
@@ -245,6 +357,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     stopTask: rt.stopTask,
     // Plan 191: background activity bar and the interrupted-turn notice.
     backgroundActivity: rt.backgroundActivity,
+    taskOutput: rt.taskOutput,
     interruptedTurn: rt.interruptedTurn,
     resumeInterruptedTurn: rt.resumeInterruptedTurn,
     dismissInterruptedTurn: rt.dismissInterruptedTurn,
@@ -285,6 +398,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     autoStartCopilotApi: rt.autoStartCopilotApi,
     setAutoStartCopilotApi: rt.setAutoStartCopilotApi,
     threadMaxWidth: rt.threadMaxWidth,
+    desktopNotifier: rt.desktopNotifier,
   };
 
   const threadEl = (
@@ -333,6 +447,8 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
       <ShinyConfigContext.Provider value={cfgValue}>
         <MessageJumpContext.Provider value={jumpStore}>
         <InspectorProvider value={inspector}>
+        <FilePreviewContext.Provider value={filePreviewApi}>
+        <FileMenuProvider actions={fileMenuActions} container={rootRef}>
         <div ref={rootRef} className="aui-root relative flex h-full min-h-0">
           <AddinStoppedScreen view={addinQuit} />
           <ConnectionLostBanner recovery={connection} />
@@ -394,13 +510,22 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
               />
             )}
           </div>
-          <InspectorDrawer api={inspector} mode={inspectorMode} render={(tab) => tab === "performance" && rt.performanceOrbController
+          <InspectorDrawer api={inspector} mode={inspectorMode} rootRef={rootRef} render={(tab) => tab === "performance" && rt.performanceOrbController
             ? <PerformanceTab controller={rt.performanceOrbController} memoryMonitor={rt.memoryMonitor} activity={orbActivity} />
             : tab === "mcp" ? <ShinyMcpTab /> : tab === "context" ? <ShinyContextTab />
+            : tab === "project" ? <ProjectTab store={projectTree} scope={projectScope}
+                onPreview={(path) => filePreviewApi.open(path)} />
+            : tab === "files" ? <FilesTab state={filePreview.state} setView={filePreview.setView}
+                openRecent={(path) => (path.endsWith("/") ? filePreview.openDir(path) : filePreview.open(path))}
+                canExpand={inspectorMode !== "full"} loadCsvPage={filePreview.loadCsvPage}
+                openFile={(path) => filePreview.open(path)} openDir={rt.dirListEnabled ? filePreview.openDir : undefined}
+                nav={filePreview.nav} />
             : tab === "artifacts" ? <ArtifactsTab artifacts={rt.artifacts} activeId={rt.activeArtifactId}
                 onOpen={rt.openArtifact} onClose={() => { rt.closeArtifact(); inspector.close(); }} />
             : <ShinyActivityTab />} />
         </div>
+        </FileMenuProvider>
+        </FilePreviewContext.Provider>
         </InspectorProvider>
         </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />

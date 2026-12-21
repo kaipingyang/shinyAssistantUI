@@ -1,6 +1,9 @@
 // Plan 205: the tool card header in the Claude Code CLI style — `Tool(args)` with a
 // line icon by tool kind, a short result summary, and runs of the same tool merged.
 // Pure helpers; the components live in tool-fallback.tsx and tool-run.tsx.
+import { isPlainObject, sendMessageResultSummary } from "../tool-views/fields";
+import { parseBashResult } from "../tool-views/bash-result";
+import { editDiffStats } from "../tool-views/edit-diff";
 
 export type ToolKind =
   | "terminal" | "file" | "edit" | "search" | "web" | "code-search"
@@ -51,18 +54,6 @@ const resultText = (result: unknown): string | null => {
 };
 
 const lines = (s: string): string[] => (s === "" ? [] : s.replace(/\n$/, "").split("\n"));
-
-/** Lines added and removed, outside the common prefix and suffix. */
-export function lineChange(oldText: string, newText: string): { added: number; removed: number } {
-  const a = lines(oldText);
-  const b = lines(newText);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
-  return { removed: Math.max(0, endA - start + 1), added: Math.max(0, endB - start + 1) };
-}
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
@@ -135,12 +126,24 @@ export function toolResultSummary(
   result: unknown,
   isError: boolean,
   pending: boolean,
+  annotations?: Record<string, unknown>,
 ): ToolSummary {
   if (pending) return null;
   const a = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
   const text = resultText(result);
   switch (name) {
     case "Bash": {
+      // 0.5.8.9034: the live structured result ({stdout, stderr, interrupted, ...}).
+      if (text === null && isPlainObject(result)) {
+        const bash = parseBashResult(result, isError);
+        if (bash) {
+          if (bash.interrupted) return null;
+          if (bash.backgroundTaskId) return { text: "background", tone: "default" };
+          if (bash.exitCode !== undefined) {
+            return { text: `exit ${bash.exitCode}`, tone: bash.exitCode === 0 ? "default" : "error" };
+          }
+        }
+      }
       if (text !== null) {
         const code = /^Exit code (\d+)/m.exec(text);
         if (code) return { text: `exit ${code[1]}`, tone: code[1] === "0" ? "default" : "error" };
@@ -155,23 +158,12 @@ export function toolResultSummary(
       const numbered = text.split("\n").filter((l) => /^\s*\d+(\t|→)/.test(l)).length;
       return numbered > 0 ? { text: `${numbered} ${numbered === 1 ? "line" : "lines"}`, tone: "default" } : null;
     }
-    case "Edit": {
-      if (isError) return null;
-      const o = str(a.old_string); const n = str(a.new_string);
-      if (o === null || n === null) return null;
-      const { added, removed } = lineChange(o, n);
-      return { text: `+${added} −${removed}`, tone: "default" };
-    }
+    case "Edit":
     case "MultiEdit": {
-      if (isError || !Array.isArray(a.edits)) return null;
-      let added = 0; let removed = 0;
-      for (const e of a.edits) {
-        const o = str((e as Record<string, unknown>)?.old_string);
-        const n = str((e as Record<string, unknown>)?.new_string);
-        if (o === null || n === null) return null;
-        const d = lineChange(o, n); added += d.added; removed += d.removed;
-      }
-      return { text: `+${added} −${removed}`, tone: "default" };
+      // Same computation as the diff body (srcjs/tool-views/edit-diff.ts).
+      if (isError) return null;
+      const d = editDiffStats(name, a, annotations);
+      return d ? { text: `+${d.additions} −${d.deletions}`, tone: "default" } : null;
     }
     case "Write": {
       if (isError) return null;
@@ -184,6 +176,11 @@ export function toolResultSummary(
       if (!links) return null;
       const label = `${links.count} ${links.count === 1 ? "result" : "results"}`;
       return { text: links.domains.length ? `${label} · ${links.domains.join(", ")}` : label, tone: "default" };
+    }
+    case "SendMessage": {
+      if (isError) return null;
+      const line = sendMessageResultSummary(result);
+      return line ? { text: line, tone: "default" } : null;
     }
     case "WebFetch": {
       const host = urlHost(a.url);
@@ -215,7 +212,11 @@ const parentOf = (p: PartLike): string => {
  * the same tool under the same parent share a key; an internal step (ToolSearch)
  * takes the key of the next real tool in the sequence, else the previous one.
  */
+// 0.5.8.9059: AskUserQuestion cards stay open (questions + answers), so they are
+// never merged into a collapsed "×N" run either.
+const ALWAYS_OPEN_TOOLS = new Set(["AskUserQuestion"]);
 const showsOpen = (p: PartLike): boolean =>
+  ALWAYS_OPEN_TOOLS.has(p.toolName ?? "") ||
   (p.artifact as { defaultOpen?: unknown } | undefined)?.defaultOpen === true;
 
 export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {

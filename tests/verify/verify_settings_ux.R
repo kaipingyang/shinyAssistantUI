@@ -1,9 +1,15 @@
 # Installed synthetic controls/settings gate; no provider or RStudio execution.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(chromote)
   library(callr)
 })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
+source("tests/verify/browser_nav.R")
 
 main <- function() {
   project <- normalizePath(".")
@@ -136,8 +142,7 @@ main <- function() {
   settings <- "[data-slot=aui_settings_dialog]"
   permission <- 'select[aria-label="Permission mode"]'
 
-  browser$Page$navigate(sprintf("http://127.0.0.1:%d/", port))
-  browser$Page$loadEventFired()
+  aui_navigate(browser, sprintf("http://127.0.0.1:%d/", port))
   check("installed composer is ready", wait_for("!!document.querySelector('.aui-lexical-input[contenteditable=true]')"))
   check("unreported usage is unknown, not invented", isTRUE(value("!!document.querySelector('[aria-label=\"Context usage unavailable\"]')")))
   check("current mode starts Manual with Bypass visible and YOLO hidden", isTRUE(value(
@@ -253,8 +258,7 @@ main <- function() {
   )))
   check("history uses the confirmed text-size setting", wait_for("document.body.innerText.includes('HISTORY BODY')") && isTRUE(font_size() == 16))
 
-  browser$Page$reload()
-  browser$Page$loadEventFired()
+  aui_reload(browser)
   check("history remains available after a real browser reload", wait_for(
     "[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Settings history')"
   ))

@@ -152,7 +152,7 @@ test_that("the loader pages from a tail cursor and keeps paging with its own cur
 })
 
 
-test_that("a tail cursor is stale after the transcript changes or when forged", {
+test_that("a tail cursor survives an append and is stale when forged", {
   path <- tempfile(fileext = ".jsonl")
   root <- tempfile("opt012-stale-")
   on.exit(unlink(c(path, root), recursive = TRUE, force = TRUE), add = TRUE)
@@ -182,8 +182,9 @@ test_that("a tail cursor is stale after the transcript changes or when forged", 
   .call_history_callback(loader, list(
     session_id = "session", thread_id = "thread", send_thread = capture, cursor = cursor
   ))
-  expect_length(pages[[2L]]$messages, 0L)
-  expect_false(isTRUE(pages[[2L]]$has_more))
+  # 0.5.8.9036: appending (a reply in progress) keeps the anchored cursor usable.
+  expect_identical(opt012_ids(pages[[2L]]$messages)[[1L]], "h-u1")
+  expect_false("h-u7" %in% opt012_ids(pages[[2L]]$messages))
   expect_true(nzchar(decoded$t))
 })
 

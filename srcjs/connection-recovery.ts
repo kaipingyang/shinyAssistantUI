@@ -11,7 +11,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onShinyEvent } from "./shiny-events";
 
 // paused: the app answers but automatic reloads hit their limit (manual only).
-export type ConnectionPhase = "connected" | "lost" | "checking" | "unreachable" | "paused";
+// not_responding (0.5.8.9039): the Job's R process does not answer within
+// PROBE_TIMEOUT_MS (a page probe timed out, or the heartbeat went unanswered while
+// the WebSocket stayed open): it is busy or stuck, not gone.
+export type ConnectionPhase = "connected" | "lost" | "checking" | "unreachable" | "paused" | "not_responding";
 export type ConnectionRecovery = { phase: ConnectionPhase; reconnect: () => void };
 export type ConnectionGap = {
   durationMs: number;
@@ -26,6 +29,15 @@ const RELOADS_KEY = "aui-connection-auto-reloads";
 export const AUTO_RELOAD_LIMIT = 3;
 export const AUTO_RELOAD_WINDOW_MS = 5 * 60_000;
 export const RETRY_MS = 10_000;
+export const PROBE_TIMEOUT_MS = 5_000;
+
+// 0.5.8.9039: the heartbeat (network-watch) reports whether the Job answers.
+const responsiveListeners = new Set<(ok: boolean) => void>();
+export function reportJobResponsive(ok: boolean): void {
+  for (const listener of [...responsiveListeners]) {
+    try { listener(ok); } catch { /* best effort */ }
+  }
+}
 
 export function parseConnectionRecoveryAddon(config: Record<string, unknown> | undefined): boolean {
   const addons = config?.addons;
@@ -79,21 +91,33 @@ export function allowAutoReload(storage: StorageLike | undefined, now: number): 
   }, true);
 }
 
+export type ProbeResult = boolean | "timeout";
 export type ConnectionRecoveryDeps = {
-  probe?: () => Promise<boolean>;
+  probe?: () => Promise<ProbeResult>;
   reload?: () => void;
   storage?: StorageLike;
   now?: () => number;
+  /** 0.5.8.9045: called just before the page reloads (saves the conversation to reopen). */
+  beforeReload?: () => void;
 };
 
-const defaultProbe = async () => {
+/** GET the page: true when it answers, false on a network error, "timeout" when
+ *  nothing came back within PROBE_TIMEOUT_MS (the request is aborted). */
+export async function probeAddin(fetchImpl: typeof fetch, url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeResult> {
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller?.abort(); }, timeoutMs);
   try {
-    const response = await fetch(window.location.href, { cache: "no-store", credentials: "include" });
+    const response = await fetchImpl(url, { cache: "no-store", credentials: "include", signal: controller?.signal });
     return response.ok;
   } catch {
-    return false;
+    return timedOut ? "timeout" : false;
+  } finally {
+    clearTimeout(timer);
   }
-};
+}
+
+const defaultProbe = () => probeAddin(fetch, window.location.href);
 
 const sessionStore = (): StorageLike | undefined => safe(() => window.sessionStorage, undefined);
 
@@ -115,19 +139,24 @@ export function useConnectionRecovery(
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const checking = useRef(false);
+  const disconnected = useRef(false);
 
   const attempt = useCallback(async (reason: "auto_reload" | "manual_reload") => {
     if (checking.current || suppressedRef.current) return;
-    const { probe = defaultProbe, reload = () => window.location.reload(), storage = sessionStore(), now = Date.now } = depsRef.current;
+    const { probe = defaultProbe, reload = () => window.location.reload(), storage = sessionStore(), now = Date.now,
+      beforeReload } = depsRef.current;
     checking.current = true;
     setPhase("checking");
-    const ok = await probe();
+    const result = await probe();
     checking.current = false;
     if (suppressedRef.current) return;
+    if (result === "timeout") { setPhase("not_responding"); return; }
+    const ok = result === true;
     // Only a reload counts against the limit, so a job that is briefly
     // unreachable can still be picked up by a later automatic check.
     if (ok && (reason === "manual_reload" || allowAutoReload(storage, now()))) {
       safe(() => storage?.setItem(REASON_KEY, reason), undefined);
+      safe(() => beforeReload?.(), undefined);
       reload();
       return;
     }
@@ -140,17 +169,29 @@ export function useConnectionRecovery(
     const online = () => typeof navigator === "undefined" || navigator.onLine !== false;
     const tryAuto = () => {
       const current = phaseRef.current;
-      if ((current === "lost" || current === "unreachable") && visible() && online()) void attempt("auto_reload");
+      const retry = current === "lost" || current === "unreachable" ||
+        (current === "not_responding" && disconnected.current);
+      if (retry && visible() && online()) void attempt("auto_reload");
     };
+    // While the WebSocket is open, the heartbeat says whether the Job answers.
+    const onResponsive = (ok: boolean) => {
+      if (suppressedRef.current || disconnected.current) return;
+      const current = phaseRef.current;
+      if (!ok && current === "connected") setPhase("not_responding");
+      else if (ok && current === "not_responding") setPhase("connected");
+    };
+    responsiveListeners.add(onResponsive);
     const onDisconnect = () => {
       if (suppressedRef.current) return;
       const { storage = sessionStore(), now = Date.now } = depsRef.current;
       rememberDisconnect(storage, now(), visible());
+      disconnected.current = true;
       setPhase("lost");
       // Shiny's own reconnect attempt (if any) gets a moment first.
       window.setTimeout(tryAuto, 2_000);
     };
     const onConnect = () => {
+      disconnected.current = false;
       if (phaseRef.current !== "connected") setPhase("connected");
     };
     const offDisconnect = onShinyEvent("shiny:disconnected", onDisconnect);
@@ -160,6 +201,7 @@ export function useConnectionRecovery(
     window.addEventListener("focus", tryAuto);
     const timer = window.setInterval(tryAuto, RETRY_MS);
     return () => {
+      responsiveListeners.delete(onResponsive);
       offDisconnect();
       offConnect();
       document.removeEventListener("visibilitychange", tryAuto);

@@ -1,0 +1,188 @@
+gate	category	last_secs	note
+verify_5rounds.R	run	181	
+verify_a2ui.R	run	64	
+verify_addin_quit.R	run	66	
+verify_addin.R	run	126	
+verify_addin_runtime_refresh.R	run	16	
+verify_addin_session_independence.R	skip-not-standalone	90	needs AUI_INDEPENDENCE_OUT
+verify_agent_checklist_autofollow.R	skip-not-standalone	90	needs python playwright
+verify_agent_state.R	run	6	
+verify_app.R	skip-not-standalone	90	an app, not a gate
+verify_approval_dedup.R	run	155	
+verify_approval.R	run	26	
+verify_approval_scroll.R	run	26	
+verify_approval_visibility.R	run	120	
+verify_artifacts.R	run	24	
+verify_ask_form.R	run	24	
+verify_askquestion_extended.R	run	46	
+verify_askquestion.R	run	8	
+verify_assistant_text_settings.R	run	25	
+verify_attach_dnd_paste.R	run	38	
+verify_auto_continuation_chain.R	run	7	
+verify_autorun.R	run	7	
+verify_backend_handlers.R	run	42	
+verify_backend_stream_latency.R	run	22	
+verify_background_activity.R	run	14	
+verify_background_job_lifecycle.R	run	61	
+verify_boot_and_version.R	run	97	
+verify_bounded_history.R	run	7	
+verify_cancel_edit.R	run	42	
+verify_claude_auto_edit_line.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_compact.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_deny.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_edit.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_image_reply.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_kiro_new_user.R	skip-needs-model	90	real model / real RStudio / external service
+verify_claude_kiro_notice.R	run	13	
+verify_claude_reasoning_terminal.R	run	7	
+verify_claude_sdk_source_tests.R	run	7	
+verify_claude_workspace.R	run	13	
+verify_codeagent_approval.R	skip-reads-renviron	44	runs examples/27_codeagent_backend.R, which reads the checkout .Renviron (real model)
+verify_codeagent_image.R	skip-needs-model	90	real model / real RStudio / external service
+verify_codeagent_isolation.R	run	23	
+verify_codeagent_latency.R	skip-needs-model	90	real model / real RStudio / external service
+verify_codeagent_remote_browser.R	run	146	
+verify_codeagent_remote.R	run	25	
+verify_codeagent_shield.R	run	56	
+verify_codeagent_shield_real.R	skip-needs-model	90	real model / real RStudio / external service
+verify_codeagent_source_tests.R	run	13	
+verify_codeagent_spike.R	run	23	
+verify_codeagent_warmup.R	run	60	
+verify_commands_reload.R	run	23	
+verify_compact_controls.R	run	5	
+verify_composer_density.R	run	53	
+verify_composer_flat.R	run	6	
+verify_connection_recovery.R	run	39	
+verify_cpu_pressure.R	load-sensitive	69	timing depends on pod load; one rerun only
+verify_cross_session_concurrency.R	run	31	
+verify_current_question.R	run	10	
+verify_data_ui.R	run	50	
+verify_delete_archive.R	run	12	
+verify_diagnostics.R	run	26	
+verify_e2e.R	run	35	
+verify_edit_diff_line_numbers.R	run	7	
+verify_edit.R	run	18	
+verify_edit_line_numbers.R	run	30	
+verify_examples.R	run	531	
+verify_examples_range.R	skip-not-standalone	90	needs arguments
+verify_excel_upload.R	run	20	
+verify_file_reference_confirmation.R	run	17	
+verify_followup.R	run	53	
+verify_forced_layout_culprit.R	run	16	
+verify_foreground_pump.R	run	202	
+verify_git_branch_idle_lazy.R	run	53	
+verify_handler_performance.R	run	38	
+verify_handler_protocol.R	run	12	
+verify_history_jump.R	run	53	
+verify_history_search.R	run	34	
+verify_history_stall.R	run	44	
+verify_html_lazy_mount.R	run	74	
+verify_html_sandbox.R	run	23	
+verify_idle_cli_reclaim.R	run	33	
+verify_image_only.R	run	56	
+verify_inline_hint.R	run	35	
+verify_inspector_activity_output.R	run	10	
+verify_inspector_artifacts.R	run	128	
+verify_inspector_context.R	run	9	
+verify_inspector_drawer.R	run	21	
+verify_inspector_mcp_kiro.R	run	125	
+verify_inspector_mcp.R	run	10	
+verify_instance_remote_host.R	run	1	
+verify_interrupted_resume.R	run	81	
+verify_keep_runs_on_disconnect.R	run	45	
+verify_kiro_addin.R	run	28	
+verify_kiro_addin_real.R	skip-needs-model	90	real model / real RStudio / external service
+verify_kiro_backend_real.R	skip-needs-model	90	real model / real RStudio / external service
+verify_kiro_cli_version.R	run	54	
+verify_kiro_handler_real.R	skip-needs-model	90	real model / real RStudio / external service
+verify_kiro_onboarding.R	run	181	
+verify_large_history_sync.R	run	125	
+verify_latex.R	run	8	
+verify_layout_containment_ab.R	run	21	
+verify_lazy_tool_args.R	run	13	
+verify_lazy_tool_ui.R	run	22	
+verify_long_task_lifecycle.R	run	156	
+verify_markdown.R	run	8	
+verify_memory_breakdown.R	load-sensitive	47	timing depends on pod load; one rerun only
+verify_memory_guard_browser.R	load-sensitive	78	timing depends on pod load; one rerun only
+verify_memory_plateau.R	skip-needs-model	90	real model / real RStudio / external service
+verify_message_spacing.R	run	47	
+verify_model_position.R	run	45	
+verify_model_switch_ack.R	run	25	
+verify_network_watch.R	run	131	
+verify_newstack_features.R	run	42	
+verify_newstack.R	run	23	
+verify_no_duplicate_threads.R	run	83	
+verify_oom_workdir_compact.R	run	35	
+verify_openfile_cwd_prefix.R	run	5	
+verify_openfile_reveal.R	run	18	
+verify_orb_clearance.R	run	86	
+verify_p1_correctness.R	load-sensitive	57	timing depends on pod load; one rerun only
+verify_package_reinstall.R	run	17	
+verify_pdf_upload.R	run	106	
+verify_performance_observability.R	run	15	
+verify_permission_mode.R	run	43	
+verify_plan123_performance_gate.R	skip-needs-model	90	real model / real RStudio / external service
+verify_plan88_auto_scroll.R	run	109	
+verify_plugin_acceptance.R	run	584	
+verify_prewarm.R	run	40	
+verify_proactive_idle_delivery.R	run	8	
+verify_progressive_tool_render.R	run	64	
+verify_prompt_form.R	run	20	
+verify_queue.R	run	32	
+verify_quote.R	run	22	
+verify_realchat.R	skip-needs-model	90	real model / real RStudio / external service
+verify_real_claude_concurrency.R	skip-needs-model	90	real model / real RStudio / external service
+verify_real_cron_proactive.R	skip-needs-model	90	real model / real RStudio / external service
+verify_reasoning_spacing.R	run	26	
+verify_recalc_vs_layout.R	run	22	
+verify_rename.R	run	26	
+verify_repro_scroll_approval.R	run	20	
+verify_run_r_review.R	run	34	
+verify_scrollspy_cost.R	run	14	
+verify_sdk_alignment.R	run	25	
+verify_sdk_memory_compare_contract.R	run	20	
+verify_server_tool.R	run	23	
+verify_session_decisions.R	run	25	
+verify_session_load.R	run	67	
+verify_settings_ux.R	run	12	
+verify_skill_hint.R	run	20	
+verify_slash_context_history.R	run	53	
+verify_slash_submit.R	run	22	
+verify_sources_image.R	run	22	
+verify_storage_migration.R	run	76	
+verify_stream_follow_visibility.R	run	79	
+verify_stream_latency.R	run	17	
+verify_strict_mode.R	run	31	
+verify_styles.R	run	98	
+verify_task_progress.R	run	21	
+verify_theme.R	run	32	
+verify_theming_tabs.R	run	23	
+verify_thinking.R	run	10	
+verify_thread_width.R	run	70	
+verify_timestamps.R	run	22	
+verify_token_usage.R	run	7	
+verify_tool_approval.R	load-sensitive	63	timing depends on pod load; one rerun only
+verify_tool_card_fixes.R	run	7	
+verify_tool_card_header.R	run	12	
+verify_toolcard_release.R	run	126	
+verify_toolscroll.R	run	22	
+verify_tool_tile_collapse.R	run	21	
+verify_tool_view_annotation.R	run	37	
+verify_tool_views.R	run	10	
+verify_typing_cpu_profile.R	run	16	
+verify_typing_lag_synthetic_history.R	run	27	
+verify_typing_rerender_probe.R	run	15	
+verify_ui_first_routing.R	skip-needs-model	90	real model / real RStudio / external service
+verify_ui_polish.R	load-sensitive	28	timing depends on pod load; one rerun only
+verify_usage_ring.R	run	55	
+verify_viewer_fullscreen.R	skip-needs-model	90	real model / real RStudio / external service
+verify_viewer_restore.R	run	47	
+verify_virtualized_history.R	load-sensitive	30	timing depends on pod load; one rerun only
+verify_warming.R	run	50	
+verify_white_screen.R	run	39	
+verify_window_error_observability.R	run	3	
+verify_working_dir_native.R	run	15	
+verify_working_dir.R	run	15	
+verify_workspace_at.R	run	12	
+verify_write_markdown.R	run	7	

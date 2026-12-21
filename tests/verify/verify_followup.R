@@ -1,10 +1,15 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 # Plan 48B e2e (headless): after an assistant reply, R-pushed follow-up chips (via
 # on_suggestions) render BELOW the latest reply; clicking one replaces the composer and
 # sends it (autoSend). Echo fixture (GOT[<message>]) so the click's send is observable.
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9934L
+PROJ <- aui_source_root(); PORT <- 9934L
 p <- callr::r_bg(function(proj,port){setwd(proj);suppressMessages(library(shiny));shiny::runApp("tests/verify/followup_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)},args=list(proj=PROJ,port=PORT),stdout="/tmp/vf.o",stderr="/tmp/vf.e")
 on.exit({try(p$kill(),silent=TRUE);system("rm -f /tmp/vf.*")},add=TRUE); Sys.sleep(10)
 if(!p$is_alive()){cat("BOOT FAIL\n");cat(tail(readLines("/tmp/vf.e"),15),sep="\n");quit(status=1)}

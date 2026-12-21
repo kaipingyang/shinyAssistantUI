@@ -35,7 +35,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Reply to an action (requestId, status ok/error/progress, message, value). Silent context_view: value {view, connected}; view has model, totalTokens, maxTokens, percentage, autoCompact, categories, breakdown, memoryFiles (base names), mcpToolCount, skillCount, and since 0.5.8.9021 mcpTools [{name, server, tokens}] (largest first, at most 200)."
     },
     "addin-quit-result": {
       "direction": "r_to_js",
@@ -114,6 +114,13 @@
       ],
       "note": ""
     },
+    "delete-session-result": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Answer to a delete request: {sessionId, requestId, ok}; the page removes the row after it (0.5.8.9042)."
+    },
     "diagnostics-settings-bind": {
       "direction": "r_to_js",
       "js": [
@@ -156,12 +163,19 @@
       ],
       "note": ""
     },
+    "file-preview": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows, nextCursor} for CSV/TSV (first 100 rows); a page request gets kind page + table {rows, shown, cursor, nextCursor, tooLong}; or error code (invalid_cursor, parse_failed, paging_unsupported). 0.5.8.9050: a list request gets kind dir + resolvedPath, entries [{name, dir, size, mtime (ms), sensitive}] (one level, sorted by name, at most 500, dot entries left out), total, truncated; or error (sensitive, not_found, not_a_folder, not_readable, outside_project, unavailable)."
+    },
     "file-references": {
       "direction": "r_to_js",
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Reply to <id>_resolve_files, matched by requestId/threadId: files [{path, resolvedPath}] in request order; 0.5.8.9046: a folder adds kind \"dir\" and, inside the project, projectPath (relative, \"\" = root). Only when config file_reference_protocol is 1; folders only when config dir_reference is TRUE."
     },
     "generative-ui": {
       "direction": "r_to_js",
@@ -233,6 +247,13 @@
       ],
       "note": ""
     },
+    "project-tree": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Reply to <id>_project_tree, matched by requestId; list: ok + root + entries (name/path/type, size, flags) + mtimes (ms, one array parallel to entries; 0.5.8.9055) + total/nextCursor/hiddenCount; search: entries (name/path/dir) + incomplete/truncated; or error code."
+    },
     "projects": {
       "direction": "r_to_js",
       "js": [
@@ -266,7 +287,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "CLI slash commands and output styles for a thread, sent when its client is prewarmed or first sends. Optional models[] ({value, label, description}) is the CLI's own model list (initialize models, 0.5.8.9019); when present it replaces the built-in model picker options (srcjs/model-options.ts). Omitted when the caller passed models= or the CLI sent none."
     },
     "sessions": {
       "direction": "r_to_js",
@@ -308,7 +329,14 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType)"
+      "note": "Background task event: kind started/progress/notification/updated, plus snapshot (Plan 191: tasks = the CLI background_tasks_changed list; started may carry taskType, parentTaskId, ownedBySubagent, subagentType); LOCAL-018: kind log = a sub-agent's tool calls/results (toolUseId = the Agent call, entries = [{id, type tool|result, name, detail, ok}])"
+    },
+    "task-output": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "LOCAL-018: reply to <id>_task_output by requestId: ok + text (end of a background shell's output, <= 64 KB / 400 lines, truncated), size, mtime; unchanged = TRUE when knownSize/knownMtime still match; or error unknown_task/not_found/not_a_file/read_failed"
     },
     "thinking": {
       "direction": "r_to_js",
@@ -352,12 +380,19 @@
       ],
       "note": ""
     },
+    "turn-files": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9020: reply to <id>_turn_files (requestId, threadId, ok, status ok/timeout/not_git/error, files [{path relative to the project, added, removed, created, binary, via}], elapsedMs). 0.5.8.9041: status retrying with partial = true (git's second try still runs; files found by mtime so far), then the final reply; a timeout still carries the mtime files (via = \"mtime\")."
+    },
     "usage": {
       "direction": "r_to_js",
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Latest usage of a thread: costUsd, tokens (input + cache read + cache write), contextTokens, turns, durationMs, model, contextWindow, threadId. 0.5.8.9021: optional inputTokens / cacheReadTokens / cacheWriteTokens (the split of tokens; omitted when unknown). The page keeps up to 60 points per thread for the Context tab; a repeat of the same result merges."
     },
     "viewer-zoom-result": {
       "direction": "r_to_js",
@@ -536,6 +571,13 @@
       ],
       "note": ""
     },
+    "file_preview": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Files tab read request {version, requestId, threadId, path, project}, or a CSV/TSV page {op: page, cursor (byte offset from nextCursor)}; only when config file_preview_protocol is 1 (file_preview_reader set). 0.5.8.9050: {op: list, path} lists one level of a folder (eye on a folder reference outside the project); only when config dir_list_protocol is 1 (folder references on and file_preview_reader set)."
+    },
     "files_pane_follow": {
       "direction": "js_to_r",
       "js": [
@@ -613,6 +655,13 @@
       ],
       "note": ""
     },
+    "project_tree": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Project tab request {version, requestId, threadId, project, op (list/search), path, cursor, showHidden, query}; only when config project_tree_protocol is 1 (project_tree_reader and file_preview_reader set)."
+    },
     "remove_project": {
       "direction": "js_to_r",
       "js": [
@@ -639,7 +688,14 @@
       "js": [
         "bridge.ts"
       ],
-      "note": ""
+      "note": "Batch confirmation of inline references {version 1, requestId, threadId, project, paths (1-32)}; 25 ms batches, one in flight. 0.5.8.9046: also folder candidates (inline code ending in /, or absolute/~/ without extension) when config dir_reference is TRUE; R stats only, never lists."
+    },
+    "reveal_file": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9041: \"Show in Files pane\" for an image in the Files preview or its hover card: {path, threadId, project}; R on_reveal_file (addin: Files pane goes to the file's folder; rstudioapi cannot select a file). Failure shows a notification. 0.5.8.9046: also an inline folder reference outside the project (the addin shows that folder). 0.5.8.9050: the addin then runs activateFiles so the Files pane comes to the front (it shares a pane with the Viewer)."
     },
     "run_in_console": {
       "direction": "js_to_r",
@@ -690,6 +746,13 @@
       ],
       "note": ""
     },
+    "task_output": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "LOCAL-018: version 1, requestId, threadId, taskId, knownSize?, knownMtime?; sent about every 1.5 s while a shell row is open (page-driven); R reads only the output file the CLI named for that task"
+    },
     "telemetry": {
       "direction": "js_to_r",
       "js": [
@@ -710,6 +773,13 @@
         "bridge.ts"
       ],
       "note": ""
+    },
+    "turn_files": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "0.5.8.9020: when a turn that used Bash ends (or on Check now): {version, requestId, threadId, project, elapsedMs since the turn started (page clock), exclude: Edit/Write paths, candidates: paths the turn named (0.5.8.9041, at most 200)}; the checker runs git in child processes with a 10 s budget and one retry 2 s later, and finds named files git does not list by mtime."
     },
     "viewer_zoom": {
       "direction": "js_to_r",
@@ -766,6 +836,12 @@
       "inputs": [],
       "note": "Addin only: after a lost Shiny connection, reload once the page is visible and the app answers; reports connection_gap diagnostics (Plan 194)."
     },
+    "desktopNotify": {
+      "js": "desktop-notify.ts",
+      "messages": [],
+      "inputs": [],
+      "note": "Addin only (Plan 214): offer optional desktop notifications. {version: 1}; the preference is browser-local (localStorage aui-desktop-notify:v1), events come from the existing done/error/tool-call/load-thread messages."
+    },
     "copilotService": {
       "js": "copilot-service-addon.ts",
       "messages": [
@@ -815,7 +891,7 @@
       "inputs": [
         "memory_monitor_visible"
       ],
-      "note": "Performance Orb samples (protocol v5, Plan 147/181)."
+      "note": "Performance Orb samples (protocol v6 adds cpu.max quotaUsec/periodUsec; Plan 147/181)."
     },
     "networkWatch": {
       "js": "network-watch.ts",
@@ -851,7 +927,7 @@
       "inputs": [
         "page_unload"
       ],
-      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 6 s (Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
+      "note": "Background Job only: the page reports when the IDE page unloads; if no page connects again within 4 s (0.5.8.9002, then retries; 6 s in Plan 212; 10 s in 9053, 20 s before) the Job shows it in the Viewer again (Plan 201). The first page after such a restore gets restore = list(threadId, project?, draft?) and reopens that conversation (Plan 211)."
     },
     "viewerZoom": {
       "js": "viewer-zoom-addon.ts",

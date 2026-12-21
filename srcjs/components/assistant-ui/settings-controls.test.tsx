@@ -266,6 +266,26 @@ describe("SidebarSettings", () => {
     expect(screen.getByText(/SHINYASSISTANTUI_DIAGNOSTICS controls startup/)).toBeTruthy();
     expect(screen.queryByText(/Restart Background Job/)).toBeNull();
   });
+
+  it("shows a busy or stopped writer with its reason (0.5.8.9039)", () => {
+    const logging = {
+      desired: true, launchEnabled: true, environmentOverride: "none" as const,
+      launchKind: "job" as const, saving: false, saveFailed: false, setEnabled: vi.fn(),
+    };
+    const rendered = render(
+      <ShinyConfigContext.Provider value={ctxWith({ diagnosticsLogging: {
+        ...logging, writerStartup: "busy", writerReason: "busy",
+      } })}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText(/Logging is waiting for another addin to finish pruning old logs \(busy\)/)).toBeTruthy();
+    rendered.rerender(
+      <ShinyConfigContext.Provider value={ctxWith({ diagnosticsLogging: {
+        ...logging, writerStartup: "failed", writerReason: "closed",
+      } })}><SidebarSettings /></ShinyConfigContext.Provider>,
+    );
+    expect(screen.getByText(/Logging stopped or could not start \(closed\)/)).toBeTruthy();
+  });
 });
 
 describe("ThinkingControl", () => {
@@ -386,5 +406,77 @@ describe("Show Claude edits in RStudio setting", () => {
     expect(screen.queryByRole("checkbox", {
       name: "Show Claude edits in RStudio",
     })).toBeNull();
+  });
+});
+
+describe("Desktop notifications setting (Plan 214)", () => {
+  const fakeNotifier = (initial: { pref: boolean; state: string }) => {
+    let pref = initial.pref;
+    let state = initial.state;
+    let mode = "other";
+    const listeners = new Set<() => void>();
+    return {
+      mode: () => mode,
+      setMode: vi.fn((next: string) => { mode = next; listeners.forEach((fn) => fn()); }),
+      preference: () => pref,
+      state: () => state,
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      setPreference: vi.fn(async (on: boolean) => {
+        pref = on;
+        state = on ? "on" : "off";
+        listeners.forEach((fn) => fn());
+      }),
+    } as unknown as NonNullable<ShinyConfigCtx["desktopNotifier"]>;
+  };
+  const open = (desktopNotifier?: ShinyConfigCtx["desktopNotifier"]) => {
+    render(
+      <InspectorProvider>
+        <ShinyConfigContext.Provider value={{ ...baseContext, desktopNotifier }}>
+          <SidebarSettings />
+        </ShinyConfigContext.Provider>
+      </InspectorProvider>,
+    );
+    const trigger = screen.queryByRole("button", { name: "Settings" });
+    if (trigger) fireEvent.click(trigger);
+  };
+
+  it("is absent without the addon", () => {
+    open(undefined);
+    expect(screen.queryByLabelText("Desktop notifications")).toBeNull();
+  });
+
+  it("turns on from the click and shows the state", () => {
+    const notifier = fakeNotifier({ pref: false, state: "off" });
+    open(notifier);
+    const box = screen.getByLabelText("Desktop notifications") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(notifier.setPreference).toHaveBeenCalledWith(true);
+    expect(box.checked).toBe(true);
+    expect(document.querySelector("[data-slot='aui_desktop_notify_state']")?.getAttribute("data-state")).toBe("on");
+  });
+
+  it("explains a browser block and disables an unsupported browser", () => {
+    open(fakeNotifier({ pref: true, state: "blocked" }));
+    expect(screen.getByText(/Blocked by the browser/)).toBeTruthy();
+    cleanup();
+    open(fakeNotifier({ pref: false, state: "unsupported" }));
+    expect((screen.getByLabelText("Desktop notifications") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it("offers when to notify: other conversations by default, always, or only when away", () => {
+    const notifier = fakeNotifier({ pref: true, state: "on" });
+    open(notifier);
+    const select = screen.getByLabelText("When to notify") as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe("other");
+    expect([...select.options].map((o) => o.value)).toEqual(["other", "always", "away"]);
+    fireEvent.change(select, { target: { value: "always" } });
+    expect(notifier.setMode).toHaveBeenCalledWith("always");
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).value).toBe("always");
+    // Off: the choice stays visible but cannot be changed.
+    fireEvent.click(screen.getByLabelText("Desktop notifications"));
+    expect((screen.getByLabelText("When to notify") as HTMLSelectElement).disabled).toBe(true);
   });
 });

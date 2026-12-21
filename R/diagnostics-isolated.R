@@ -144,9 +144,25 @@
                                       now = function() 1)
     .diagnostics_canonical_encode(row)
   }
+  # 0.5.8.9039: the worker tells the main process through `.writer-<token>.state`
+  # (atomic, next to the ready file): "busy" while it waits for the retention
+  # lock, "failed=<category>" when it gives up (then it exits). No file = fine.
+  state_name <- sub("\\.ready$", ".state", ready_name)
+  failed <- FALSE
+  put_state <- function(text) {
+    if (is.null(text)) {
+      unlink(file.path(config$directory, state_name), force = TRUE)
+    } else {
+      .native_fs_atomic_write_at(root, paste0(state_name, "-tmp"), state_name,
+                                 charToRaw(paste0(text, "\n")))
+    }
+    invisible(NULL)
+  }
   writer <- .new_diagnostics_writer(
-    config, schedule = NULL, warn = function(category) NULL,
-    elapsed = function() 0
+    config, schedule = NULL,
+    warn = function(category) { failed <<- TRUE; put_state(paste0("failed=", category)) },
+    elapsed = function() 0,
+    on_status = function(status) put_state(if (identical(status, "busy")) "busy" else NULL)
   )
   on.exit(writer$close(), add = TRUE)
   ready <- .native_fs_atomic_write_at(root, ready_tmp, ready_name,
@@ -160,6 +176,9 @@
           (.native_monotonic_ns() - last_data) / 1e9 >= 0.05) {
         writer$flush(); queued_rows <- 0L
       }
+      due <- writer$retry_at()
+      if (is.numeric(due) && proc.time()[["elapsed"]] >= due) writer$flush()
+      if (failed) break
       Sys.sleep(0.002); next
     }
     last_data <- .native_monotonic_ns()
@@ -215,6 +234,7 @@
       if (queued_rows > 0L) { writer$flush(); queued_rows <- 0L }
       break
     }
+    if (failed) break
   }
   writer$close()
   invisible(TRUE)
@@ -260,41 +280,54 @@
     supervision_probe = .worker_supervision_capability,
     worker_factory = .default_isolated_worker_factory,
     sender = NULL,
-    ready_wait = .wait_for_isolated_ready) {
+    ready_wait = .wait_for_isolated_ready,
+    on_fail = NULL, on_disable = NULL) {
+  # 0.5.8.9039: why the writer did not start, and each later disable, for the
+  # Job's lifecycle log and Settings (callbacks never affect the writer).
+  fail <- function(category) {
+    if (is.function(on_fail)) tryCatch(on_fail(category), error = function(e) NULL)
+    NULL
+  }
   normalized <- if (is.list(config) && isTRUE(config$sampled)) config else
     .normalize_diagnostics_config(config, sample_uniform = function() 0)
   capability <- tryCatch(supervision_probe(), error = function(error)
     list(category = "unsupported"))
-  if (!isTRUE(normalized$enabled) || !identical(capability$category, "ok")) return(NULL)
+  if (!isTRUE(normalized$enabled)) return(NULL)
+  if (!identical(capability$category, "ok")) return(fail("unsupported"))
   root_path <- normalizePath(path.expand(normalized$directory), winslash = "/",
                              mustWork = FALSE)
   if (!dir.exists(root_path) &&
-      !dir.create(root_path, recursive = TRUE, mode = "0700", showWarnings = FALSE)) return(NULL)
+      !dir.create(root_path, recursive = TRUE, mode = "0700", showWarnings = FALSE)) return(fail("io_error"))
   token <- .diagnostics_hex_token()
-  if (is.null(token)) return(NULL)
+  if (is.null(token)) return(fail("dependency"))
   native <- .native_secure_capabilities()
   socket_path <- if (identical(native$platform, "linux")) {
     paste0("@saui-", token)
   } else {
     file.path(root_path, paste0(".writer-", token, ".sock"))
   }
-  if (nchar(socket_path, type = "bytes") >= 104L) return(NULL)
+  if (nchar(socket_path, type = "bytes") >= 104L) return(fail("unsupported"))
   ready_name <- paste0(".writer-", token, ".ready")
+  state_name <- paste0(".writer-", token, ".state")
+  state_path <- file.path(root_path, state_name)
   ready_tmp <- paste0(".writer-", token, ".ready-tmp")
   ready_path <- file.path(root_path, ready_name)
   parent_pid <- Sys.getpid(); parent_start <- .native_process_start_token(parent_pid)
-  if (!.diagnostics_scalar_character(parent_start)) return(NULL)
+  if (!.diagnostics_scalar_character(parent_start)) return(fail("unsupported"))
   descendants_before <- .owned_descendant_pids(Sys.getpid())
   process <- tryCatch(worker_factory(
     normalized, socket_path, ready_name, ready_tmp, parent_pid, parent_start
   ), error = function(error) NULL)
   owned_processes <- .capture_owned_processes(descendants_before)
-  if (is.null(process) || !isTRUE(tryCatch(
-      ready_wait(ready_path, process), error = function(error) FALSE
-    ))) {
+  if (is.null(process)) {
+    .shutdown_isolated_startup(process, descendants_before)
+    return(fail("worker_start"))
+  }
+  if (!isTRUE(tryCatch(ready_wait(ready_path, process), error = function(error) FALSE))) {
+    gone <- !isTRUE(tryCatch(process$is_alive(), error = function(error) FALSE))
     .shutdown_isolated_startup(process, descendants_before)
     unlink(c(ready_path, socket_path), force = TRUE)
-    return(NULL)
+    return(fail(if (gone) "worker_exit" else "ready_timeout"))
   }
   unlink(ready_path, force = TRUE)
   if (is.null(sender)) {
@@ -306,7 +339,7 @@
   }
   if (is.null(sender_target)) {
     .shutdown_isolated_startup(process, descendants_before)
-    return(NULL)
+    return(fail("socket"))
   }
   .diagnostics_callr_supervisor$references <-
     .diagnostics_callr_supervisor$references + 1L
@@ -320,8 +353,25 @@
   state$sender_target <- sender_target
   worker_alive <- function() isTRUE(tryCatch(state$process$is_alive(),
                                               error = function(error) FALSE))
+  # The worker's own report: "busy", a failure category, or NULL.
+  worker_state <- function() {
+    if (!file.exists(state_path)) return(NULL)
+    line <- tryCatch(readLines(state_path, n = 1L, warn = FALSE), error = function(e) character())
+    if (!length(line)) return(NULL)
+    if (identical(line[[1L]], "busy")) return("busy")
+    category <- sub("^failed=", "", line[[1L]])
+    if (grepl("^[a-z_]{1,32}$", category)) category else "closed"
+  }
+  # A worker that exited: its reason when it left one.
+  gone_category <- function() {
+    reported <- worker_state()
+    if (is.character(reported) && !identical(reported, "busy")) reported else "closed"
+  }
   disable <- function(category) {
+    was <- state$enabled
     state$enabled <- FALSE; state$category <- category
+    if (isTRUE(was) && is.function(on_disable))
+      tryCatch(on_disable(category), error = function(e) NULL)
     state$dropped_events <- .diagnostics_saturating_add(
       state$dropped_events, length(state$ring)
     )
@@ -343,7 +393,7 @@
   drain_now <- function() {
     state$timer_cancel <- NULL
     if (!state$enabled || state$closed || !length(state$ring)) return(FALSE)
-    if (!worker_alive()) return(disable("closed"))
+    if (!worker_alive()) return(disable(gone_category()))
     count <- min(50L, length(state$ring)); bytes <- raw()
     repeat {
       rows <- state$ring[seq_len(count)]
@@ -378,7 +428,7 @@
   }
   enqueue_row <- function(row) {
     if (!state$enabled || state$closed) return(FALSE)
-    if (!worker_alive()) return(disable("closed"))
+    if (!worker_alive()) return(disable(gone_category()))
     if (length(state$ring) >= normalized$buffer_max_events) {
       state$dropped_events <- .diagnostics_saturating_add(state$dropped_events)
       return(FALSE)
@@ -456,16 +506,20 @@
     )
     .release_package_callr_supervisor()
     state$closed <- TRUE; state$enabled <- FALSE
-    unlink(c(socket_path, ready_path), force = TRUE)
+    unlink(c(socket_path, ready_path, state_path), force = TRUE)
     TRUE
   }
   snapshot <- function() {
     alive <- worker_alive()
+    # 0.5.8.9039: a worker found gone here is reported like one found by a write.
+    if (!alive && !state$closed && state$enabled) disable(gone_category())
+    reported <- if (alive && state$enabled) worker_state() else NULL
     pid <- suppressWarnings(as.integer(tryCatch(state$process$get_pid(),
                                                  error = function(error) NA_integer_)))
     list(
       enabled = state$enabled && alive, closed = state$closed,
-      category = if (!alive && !state$closed) "closed" else state$category,
+      category = if (identical(reported, "busy")) "busy" else state$category,
+      state_name = state_name,
       worker_pid = pid, worker_alive = alive,
       active_descendants = if (alive) length(.owned_descendant_pids(pid)) else 0L,
       buffered_events = length(state$ring), written_events = state$accepted_events,

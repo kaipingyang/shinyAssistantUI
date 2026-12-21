@@ -5,10 +5,15 @@ import { memo, useMemo, useRef, useState, type FC, type ReactNode } from "react"
 import { TextMessagePartProvider } from "@assistant-ui/react";
 import type { ToolView } from "./types";
 import { splitMultiSelectAnswer } from "./ask-user-question-args";
+import { FieldsView, MessageView } from "./FieldsView";
+import { TaskRefView } from "./TaskRefView";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
+import { FrontMatterBlock } from "@/components/assistant-ui/front-matter-block";
+import { markdownBody } from "@/markdown-front-matter";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { DiffViewer } from "@/components/assistant-ui/diff-viewer";
+import { editDiffLines } from "./edit-diff";
 import {
   SyntaxHighlighter,
   JsonHighlighter,
@@ -138,13 +143,14 @@ const MarkdownToolView: FC<{
       </div>
       {mode === "preview" ? (
         <div data-markdown-preview="true" data-tool-scroll-region="markdown-preview" className="max-h-96 overflow-auto p-3 text-sm">
+          <FrontMatterBlock text={view.text} />
           <ProgressiveChunks
-            text={view.text}
+            text={markdownBody(view.text)}
             split={splitMarkdownChunks}
             progressive={progressive && { ...progressive, memoryKey: `${progressive.memoryKey}::preview` }}
             isRunning={isRunning}
             renderAll={() => (
-              <TextMessagePartProvider text={view.text} isRunning={isRunning}>
+              <TextMessagePartProvider text={markdownBody(view.text)} isRunning={isRunning}>
                 <MarkdownText />
               </TextMessagePartProvider>
             )}
@@ -311,10 +317,21 @@ const DiffToolView: FC<{ view: DiffView; isRunning: boolean; progressive?: Progr
   // Stable file objects: the diff is recomputed only when its inputs change.
   const oldFile = useMemo(() => ({ content: view.oldContent, name: view.fileName }), [view.oldContent, view.fileName]);
   const newFile = useMemo(() => ({ content: view.newContent, name: view.fileName }), [view.newContent, view.fileName]);
+  // One computation for the header count and this body (edit-diff.ts). Line
+  // numbers only when they are file positions (patch hunks or a known start
+  // line); a 1-based count inside the snippet would read as file lines.
+  const diff = useMemo(
+    () => editDiffLines({
+      oldContent: view.oldContent, newContent: view.newContent,
+      startLine: view.startLine, hunks: view.hunks,
+    }),
+    [view.oldContent, view.newContent, view.startLine, view.hunks],
+  );
   const [eligibleAtMount] = useState(() => !!progressive?.enabled && !isRunning);
   return (
     <div
       data-arg-view="diff"
+      data-diff-source={view.hunks?.length ? "patch" : view.startLine !== undefined ? "start-line" : "snippet"}
       data-slot="aui_edit_diff"
       data-tool-scroll-region="diff"
       className="mt-1 max-h-96 overflow-y-auto"
@@ -323,8 +340,8 @@ const DiffToolView: FC<{ view: DiffView; isRunning: boolean; progressive?: Progr
         oldFile={oldFile}
         newFile={newFile}
         viewMode="unified"
-        startLine={view.startLine}
-        showLineNumbers={view.startLine !== undefined}
+        diff={diff}
+        showLineNumbers={diff.numbered}
         progressive={progressive && { ...progressive, enabled: eligibleAtMount }}
         isRunning={false}
       />
@@ -374,7 +391,19 @@ export const ToolArgsView: FC<{
   isRunning?: boolean;
   /** Plan 178: progressive rendering of large Write/Edit bodies (card key + eligibility). */
   progressive?: ProgressiveOptions;
-}> = ({ view, isRunning = false, progressive }) => {
+  /** The call's result, for views that read ids from it (Monitor). */
+  result?: unknown;
+}> = ({ view, isRunning = false, progressive, result }) => {
+  if (view.kind === "fields") return <FieldsView entries={view.entries} raw={view.raw} />;
+  if (view.kind === "message") {
+    return <MessageView to={view.to} text={view.text} subtitle={view.subtitle} entries={view.entries} raw={view.raw} />;
+  }
+  if (view.kind === "task") {
+    return (
+      <TaskRefView taskId={view.taskId} description={view.description} command={view.command}
+        entries={view.entries} raw={view.raw} result={result} />
+    );
+  }
   if (view.kind === "markdown") {
     return <MarkdownToolView view={view} isRunning={isRunning} progressive={progressive} />;
   }
@@ -414,14 +443,17 @@ export const ToolArgsView: FC<{
             </div>
             <p className="text-foreground font-medium">{q.question}</p>
             {q.description && <p className="text-muted-foreground">{q.description}</p>}
-            {q.options.length > 0 && (
+            {q.options.length > 0 && (() => {
+              const answers = q.answer === undefined
+                ? []
+                : q.multiSelect
+                  ? splitMultiSelectAnswer(q.answer)
+                  : Array.isArray(q.answer) ? q.answer : [q.answer];
+              // 0.5.8.9059: free text typed under "Other" gets its own checked row.
+              const others = answers.filter((a) => a.trim() && !q.options.some((o) => o.label === a));
+              return (
               <ul className="flex flex-col gap-0.5 ps-1">
                 {q.options.map((option, oi) => {
-                  const answers = q.answer === undefined
-                    ? []
-                    : q.multiSelect
-                      ? splitMultiSelectAnswer(q.answer)
-                      : Array.isArray(q.answer) ? q.answer : [q.answer];
                   const selected = answers.includes(option.label);
                   return (
                     <li
@@ -437,20 +469,54 @@ export const ToolArgsView: FC<{
                         {selected ? (q.multiSelect ? "\u2611" : "\u25C9") : (q.multiSelect ? "\u2610" : "\u25CB")}
                       </span>
                       <span className="text-foreground/90">{option.label}</span>
+                      {selected && (
+                        <span data-question-check aria-hidden="true" className="text-green-600 dark:text-green-400">{"\u2713"}</span>
+                      )}
                       {option.description && (
                         <span className="text-muted-foreground">{option.description}</span>
                       )}
                     </li>
                   );
                 })}
+                {others.map((text, oi) => (
+                  <li
+                    key={`other-${oi}`}
+                    data-question-option-other
+                    data-question-selected="true"
+                    className="flex items-start gap-1.5 font-medium"
+                  >
+                    <span aria-label="Selected" className="text-green-600 dark:text-green-400">
+                      {q.multiSelect ? "\u2611" : "\u25C9"}
+                    </span>
+                    <span className="text-foreground/90">
+                      <span className="text-muted-foreground">Other: </span>
+                      <span className="whitespace-pre-wrap">{text}</span>
+                    </span>
+                    <span data-question-check aria-hidden="true" className="text-green-600 dark:text-green-400">{"\u2713"}</span>
+                  </li>
+                ))}
               </ul>
-            )}
-            {q.answer !== undefined && (
+              );
+            })()}
+            {/* 0.5.8.9059: choice answers are the checked options above. */}
+            {q.answer !== undefined && q.options.length === 0 && (
               <div data-question-answer className="bg-background/70 mt-0.5 flex gap-1.5 rounded px-2 py-1">
                 <span className="text-muted-foreground font-medium">Answer:</span>
                 <span className="text-foreground">
                   {Array.isArray(q.answer) ? q.answer.join(", ") : q.answer}
                 </span>
+              </div>
+            )}
+            {q.selectedPreview && (
+              <div data-question-preview className="flex flex-col gap-0.5">
+                <span className="text-muted-foreground font-medium">Selected preview:</span>
+                <pre className="bg-background/70 max-h-48 overflow-auto rounded px-2 py-1 font-mono text-[11px] whitespace-pre-wrap">{q.selectedPreview}</pre>
+              </div>
+            )}
+            {q.notes && (
+              <div data-question-notes className="bg-background/70 flex gap-1.5 rounded px-2 py-1">
+                <span className="text-muted-foreground font-medium">Notes:</span>
+                <span className="text-foreground whitespace-pre-wrap">{q.notes}</span>
               </div>
             )}
           </div>

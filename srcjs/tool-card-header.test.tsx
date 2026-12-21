@@ -25,7 +25,7 @@ describe("Plan 205 tool card header", () => {
     expect(view.container.querySelector("[data-slot=tool-fallback-summary]")?.textContent).toBe("exit 0");
   });
 
-  it("marks a failed Bash exit code red and flags the card for attention", () => {
+  it("marks a failed Bash exit code red without flagging the card (0.5.8.9052)", () => {
     const view = card({
       toolName: "Bash", toolCallId: "h2", args: { command: "false" }, argsText: "{}",
       result: "Exit code 1\nboom", status: { type: "incomplete", reason: "error" }, artifact: { isError: true },
@@ -33,7 +33,7 @@ describe("Plan 205 tool card header", () => {
     const summary = view.container.querySelector("[data-slot=tool-fallback-summary]")!;
     expect(summary.textContent).toBe("exit 1");
     expect(summary.getAttribute("data-tone")).toBe("error");
-    expect(view.container.querySelector(".aui-shiny-tool")?.getAttribute("data-tool-attention")).toBe("true");
+    expect(view.container.querySelector(".aui-shiny-tool")?.hasAttribute("data-tool-attention")).toBe(false);
   });
 
   it("names MCP tools server · tool with a plug icon", () => {
@@ -45,12 +45,12 @@ describe("Plan 205 tool card header", () => {
     expect(view.container.querySelector("[data-tool-kind=mcp]")).toBeTruthy();
   });
 
-  it("flags running and approval cards, not finished ones", () => {
+  it("flags only a card awaiting approval (0.5.8.9052)", () => {
     const running = card({
       toolName: "WebSearch", toolCallId: "h4", args: { query: "q" }, argsText: "{}",
       result: undefined, status: { type: "running" }, artifact: {},
     });
-    expect(running.container.querySelector(".aui-shiny-tool")?.getAttribute("data-tool-attention")).toBe("true");
+    expect(running.container.querySelector(".aui-shiny-tool")?.hasAttribute("data-tool-attention")).toBe(false);
     cleanup();
     const approval = card({
       toolName: "Bash", toolCallId: "h5", args: { command: "rm x" }, argsText: "{}",
@@ -58,21 +58,21 @@ describe("Plan 205 tool card header", () => {
     });
     expect(approval.container.querySelector(".aui-shiny-tool")?.getAttribute("data-tool-attention")).toBe("true");
     cleanup();
-    // A decided approval keeps its "✓ Approved" line visible inside a collapsed run.
+    // A decided approval keeps its "✓ Approved" line but hides in a collapsed run.
     const decided = card({
       toolName: "Bash", toolCallId: "h7", args: { command: "rm x" }, argsText: "{}",
       result: "done", status: { type: "complete" },
       artifact: { requiresApproval: true, approvalResult: "approved", inputId: "i" },
     });
     expect(decided.container.querySelector("[data-approval-result=approved]")).toBeTruthy();
-    expect(decided.container.querySelector(".aui-shiny-tool")?.getAttribute("data-tool-attention")).toBe("true");
+    expect(decided.container.querySelector(".aui-shiny-tool")?.hasAttribute("data-tool-attention")).toBe(false);
     cleanup();
-    // A live error on part.isError flags the card but leaves the expanded body unchanged.
+    // A live error on part.isError leaves the expanded body unchanged and is not flagged.
     const liveError = card({
       toolName: "Bash", toolCallId: "h8", args: { command: "false" }, argsText: "{}",
       result: "The user declined this command.", status: { type: "complete" }, isError: true, artifact: {},
     });
-    expect(liveError.container.querySelector(".aui-shiny-tool")?.getAttribute("data-tool-attention")).toBe("true");
+    expect(liveError.container.querySelector(".aui-shiny-tool")?.hasAttribute("data-tool-attention")).toBe(false);
     expect(liveError.container.querySelector("pre.text-destructive")).toBeNull();
     cleanup();
     const done = card({

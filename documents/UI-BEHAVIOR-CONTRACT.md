@@ -62,7 +62,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 1. Shown only when the addin page is in the RStudio Viewer pane (Background Job app, or the foreground gadget with `viewer = "pane"`) and rstudioapi is available; never in a browser/dialog viewer, a plain Shiny app or a generic widget.
 2. Lives in the sidebar header next to the collapse button (next to the expand button when the sidebar is collapsed), never near the composer.
-3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). The label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen".
+3. "Fullscreen" runs RStudio's `layoutZoomViewer` (tooltip: Ctrl+Shift+9); "Exit fullscreen" runs `layoutEndZoom` (tooltip: Ctrl+Shift+0). When the page can read its IDE parent (same origin, Workbench), the label is read from the layout: "Exit fullscreen" while the IDE pane holding the Viewer frame covers ≥ 95 % of the width and ≥ 98 % of the height of the IDE work area, whatever changed it (our button, Sidebar's own Maximize/Restore, Ctrl+Shift+9/0, View > Panes); re-checked only on size changes (ResizeObserver); a hidden pane keeps the label. Without a readable parent the label changes only on R's success reply; after a confirmed zoom, the page shrinking back to its pre-zoom size (manual restore) resets it to "Fullscreen". Gates `verify_viewer_zoom_sync.R`, real RStudio `case_viewer_zoom_sync.R` (0.5.8.9037).
 
 ## Background activity and interrupted turns (Plan 191; gates `verify_background_activity.R`, `verify_interrupted_resume.R`)
 
@@ -124,7 +124,12 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 4. Tabs (only those available): Activity, Context, MCP, Artifacts, Performance (Plans 197–200; gates `verify_inspector_mcp.R`,
    `verify_inspector_activity_output.R`, `verify_inspector_context.R`, `verify_inspector_artifacts.R`).
 5. Status line under the composer, right side: "N artifacts" (opens the tab), "MCP connected/enabled" (amber when a server failed),
-   context ring with percent (from the turn's usage; the CLI figure once read). All use `.aui-status-entry` (12 px).
+   cost / tokens. All use `.aui-status-entry` (12 px). Context has no entry here (0.5.8.9021).
+5a. Context (0.5.8.9021, gate `verify_context_view.R`): the only entry is the ring in the composer action row. It shows the
+   percent of the window; in Warning / Critical it shows "Nk left" with the status icon. State = used ÷ auto-compact threshold
+   (the window when auto-compact is off): Normal < 80 %, Warning 80–95 %, Critical ≥ 95 %. Click opens the quick popover
+   (Compact button in Warning / Critical, "Open in panel →" in the footer); the drawer tab has the window bar, category table,
+   Messages / Memory files / MCP tools lists, cost and cache, and the per-turn history kept on the page (≤ 60).
 6. MCP: popover lists servers without actions; the tab has Reconnect / Enable / Disable and Refresh. Server `config` never reaches the browser.
    Kiro (Plan 201, gate `verify_inspector_mcp_kiro.R`): same entry and tab from `_kiro/mcp/status`; Reconnect only (capability `mcp.toggle = FALSE` hides Enable / Disable); error text is shortened with URLs and token-like strings removed.
 7. Activity tab shows a sub-agent's forwarded text (last line, expandable); the composer popover stays compact. Forwarded text never enters the chat.
@@ -135,6 +140,7 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 
 1. When the addin page goes away for any reason other than Quit (IDE reload, or the Viewer emptied without one) and no addin page reconnects within 6 s (Plan 212; 10 s in 9053, 20 s before), the addin is shown in the Viewer again (by the main R session, which checks every second; a Background Job cannot drive the Viewer). A busy main session shows it once the console is idle.
 2. If, after the page left, the Viewer was given to other content (a widget, another app), the addin does not take it back. Clearing the addin page by hand also brings it back after 6 s; Quit addin closes it for good.
+2a. (0.5.8.9002) If the page does not come back after the first show (the IDE may still be on the sign-in page), the Job asks again after 15 s, 30 s, 60 s and then every 60 s, for at most 2 h. It stops when a page connects, on Quit, when the main session reports that the Viewer shows other content or another addin, or at the limit. Each step is one line with the UTC time in the Job output.
 3. After Quit addin nothing is restored; the main-session check ends when the Job stops answering.
 4. The page brought back this way opens the conversation the previous page showed (its project in a Workspace), with the unsent draft, and loads its history; a reply still running there shows as running with Stop. If that conversation was deleted or archived the page starts as usual (the draft goes into the new chat). Pages the IDE restores by itself and pages opened from the Addins menu start as before (Plan 211).
 
@@ -167,3 +173,12 @@ A turn is a maximal run of non-user rows; live turns are split into one row per 
 2. The Background Job prints `[ADDIN] shinyAssistantUI <version> · <addin> · <library label>` after "Listening on". Settings ends with the same text in muted type and a copy button; the Quit confirmation shows it too. A library is named by a label (Home library, a configured label, other library), never by its path.
 3. Every quick popover (Background activity, MCP servers, Context usage, Performance) has a fixed header: title on the left, "Open in panel →" on the right as a blue pill on a light-blue ground. Only the body below the header scrolls.
 4. Tool tiles: Edit / Write are indigo; Agent stays a visibly different purple.
+
+## File preview in the drawer (LOCAL-016, 0.5.8.9003; gate `verify_file_preview.R`)
+
+1. Clicking a file name or path anywhere still opens it in RStudio, exactly as before. Previewing is a separate control.
+2. Read / Edit / Write / MultiEdit / NotebookEdit cards with a path get an eye button (aria-label "Preview <file>") at the right of the title row, only for files the backend confirmed and that lie inside the current project. It opens the drawer's **Files** tab.
+3. The Files tab shows a type tile, the file name and full path, a "完整内容 / 本轮改动" toggle (the second only when the turn changed the file), "在 RStudio 打开 ↗" (the same on_open_file path), line numbers with highlighting and the turn's written lines marked, and "最近查看" chips (at most 4). The diff is built from the tool-call arguments, never from disk history.
+4. `.html` files add a "渲染" view in `<iframe sandbox="">` (no scripts); source stays the default. Images show inline; binary files or files over 512 KB show a note and "在 RStudio 打开"; text over 5000 lines is cut with a note.
+5. After a reply ends (never while it runs) the turn's last message lists "本轮改动的文件": tile, file name (opens in RStudio), directory, +/− counts or "新建 +N", and "预览 ↗" (opens the diff). More than 5 files fold into "还有 N 个文件". Reopening the conversation from history shows the same card.
+6. The R reader (`assistantUIServer(file_preview_reader=)`, off unless set; the addins set it) reads only readable regular files inside the project, follows no symlink out of it, and answers every request by requestId with either content or an explicit error.

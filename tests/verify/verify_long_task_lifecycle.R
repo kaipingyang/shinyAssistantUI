@@ -1,13 +1,21 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 run_long_task_lifecycle_verification <- function() {
   project <- normalizePath(".")
   installed <- normalizePath(find.package("shinyAssistantUI"))
   sdk <- normalizePath(find.package("ClaudeAgentSDK"))
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   stopifnot(
     identical(installed, file.path(home_library, "shinyAssistantUI")),
-    identical(sdk, file.path(home_library, "ClaudeAgentSDK")),
     !identical(Sys.getenv("R_ENABLE_JIT"), "0")
   )
+  # The SDK may sit in another library or be a link into one (the release check's private
+  # library links every dependency), so check the copy that actually loads, not where it lives.
+  sdk_version <- packageVersion("ClaudeAgentSDK", lib.loc = dirname(find.package("ClaudeAgentSDK")))
+  cat("ClaudeAgentSDK:", sdk, as.character(sdk_version), "\n")
+  stopifnot(dir.exists(sdk), sdk_version >= "0.2.5.9001")
   mode <- Sys.getenv("AUI_LONG_TASK_MODE", "long")
   stopifnot(mode %in% c("smoke", "long", "controls"))
   seconds <- if (identical(mode, "long")) 125 else 5
@@ -16,6 +24,7 @@ run_long_task_lifecycle_verification <- function() {
   root <- tempfile("long-task-lifecycle-")
   dir.create(root, mode = "0700")
   browser <- app <- NULL
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
   cleanup <- make_verification_cleanup(function() browser, function() app)

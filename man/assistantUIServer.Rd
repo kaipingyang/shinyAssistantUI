@@ -71,7 +71,11 @@ assistantUIServer(
   max_concurrent_runs = 1L,
   diagnostics = NULL,
   file_reference_resolver = NULL,
-  keep_runs_on_disconnect = FALSE
+  keep_runs_on_disconnect = FALSE,
+  file_preview_reader = NULL,
+  project_tree_reader = NULL,
+  turn_files_checker = NULL,
+  on_reveal_file = NULL
 )
 }
 \arguments{
@@ -258,7 +262,11 @@ sessions stay hidden across reopens (the Claude addin stores this per project).}
 \item{on_delete_session}{Optional \verb{function(session_id)} called when the user
 confirms deleting a session. This is destructive: the Claude addin wires it to
 \code{ClaudeAgentSDK::delete_session()}, permanently removing the transcript from
-disk. The UI requires an explicit confirmation before invoking it.}
+disk. The UI requires an explicit confirmation before invoking it. A
+callback with an \code{on_done} argument may finish later: call \code{on_done(TRUE)}
+or \code{on_done(FALSE)} once; the conversation leaves the sidebar after that
+(it shows "Deleting…" meanwhile). Without \code{on_done}, a \code{FALSE} return value
+reports a failure.}
 
 \item{workspace_mode}{Logical. When \code{TRUE}, enables project-aware thread
 metadata and navigation. Incoming requests may supply an optional \code{project}
@@ -442,7 +450,10 @@ only when the backend is reliably available at load.}
 \item{allow_warmup}{Logical (default \code{TRUE}); allow per-thread cold-start
 warmup of the handler. Warmups are deduplicated, limited to one at a time,
 deferred while any foreground run is active or queued, and cancelled when
-the Shiny session ends. The backend connect itself may still be synchronous.}
+the Shiny session ends. A \code{warmup} may return a promise (with an optional
+\code{cancel} attribute); the next warmup starts after it settles, and opening
+another conversation or ending the session calls \code{cancel}.
+\code{\link[=make_claude_handler]{make_claude_handler()}} connects asynchronously.}
 
 \item{max_concurrent_runs}{Positive integer global limit for runs in different
 threads (default \code{1}, clamped to \code{8}). The requested limit is honored only
@@ -459,13 +470,61 @@ enables bounded privacy-filtered diagnostics.}
 cooperatively scheduled confirmation batches before inline file references become clickable.
 Defaults to checking explicit paths or paths relative to \code{working_dir} when
 \code{on_open_file} is supplied. The Claude addin also uses its warm workspace index.
-It must not read file contents or build a recursive index.}
+It must not read file contents or build a recursive index.
+Folder candidates in inline code (ending in \code{/}, or absolute / \verb{~/} without an
+extension) go through the same resolver; a folder result is sent with
+\code{kind = "dir"} (and its project-relative path when inside the project) only
+when \code{on_reveal_file} or the Project tab can show it. The default also
+confirms folders by stat (relative ones inside \code{working_dir}, never
+credential folders such as \code{.ssh}).}
 
 \item{keep_runs_on_disconnect}{Logical (default \code{FALSE}). When \code{TRUE} and the
 handler supports it, a reply that is running when the page goes away (the
 page is reloaded or the Viewer is cleared) keeps running; a page opened
 later shows it. Only Stop or ending the app cancels it. Handlers that do not
 support it keep the previous behaviour (the reply is cancelled).}
+
+\item{file_preview_reader}{Optional \verb{function(path, thread_id = NULL, project = NULL, cursor = NULL)}
+returning a list describing a file for the inspector's Files tab (\code{ok}, \code{kind}
+(\code{"text"}, \code{"image"}, \code{"binary"}, \code{"too_large"}), \code{content}, \code{lines},
+\code{truncated}, \code{dataUri}, or \code{error}; optionally \code{render} (\code{"html"},
+\code{"markdown"}, \code{"csv"}), \code{large} (over the render limit: shown as source) and,
+for CSV, \code{table} (\code{columns}, \code{rows}, \code{shown}, \code{totalRows}, \code{nextCursor})). A
+reader that declares \code{cursor} also returns later CSV pages: called with the
+\code{nextCursor} of an earlier reply, it returns \code{kind = "page"} and \code{table}
+(\code{rows}, \code{shown}, \code{cursor}, \code{nextCursor}). When supplied,
+tool cards show a preview button next to confirmed file paths. The Claude
+addin reads project files only. When the reader returns \code{ok = TRUE} with a
+\code{resolvedPath} that is a readable regular file (not one that commonly holds
+credentials), the reply also carries \code{downloadUrl}: a link, valid only in
+this Shiny session, that streams the file from disk (the Files tab's
+Download button).}
+
+\item{project_tree_reader}{Optional \verb{function(op, path = "", cursor = NULL, show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)} for the
+inspector's Project tab. \code{op = "list"} returns one directory level of the
+project (\code{ok}, \code{root}, \code{entries} (each \code{name}, \code{path}, \code{type}, and flags such as
+\code{sensitive}), \code{total}, \code{nextCursor}, \code{hiddenCount}); \code{op = "search"} returns
+files whose names match \code{query} (\code{entries}, \code{incomplete}, \code{truncated}). Used
+only together with \code{file_preview_reader} (the tab previews files through the
+Files tab). The Claude and Kiro addins list folders inside the project only.}
+
+\item{turn_files_checker}{Optional \verb{function(since, exclude = character(), thread_id = NULL, project = NULL, on_done)} that finds files commands changed
+in a turn. It must not block: it calls \code{on_done(result)} once, later, with
+\code{ok}, \code{status} (\code{"ok"}, \code{"timeout"}, \code{"not_git"}, \code{"error"}), \code{files} (each
+\code{path} relative to the project, \code{added}, \code{removed}, \code{created}, \code{binary}) and
+\code{elapsedMs}, and returns a function that cancels the check. The page asks once
+when a turn that used Bash ends (and again on "Check now"). The Claude addin
+runs \verb{git status} in a child process with a 10 s budget and one retry. When the
+checker also declares \code{candidates} it receives the paths the turn named (at most
+200); when it declares \code{on_partial} it may call that before \code{on_done} with
+\code{partial = TRUE} and the files found so far (the page shows them while it waits).}
+
+\item{on_reveal_file}{Optional \verb{function(path, thread_id = NULL, project = NULL)}
+called when the user asks to show a file in the IDE's file browser (the Files
+preview offers it for images, which an editor cannot open). The Claude addin
+navigates RStudio's Files pane to the file's folder. It also receives inline
+folder references outside the project (the addin shows that folder). Return
+\code{FALSE} to report failure.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

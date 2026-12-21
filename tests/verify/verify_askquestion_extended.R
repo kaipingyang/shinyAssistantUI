@@ -1,12 +1,17 @@
 #!/usr/bin/env Rscript
 # Plan 165 browser gate: Claude Code 2.1.3xx AskUserQuestion extended kinds.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   stopifnot(identical(normalizePath(.libPaths()[1], winslash = "/"), home))
   evidence <- Sys.getenv("AUI_ASK_EXT_OUT", file.path(project, ".kiro/verification-evidence",
     paste0("askquestion-extended-", format(Sys.time(), "%Y%m%d-%H%M%S"))))

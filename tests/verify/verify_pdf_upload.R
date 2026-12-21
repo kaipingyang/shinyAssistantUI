@@ -1,9 +1,14 @@
 # Plan 56 e2e (headless, REAL claude): drop a PDF into the composer → FileAttachmentAdapter
 # base64s it → make_claude_handler sends it as a native document block → Claude reads the PDF
 # and replies with the embedded token. Proves the full PDF-upload path end-to-end (no hang).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr); library(base64enc)})
 `%||%` <- function(x,y) if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 9938L
+PROJ <- aui_source_root(); PORT <- 9938L
 TOKEN <- "MANGO7X9Q"
 
 # 造带 token 的小 PDF + base64

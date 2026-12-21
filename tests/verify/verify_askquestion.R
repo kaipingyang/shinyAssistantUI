@@ -1,3 +1,8 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 owned_children <- function() {
@@ -20,8 +25,8 @@ cleanup_owned_supervisors <- function() {
   while (length(owned_children()) && Sys.time() < deadline) Sys.sleep(0.05)
   length(owned_children())
 }
-project <- "<shared>/shinyAssistantUI"
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+project <- aui_source_root()
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 port <- 9633L
 unlink(c("/tmp/aui-ask.out", "/tmp/aui-ask.err"))
 failures <- character()
@@ -131,7 +136,7 @@ if (!isTRUE(value("document.querySelector('button[aria-label=\"Used tool: AskUse
 chk("live tool record keeps submitted option selected", wait_for(
     "!!document.querySelector('[data-question-option=R][data-question-selected=true]') && !document.querySelector('[data-slot=ask-user-question]')", 8))
 chk("live tool record keeps custom and multiple answers", isTRUE(value(
-    "(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v&&v.innerText.includes('Teal')&&v.innerText.includes('R, SQL')&&v.querySelector('[data-question-option=R]')?.innerText.includes('☑')})()"
+    "(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v&&v.innerText.includes('Other: Teal')&&v.innerText.includes('Other: SQL')&&v.querySelector('[data-question-option=R]')?.innerText.includes('☑')&&!!v.querySelector('[data-question-option=R] [data-question-check]')})()"
 )))
 chk("long Ask result scrolls inside shared result viewport", wait_for(
     "(function(){const v=document.querySelector('[data-slot=tool-result-scroll]');if(!v)return false;const r=v.getBoundingClientRect(),c=getComputedStyle(v);return c.overflowY==='auto'&&r.height<=385&&v.scrollHeight>v.clientHeight&&(v.textContent||'').includes('answer result line 160')})()", 8))
@@ -145,13 +150,14 @@ if (!isTRUE(value("document.querySelector('[data-slot=tool-fallback-trigger]')?.
   wait_for("document.querySelector('[data-slot=tool-fallback-trigger]')?.getAttribute('aria-expanded') === 'true'", 4)
 }
 chk("history keeps structured questions and submitted answers",
-    isTRUE(value("(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v && !document.querySelector('[data-args-format=json]') && v.innerText.includes('Answer:') && v.innerText.includes('Teal') && v.innerText.includes('R, SQL');})()")))
+    isTRUE(value("(function(){const v=document.querySelector('[data-arg-view=questions]');return !!v && !document.querySelector('[data-args-format=json]') && v.innerText.includes('Other: Teal') && v.innerText.includes('Other: SQL');})()")))
 chk("history marks the corresponding option selected",
     isTRUE(value("document.querySelector('[data-arg-view=questions] [data-question-option=R]')?.getAttribute('data-question-selected')==='true' && document.querySelector('[data-arg-view=questions] [data-question-option=R]')?.innerText.includes('☑')")))
 chk("history does not restore interactive question form",
     isTRUE(value("!document.querySelector('[data-slot=ask-user-question]')")))
-chk("history preserves approved completion state",
-    isTRUE(value("document.querySelector('[data-approval-result=approved]')?.innerText.includes('Approved')")))
+# 0.5.8.9059: the checked answers stand for the approval; no separate Approved line.
+chk("history shows the answers checked instead of an Approved line",
+    isTRUE(value("!document.querySelector('[data-approval-result]') && !!document.querySelector('[data-arg-view=questions] [data-question-option=R] [data-question-check]')")))
 
 chk("no invalid AskUserQuestion warning appeared through history restore",
     isTRUE(value("window.__askInvalidSeen===false && !document.querySelector('[data-ask-questions-invalid]')")))

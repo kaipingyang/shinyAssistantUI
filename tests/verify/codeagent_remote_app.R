@@ -5,7 +5,7 @@
 library(shiny)
 library(shinyAssistantUI)   # Imports have no curl/ellmer
 
-NEWLIB   <- "<shared>/Rlibs/codeagent/R-4.4"
+NEWLIB   <- Sys.getenv("AUI_CODEAGENT_LIB", .libPaths()[1])
 RENVIRON <- normalizePath(".Renviron", mustWork = FALSE)
 NSFILE   <- "/tmp/sau_app_ns.txt"
 scratch  <- file.path(tempdir(), "caremote"); dir.create(scratch, showWarnings = FALSE, recursive = TRUE)

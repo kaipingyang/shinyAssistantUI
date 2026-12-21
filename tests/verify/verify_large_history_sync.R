@@ -19,6 +19,10 @@
 # (bounded tail) "load older" is still offered and loads older turns; switching
 # away while a second session indexes does not inject its history into the
 # other thread, and switching back shows it; 0 console/window errors.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 main <- function() {
 suppressPackageStartupMessages({
   library(callr)
@@ -31,6 +35,7 @@ stopifnot(file.exists(file.path(project, "tests/verify/large_history_sync_app.R"
 
 port <- httpuv::randomPort()
 failures <- character()
+source("tests/verify/ide_isolation.R", local = TRUE)
 source("tests/verify/owned_process_cleanup.R", local = TRUE)
 work <- tempfile("aui-large-history-")
 config_dir <- file.path(work, "claude-config")

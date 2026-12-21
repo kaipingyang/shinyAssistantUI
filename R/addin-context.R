@@ -15,6 +15,8 @@
 # 解析点击的文件引用。先走 cwd/显式路径快路径；裸名 miss 后只读取已经热过的
 # workspace memo（peek 不得触发索引构建），唯一 basename 命中才使用。
 .addin_resolve_file_path <- function(path, project = NULL, workspace_index_peek = NULL) {
+  stall_token <- .aui_stall_enter("file_reference")  # 0.5.8.9048 stall recorder
+  on.exit(.aui_stall_leave(stall_token), add = TRUE)
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) return(NULL)
   path_slashes <- gsub("\\\\", "/", path)
   if (startsWith(path_slashes, "~/")) path_slashes <- path.expand(path_slashes)
@@ -73,6 +75,58 @@
   resolved
 }
 
+# 0.5.8.9046: an inline folder candidate. Same rules as the page's `parseDirRef()`:
+# ends with "/" (`R/`, `~/runs/old/`), or absolute / `~/` with no extension in the
+# last segment (`/tmp/build`, `~/.config`). Globs, variables, `..`, `//` are refused.
+.addin_dir_ref_shape <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path)) return(FALSE)
+  path <- trimws(path)
+  n <- nchar(path)
+  if (n < 2L || n > 200L) return(FALSE)
+  if (grepl("[[:space:]`'\"()<>*?{}$|;&,=:\\\\[]|\\]", path) || grepl("//", path, fixed = TRUE)) return(FALSE)
+  if (!grepl("/", path, fixed = TRUE) || path %in% c("./", "../")) return(FALSE)
+  if (any(strsplit(path, "/", fixed = TRUE)[[1L]] == "..")) return(FALSE)
+  if (endsWith(path, "/")) return(TRUE)
+  if (!startsWith(path, "/") && !startsWith(path, "~/")) return(FALSE)
+  base <- sub("^.*/", "", path)
+  nzchar(base) && !grepl(".", substring(base, 2L), fixed = TRUE)
+}
+
+# 0.5.8.9046: confirm a folder reference with stat only (the folder is never listed).
+# `~/` expands; a relative folder must stay inside `project` after normalising
+# (symlinks followed); absolute folders may be anywhere. Folders that hold
+# credentials (`.file_preview_sensitive()`: .ssh, .gnupg, .aws, ...) are refused.
+.addin_resolve_dir_path <- function(path, project = NULL) {
+  if (!.addin_dir_ref_shape(path)) return(NULL)
+  path_slashes <- gsub("\\\\", "/", trimws(path))
+  if (startsWith(path_slashes, "~/")) path_slashes <- path.expand(path_slashes)
+  is_absolute <- startsWith(path_slashes, "/") || grepl("^[A-Za-z]:", path_slashes)
+  candidate <- path_slashes
+  if (!is_absolute) {
+    if (is.null(project) || !nzchar(project)) return(NULL)
+    candidate <- file.path(project, path_slashes)
+  }
+  candidate <- sub("(.)/+$", "\\1", candidate)
+  if (!isTRUE(dir.exists(candidate))) return(NULL)
+  real <- tryCatch(normalizePath(candidate, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+  if (is.null(real)) return(NULL)
+  if (!is_absolute) {
+    root <- tryCatch(normalizePath(project, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+    if (is.null(root)) return(NULL)
+    root <- sub("(.)/+$", "\\1", root)
+    if (!identical(real, root) && !startsWith(real, paste0(sub("/+$", "", root), "/"))) return(NULL)
+  }
+  if (file.access(real, 4L) != 0L || file.access(real, 1L) != 0L) return(NULL)
+  if (.file_preview_sensitive(paste0(sub("/+$", "", real), "/"))) return(NULL)
+  real
+}
+
+# 0.5.8.9046: an inline reference as a file first (unchanged rules), then as a folder.
+.addin_resolve_reference <- function(path, project = NULL, workspace_index_peek = NULL) {
+  .addin_resolve_file_path(path, project, workspace_index_peek) %||%
+    .addin_resolve_dir_path(path, project)
+}
+
 # 点击文件引用 / Claude 编辑后揭示 → 在 RStudio 编辑器打开。
 # RStudio 可用性已在 addin 启动时计算为 native_picker；这里不再为每次点击重复 RPC。
 .addin_open_file <- function(path, line = NULL, project = NULL, workspace_index_peek = NULL,
@@ -90,16 +144,32 @@
 
   ln <- suppressWarnings(as.integer(line))
   if (length(ln) != 1L || is.na(ln) || ln < 1L) ln <- -1L
+  # Automatic reveal (focus = FALSE) is skipped while the IDE is slow and waits
+  # at most the bounded time; a click keeps rstudioapi's own timeout.
+  if (!isTRUE(focus) && .addin_ide_in_job()) {
+    if (.addin_ide_slow()) return(invisible(FALSE))
+    old_timeout <- options(rstudioapi.remote.timeout = .addin_ide_timeout_secs())
+    on.exit(options(old_timeout), add = TRUE)
+  }
   if (!isTRUE(focus) && ln < 0L) {
-    current <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) NULL)
+    # Automatic reveal (not a click): bounded wait, see R/addin-ide-ipc.R.
+    current <- .addin_ide_call("ide_reveal_context",
+                               function() rstudioapi::getSourceEditorContext()$path)
     if (!is.null(current) && nzchar(current)) {
       current_norm <- tryCatch(normalizePath(current, winslash = "/", mustWork = FALSE),
                                error = function(e) current)
       if (identical(current_norm, abs_path)) return(invisible(TRUE))
     }
   }
+  # The file can vanish between resolving and opening; never send RStudio a path it
+  # cannot open (it shows "Error navigating to ...: No such file or directory").
+  if (!isTRUE(file_test("-f", abs_path))) {
+    shiny::showNotification(paste0("Unable to locate file: ", path, ". Use an explicit existing path."),
+                            type = "warning")
+    return(invisible(FALSE))
+  }
   ok <- tryCatch({
-    result <- rstudioapi::navigateToFile(abs_path, line = ln)
+    result <- .aui_timed("ide_navigate", rstudioapi::navigateToFile(abs_path, line = ln))
     if (identical(result, FALSE)) {
       shiny::showNotification("The editor did not accept file navigation.", type = "error")
       FALSE
@@ -124,12 +194,13 @@
 
 # 提交前保存活动编辑器文档（有路径的），让 Claude 的 Edit/Write 基于最新已保存内容、
 # 且不丢用户未保存改动。untitled 脚本跳过。全程 guard，非 RStudio 为 no-op。
+# 0.5.8.9056: the addin's provider is `.addin_ide_context_provider()` (one
+# editor-context round trip per send, bounded wait); this stays for direct callers.
 .addin_save_dirty_docs <- function() {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(invisible(NULL))
-  ctx <- tryCatch(rstudioapi::getSourceEditorContext(), error = function(e) NULL)
-  id <- .addin_savable_doc_id(ctx)
-  if (!is.null(id)) tryCatch(rstudioapi::documentSave(id), error = function(e) NULL)
+      !.addin_ide_available(bounded = TRUE)) return(invisible(NULL))
+  ctx <- .addin_ide_call("ide_context", function() rstudioapi::getSourceEditorContext())
+  .addin_save_doc_if_dirty(ctx)
   invisible(NULL)
 }
 
@@ -149,8 +220,13 @@
 # 只采样第一段 selection，确保文本与行范围属于同一个选区。
 .addin_editor_context <- function(project = NULL) {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(NULL)
-  ctx <- tryCatch(rstudioapi::getSourceEditorContext(), error = function(e) NULL)
+      !.addin_ide_available(bounded = TRUE)) return(NULL)
+  ctx <- .addin_ide_call("ide_context", function() rstudioapi::getSourceEditorContext())
+  .addin_editor_context_from(ctx, project)
+}
+
+# Build the context from one `getSourceEditorContext()` reply.
+.addin_editor_context_from <- function(ctx, project = NULL) {
   if (is.null(ctx)) return(NULL)
   path <- tryCatch(ctx$path, error = function(e) "")
   if (is.null(path) || !nzchar(path)) path <- NULL
@@ -241,4 +317,17 @@
   }
   if (is.character(system_prompt) && length(system_prompt) == 1L) return(join(system_prompt))
   system_prompt
+}
+
+# 0.5.8.9046: `resolved` relative to `project` ("" for the project itself), or NULL
+# outside it. Both sides are normalised so a symlinked project still matches.
+.dir_reference_project_path <- function(resolved, project) {
+  if (is.null(project) || !is.character(project) || length(project) != 1L || !nzchar(project)) return(NULL)
+  root <- tryCatch(normalizePath(project, winslash = "/", mustWork = TRUE), error = function(e) NULL)
+  if (is.null(root)) return(NULL)
+  root <- sub("/+$", "", root)
+  real <- sub("/+$", "", resolved)
+  if (identical(real, root)) return("")
+  if (!startsWith(real, paste0(root, "/"))) return(NULL)
+  substring(real, nchar(root) + 2L)
 }

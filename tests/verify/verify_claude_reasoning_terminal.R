@@ -1,4 +1,9 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
@@ -10,7 +15,7 @@ script_path <- if (length(file_arg)) {
   normalizePath("tests/verify/verify_claude_reasoning_terminal.R")
 }
 PROJ <- normalizePath(file.path(dirname(script_path), "../.."))
-HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 EXPECTED_VERSION <- unname(read.dcf(file.path(PROJ, "DESCRIPTION"), fields = "Version")[[1L]])
 PORT <- httpuv::randomPort()
 LOG_OUT <- tempfile(paste0("claude-reasoning-terminal-", Sys.getpid(), "-"), fileext = ".out")

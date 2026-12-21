@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  lineChange, runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys, webSearchLinks,
+  runToolName, toolHeaderName, toolKind, toolResultSummary, toolRunKeys, webSearchLinks,
 } from "./tool-header";
 
 describe("toolKind / toolHeaderName", () => {
@@ -53,10 +53,6 @@ describe("toolResultSummary", () => {
   });
   it("leaves other tools without a summary", () => {
     expect(toolResultSummary("WebSearch", { query: "q" }, "results", false, false)).toBeNull();
-  });
-  it("lineChange keeps common prefix and suffix out", () => {
-    expect(lineChange("a\nb", "a\nb")).toEqual({ added: 0, removed: 0 });
-    expect(lineChange("", "x")).toEqual({ added: 1, removed: 0 });
   });
 });
 
@@ -132,5 +128,15 @@ describe("Plan 207: web search and fetch summaries", () => {
     expect(toolResultSummary("WebFetch", { url: "https://a.io/x" }, "Request failed with status code 404", true, false))
       .toEqual({ text: "a.io · 404", tone: "error" });
     expect(toolResultSummary("WebFetch", { url: "not a url" }, "x", false, false)).toBeNull();
+  });
+});
+
+describe("toolResultSummary — structured Bash result (0.5.8.9034)", () => {
+  it("reads interrupted and background from the live object", () => {
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "a", stderr: "", interrupted: true }, false, false)).toBeNull();
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "", stderr: "", backgroundTaskId: "b1" }, false, false))
+      .toEqual({ text: "background", tone: "default" });
+    expect(toolResultSummary("Bash", { command: "x" }, { stdout: "a", stderr: "" }, false, false))
+      .toEqual({ text: "exit 0", tone: "default" });
   });
 });

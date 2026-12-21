@@ -1,6 +1,11 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project <- "<shared>/shinyAssistantUI"
+project <- aui_source_root()
 port <- 9762L
 unlink(c("/tmp/aui-appr.out", "/tmp/aui-appr.err"))
 failures <- character()
@@ -29,9 +34,21 @@ press_key <- function(key, code, vk) {
   browser$Input$dispatchKeyEvent(type = "keyDown", key = key, code = code, windowsVirtualKeyCode = vk)
   browser$Input$dispatchKeyEvent(type = "keyUp",   key = key, code = code, windowsVirtualKeyCode = vk)
 }
+# Click the centre of `sel`. The viewport is `scroll-smooth`, so scrollIntoView animates;
+# wait until the target's rect is unchanged for 2 consecutive 100 ms samples (at most 2 s)
+# before dispatching, so a click never lands where the element was a frame earlier.
 click_sel <- function(sel) {
-  j <- value(sprintf("(function(){const e=document.querySelector(%s);if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()", jsonlite::toJSON(sel, auto_unbox = TRUE)))
-  if (is.null(j)) return(FALSE); p <- fromJSON(j)
+  q <- jsonlite::toJSON(sel, auto_unbox = TRUE)
+  rect <- sprintf("(function(){const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height})})()", q)
+  if (is.null(value(sprintf("(function(){const e=document.querySelector(%s);if(!e)return null;e.scrollIntoView({block:'center',behavior:'instant'});return 1})()", q)))) return(FALSE)
+  prev <- NULL; same <- 0L; deadline <- Sys.time() + 2
+  repeat {
+    j <- value(rect); if (is.null(j)) return(FALSE)
+    same <- if (identical(j, prev)) same + 1L else 0L; prev <- j
+    if (same >= 2L || Sys.time() >= deadline) break
+    Sys.sleep(0.1)
+  }
+  p <- fromJSON(j)
   browser$Input$dispatchMouseEvent(type = "mousePressed", x = p$x, y = p$y, button = "left", clickCount = 1L)
   browser$Input$dispatchMouseEvent(type = "mouseReleased", x = p$x, y = p$y, button = "left", clickCount = 1L); TRUE
 }

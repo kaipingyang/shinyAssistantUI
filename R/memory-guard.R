@@ -142,6 +142,20 @@
   output
 }
 
+# cgroup v2 `cpu.max`: "<quota> <period>" or "max <period>" (unlimited).
+.memory_parse_cpu_max <- function(path) {
+  lines <- .memory_read_lines(path)
+  if (!length(lines)) return(list(quota = NULL, period = NULL))
+  parts <- strsplit(trimws(lines[[1L]]), "[[:space:]]+")[[1L]]
+  if (length(parts) != 2L) return(list(quota = NULL, period = NULL))
+  period <- suppressWarnings(as.numeric(parts[[2L]]))
+  if (!is.finite(period) || period <= 0) return(list(quota = NULL, period = NULL))
+  if (identical(parts[[1L]], "max")) return(list(quota = Inf, period = period))
+  quota <- suppressWarnings(as.numeric(parts[[1L]]))
+  if (!is.finite(quota) || quota <= 0) return(list(quota = NULL, period = NULL))
+  list(quota = quota, period = period)
+}
+
 .memory_parse_pressure <- function(path) {
   output <- list(some = NULL, full = NULL)
   for (line in .memory_read_lines(path)) {
@@ -254,6 +268,7 @@
   cgroup_pressure <- list(some = NULL, full = NULL)
   cpu_stat <- list()
   cpu_pressure <- list(some = NULL, full = NULL)
+  cpu_max <- list(quota = NULL, period = NULL)
   if (isTRUE(include_cgroup)) {
     cgroup_current <- .memory_parse_scalar_file(file.path(cgroup_root, "memory.current"))
     cgroup_max <- .memory_parse_scalar_file(file.path(cgroup_root, "memory.max"), infinity = TRUE)
@@ -263,6 +278,8 @@
     # OPT-007: CPU counters ride the same (slow) cgroup refresh; no new loop.
     cpu_stat <- .memory_parse_events(file.path(cgroup_root, "cpu.stat"))
     cpu_pressure <- .memory_parse_pressure(file.path(cgroup_root, "cpu.pressure"))
+    # One-line file on the same slow refresh; gives the core limit (quota / period).
+    cpu_max <- .memory_parse_cpu_max(file.path(cgroup_root, "cpu.max"))
   }
   captured_at <- now()
   usage <- cpu_stat$usage_usec
@@ -288,6 +305,7 @@
     cgroup_pressure = cgroup_pressure,
     cgroup_cpu_stat = cpu_stat,
     cgroup_cpu_pressure = cpu_pressure,
+    cgroup_cpu_max = cpu_max,
     cpu_captured_at = if (cpu_valid) captured_at else NULL
   )
 }
@@ -318,6 +336,7 @@
     cgroup_captured_at = NULL,
     cgroup_cpu_stat = list(),
     cgroup_cpu_pressure = list(some = NULL, full = NULL),
+    cgroup_cpu_max = list(quota = NULL, period = NULL),
     cpu_captured_at = NULL
   )
   function() {
@@ -494,6 +513,9 @@
     if (lag >= config$loop_lag_high_seconds) {
       state$cpu_hold_until <- now + config$loop_lag_hold_seconds
     }
+    # 0.5.8.9048: a late tick past the stall threshold writes the stall log
+    # (R/stall-recorder.R; a no-op until the Job configures it).
+    tryCatch(.aui_stall_note_lag(lag, due_at, now), error = function(error) NULL)
     invisible(lag)
   }
   lag_summary <- function() {

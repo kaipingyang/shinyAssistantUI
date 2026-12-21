@@ -4,6 +4,11 @@
 import type { LazyToolResultChunk, LazyToolResultRequest } from "./lazy-tool-result";
 import type { DiagnosticsBatch } from "./diagnostics";
 import type { FileReferenceRequest } from "./file-reference";
+import type { FilePreviewRequest } from "./file-preview";
+import type { ProjectTreeRequest } from "./project-tree";
+import type { TaskOutputRequest } from "./task-output";
+import type { TurnFilesRequest } from "./turn-files";
+import type { TaskLogWireEntry } from "./task-monitor";
 
 declare const Shiny: {
   setInputValue: (id: string, value: unknown, opts?: { priority?: string }) => void;
@@ -45,6 +50,14 @@ export type WorkspaceResults = {
   requestId?: string;
   threadId?: string;
   items: WorkspaceMentionItem[];
+  /** 0.5.8.9042: the project's file index is still being built (results follow). */
+  indexing?: boolean;
+};
+/** 0.5.8.9042: answer to a delete request (`<id>:delete-session-result`). */
+export type DeleteSessionResult = {
+  sessionId?: string;
+  requestId?: string;
+  ok?: boolean;
 };
 
 export type RunPhase = "queued" | "connecting" | "running" | "complete" | "error" | "cancelled";
@@ -139,6 +152,8 @@ export type HistoryLoadPayload = {
   hasMore?: boolean;
   prepend?: boolean;
   a2uiCheckpoint?: unknown;
+  /** 0.5.8.9036: why an older page could not be read. */
+  error?: string;
 };
 
 export type A2uiActionPayload = {
@@ -205,12 +220,25 @@ export interface ShinyBridge {
   sendAction: (actionId: string, threadId: string, options?: ActionRequestOptions, project?: string) => void;
   sendRename: (threadId: string, title: string, project?: string) => void;
   sendOpenFile: (path: string, line?: number, threadId?: string, project?: string, requestId?: string) => void;
+  /** 0.5.8.9041: show a file in the IDE's Files pane (images, which the editor refuses). */
+  sendRevealFile: (path: string, threadId?: string, project?: string) => void;
   onFileOpenResult: (handler: (data: unknown) => void) => void;
   resolveFiles: (request: FileReferenceRequest) => void;
   onFileReferences: (handler: (data: unknown) => void) => void;
+  /** 0.5.8.9003: ask R for a file's content for the Files tab. */
+  requestFilePreview: (request: FilePreviewRequest) => void;
+  requestProjectTree: (request: ProjectTreeRequest) => void;
+  onProjectTree: (handler: (data: unknown) => void) => void;
+  onFilePreview: (handler: (data: unknown) => void) => void;
+  /** LOCAL-018: ask R for the end of a background shell's output. */
+  requestTaskOutput: (request: TaskOutputRequest) => void;
+  onTaskOutput: (handler: (data: unknown) => void) => void;
+  /** 0.5.8.9020: ask R which files commands changed in a turn. */
+  requestTurnFiles: (request: TurnFilesRequest) => void;
+  onTurnFiles: (handler: (data: unknown) => void) => void;
   sendRunInConsole: (code: string, threadId?: string, project?: string) => void;
   sendArchiveSession: (sessionId: string, archived: boolean, project?: string) => void;
-  sendDeleteSession: (sessionId: string, project?: string) => void;
+  sendDeleteSession: (sessionId: string, project?: string, requestId?: string) => void;
   sendPickWorkingDir: () => void;
   sendSetWorkingDir: (path: string) => void;
   sendFilesPaneFollow: (value: boolean) => void;
@@ -255,9 +283,9 @@ export interface ShinyBridge {
   onProjects: (handler: (data: ProjectsPayload) => void) => void;
   onConsoleResult: (handler: (data: { code: string; ok: boolean; output: string; error: string; threadId?: string; project?: string }) => void) => void;
   onLoadThread: (handler: (data: HistoryLoadPayload) => void) => void;
-  onUsage: (handler: (data: { threadId?: string; costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number }) => void) => void;
+  onUsage: (handler: (data: { threadId?: string; costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number; inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }) => void) => void;
   onStateSnapshot: (handler: (data: { threadId?: string; state?: unknown }) => void) => void;
-  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; toolUseId?: string; text?: string; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
+  onTask: (handler: (data: { threadId?: string; runId?: string; taskId: string; kind: string; description?: string; status?: string; toolName?: string; summary?: string; taskType?: string; parentTaskId?: string; ownedBySubagent?: boolean; subagentType?: string; toolUseId?: string; text?: string; entries?: TaskLogWireEntry[]; tasks?: { taskId: string; taskType?: string; subagentType?: string; description?: string; parentTaskId?: string }[] }) => void) => void;
   onRateLimit: (handler: (data: { threadId?: string; status?: string; resetsAt?: string; utilization?: number; type?: string }) => void) => void;
   onStatus: (handler: (data: { threadId?: string; status: string; text?: string }) => void) => void;
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
@@ -269,6 +297,7 @@ export interface ShinyBridge {
   onCommands: (handler: (data: { commands?: unknown[] }) => void) => void;
   onIdeContext: (handler: (data: IdeContextMeta) => void) => void;
   onWorkspaceResults: (handler: (data: WorkspaceResults) => void) => void;
+  onDeleteSessionResult: (handler: (data: DeleteSessionResult) => void) => void;
 }
 
 export function createShinyBridge(inputId: string): ShinyBridge {
@@ -282,6 +311,10 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   let loadThreadHandler: ((data: HistoryLoadPayload) => void) | null = null;
   let toolResultChunkHandler: ((data: LazyToolResultChunk) => void) | null = null;
   let fileReferencesHandler: ((data: unknown) => void) | null = null;
+  let filePreviewHandler: ((data: unknown) => void) | null = null;
+  let projectTreeHandler: ((data: unknown) => void) | null = null;
+  let taskOutputHandler: ((data: unknown) => void) | null = null;
+  let turnFilesHandler: ((data: unknown) => void) | null = null;
   let fileOpenResultHandler: ((data: unknown) => void) | null = null;
   // `:sessions` 可能在 useEffect 注册 handler 前到达（Shiny 首次 flush 早于 React paint）
   // 缓冲最后一条，onSessions() 注册时立即回放
@@ -323,6 +356,10 @@ export function createShinyBridge(inputId: string): ShinyBridge {
   // 注册一次，内部路由到对应 threadId 的回调
   Shiny.addCustomMessageHandler(`${inputId}:file-references`, (data) => fileReferencesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:file-open-result`, (data) => fileOpenResultHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:file-preview`, (data) => filePreviewHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:project-tree`, (data) => projectTreeHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:task-output`, (data) => taskOutputHandler?.(data));
+  Shiny.addCustomMessageHandler(`${inputId}:turn-files`, (data) => turnFilesHandler?.(data));
   Shiny.addCustomMessageHandler(`${inputId}:chunk`, (data) => {
     const d = data as { text: string; threadId?: string };
     routeCallback(d.threadId)?.onChunk(d.text);
@@ -552,6 +589,13 @@ export function createShinyBridge(inputId: string): ShinyBridge {
         { priority: "event" }
       );
     },
+    sendRevealFile(path, threadId, project) {
+      Shiny.setInputValue(
+        `${inputId}_reveal_file`,
+        { path, ...(threadId && { threadId }), ...(project && { project }), ts: Date.now() },
+        { priority: "event" }
+      );
+    },
     onFileOpenResult(handler) {
       fileOpenResultHandler = handler;
     },
@@ -560,6 +604,30 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onFileReferences(handler) {
       fileReferencesHandler = handler;
+    },
+    requestFilePreview(request) {
+      Shiny.setInputValue(`${inputId}_file_preview`, request, { priority: "event" });
+    },
+    onFilePreview(handler) {
+      filePreviewHandler = handler;
+    },
+    requestProjectTree(request) {
+      Shiny.setInputValue(`${inputId}_project_tree`, request, { priority: "event" });
+    },
+    onProjectTree(handler) {
+      projectTreeHandler = handler;
+    },
+    requestTaskOutput(request) {
+      Shiny.setInputValue(`${inputId}_task_output`, request, { priority: "event" });
+    },
+    onTaskOutput(handler) {
+      taskOutputHandler = handler;
+    },
+    requestTurnFiles(request) {
+      Shiny.setInputValue(`${inputId}_turn_files`, request, { priority: "event" });
+    },
+    onTurnFiles(handler) {
+      turnFilesHandler = handler;
     },
 
     sendRunInConsole(code, threadId, project) {
@@ -578,10 +646,10 @@ export function createShinyBridge(inputId: string): ShinyBridge {
       );
     },
 
-    sendDeleteSession(sessionId, project) {
+    sendDeleteSession(sessionId, project, requestId) {
       Shiny.setInputValue(
         `${inputId}_delete_session`,
-        { sessionId, ...(project && { project }), ts: Date.now() },
+        { sessionId, ...(project && { project }), ...(requestId && { requestId }), ts: Date.now() },
         { priority: "event" }
       );
     },
@@ -757,6 +825,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onWorkspaceResults(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:workspace-results`, (data) => handler(data as WorkspaceResults));
+    },
+    onDeleteSessionResult(handler) {
+      Shiny.addCustomMessageHandler(`${inputId}:delete-session-result`, (data) => handler(data as DeleteSessionResult));
     },
 
     onSessions(handler) {

@@ -1256,7 +1256,7 @@ test_that("idle Assistant content publishes before Result and transient status s
   ))
 
   transcript <- c(transcript, list(list(
-    id = "proactive-mid", role = "assistant",
+    id = "h-proactive-mid", role = "assistant",
     content = list(list(type = "text", text = "background finished; checking log"))
   )))
   queue <- list(
@@ -1268,9 +1268,12 @@ test_that("idle Assistant content publishes before Result and transient status s
     plan91_sdk_message(
       "SystemMessage", subtype = "status", data = list(status = "background-ready")
     ),
+    # 0.5.8.9031: only a row with visible content starts a preview; its id is
+    # what the preview waits to observe.
     plan91_sdk_message(
       "AssistantMessage", session_id = "idle-preview-session",
-      content = list()
+      uuid = "proactive-mid",
+      content = list(list(type = "text", text = "background finished; checking log"))
     )
   )
 
@@ -1833,4 +1836,125 @@ test_that("reconciliation watcher does not duplicate summaries and publish error
   expect_length(failures, 1L)
   expect_identical(failures[[1L]]$outcome, "publish_error")
   expect_false(any(grepl("PRIVATE", unlist(failures), fixed = TRUE)))
+})
+
+
+test_that("a CLI-initiated turn is published as still running until its Result", {
+  skip_if_not_installed("coro")
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  old_delay <- getOption("shinyAssistantUI.claude_idle_start_delay")
+  options(shinyAssistantUI.claude_idle_start_delay = 0)
+  on.exit(options(shinyAssistantUI.claude_idle_start_delay = old_delay), add = TRUE)
+
+  queue <- list()
+  text_row <- function(id, text) {
+    list(id = paste0("h-", id), role = "assistant",
+         content = list(list(type = "text", text = text)))
+  }
+  tool_row <- function(id) {
+    list(id = paste0("h-", id), role = "assistant",
+         content = list(list(type = "tool-call", toolCallId = "tool-bash",
+                             toolName = "Bash", args = list())),
+         metadata = list(custom = list(endedAt = "2026-12-16T18:16:10.524Z")))
+  }
+  transcript <- list(text_row("a0", "started a monitor"))
+  client <- new.env(parent = emptyenv())
+  client$connect <- function() invisible(NULL)
+  client$disconnect <- function() invisible(NULL)
+  client$send <- function(content) invisible(NULL)
+  client$interrupt <- function(...) invisible(NULL)
+  client$deny_tool <- function(...) invisible(NULL)
+  client$poll_messages <- function() {
+    if (!length(queue)) return(list())
+    value <- queue[[1L]]
+    queue <<- queue[-1L]
+    value
+  }
+  local_mocked_bindings(
+    .new_claude_options = function(...) list(...),
+    .new_claude_client = function(options) client,
+    .get_claude_session_messages = function(session_id, directory = NULL, ...) transcript,
+    .claude_msgs_to_thread = function(messages, ...) messages,
+    .claude_drain_timeout_seconds = function() 0.01
+  )
+  map_path <- tempfile(fileext = ".rds")
+  saveRDS(list(`thread-cli` = "session-cli"), map_path)
+  handler <- make_claude_handler(
+    options = list(permission_mode = "default", include_partial_messages = TRUE),
+    session_map_path = map_path
+  )
+  background_turn <- attr(handler, "thread_background_turn")
+  expect_true(is.function(background_turn))
+
+  proactive <- list()
+  done <- FALSE
+  queue <- list(list(plan91_sdk_message(
+    "ResultMessage", session_id = "session-cli", is_error = FALSE,
+    result = "ok", usage = list()
+  )))
+  handler(
+    message = "start a monitor", thread_id = "thread-cli", run_id = "run-1",
+    project = "/project/cli", attachments = list(),
+    on_chunk = function(...) invisible(NULL),
+    on_done = function(...) done <<- TRUE,
+    on_error = function(message) stop(message),
+    on_tool_call = function(...) invisible(NULL),
+    on_tool_result = function(...) invisible(NULL),
+    on_thinking = function(...) invisible(NULL),
+    on_proactive_messages = function(messages, revision, after_run_id = NULL) {
+      proactive[[length(proactive) + 1L]] <<- messages
+    },
+    on_proactive_task = function(...) invisible(NULL),
+    on_proactive_rate_limit = function(...) invisible(NULL),
+    on_proactive_status = function(...) invisible(NULL),
+    is_cancelled = function() FALSE,
+    wait_for_approval = function(...) promises::promise_resolve(list(approved = FALSE))
+  )
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (done) break
+  }
+  expect_true(done)
+  expect_false(isTRUE(background_turn("thread-cli")))
+
+  # A Monitor event wakes the CLI: it starts a turn by itself (no send) and
+  # its transcript stops at a tool call while the tool runs.
+  transcript <- c(transcript, list(tool_row("a1")))
+  queue <- list(list(
+    plan91_sdk_message("UserMessage", session_id = "session-cli",
+                       content = "<task-notification>event</task-notification>"),
+    plan91_sdk_message("AssistantMessage", session_id = "session-cli", uuid = "a1",
+                       content = list(list(type = "tool_use", id = "tool-bash",
+                                           name = "Bash", input = list())))
+  ))
+  before <- length(proactive)
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (length(proactive) > before) break
+  }
+  expect_gt(length(proactive), before)
+  expect_true(isTRUE(background_turn("thread-cli")))
+  last <- proactive[[length(proactive)]]
+  tail_custom <- last[[length(last)]]$metadata$custom
+  expect_true(isTRUE(tail_custom$stillRunning))
+  expect_null(tail_custom$endedAt)
+
+  # The turn ends: the final snapshot is plain history again.
+  transcript <- c(transcript, list(text_row("a2", "done")))
+  queue <- list(list(plan91_sdk_message(
+    "ResultMessage", session_id = "session-cli", is_error = FALSE
+  )))
+  before <- length(proactive)
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (length(proactive) > before && !isTRUE(background_turn("thread-cli"))) break
+  }
+  expect_false(isTRUE(background_turn("thread-cli")))
+  last <- proactive[[length(proactive)]]
+  expect_identical(last[[length(last)]]$id, "h-a2")
+  expect_null(last[[length(last)]]$metadata$custom$stillRunning)
+
+  attr(handler, "cleanup")()
 })

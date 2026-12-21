@@ -12,7 +12,7 @@ make_tree <- function() {
 
 test_that("path options are validated", {
   spec <- validate(list(list(name = "p", type = "path", kind = "file", extensions = list(".docx", "DOCX"),
-                             must_exist = TRUE, placeholder = "/mnt/.../protocol.docx")))
+                             must_exist = TRUE, placeholder = "/data/.../protocol.docx")))
   expect_true(is.list(spec))
   expect_identical(spec[[1]]$kind, "file")
   expect_identical(spec[[1]]$extensions, "docx")
@@ -77,13 +77,13 @@ test_that("a path that need not exist still checks the extension and the parent"
 
 test_that("path fields render as text inputs and required works", {
   spec <- validate(list(list(name = "p", label = "Study folder", type = "path", kind = "dir",
-                             required = TRUE, placeholder = "<shared>/...")))
+                             required = TRUE, placeholder = "/data/shared/...")))
   ops <- shinyAssistantUI:::.ask_form_surface_ops("ask-form-f1", "T", spec, "Go")
   expect_silent(shinyAssistantUI:::.a2ui_validate_operations(ops))
   components <- ops[[2]]$updateComponents$components
   field <- Filter(function(c) identical(c$id, "field-p"), components)[[1]]
   expect_identical(field$component, "TextField")
-  expect_identical(field$placeholder, "<shared>/...")
+  expect_identical(field$placeholder, "/data/shared/...")
   expect_true(any(grepl("Please fill in Study folder", collect(spec, list(p = " "))$problems, fixed = TRUE)))
 })
 

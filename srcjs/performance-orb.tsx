@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LongTaskObservation } from "./diagnostics";
-import { useAgentLabel } from "./shiny-config-context";
-import type { MemoryGuardState, MemoryMonitorCpu, MemoryMonitorSample } from "./memory-monitor-addon";
-import { PopoverHeader } from "./components/assistant-ui/popover-header";
+import { appendBounded, type FramePoint, HISTORY_CAPACITY } from "./performance-model";
+import { PerformanceDrawer, type PerformanceOrbMemory, PerformanceQuick } from "./performance-view";
+export type { PerformanceOrbMemory } from "./performance-view";
 
 export type PerformanceOrbSnapshot = {
   expanded: boolean;
@@ -15,6 +15,8 @@ export type PerformanceOrbSnapshot = {
   longTaskState: LongTaskObservation["state"] | "unknown";
   heapState: "unknown" | "supported" | "unsupported";
   pageJsHeapBytes: number | null;
+  /** Frame p95 once per refresh (≈1 s) while open; newest last, at most 60. */
+  frameHistory: readonly FramePoint[];
 };
 type EntryList = { getEntries(): ArrayLike<{ duration?: number; startTime?: number }> };
 type Observer = { observe(options: unknown): void; disconnect(): void };
@@ -66,6 +68,8 @@ export function createPerformanceOrbController(environment: Environment = {}): P
   let longTaskCount = 0; let longTaskDurationUs = 0; let longTaskMaxUs = 0;
   let longTaskState: PerformanceOrbSnapshot["longTaskState"] = "unknown";
   let heapState: PerformanceOrbSnapshot["heapState"] = "unknown"; let pageJsHeapBytes: number | null = null;
+  let frameHistory: readonly FramePoint[] = [];
+  const wallNow = environment.now ?? (() => Date.now());
   const visible = () => !doc || doc.visibilityState !== "hidden";
   const snapshot = (): PerformanceOrbSnapshot => {
     const percentile = p95(intervals);
@@ -76,7 +80,7 @@ export function createPerformanceOrbController(environment: Environment = {}): P
     return {
       expanded, severity: warning ? "warning" : requiredSupported ? "healthy" : "unknown",
       frameCount: intervals.length, p95IntervalMs: percentile, maxIntervalMs: maximum,
-      jankCount, longTaskCount, longTaskState, heapState, pageJsHeapBytes,
+      jankCount, longTaskCount, longTaskState, heapState, pageJsHeapBytes, frameHistory,
     };
   };
   const notify = () => { const value = snapshot(); for (const listener of listeners) listener(value); };
@@ -86,7 +90,16 @@ export function createPerformanceOrbController(environment: Environment = {}): P
   };
   const markDirty = () => {
     if (!expanded || disposed || refreshTimer !== undefined) return;
-    refreshTimer = setTimeout(() => { refreshTimer = undefined; if (expanded && !disposed) notify(); }, 1000);
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
+      if (!expanded || disposed) return;
+      // The existing 1 s refresh doubles as the sparkline cadence; no extra timer.
+      const percentile = p95(intervals);
+      if (percentile !== null) {
+        frameHistory = appendBounded(frameHistory, { t: wallNow(), p95Ms: percentile }, HISTORY_CAPACITY);
+      }
+      notify();
+    }, 1000);
   };
   const sampleHeap = () => {
     const value = perf?.memory?.usedJSHeapSize;
@@ -172,7 +185,7 @@ export function createPerformanceOrbController(environment: Environment = {}): P
       if (disposed || expanded === next) return;
       expanded = next;
       if (expanded) {
-        intervals.length = 0; intervalCursor = 0;
+        intervals.length = 0; intervalCursor = 0; frameHistory = [];
         longTaskCount = 0; longTaskDurationUs = 0; longTaskMaxUs = 0;
         sampleHeap(); startObserver(); startFrames();
       } else {
@@ -200,113 +213,6 @@ export function createPerformanceOrbController(environment: Environment = {}): P
     },
   };
 }
-
-type PerformanceOrbMemory = {
-  state: MemoryGuardState | "waiting";
-  sample: MemoryMonitorSample | null;
-  receivedAt?: number | null;
-  refreshing?: boolean;
-  setVisible(visible: boolean): void;
-  refresh?: () => void;
-};
-const timeFormatter = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
-const formatAge = (timestamp: number) => {
-  const seconds = Math.floor((Date.now() - timestamp) / 1000);
-  if (seconds < -1) return "clock ahead";
-  if (seconds < 60) return `${Math.max(0, seconds)}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
-};
-function SnapshotTime({ label, timestamp, slot, age = true }: {
-  label: string; timestamp?: number | null; slot: string; age?: boolean;
-}) {
-  const date = typeof timestamp === "number" && timestamp > 0 ? new Date(timestamp) : null;
-  const valid = date !== null && Number.isFinite(date.getTime());
-  return (
-    <p className="text-muted-foreground text-[10px]" data-slot={slot}
-      data-timestamp={valid ? timestamp : undefined}>
-      {label} {valid
-        ? <time dateTime={date.toISOString()} title={date.toLocaleString()}>
-            {timeFormatter.format(date)}{age ? ` (${formatAge(date.getTime())})` : ""}
-          </time>
-        : "Unavailable"}
-    </p>
-  );
-}
-const formatBytes = (value: number | null | undefined): string => {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "Unavailable";
-  const mib = value / 1024 ** 2;
-  return mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(mib >= 100 ? 0 : 1)} MiB`;
-};
-const formatSessionBytes = (value: number | null | undefined) => value === 0 ? "0 B" : formatBytes(value);
-const formatPercent = (value: number | null | undefined) => value == null ? "Unavailable" : `${value.toFixed(2)}%`;
-function SessionCounter({ label, total, delta, intervalMs, slot }: {
-  label: string; total?: number | null; delta?: number | null; intervalMs?: number | null; slot: string;
-}) {
-  return <p data-slot={slot} data-total={total ?? undefined} data-delta={delta ?? undefined}
-    data-interval-ms={intervalMs ?? undefined} title="Delta between background cgroup samples; total is cumulative, not current pressure.">
-    {label} {delta != null && intervalMs != null ? `+${delta} / ${intervalMs / 1000}s` : "Unavailable"}
-    {total == null ? "" : ` (total ${total})`}
-  </p>;
-}
-const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
-const ADMISSION_LABEL: Record<MemoryMonitorCpu["admission"], string> = {
-  normal: "Normal", paused: "Paused (CPU busy)", unknown: "Unknown",
-};
-// OPT-007: backend CPU / R event-loop block. Missing data stays "Unavailable".
-function BackendCpu({ cpu }: { cpu?: MemoryMonitorCpu }) {
-  const admission = cpu?.admission ?? "unknown";
-  const interval = cpu?.intervalMs ?? null;
-  const cores = cpu?.usageDeltaUsec != null && interval != null
-    ? cpu.usageDeltaUsec / (interval * 1000) : null;
-  const lag = cpu?.loopLagMs ?? null;
-  const lagMax = cpu?.loopLagMaxMs ?? null;
-  return (
-    <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_backend_cpu">
-      <p className="font-medium">Backend CPU</p>
-      <p data-slot="aui_cpu_admission" data-state={admission}
-        title="Background warmup pauses while CPU pressure or R event-loop lag is high. Chat is never paused.">
-        Background work {ADMISSION_LABEL[admission]}
-      </p>
-      <p data-slot="aui_loop_lag" data-ms={lag ?? undefined} data-max-ms={lagMax ?? undefined}
-        title="Delay of the guard's own timer: how long the R session was too busy to run scheduled work.">
-        R event-loop lag {lag == null ? "Unavailable"
-          : `${formatSeconds(lag)}${lagMax == null ? "" : ` (max ${formatSeconds(lagMax)} / 60s)`}`}
-      </p>
-      <p data-slot="aui_cpu_usage" data-cores={cores ?? undefined}>
-        CPU used {cores == null || interval == null ? "Unavailable"
-          : `${cores.toFixed(2)} cores over ${interval / 1000}s`}
-      </p>
-      <p data-slot="aui_cpu_throttled" data-delta={cpu?.nrThrottledDelta ?? undefined}
-        title="cgroup CPU quota throttling between two background samples.">
-        Throttled {cpu?.nrThrottledDelta != null && interval != null
-          ? `+${cpu.nrThrottledDelta} periods · +${Math.round((cpu.throttledUsecDelta ?? 0) / 1000)} ms / ${interval / 1000}s`
-          : "Unavailable"}
-      </p>
-      <p data-slot="aui_cpu_stalls" data-some={cpu?.psiSomeAvg10 ?? undefined}
-        data-full={cpu?.psiFullAvg10 ?? undefined}
-        title="10-second moving averages of time tasks waited for CPU.">
-        CPU stalls (PSI avg10) some {formatPercent(cpu?.psiSomeAvg10)} · full {formatPercent(cpu?.psiFullAvg10)}
-      </p>
-    </div>
-  );
-}
-const titleState = (value: string) => value === "waiting"
-  ? "Waiting" : value.charAt(0).toUpperCase() + value.slice(1);
-const guardLabel = (
-  state: MemoryGuardState | "waiting" | undefined,
-  sample: MemoryMonitorSample | null | undefined,
-) => {
-  if (state !== "hard") return titleState(state ?? "waiting");
-  if (!sample?.cgroupLimited || sample.cgroupMaxBytes <= 0 ||
-      (sample.session ? !sample.session.currentAvailable : sample.cgroupCurrentBytes <= 0)) return "Hard";
-  const headroom = sample.cgroupMaxBytes - sample.cgroupCurrentBytes;
-  const critical = sample.cgroupCurrentBytes / sample.cgroupMaxBytes >= 0.9 ||
-    headroom <= 1024 ** 3;
-  return critical ? "Process high · raw session near limit" : "Process high · chat available";
-};
 
 // OPT-025: keep the orb off the composer. Default corner (12 px); when the composer footer or the
 // visible scroll-to-bottom button reaches the corner, the orb moves above it with an 8 px gap.
@@ -388,117 +294,6 @@ function useComposerClearance(orbRef: { current: HTMLDivElement | null }): numbe
 }
 
 
-/** Plan 196: the Performance details, shared by the Orb popover and the inspector drawer. */
-export function PerformanceDetails({ state, memoryMonitor, activity, showTitle = true }: {
-  state: PerformanceOrbSnapshot;
-  memoryMonitor?: PerformanceOrbMemory;
-  activity: string;
-  /** The drawer tab already says Performance. */
-  showTitle?: boolean;
-}) {
-  const agentLabel = useAgentLabel();
-
-  const memory = memoryMonitor?.sample;
-  const session = memory?.session;
-  const rawCurrent = memory && (session ? session.currentAvailable : memory.cgroupCurrentBytes > 0)
-    ? memory.cgroupCurrentBytes : null;
-  const limitKind = session?.limitKind ?? (memory?.cgroupLimited ? "limited" : "unknown");
-  const rawLimit = limitKind === "limited" ? memory?.cgroupMaxBytes : null;
-  const cgroupPercent = rawCurrent != null && rawLimit != null && rawLimit > 0
-    ? Math.round(rawCurrent / rawLimit * 100)
-    : null;
-  const cgroupHeadroom = rawCurrent != null && rawLimit != null
-    ? Math.max(0, rawLimit - rawCurrent)
-    : null;
-  const workingSet = rawCurrent != null && session?.inactiveFileBytes != null && session.inactiveFileBytes <= rawCurrent
-    ? rawCurrent - session.inactiveFileBytes : null;
-  return (
-    <>
-
-      {showTitle && <p className="font-medium">Performance</p>}
-      <p data-slot="aui_performance_activity">Chat {activity}</p>
-      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_backend_memory">
-        <div className="flex items-center justify-between gap-2">
-          <p className="font-medium">Backend memory</p>
-          <button type="button" aria-label="Refresh backend memory"
-            onClick={() => memoryMonitor?.refresh?.()}
-            disabled={!memoryMonitor?.refresh || memoryMonitor.refreshing}
-            className="border-border text-muted-foreground hover:text-foreground rounded border px-1.5 py-0.5 text-[10px] disabled:opacity-50">
-            {memoryMonitor?.refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-        </div>
-        <p className="text-muted-foreground text-[10px]">Refresh reads the latest background sample.</p>
-        <SnapshotTime label="Refreshed" timestamp={memoryMonitor?.receivedAt}
-          slot="aui_memory_refresh_time" age={false} />
-        <SnapshotTime label="Process sampled" timestamp={memory?.sampledAt}
-          slot="aui_memory_sample_time" />
-        <p data-slot="aui_process_guard">Plugin guard {guardLabel(memoryMonitor?.state, memory)}</p>
-        <p className="text-muted-foreground text-[10px]">Guard follows plugin process PSS/RSS, not whole-session health.</p>
-        <p>PSS {formatBytes(memory?.pssBytes)} · RSS {formatBytes(memory?.rssBytes)}</p>
-        {memory && (
-          <p className="text-muted-foreground text-[10px] tabular-nums" data-slot="aui_memory_thresholds">
-            Guard limits: PSS soft {formatBytes(memory.softPssBytes)} · hard {formatBytes(memory.hardPssBytes)};
-            RSS soft {formatBytes(memory.softRssBytes)} · hard {formatBytes(memory.hardRssBytes)}
-          </p>
-        )}
-        <p title={`Addin R process plus the ${agentLabel} CLI it spawned. Shared pages are counted once per process, so this is an upper bound.`}>
-          Process tree {formatBytes(memory?.treeRssBytes)}
-          {typeof memory?.treeProcessCount === "number" && memory.treeProcessCount > 0
-            ? ` · ${memory.treeProcessCount} procs` : ""}
-        </p>
-        <SnapshotTime label="Tree sampled" timestamp={memory?.treeSampledAt}
-          slot="aui_memory_tree_time" />
-      </div>
-      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_session_memory">
-        <p className="font-medium">Session memory</p>
-        <SnapshotTime label="Session sampled" timestamp={memory?.cgroupSampledAt}
-          slot="aui_memory_cgroup_time" />
-        <p data-slot="aui_session_working_set" data-bytes={workingSet ?? undefined}
-          title="Raw total minus inactive file pages. An estimate, not process RSS or guaranteed reclaimable memory.">
-          Working set estimate {formatSessionBytes(workingSet)}
-        </p>
-        <p data-slot="aui_session_anon" data-bytes={session?.anonBytes ?? undefined}>Anon {formatSessionBytes(session?.anonBytes)}</p>
-        <p data-slot="aui_session_file" data-bytes={session?.fileBytes ?? undefined}>File pages {formatSessionBytes(session?.fileBytes)}</p>
-        <p data-slot="aui_session_inactive_file" data-bytes={session?.inactiveFileBytes ?? undefined}>Inactive file {formatSessionBytes(session?.inactiveFileBytes)}</p>
-        <p data-slot="aui_session_shmem" data-bytes={session?.shmemBytes ?? undefined}>Shmem {formatSessionBytes(session?.shmemBytes)}</p>
-        <p data-slot="aui_session_dirty" data-dirty-bytes={session?.dirtyFileBytes ?? undefined}
-          data-writeback-bytes={session?.writebackFileBytes ?? undefined}>
-          Dirty {formatSessionBytes(session?.dirtyFileBytes)} · Writeback {formatSessionBytes(session?.writebackFileBytes)}
-        </p>
-        <p data-slot="aui_session_raw_usage" data-bytes={rawCurrent ?? undefined} data-limit-bytes={rawLimit ?? undefined}>
-          Raw total (includes cache) {formatSessionBytes(rawCurrent)} / {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(rawLimit)}{cgroupPercent == null ? "" : ` (${cgroupPercent}%)`}
-        </p>
-        <p>Raw headroom (before reclaim) {limitKind === "unlimited" ? "Unlimited" : formatSessionBytes(cgroupHeadroom)}</p>
-        <p className="text-muted-foreground text-[10px]">Raw headroom is not an allocation budget. Not all file pages are reclaimable; file pages include shmem.</p>
-        <SessionCounter label="Limit hits" slot="aui_session_limit_events" total={session?.limitEvents}
-          delta={session?.limitEventsDelta} intervalMs={session?.intervalMs} />
-        <SessionCounter label="OOM events" slot="aui_session_oom_events" total={session?.oomEvents}
-          delta={session?.oomEventsDelta} intervalMs={session?.intervalMs} />
-        <SessionCounter label="OOM kills" slot="aui_session_oom_kills" total={session?.oomKillEvents}
-          delta={session?.oomKillEventsDelta} intervalMs={session?.intervalMs} />
-        <p data-slot="aui_session_stalls" data-some={session?.psiSomeAvg10 ?? undefined}
-          data-full={session?.psiFullAvg10 ?? undefined}
-          title="10-second moving averages of memory-stalled time. Some: at least one task; full: all non-idle tasks.">
-          Memory stalls (PSI avg10) some {formatPercent(session?.psiSomeAvg10)} · full {formatPercent(session?.psiFullAvg10)}
-        </p>
-      </div>
-      <BackendCpu cpu={memory?.cpu} />
-      <div className="border-border/60 mt-2 border-t pt-2" data-slot="aui_browser_performance">
-        <p className="font-medium">Browser UI</p>
-        <p>Frame p95 {state.p95IntervalMs == null ? "Waiting" : `${state.p95IntervalMs.toFixed(1)} ms`}</p>
-        <p>Jank {state.jankCount} · Long tasks <span data-slot="aui_long_tasks"
-          data-state={state.longTaskState}
-          data-count={state.longTaskState === "supported" ? state.longTaskCount : undefined}>
-          {state.longTaskState === "supported" ? state.longTaskCount : titleState(state.longTaskState)}
-        </span></p>
-        <p className="text-muted-foreground text-[10px]">Latest {MAX_FRAME_SAMPLES} frames · long tasks while open.</p>
-        <p>Page JS heap {state.heapState === "supported" ? formatBytes(state.pageJsHeapBytes) : state.heapState}</p>
-      </div>
-      <p className="text-muted-foreground mt-2 text-[10px]">Privacy-filtered metrics only. No prompts, paths, IDs, or error text.</p>
-    </>
-  );
-}
-
 export function PerformanceOrb({
   controller,
   memoryMonitor,
@@ -566,11 +361,8 @@ export function PerformanceOrb({
       {state.expanded && !detailsInDrawer && (
         <div ref={panelRef} id={contentId} role="status" aria-live="polite" style={panelLimits}
           data-slot="aui_performance_panel"
-          className="bg-popover text-popover-foreground absolute end-0 bottom-11 flex w-64 flex-col overflow-hidden rounded-lg border text-xs shadow-lg">
-          <PopoverHeader title="Performance" chipSlot="aui_performance_open_panel" onOpenPanel={onOpenPanel} />
-          <div data-slot="aui_popover_body" className="min-h-0 flex-1 overflow-y-auto p-3">
-            <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} />
-          </div>
+          className="bg-popover text-popover-foreground absolute end-0 bottom-11 flex w-[360px] flex-col overflow-hidden rounded-lg border text-xs shadow-lg">
+          <PerformanceQuick state={state} memoryMonitor={memoryMonitor} activity={activity} onOpenPanel={onOpenPanel} />
         </div>
       )}
     </div>
@@ -601,7 +393,7 @@ export function PerformanceTab({ controller, memoryMonitor, activity = "Idle" }:
   }, [controller, memoryMonitor?.setVisible]);
   return (
     <div className="text-xs" data-slot="aui_performance_tab">
-      <PerformanceDetails state={state} memoryMonitor={memoryMonitor} activity={activity} showTitle={false} />
+      <PerformanceDrawer state={state} memoryMonitor={memoryMonitor} activity={activity} />
     </div>
   );
 }

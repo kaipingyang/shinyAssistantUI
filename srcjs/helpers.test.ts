@@ -4,7 +4,7 @@ import {
   countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
   mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
-  extractAttachments, expandSlashCommands, safeUrl, parseFileRef,
+  extractAttachments, expandSlashCommands, safeUrl, parseFileRef, parseDirRef, isPreviewImagePath,
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
   matchSlashAction, mergeSlashCommands, rankMentionItems, mentionInsertText,
@@ -89,7 +89,7 @@ describe("parseFileRef", () => {
     expect(parseFileRef("src/foo.tsx")).toEqual({ path: "src/foo.tsx" });
   });
   it("captures an optional :line suffix", () => {
-    expect(parseFileRef("example_download_all.R:14")).toEqual({ path: "example_download_all.R", line: 14 });
+    expect(parseFileRef("download_all.R:14")).toEqual({ path: "download_all.R", line: 14 });
   });
   it("rejects non-file tokens (no known extension)", () => {
     expect(parseFileRef("modules_metadata")).toBeNull();
@@ -102,6 +102,47 @@ describe("parseFileRef", () => {
     expect(parseFileRef("a file.R")).toBeNull();
     expect(parseFileRef("'foo.R'")).toBeNull();
     expect(parseFileRef("x".repeat(201) + ".R")).toBeNull();
+  });
+  it("recognizes images the Files tab can preview (0.5.8.9040)", () => {
+    expect(parseFileRef("docs/report/20261215_filter_right/2_right_collapsed.png"))
+      .toEqual({ path: "docs/report/20261215_filter_right/2_right_collapsed.png" });
+    for (const name of ["a.jpg", "a.JPEG", "a.gif", "a.webp", "a.svg"]) expect(parseFileRef(name)).toEqual({ path: name });
+    expect(parseFileRef("report.pdf")).toBeNull();
+    expect(isPreviewImagePath("plots/a.PNG")).toBe(true);
+    expect(isPreviewImagePath("R/app.R")).toBe(false);
+  });
+});
+
+describe("parseDirRef (0.5.8.9046)", () => {
+  it("takes a path ending in / as a folder candidate", () => {
+    expect(parseDirRef("~/pwb_runs/home_swap/old_20261215T104442Z/"))
+      .toEqual({ path: "~/pwb_runs/home_swap/old_20261215T104442Z/" });
+    expect(parseDirRef("R/")).toEqual({ path: "R/" });
+    expect(parseDirRef("tests/testthat/")).toEqual({ path: "tests/testthat/" });
+    expect(parseDirRef("/usr/lib/R/")).toEqual({ path: "/usr/lib/R/" });
+    expect(parseDirRef("docs/v1.2/")).toEqual({ path: "docs/v1.2/" });
+  });
+  it("takes an absolute or ~/ path without an extension as a folder candidate", () => {
+    expect(parseDirRef("/tmp/build")).toEqual({ path: "/tmp/build" });
+    expect(parseDirRef("~/pwb_runs")).toEqual({ path: "~/pwb_runs" });
+    expect(parseDirRef("~/.config")).toEqual({ path: "~/.config" });
+    expect(parseDirRef("~/")).toEqual({ path: "~/" });
+  });
+  it("rejects numbers, abbreviations, prose and code", () => {
+    for (const text of ["1.5", "e.g", "e.g.", "i.e.", "and/or", "yes/no", "input/output", "R", "foo",
+      "a/b/c", "plyr::rbind.fill", "run()", "x <- 1", "a b/", "'dir/'", "\"dir/\"", "(dir/)", "<dir>/"]) {
+      expect(parseDirRef(text), text).toBeNull();
+    }
+  });
+  it("rejects files, URLs, globs, variables, bare roots and over-long input", () => {
+    for (const text of ["/tmp/a.R", "~/notes.txt", "R/app.R", "R/app.R:12", "/x/y.tar.gz", "https://example.com/",
+      "//server/share/", "src/*/", "~/{a,b}/", "$HOME/dir/", "/", "./", "../", "...", "//",
+      "~", "/a//b/", `/${"x".repeat(200)}/`, "", "  "]) {
+      expect(parseDirRef(text), text).toBeNull();
+    }
+  });
+  it("trims surrounding space like parseFileRef", () => {
+    expect(parseDirRef(" R/ ")).toEqual({ path: "R/" });
   });
 });
 
@@ -576,9 +617,9 @@ describe("toolHistoryDefaultOpen", () => {
 
 describe("toolCallSummary", () => {
   it("uses file_path basename for Edit (not a leading boolean like replace_all)", () => {
-    const args = { replace_all: false, file_path: "/mnt/x/R_dev/example_download_all.R",
+    const args = { replace_all: false, file_path: "/data/x/R_dev/download_all.R",
                     old_string: "a", new_string: "b" };
-    expect(toolCallSummary("Edit", args)).toBe("example_download_all.R");
+    expect(toolCallSummary("Edit", args)).toBe("download_all.R");
   });
   it("uses command for Bash", () => {
     expect(toolCallSummary("Bash", { command: "ls -la" })).toBe("ls -la");

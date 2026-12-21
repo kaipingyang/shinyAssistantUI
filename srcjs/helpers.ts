@@ -343,8 +343,12 @@ export function safeUrl(url: string): string | null {
 // 行内 `code` 是否长得像"可打开的文件引用"（addin 里点击可在 RStudio 打开）。
 // 最稳妥策略：必须有已知代码/文本扩展名（避免把 1.5 / e.g / modules_metadata 之类误判），
 // 允许可选 :行号；含空格/引号/括号一律不算。返回 {path,line} 或 null。
+// 0.5.8.9040: images the Files tab previews (R `.file_preview_image_types`) count too;
+// pdf does not (the preview has no PDF view, it would only say "binary").
+const IMAGE_REF_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
+export const isPreviewImagePath = (path: string): boolean => IMAGE_REF_EXT.test(path);
 const FILE_REF_EXT =
-  /\.(R|r|Rmd|rmd|qmd|Rnw|py|pyi|js|jsx|ts|tsx|mjs|cjs|json|ya?ml|toml|ini|cfg|xml|csv|tsv|sql|sh|bash|zsh|md|markdown|txt|c|h|cc|cpp|hpp|hxx|java|kt|go|rs|rb|php|cs|swift|css|scss|sass|less|html?|vue|svelte|lua|pl|jl|dart|scala|clj)$/i;
+  /\.(png|jpe?g|gif|webp|svg|R|r|Rmd|rmd|qmd|Rnw|py|pyi|js|jsx|ts|tsx|mjs|cjs|json|ya?ml|toml|ini|cfg|xml|csv|tsv|sql|sh|bash|zsh|md|markdown|txt|c|h|cc|cpp|hpp|hxx|java|kt|go|rs|rb|php|cs|swift|css|scss|sass|less|html?|vue|svelte|lua|pl|jl|dart|scala|clj)$/i;
 export function parseFileRef(raw: string): { path: string; line?: number } | null {
   if (!raw) return null;
   const text = raw.trim();
@@ -355,6 +359,26 @@ export function parseFileRef(raw: string): { path: string; line?: number } | nul
   if (!FILE_REF_EXT.test(path)) return null;   // 必须有已知扩展名
   const line = m[2] ? Number(m[2]) : undefined;
   return line !== undefined ? { path, line } : { path };
+}
+
+// 0.5.8.9046: a folder candidate in inline code. Either it ends with "/" (`R/`,
+// `~/runs/old/`), or it is absolute / `~/` and its last segment has no extension
+// (`/tmp/build`, `~/.config`). Relative paths need the trailing "/" so prose such as
+// `and/or` stays plain. Globs, variables, URLs, `//` and bare roots are refused;
+// only R confirms the folder exists.
+export function parseDirRef(raw: string): { path: string } | null {
+  if (!raw) return null;
+  const path = raw.trim();
+  if (path.length < 2 || path.length > 200) return null;
+  if (/[\s`'"()<>*?[\]{}$|;&,=:\\]/.test(path) || path.includes("//")) return null;
+  if (!path.includes("/") || /^\.{1,2}\/$/.test(path)) return null;
+  if (path.split("/").some((part) => part === "..")) return null;
+  if (path.endsWith("/")) return { path };
+  if (!path.startsWith("/") && !path.startsWith("~/")) return null;
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  // A dot past the first character is an extension (`a.R`, `x.tar.gz`); `.config` is a name.
+  if (!base || base.slice(1).includes(".")) return null;
+  return { path };
 }
 
 
@@ -698,16 +722,21 @@ function clipSummary(s: string): string {
   return t.length > 50 ? t.slice(0, 50) + "\u2026" : t;
 }
 export function toolCallSummary(
-  _toolName: string | undefined,
+  toolName: string | undefined,
   args: unknown,
 ): string | undefined {
   if (args == null || typeof args !== "object") return undefined;
   const a = args as Record<string, unknown>;
   const str = (v: unknown): string | undefined =>
     typeof v === "string" && v.trim() ? v : undefined;
+  // 0.5.8.9012: SendMessage names its recipient, not the message text.
+  if (toolName === "SendMessage") {
+    const to = str(a.to) ?? str(a.recipient);
+    if (to) return clipSummary(`→ ${to}`);
+  }
   const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-  const file = str(a.file_path) ?? str(a.path);
+  const file = str(a.file_path) ?? str(a.notebook_path) ?? str(a.path);
   if (file) return clipSummary(basename(file));
 
   const primary =

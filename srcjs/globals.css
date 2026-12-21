@@ -241,6 +241,24 @@
   --aui-tool-code-line-height: 14px;
 }
 
+/* 0.5.8.9012: user bubbles follow the same text-size setting. Default ("medium")
+   keeps the bubble's inherited size; Medium/Small use the assistant tokens. */
+[data-slot="aui_user-message-content"][data-assistant-text-size="compact"] {
+  font-size: 14px;
+  line-height: 21px;
+}
+[data-slot="aui_user-message-content"][data-assistant-text-size="small"] {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* 0.5.8.9012: collapsed long user bubble and long tool text fields fade out. */
+.aui-user-message-clip,
+.aui-field-text-collapsed {
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
 [data-slot="aui_assistant-message-content"] [data-slot="aui_assistant-text"] {
   font-size: var(--aui-assistant-font-size);
   line-height: var(--aui-assistant-line-height);
@@ -503,6 +521,7 @@
   --aui-tile-web-bg: #E1F4FB;   --aui-tile-web-fg: #0B6B8F;
   --aui-tile-agent-bg: #F4E8FD; --aui-tile-agent-fg: #8E35C9;
   --aui-tile-mcp-bg: #DEF5EE;   --aui-tile-mcp-fg: #0F7A5C;
+  --aui-tile-plan-bg: #DDEDF0;  --aui-tile-plan-fg: #2B6A78;
   --aui-tile-other-bg: #EEF0F3; --aui-tile-other-fg: #5B6474;
   --aui-tile-failed: #DC2626;
 }
@@ -518,6 +537,40 @@
 .aui-root .aui-tool-tile[data-tone="web"]   { background-color: var(--aui-tile-web-bg);   color: var(--aui-tile-web-fg); }
 .aui-root .aui-tool-tile[data-tone="agent"] { background-color: var(--aui-tile-agent-bg); color: var(--aui-tile-agent-fg); }
 .aui-root .aui-tool-tile[data-tone="mcp"]   { background-color: var(--aui-tile-mcp-bg);   color: var(--aui-tile-mcp-fg); }
+.aui-root .aui-tool-tile[data-tone="plan"]  { background-color: var(--aui-tile-plan-bg);  color: var(--aui-tile-plan-fg); }
+/* 0.5.8.9055: file tiles in the drawer lists have no action tone, so the colour
+   follows the file type (data-kind, set by FileTypeTile only when there is no
+   data-tone). Same light-ground / deep-ink family; every pair >= 4.5:1 (checked in
+   srcjs/file-list.test.ts against TILE_KIND_COLORS, which must match these values).
+   Folders use the approval amber, credential files the failed red. */
+.aui-root .aui-tool-tile[data-kind="r"] { background-color: #E6EFFC; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="rmd"] { background-color: #DDEDF0; color: #2B6A78; }
+.aui-root .aui-tool-tile[data-kind="py"] { background-color: #ECF5DD; color: #3F6212; }
+.aui-root .aui-tool-tile[data-kind="md"] { background-color: #ECEEFE; color: #4338CA; }
+.aui-root .aui-tool-tile[data-kind="csv"] { background-color: #DEF5EE; color: #0F7A5C; }
+.aui-root .aui-tool-tile[data-kind="json"] { background-color: #F4E8FD; color: #8E35C9; }
+.aui-root .aui-tool-tile[data-kind="yml"] { background-color: #E1F4FB; color: #0B6B8F; }
+.aui-root .aui-tool-tile[data-kind="js"] { background-color: #FEF9C3; color: #854D0E; }
+.aui-root .aui-tool-tile[data-kind="html"] { background-color: #FFEDD5; color: #9A3412; }
+.aui-root .aui-tool-tile[data-kind="css"] { background-color: #E0F2FE; color: #075985; }
+.aui-root .aui-tool-tile[data-kind="sql"] { background-color: #FFE4E6; color: #9F1239; }
+.aui-root .aui-tool-tile[data-kind="sh"] { background-color: #ECEFF3; color: #3D4656; }
+.aui-root .aui-tool-tile[data-kind="txt"] { background-color: #EEF0F3; color: #5B6474; }
+.aui-root .aui-tool-tile[data-kind="img"] { background-color: #FCE7F3; color: #BE185D; }
+.aui-root .aui-tool-tile[data-kind="pdf"] { background-color: #FEE2E2; color: #B91C1C; }
+.aui-root .aui-tool-tile[data-kind="rds"] { background-color: #DBEAFE; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="zip"] { background-color: #F3EADF; color: #7C4A1E; }
+.aui-root .aui-tool-tile[data-kind="pkg"] { background-color: #E6EFFC; color: #1D4ED8; }
+.aui-root .aui-tool-tile[data-kind="file"] { background-color: #EEF0F3; color: #5B6474; }
+.aui-root .aui-tool-tile[data-kind="dir"] { background-color: #FEF3C7; color: #92400E; }
+.aui-root .aui-tool-tile[data-kind="key"] { background-color: #FEE2E2; color: #B91C1C; }
+/* The 20 px tile of the Project / Files rows (prototype option B). */
+.aui-root .aui-tool-tile.aui-tile-20 { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; letter-spacing: -0.2px; }
+.aui-root .aui-tool-tile.aui-tile-20 .aui-tool-tile-icon { width: 11px; height: 11px; }
+.aui-root .aui-tool-tile[data-dim="true"] { opacity: 0.5; }
+/* Project tree dates hide when the tree is narrower than 360 px (data-narrow, set from
+   the tree viewport's existing ResizeObserver; DATES_MIN_WIDTH in project-tab.tsx). */
+.aui-root [data-slot=aui_project_tree][data-narrow="true"] .aui-project-mtime { display: none; }
 .aui-root .aui-tool-tile-failed {
   position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 999px;
   background-color: var(--aui-tile-failed); box-shadow: 0 0 0 2px var(--background);
@@ -532,6 +585,29 @@
 }
 .aui-root .aui-open-panel-chip:hover { background-color: #D6E4FA; }
 .aui-root .aui-open-panel-chip:focus-visible { outline: 2px solid var(--aui-tile-read-fg); outline-offset: 1px; }
+/* 0.5.8.9020: files touched in a turn. */
+.aui-root .aui-turn-tag {
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 6px;
+  font-size: 10.5px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap;
+}
+.aui-root .aui-turn-card { container-type: inline-size; }
+@container (max-width: 520px) { .aui-root .aui-turn-dir { display: none; } }
+.aui-root .aui-turn-mentions:not(:has(button)) { display: none; }
+.aui-root .aui-file-ref-changed::after {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--aui-tile-edit-fg); margin-left: 5px; vertical-align: 1px;
+}
+.aui-root .aui-file-ref-eye {
+  position: absolute; left: calc(100% + 2px); top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0;
+  border-width: 1px; border-style: solid; border-radius: 5px; opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.aui-root .aui-file-ref-wrap:hover .aui-file-ref-eye,
+.aui-root .aui-file-ref-wrap:focus-within .aui-file-ref-eye { opacity: 1; pointer-events: auto; }
+/* 0.5.8.9050: folder references put the eye after the last line of a wrapped path. */
+.aui-root .aui-ref-eye-anchor { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: middle; }
+.aui-root .aui-ref-eye-anchor > .aui-file-ref-eye { left: 2px; }
 .aui-root .aui-activity-bar { color: var(--muted-foreground); font-weight: 400; }
 .aui-root .aui-activity-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aui-root .aui-activity-sep { display: none; }
@@ -561,9 +637,40 @@
 .aui-root .aui-web-link-color:hover { color: var(--aui-link-hover-color); }
 
 /* Plan 205: a merged run of the same tool. Collapsed, its cards stay mounted but
-   hidden, except those that need the user (running, awaiting approval, failed). */
+   hidden, except one awaiting approval (0.5.8.9052: running, failed and decided
+   cards hide too; the run header shows the spinner and the failure count). */
 .aui-root .aui-tool-run[data-open="false"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool:not([data-tool-attention="true"]) {
   display: none;
+}
+/* 0.5.8.9005: tool chains (prototype B). A sub-agent's card is indented 16 px per
+   level and draws one 1 px rail under each ancestor's icon (tile centre = 11 px into
+   its level). Cards of an open merged run indent a further 24 px and hang on a rail
+   from the run header's icon. Rails reach 8 px up so they bridge the row gap. */
+.aui-root { --aui-tool-rail: #D5DAE2; }
+.aui-root .aui-shiny-tool {
+  position: relative;
+  padding-inline-start: calc(var(--aui-tool-depth, 0) * 16px + var(--aui-tool-run-indent, 0px));
+}
+.aui-root .aui-tool-run-trigger {
+  position: relative;
+  padding-inline-start: calc(var(--aui-tool-depth, 0) * 16px);
+}
+.aui-root .aui-shiny-tool[style*="--aui-tool-depth"]::before,
+.aui-root .aui-tool-run-trigger[style*="--aui-tool-depth"]::before {
+  content: ""; position: absolute; pointer-events: none;
+  left: 0; top: -8px; bottom: 0; width: calc(var(--aui-tool-depth) * 16px);
+  background: repeating-linear-gradient(to right, var(--aui-tool-rail) 0 1px, transparent 1px 16px)
+    11px 0 / calc(var(--aui-tool-depth) * 16px) 100% no-repeat;
+}
+.aui-root .aui-tool-run[data-open="true"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool,
+.aui-root [data-tool-run-open="true"] .aui-shiny-tool {
+  --aui-tool-run-indent: 24px;
+}
+.aui-root .aui-tool-run[data-open="true"] > [data-slot="aui_tool_run_items"] > .aui-shiny-tool::after,
+.aui-root [data-tool-run-open="true"] .aui-shiny-tool::after {
+  content: ""; position: absolute; pointer-events: none;
+  left: calc(var(--aui-tool-depth, 0) * 16px + 11px); top: -8px; bottom: 0;
+  border-inline-start: 1px solid var(--aui-tool-rail);
 }
 /* The run header and a card header scale with the assistant text size, like the cards. */
 [data-slot="aui_assistant-message-content"] .aui-tool-run-trigger {
@@ -571,11 +678,327 @@
   line-height: var(--aui-tool-primary-line-height);
 }
 /* Cross-message runs (one tool call per message): the first message carries the
-   run header; when closed, its card and every member row hide unless they need
-   the user. */
+   run header; when closed, its card and every member row hide unless one awaits
+   approval. */
 .aui-root [data-tool-run-open="false"] .aui-shiny-tool:not([data-tool-attention="true"]) {
   display: none;
 }
 .aui-root [data-slot="aui_message-slot"]:has([data-tool-run-role="member"][data-tool-run-open="false"]):not(:has([data-tool-attention="true"])) {
   display: none !important;
 }
+
+/* 0.5.8.9009: Prism token class names collide with utility classes: Tailwind's
+   `.table { display: table }` (also `.block`, `.hidden`, `.filter`) and Bootstrap's `.table`
+   (width, and padding/background on its grandchildren). A Markdown table row is a
+   `token table` span, so every cell became a block box on its own line. Tokens are inline
+   text in every highlighter; their colours come from inline styles, which still win. */
+.aui-root .token {
+  display: inline; width: auto; margin: 0; padding: 0; border: 0; box-shadow: none;
+  vertical-align: baseline; background-color: transparent; color: inherit; filter: none;
+}
+
+/* 0.5.8.9009: panel resize handles. The 7 px hit area is invisible; a 1 px line in the
+   link colour shows on hover, focus and while dragging. */
+.aui-root .aui-panel-resizer::after {
+  content: ""; position: absolute; inset-block: 0; width: 2px; background: transparent;
+  transition: background-color 120ms;
+}
+.aui-root .aui-panel-resizer[data-slot="aui_sidebar_resizer"]::after { right: 0; }
+.aui-root .aui-panel-resizer[data-slot="aui_inspector_resizer"]::after { left: 0; }
+.aui-root .aui-panel-resizer:hover::after,
+.aui-root .aui-panel-resizer:focus-visible::after,
+.aui-root .aui-panel-resizer[data-active="true"]::after { background: var(--aui-link-color); }
+.aui-root .aui-panel-resizer:focus-visible { outline: none; }
+
+/* 0.5.8.9035: the Files tab eases to its computed width (only measured on open and when
+   the root changes size); no easing while the user drags the edge.
+   0.5.8.9051: every tab has its own default width, so switching tabs (and the reset after
+   a drag) eases the same way in push mode. */
+.aui-root .aui-inspector[data-mode="push"] { transition: width 180ms ease-out; }
+.aui-root .aui-inspector:has(> [data-slot="aui_inspector_resizer"][data-active="true"]) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .aui-root .aui-inspector[data-mode="push"] { transition: none; }
+}
+
+/* 0.5.8.9014: Performance view (quick popover + drawer tab), from the approved prototype.
+   Status colours: Normal = MCP green, Warning = amber, Critical = red; every status
+   also has its own icon shape and word. 0.5.8.9015: Warning moved from blue to amber.
+   The amber mark (#d99100) is much lighter than the red, so the pair stays apart under
+   deutan/protan simulation (dataviz validator: ΔE 17 deutan, 22 normal vision); chip text
+   uses a darker amber ink (5.6:1 on the chip background) and the triangle's "!" is dark. */
+.aui-root {
+  --aui-perf-surface: #ffffff; --aui-perf-surface-2: #f6f7f9; --aui-perf-border: #e3e6ea;
+  --aui-perf-fg: #1f2329; --aui-perf-muted: #5b6474; --aui-perf-faint: #8a93a0;
+  --aui-perf-grid: #e7e9ec; --aui-perf-axis: #c4c9d0; --aui-perf-spark: #9aa1ac; --aui-perf-spark-end: #3d4656;
+  --aui-perf-track: #eef0f3; --aui-perf-ref: #5b6474;
+  --aui-perf-ok: #0f7a5c; --aui-perf-ok-bg: #def5ee;
+  --aui-perf-warn: #d99100; --aui-perf-warn-bg: #fdf0d5; --aui-perf-warn-ink: #8a5300; --aui-perf-warn-mark: #1f2329;
+  --aui-perf-crit: #c62f2f; --aui-perf-crit-bg: #fde7e7;
+  --aui-perf-unknown: #5b6474; --aui-perf-unknown-bg: #eef0f3;
+  --aui-perf-anon: #6a4ce2; --aui-perf-file: #f47230; --aui-perf-file-in: #f9b796; --aui-perf-other: #9aa1ac;
+}
+.aui-root.aui-dark, .aui-dark .aui-root {
+  --aui-perf-surface: #1b1d21; --aui-perf-surface-2: #22252a; --aui-perf-border: #30343a;
+  --aui-perf-fg: #e8eaed; --aui-perf-muted: #a2a9b4; --aui-perf-faint: #7d8591; --aui-perf-grid: #2c3036;
+  --aui-perf-axis: #474c54; --aui-perf-spark: #6c7480; --aui-perf-spark-end: #d5d9df; --aui-perf-track: #2a2e34;
+  --aui-perf-ref: #a2a9b4; --aui-perf-ok: #22a06b; --aui-perf-ok-bg: #143328; --aui-perf-warn: #f2b13a;
+  --aui-perf-warn-bg: #3a2a10; --aui-perf-warn-ink: #f2b13a; --aui-perf-warn-mark: #1b1d21; --aui-perf-crit: #f0605d; --aui-perf-crit-bg: #3a1c1c;
+  --aui-perf-unknown: #a2a9b4; --aui-perf-unknown-bg: #2a2e34;
+  --aui-perf-anon: #9887ef; --aui-perf-file: #e76624; --aui-perf-file-in: #8a4b2c; --aui-perf-other: #6c7480;
+}
+.aui-root .aui-perf { color: var(--aui-perf-fg); font-size: 12.5px; line-height: 1.45; display: flex; flex-direction: column; min-height: 0; }
+.aui-root .aui-perf .tabular-nums, .aui-root .aui-perf b { font-variant-numeric: tabular-nums; }
+.aui-root .aui-perf-muted { color: var(--aui-perf-muted); }
+.aui-root .aui-perf-faint { color: var(--aui-perf-faint); font-size: 11.5px; margin: 0; }
+.aui-root .aui-perf-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; flex: none;
+}
+.aui-root .aui-perf-chip svg { width: 13px; height: 13px; flex: none; }
+.aui-root .aui-perf-chip[data-status="normal"] { background: var(--aui-perf-ok-bg); color: var(--aui-perf-ok); }
+.aui-root .aui-perf-chip[data-status="warning"] { background: var(--aui-perf-warn-bg); color: var(--aui-perf-warn-ink); }
+.aui-root .aui-perf-chip[data-status="warning"] svg { color: var(--aui-perf-warn); }
+.aui-root .aui-perf-chip[data-status="critical"] { background: var(--aui-perf-crit-bg); color: var(--aui-perf-crit); }
+.aui-root .aui-perf-chip[data-status="unknown"] { background: var(--aui-perf-unknown-bg); color: var(--aui-perf-unknown); }
+.aui-root .aui-perf-chip-small { height: 20px; font-size: 11.5px; font-weight: 500; }
+.aui-root .aui-perf-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px;
+  background: var(--aui-perf-surface-2); border: 1px solid var(--aui-perf-border); font-size: 12px;
+  color: var(--aui-perf-muted); white-space: nowrap;
+}
+.aui-root .aui-perf-pill b { color: var(--aui-perf-fg); font-weight: 600; }
+.aui-root .aui-perf-info {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 0;
+  background: transparent; color: var(--aui-perf-faint); cursor: help; padding: 0; flex: none;
+}
+.aui-root .aui-perf-info:hover, .aui-root .aui-perf-info:focus-visible { color: var(--aui-perf-fg); background: var(--aui-perf-surface-2); }
+.aui-root .aui-perf-info:focus-visible { outline: 2px solid var(--aui-link-color); outline-offset: 1px; }
+.aui-root .aui-perf-info svg { width: 13px; height: 13px; }
+.aui-root .aui-perf-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--aui-perf-border); background: var(--aui-perf-surface); cursor: pointer; font-size: 12px; font-weight: 500;
+}
+.aui-root .aui-perf-btn:hover { background: var(--aui-perf-surface-2); }
+.aui-root .aui-perf-btn:disabled { opacity: .55; cursor: default; }
+.aui-root .aui-perf-btn svg { width: 13px; height: 13px; }
+.aui-root .aui-perf-tile-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; flex: none; }
+.aui-root .aui-perf-tile-icon svg { width: 12px; height: 12px; }
+.aui-root .aui-perf-tile-icon[data-tone="mem"] { background: var(--aui-tile-shell-bg); color: var(--aui-tile-shell-fg); }
+.aui-root .aui-perf-tile-icon[data-tone="cpu"] { background: var(--aui-tile-other-bg); color: var(--aui-tile-other-fg); }
+.aui-root .aui-perf-tile-icon[data-tone="web"] { background: var(--aui-tile-web-bg); color: var(--aui-tile-web-fg); }
+/* popover */
+.aui-root .aui-perf-pop-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--aui-perf-border); flex: none; }
+.aui-root .aui-perf-title { font-weight: 600; font-size: 13px; }
+.aui-root .aui-perf-sampled { margin-left: auto; font-size: 11.5px; color: var(--aui-perf-faint); white-space: nowrap; }
+.aui-root .aui-perf-pop-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+.aui-root .aui-perf-mini {
+  display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 4px 12px; align-items: center;
+  padding: 10px 12px; border-bottom: 1px solid var(--aui-perf-border);
+}
+.aui-root .aui-perf-mini[data-flag="warning"] { box-shadow: inset 3px 0 0 var(--aui-perf-warn); }
+.aui-root .aui-perf-mini[data-flag="critical"] { box-shadow: inset 3px 0 0 var(--aui-perf-crit); }
+.aui-root .aui-perf-mini-lab { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--aui-perf-muted); min-width: 0; }
+.aui-root .aui-perf-mini-val { font-size: 15px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.aui-root .aui-perf-mini-val small { font-size: 12px; font-weight: 400; color: var(--aui-perf-muted); }
+.aui-root .aui-perf-mini-spark { grid-row: 1 / span 2; grid-column: 2; height: 32px; }
+.aui-root .aui-perf-mini-sub { grid-column: 1 / -1; font-size: 11.5px; color: var(--aui-perf-muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.aui-root .aui-perf-meter { position: relative; flex: 1 1 120px; height: 6px; min-width: 60px; border-radius: 999px; background: var(--aui-perf-track); }
+.aui-root .aui-perf-meter > i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--aui-perf-spark-end); }
+.aui-root .aui-perf-meter[data-status="critical"] > i { background: var(--aui-perf-crit); }
+.aui-root .aui-perf-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--aui-perf-surface-2); flex: none; }
+.aui-root .aui-perf-why { font-size: 11.5px; color: var(--aui-perf-muted); min-width: 0; }
+.aui-root .aui-perf-inline-details { border-top: 1px solid var(--aui-perf-border); }
+/* svg */
+.aui-root .aui-perf-spark { display: block; width: 104px; height: 32px; overflow: visible; }
+.aui-root .aui-perf-spark-line { fill: none; stroke: var(--aui-perf-spark); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.aui-root .aui-perf-baseline { stroke: var(--aui-perf-grid); stroke-width: 1.5; }
+.aui-root .aui-perf-end, .aui-root .aui-perf-dot { fill: var(--aui-perf-spark-end); stroke: var(--aui-perf-surface); stroke-width: 2; }
+.aui-root .aui-perf-end[data-status="warning"] { fill: var(--aui-perf-warn); }
+.aui-root .aui-perf-end[data-status="critical"] { fill: var(--aui-perf-crit); }
+.aui-root .aui-perf-hit { fill: transparent; }
+.aui-root .aui-perf-chart-wrap { min-width: 0; }
+.aui-root .aui-perf-chart { display: block; overflow: visible; }
+.aui-root .aui-perf-chart text { font-size: 10.5px; fill: var(--aui-perf-muted); font-variant-numeric: tabular-nums; }
+.aui-root .aui-perf-grid { stroke: var(--aui-perf-grid); stroke-width: 1; }
+.aui-root .aui-perf-axis { stroke: var(--aui-perf-axis); stroke-width: 1; }
+.aui-root .aui-perf-ref { stroke: var(--aui-perf-ref); stroke-width: 1.5; }
+.aui-root .aui-perf-area { fill: var(--aui-perf-spark-end); fill-opacity: .08; }
+.aui-root .aui-perf-line { fill: none; stroke: var(--aui-perf-spark-end); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.aui-root .aui-perf-track { fill: var(--aui-perf-track); }
+.aui-root .aui-perf-fill { fill: var(--aui-perf-spark-end); }
+.aui-root .aui-perf-fill[data-status="normal"] { fill: var(--aui-perf-ok); }
+.aui-root .aui-perf-fill[data-status="warning"] { fill: var(--aui-perf-warn); }
+.aui-root .aui-perf-fill[data-status="critical"] { fill: var(--aui-perf-crit); }
+/* drawer */
+.aui-root .aui-perf-toolbar { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 8px 2px 10px; border-bottom: 1px solid var(--aui-perf-border); }
+/* Fixed width: the age text changes every second and must not reflow the Refresh button. */
+.aui-root .aui-perf-toolbar .aui-perf-sampled { margin-left: auto; font-size: 12px; min-width: 9.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.aui-root .aui-perf-drawer-body { display: grid; gap: 12px; padding: 12px 0 8px; }
+.aui-root .aui-perf-inline-details .aui-perf-toolbar { padding-inline: 12px; }
+.aui-root .aui-perf-inline-details .aui-perf-drawer-body { padding-inline: 12px; }
+.aui-root .aui-perf-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.aui-root .aui-perf-drawer-body { container-type: inline-size; }
+@container (max-width: 480px) { .aui-root .aui-perf-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.aui-root .aui-perf-ov { background: var(--aui-perf-surface); border: 1px solid var(--aui-perf-border); border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; min-width: 0; }
+.aui-root .aui-perf-ov .k { font-size: 11.5px; color: var(--aui-perf-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aui-root .aui-perf-ov .v { font-size: 16px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aui-root .aui-perf-ov .d { font-size: 11.5px; color: var(--aui-perf-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aui-root .aui-perf-card { background: var(--aui-perf-surface); border: 1px solid var(--aui-perf-border); border-radius: 8px; padding: 12px; display: grid; gap: 12px; min-width: 0; }
+.aui-root .aui-perf-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.aui-root .aui-perf-card-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.aui-root .aui-perf-card-head .aui-perf-chip { margin-left: auto; }
+.aui-root .aui-perf-sub-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 600; }
+.aui-root .aui-perf-sub-head .aui-perf-chip { margin-left: auto; }
+.aui-root .aui-perf-aside { margin-left: auto; font-weight: 400; color: var(--aui-perf-faint); font-size: 11.5px; }
+.aui-root .aui-perf-block { display: grid; gap: 8px; min-width: 0; }
+.aui-root .aui-perf-block + .aui-perf-block { border-top: 1px solid var(--aui-perf-grid); padding-top: 12px; }
+.aui-root .aui-perf-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 12.5px; margin: 0; }
+.aui-root .aui-perf-kv dt { color: var(--aui-perf-muted); display: flex; align-items: center; gap: 4px; font-weight: 400; white-space: nowrap; }
+.aui-root .aui-perf-kv dd { margin: 0; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.aui-root .aui-perf-kv dd[data-na="true"] { color: var(--aui-perf-faint); font-style: italic; }
+.aui-root .aui-perf-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.aui-root .aui-perf-over { font-size: 11.5px; color: var(--aui-perf-faint); }
+.aui-root .aui-perf-hero { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.aui-root .aui-perf-big { font-size: 20px; font-weight: 600; }
+.aui-root .aui-perf-of { color: var(--aui-perf-muted); font-size: 12px; }
+.aui-root .aui-perf-thinbar, .aui-root .aui-perf-segbar { display: flex; gap: 2px; }
+.aui-root .aui-perf-thinbar { height: 8px; }
+.aui-root .aui-perf-thinbar > div { border-radius: 999px; min-width: 2px; }
+.aui-root .aui-perf-segbar { height: 28px; }
+.aui-root .aui-perf-segbar > div {
+  border-radius: 4px; min-width: 2px; display: flex; align-items: center; padding: 0 6px; overflow: hidden;
+  font-size: 11px; font-weight: 600; white-space: nowrap; cursor: default; color: #ffffff;
+}
+.aui-root .aui-perf-segbar > div:focus-visible { outline: 2px solid var(--aui-link-color); outline-offset: 1px; }
+.aui-root [data-kind="anon"] > i, .aui-root .aui-perf-segbar > [data-kind="anon"], .aui-root .aui-perf-thinbar > [data-kind="anon"] { background: var(--aui-perf-anon); }
+.aui-root [data-kind="file_active"] > i, .aui-root .aui-perf-segbar > [data-kind="file_active"], .aui-root .aui-perf-thinbar > [data-kind="file_active"] { background: var(--aui-perf-file); }
+.aui-root [data-kind="file_inactive"] > i, .aui-root .aui-perf-segbar > [data-kind="file_inactive"], .aui-root .aui-perf-thinbar > [data-kind="file_inactive"] { background: var(--aui-perf-file-in); }
+.aui-root .aui-perf-segbar > [data-kind="file_inactive"] { color: #0b0b0b; }
+.aui-root .aui-dark .aui-perf-segbar > [data-kind="file_inactive"], .aui-root.aui-dark .aui-perf-segbar > [data-kind="file_inactive"] { color: #ffffff; }
+.aui-root [data-kind="other"] > i, .aui-root .aui-perf-segbar > [data-kind="other"], .aui-root .aui-perf-thinbar > [data-kind="other"] { background: var(--aui-perf-other); }
+.aui-root .aui-perf-segbar > [data-kind="other"] { color: #0b0b0b; }
+.aui-root .aui-perf-thinbar > [data-kind="free"] { background: var(--aui-perf-track); }
+.aui-root .aui-perf-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--aui-perf-muted); }
+.aui-root .aui-perf-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.aui-root .aui-perf-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.aui-root .aui-perf-legend b { color: var(--aui-perf-fg); font-weight: 600; }
+.aui-root .aui-perf-table-view summary { cursor: pointer; font-size: 12px; color: var(--aui-link-color); width: max-content; }
+.aui-root .aui-perf-tv-wrap { overflow-x: auto; }
+.aui-root .aui-perf-tv-wrap table { border-collapse: collapse; font-size: 12px; margin-top: 6px; min-width: 100%; }
+.aui-root .aui-perf-tv-wrap th, .aui-root .aui-perf-tv-wrap td { padding: 4px 8px; border-bottom: 1px solid var(--aui-perf-grid); text-align: left; white-space: nowrap; }
+.aui-root .aui-perf-tv-wrap .r { text-align: right; font-variant-numeric: tabular-nums; }
+.aui-root .aui-perf-tv-wrap th { color: var(--aui-perf-muted); font-weight: 500; }
+@media (forced-colors: active) { .aui-root .aui-perf-segbar > div, .aui-root .aui-perf-thinbar > div, .aui-root .aui-perf-meter > i { forced-color-adjust: none; } }
+
+/* 0.5.8.9021: Context view (composer entry + quick popover + drawer tab), from the approved
+   prototype (.claude/artifacts/context-prototype.html). Status colours reuse the Performance
+   view's --aui-perf-* tokens; category series follow the prototype's validated order. */
+.aui-root {
+  --aui-ctx-sys: #257de0; --aui-ctx-tools: #00b894; --aui-ctx-mcp: #f47230; --aui-ctx-mem: #6a4ce2;
+  --aui-ctx-msg: #ee7fac; --aui-ctx-other: #9aa1ac; --aui-ctx-hatch: #c4c9d0;
+}
+.aui-root.aui-dark, .aui-dark .aui-root {
+  --aui-ctx-sys: #338ced; --aui-ctx-tools: #00a888; --aui-ctx-mcp: #e76624; --aui-ctx-mem: #9887ef;
+  --aui-ctx-msg: #e24d8b; --aui-ctx-other: #6c7480; --aui-ctx-hatch: #474c54;
+}
+.aui-root [data-ctx-tone="sys"] { --aui-ctx-c: var(--aui-ctx-sys); }
+.aui-root [data-ctx-tone="tools"] { --aui-ctx-c: var(--aui-ctx-tools); }
+.aui-root [data-ctx-tone="mcp"] { --aui-ctx-c: var(--aui-ctx-mcp); }
+.aui-root [data-ctx-tone="mem"] { --aui-ctx-c: var(--aui-ctx-mem); }
+.aui-root [data-ctx-tone="msg"] { --aui-ctx-c: var(--aui-ctx-msg); }
+.aui-root [data-ctx-tone="other"] { --aui-ctx-c: var(--aui-ctx-other); }
+.aui-root .aui-ctx-sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; background: var(--aui-ctx-c, var(--aui-ctx-other)); }
+.aui-root .aui-ctx-sw[data-ctx-tone="free"] { background: var(--aui-perf-track); border: 1px solid var(--aui-perf-axis); }
+.aui-root .aui-ctx-sw[data-ctx-tone="buffer"] { background: repeating-linear-gradient(135deg, var(--aui-ctx-hatch) 0 2px, transparent 2px 5px); border: 1px solid var(--aui-perf-axis); }
+.aui-root .aui-ctx-minibar { height: 6px; border-radius: 999px; background: var(--aui-perf-track); position: relative; overflow: hidden; display: block; min-width: 40px; }
+.aui-root .aui-ctx-minibar > i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--aui-ctx-c, var(--aui-perf-ref)); }
+.aui-root .aui-ctx-minibar[data-neutral="true"] > i { background: var(--aui-perf-ref); opacity: .55; }
+/* composer entry */
+.aui-root .aui-ctx-entry {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px 0 5px; border-radius: 999px;
+  border: 1px solid transparent; background: transparent; font-size: 12px; color: var(--aui-perf-muted);
+  cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.aui-root .aui-ctx-entry:hover, .aui-root .aui-ctx-entry[aria-expanded="true"] { background: var(--aui-perf-surface-2); border-color: var(--aui-perf-border); }
+.aui-root .aui-ctx-entry[data-status="warning"] { background: var(--aui-perf-warn-bg); color: var(--aui-perf-warn-ink); border-color: transparent; }
+.aui-root .aui-ctx-entry[data-status="warning"] .aui-ctx-st { color: var(--aui-perf-warn); }
+.aui-root .aui-ctx-entry[data-status="critical"] { background: var(--aui-perf-crit-bg); color: var(--aui-perf-crit); border-color: transparent; }
+.aui-root .aui-ctx-entry:focus-visible { outline: 2px solid var(--aui-link-color); outline-offset: 1px; }
+.aui-root .aui-ctx-st { width: 12px; height: 12px; flex: none; display: inline-flex; }
+.aui-root .aui-ctx-st svg { width: 12px; height: 12px; }
+.aui-root .aui-ctx-ring-track { stroke: var(--aui-perf-track); }
+.aui-root .aui-ctx-ring-track[data-empty="true"] { stroke: var(--aui-perf-axis); }
+.aui-root .aui-ctx-ring-used { stroke: var(--aui-perf-ok); }
+.aui-root .aui-ctx-ring-used[data-status="warning"] { stroke: var(--aui-perf-warn); }
+.aui-root .aui-ctx-ring-used[data-status="critical"] { stroke: var(--aui-perf-crit); }
+.aui-root .aui-ctx-ring-tick { stroke: var(--aui-perf-spark-end); }
+.aui-root .aui-ctx-ring-label { fill: var(--aui-perf-fg); font-size: 9.5px; font-weight: 600; }
+/* popover */
+.aui-root .aui-ctx-pop { width: 360px; max-width: calc(100% - 4px); }
+.aui-root .aui-ctx-pop[data-flag="warning"] { box-shadow: 0 6px 24px rgba(20, 24, 32, .10), inset 3px 0 0 var(--aui-perf-warn); }
+.aui-root .aui-ctx-pop[data-flag="critical"] { box-shadow: 0 6px 24px rgba(20, 24, 32, .10), inset 3px 0 0 var(--aui-perf-crit); }
+.aui-root .aui-ctx-hero { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px; border-bottom: 1px solid var(--aui-perf-border); }
+.aui-root .aui-ctx-hero .big { font-size: 16px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.aui-root .aui-ctx-hero .big small { font-size: 12px; font-weight: 400; color: var(--aui-perf-muted); }
+.aui-root .aui-ctx-line { font-size: 12px; color: var(--aui-perf-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.aui-root .aui-ctx-line b { color: var(--aui-perf-fg); }
+.aui-root .aui-ctx-sec { padding: 10px 12px; border-bottom: 1px solid var(--aui-perf-border); display: grid; gap: 6px; }
+.aui-root .aui-ctx-sec h4 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--aui-perf-faint); }
+.aui-root .aui-ctx-toprow { display: grid; grid-template-columns: 10px minmax(0, 1fr) 84px 44px; gap: 8px; align-items: center; font-size: 12px; }
+.aui-root .aui-ctx-toprow .nm, .aui-root .aui-ctx-frow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aui-root .aui-ctx-toprow .tk, .aui-root .aui-ctx-frow .tk { text-align: right; font-variant-numeric: tabular-nums; }
+.aui-root .aui-ctx-costline { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; }
+.aui-root .aui-ctx-costline b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.aui-root .aui-ctx-tag {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600;
+  letter-spacing: .02em; white-space: nowrap; border: 1px solid var(--aui-perf-border); color: var(--aui-perf-muted); background: var(--aui-perf-surface-2);
+}
+.aui-root .aui-ctx-btn-primary { background: var(--aui-perf-fg); color: var(--aui-perf-surface); border-color: var(--aui-perf-fg); }
+.aui-root .aui-ctx-btn-primary:hover { background: var(--aui-perf-fg); opacity: .9; }
+.aui-root .aui-perf-btn code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; background: none; padding: 0; }
+/* drawer */
+.aui-root .aui-ctx-model { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--aui-perf-muted); }
+.aui-root .aui-ctx-acts { margin-left: auto; display: flex; gap: 6px; flex: none; align-items: center; }
+.aui-root .aui-ctx-pop .aui-perf-pop-foot { flex-wrap: wrap; }
+.aui-root .aui-ctx-pop .aui-open-panel-chip { white-space: nowrap; }
+.aui-root .aui-ctx-table { border-collapse: collapse; width: 100%; font-size: 12px; margin: 0; }
+.aui-root .aui-ctx-table th, .aui-root .aui-ctx-table td { padding: 5px 6px; border-bottom: 1px solid var(--aui-perf-grid); text-align: left; white-space: nowrap; }
+.aui-root .aui-ctx-table th { color: var(--aui-perf-muted); font-weight: 500; font-size: 11.5px; }
+.aui-root .aui-ctx-table .r { text-align: right; font-variant-numeric: tabular-nums; }
+.aui-root .aui-ctx-table td.bar { width: 34%; min-width: 80px; }
+.aui-root .aui-ctx-table tr[data-reserve="true"] td { color: var(--aui-perf-muted); }
+.aui-root .aui-ctx-table tr[data-total="true"] td { font-weight: 600; border-bottom: 0; }
+.aui-root .aui-ctx-table .aui-ctx-sw { vertical-align: -1px; margin-right: 6px; }
+@container (max-width: 420px) { .aui-root .aui-ctx-table td.bar, .aui-root .aui-ctx-table th.bar { display: none; } }
+.aui-root .aui-ctx-fold { border-top: 1px solid var(--aui-perf-grid); padding-top: 8px; }
+.aui-root .aui-ctx-fold summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; list-style: none; }
+.aui-root .aui-ctx-fold summary::-webkit-details-marker { display: none; }
+.aui-root .aui-ctx-fold summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--aui-perf-muted); margin-right: -2px; transition: transform .15s; }
+.aui-root .aui-ctx-fold[open] summary::before { transform: rotate(90deg) translateX(2px); }
+.aui-root .aui-ctx-fold summary .aui-perf-aside { display: flex; gap: 6px; align-items: center; }
+.aui-root .aui-ctx-flist { display: grid; gap: 4px; margin-top: 8px; }
+.aui-root .aui-ctx-flist[data-scroll="true"] { max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.aui-root .aui-ctx-frow { display: grid; grid-template-columns: minmax(0, 1fr) 70px 46px; gap: 8px; align-items: center; font-size: 12px; }
+.aui-root .aui-ctx-frow .nm { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.aui-root .aui-ctx-win-used { fill: var(--aui-perf-fg); font-weight: 600; }
+.aui-root .aui-ctx-win-free { fill: var(--aui-perf-track); stroke: var(--aui-perf-axis); }
+.aui-root .aui-ctx-win-buffer { stroke: var(--aui-perf-axis); }
+.aui-root .aui-ctx-win-cat { fill: var(--aui-ctx-c, var(--aui-ctx-other)); }
+.aui-root .aui-ctx-win-cat:focus-visible, .aui-root .aui-ctx-win-free:focus-visible { outline: 2px solid var(--aui-link-color); }
+.aui-root .aui-ctx-win-mark { stroke: var(--aui-perf-fg); }
+.aui-root .aui-ctx-hatch-bg { fill: var(--aui-perf-surface); }
+.aui-root .aui-ctx-hatch-line { stroke: var(--aui-ctx-hatch); }
+.aui-root .aui-ctx-turns { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 6px 12px; align-items: center; }
+.aui-root .aui-ctx-turns .k { font-size: 12px; color: var(--aui-perf-muted); }
+.aui-root .aui-ctx-turns .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) { .aui-root .aui-ctx-minibar > i, .aui-root .aui-ctx-sw { forced-color-adjust: none; } }
+
+/* 0.5.8.9030: an expanded Files preview (`absolute inset-0` on the same panel) covers
+   the whole addin root. In push mode the drawer stops being the positioned ancestor;
+   in overlay mode the (absolute) drawer stretches over the root. Nothing is moved in
+   the DOM, so the iframe and the scroll position stay. */
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"][data-mode="push"] { position: static; }
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"][data-mode="overlay"] {
+  inset-inline-start: 0; width: auto !important;
+}
+.aui-root [data-slot="aui_inspector"][data-files-expanded="true"] > [data-slot="aui_inspector_resizer"] { display: none; }

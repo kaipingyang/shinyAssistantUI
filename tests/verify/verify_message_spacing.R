@@ -11,7 +11,12 @@
 #   - hovering during a streaming run neither opens earlier footers nor breaks bottom follow;
 #   - zero console errors, exceptions and window 'error' events.
 # AUI_SPACING_OUT selects the evidence directory.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
 `%||%` <- function(x, y) if (is.null(x)) y else x
@@ -124,10 +129,11 @@ main <- function() {
     }
     composer_point <- function() value("(()=>{const e=document.querySelector('.aui-lexical-input');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
     # Plan 205: consecutive Bash calls show as one "Bash ×N" row. Collapsed, the decided
-    # approval card stays visible; the spacing contract is then measured with the run open.
+    # approval card hides with the run (0.5.8.9052; only a card awaiting approval stays);
+    # the spacing contract is then measured with the run open.
     expand_runs <- function() {
       collapsed <- value("(()=>{const t=[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')];return {n:t.length,approved:[...document.querySelectorAll('[data-approval-result]')].filter(e=>e.getBoundingClientRect().height>0).length}})()")
-      check("tool run collapsed keeps the approval line", collapsed$n >= 1 && collapsed$approved == 1, toJSON(collapsed, auto_unbox = TRUE))
+      check("tool run collapsed hides the decided approval card", collapsed$n >= 1 && collapsed$approved == 0, toJSON(collapsed, auto_unbox = TRUE))
       value("[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')].forEach(b=>b.click())")
       check("tool runs expanded", wait_for("!document.querySelector('[data-slot=aui_tool_run_trigger][aria-expanded=false]')", 5))
       Sys.sleep(0.6)
@@ -143,7 +149,10 @@ main <- function() {
         gap <- round(b$top - a$bottom, 1)
         pair <- sprintf("gap %d %s->%s", i, a$kind, b$kind)
         if (a$kind == "user" || b$kind == "user") {
-          check(pair, identical(a$pad, paste0(turn_gap, "px")) && gap >= turn_gap - 1,
+          # 0.5.8.9006: a turn end before a user row floats its hover footer in the
+          # gap, which reserves at least the footer's 30 px.
+          want_pad <- if (a$kind != "user" && b$kind == "user") max(turn_gap, 30L) else turn_gap
+          check(pair, identical(a$pad, paste0(want_pad, "px")) && gap >= want_pad - 1,
                 sprintf("visual=%s pad=%s want row gap %dpx", gap, a$pad, turn_gap))
         } else if (a$kind == "tool" && b$kind == "tool") {
           check(pair, gap >= -0.5 && gap <= 2.5, sprintf("visual=%s want 0-2px", gap))
@@ -190,7 +199,7 @@ main <- function() {
       gap_during <- during$rows[[end_index + 1L]]$top - end_row$bottom
       check("hover shows the earlier turn footer with Copy and Reload",
             isTRUE(end_row$footerVisible) && isTRUE(end_row$copy) && isTRUE(end_row$reload))
-      check("hover opens the gap", gap_during >= gap_before + 20,
+      check("hover keeps the gap (footer floats, no layout shift)", abs(gap_during - gap_before) <= 1,
             sprintf("%.1f -> %.1f", gap_before, gap_during))
       check("hover does not move scrollTop", abs(during$scrollTop - before$scrollTop) <= 1,
             sprintf("%.1f -> %.1f", before$scrollTop, during$scrollTop))

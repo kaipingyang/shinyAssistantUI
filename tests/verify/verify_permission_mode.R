@@ -1,9 +1,14 @@
 # 验证 permission_mode 在【连接时】生效:default 弹审批,bypassPermissions 不弹。
 # 这是"切换模式=reset_clients 重连生效"修复的地基证据(切换后下条消息经此路径重连)。
 # 真实 claude CLI(copilot-api :4141),需 .Renviron。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote); library(callr)})
 `%||%` <- function(x,y) if(is.null(x)) y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 run_one <- function(mode, port){
   p <- callr::r_bg(function(proj,port,mode){setwd(proj);readRenviron(file.path(proj,".Renviron"));Sys.setenv(AUI_TEST_MODE=mode);suppressMessages(library(shiny));shiny::runApp("tests/verify/perm_mode_app.R",host="127.0.0.1",port=port,launch.browser=FALSE)}, args=list(proj=PROJ,port=port,mode=mode), stdout=sprintf("/tmp/pm_%s.o",mode), stderr=sprintf("/tmp/pm_%s.e",mode))
   Sys.sleep(11)

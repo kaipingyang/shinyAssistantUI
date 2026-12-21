@@ -1,5 +1,6 @@
 #!/usr/bin/env Rscript
 
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 source_files <- Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile))
 source_file <- if (length(source_files)) tail(source_files, 1L)[[1L]] else NULL
 script_argument <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
@@ -23,7 +24,7 @@ project <- normalizePath(file.path(script_dir, "..", ".."), winslash = "/")
 source(file.path(script_dir, "plan123_benchmark_pure.R"), local = TRUE)
 
 PLAN123_VIEWPORT <- list(width = 960L, height = 800L)
-PLAN123_HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+PLAN123_HOME_LIBRARY <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 `%||%` <- function(x, y) if (is.null(x) || !length(x)) y else x
 
 plan123_write_json_atomic <- function(value, path) {

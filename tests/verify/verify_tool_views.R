@@ -1,3 +1,8 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({
   library(callr)
@@ -195,8 +200,8 @@ main <- function() {
     value("Array.from(document.querySelectorAll('[data-arg-lang=\"r\"]')).map(e=>(e.textContent||'').slice(0,40)).join('|')")
   )
 
-  # unknown -> json fallback
-  chk("unknown tool falls back to JSON view", isTRUE(value("!!document.querySelector('[data-arg-view=\"json\"]')")))
+  # unknown -> generic field view (0.5.8.9012; was JSON)
+  chk("unknown tool renders the field view", isTRUE(value("!!document.querySelector('[data-arg-view=\"fields\"] [data-field-key=\"foo\"]')")))
   chk(
     "code views count == 4 (bash + Python Write + R Write + run_r)",
     isTRUE(value("document.querySelectorAll('[data-arg-view=\"code\"]').length===4")),

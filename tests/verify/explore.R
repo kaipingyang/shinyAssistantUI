@@ -1,14 +1,19 @@
 #!/usr/bin/env Rscript
 # 探索验证 app 的 DOM，确定 composer 输入元素与提交方式
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({ library(chromote); library(callr) })
 
 PORT <- 8931
-proc <- callr::r_bg(function(port) {
-  setwd("<shared>/shinyAssistantUI")
+proc <- callr::r_bg(function(port, root) {
+  setwd(root)
   suppressMessages(library(shiny))
   shiny::runApp("tests/verify/verify_app.R", host = "127.0.0.1",
                 port = port, launch.browser = FALSE)
-}, args = list(port = PORT), stdout = "/tmp/verify_app.log", stderr = "/tmp/verify_app.err")
+}, args = list(port = PORT, root = aui_source_root()), stdout = "/tmp/verify_app.log", stderr = "/tmp/verify_app.err")
 
 on.exit({ try(proc$kill(), silent = TRUE) }, add = TRUE)
 Sys.sleep(9)

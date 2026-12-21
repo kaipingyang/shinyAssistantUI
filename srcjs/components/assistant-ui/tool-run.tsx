@@ -2,11 +2,11 @@
 
 // Plan 205: consecutive calls of the same tool show as one row, "WebSearch ×4 ·
 // 3.4s", that expands to the individual cards. Collapsed, the cards stay mounted
-// (their state is kept) and only the ones that need the user stay visible:
-// running, awaiting approval, or failed (CSS on [data-tool-attention]).
+// (their state is kept) and only a card awaiting approval stays visible (CSS on
+// [data-tool-attention]; 0.5.8.9052: running, failed and decided cards hide too).
 // Two places use it: ToolRun for several tool calls inside one message, and the
 // run header in the first of several single-tool messages (thread.tsx).
-import { useState, type FC, type ReactNode } from "react";
+import { useState, type CSSProperties, type FC, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
@@ -53,10 +53,10 @@ export const ToolRunHeader: FC<{
       aria-expanded={open}
       aria-label={`${toolHeaderName(name)} ×${count}`}
       onClick={onToggle}
-      style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
+      style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as CSSProperties) : undefined}
       className="aui-tool-run-trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full items-center gap-2 py-1 text-sm transition-colors"
     >
-      <ToolKindTile kind={toolKind(name)} running={running} failed={failed > 0} />
+      <ToolKindTile kind={toolKind(name)} name={name} running={running} failed={failed > 0} />
       <span data-slot="aui_tool_run_name" className="text-foreground font-semibold">{toolHeaderName(name)}</span>
       <span data-slot="aui_tool_run_count" className="tabular-nums">×{count}</span>
       {results !== undefined && (

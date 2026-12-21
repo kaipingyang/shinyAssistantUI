@@ -79,7 +79,11 @@ test_that("isolated sender drops once on would-block and never waits or retries"
   started <- proc.time()[["elapsed"]]
   expect_false(writer$drain_now())
   elapsed <- proc.time()[["elapsed"]] - started
-  expect_lt(elapsed, 0.05)
+  # One sample with side effects (the send counter), so it is not repeated. Idle it
+  # takes ~5 ms; a parallel full suite once pushed it to 57 ms against the old 50 ms
+  # bound. 500 ms still fails a sender that waits or backs off before dropping, and
+  # `sends` below catches a retry outright.
+  expect_lt(elapsed, 0.5)
   expect_identical(sends, 1L)
   expect_identical(writer$snapshot()$dropped_frames, 1)
   expect_identical(writer$snapshot()$buffered_events, 0L)

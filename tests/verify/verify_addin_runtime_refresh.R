@@ -1,4 +1,8 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressMessages({ library(chromote); library(callr) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
@@ -10,6 +14,7 @@ script_path <- if (length(file_arg)) {
   normalizePath("tests/verify/verify_addin_runtime_refresh.R")
 }
 PROJ <- normalizePath(file.path(dirname(script_path), "../.."))
+source(file.path(PROJ, "tests/verify/ide_isolation.R"), local = TRUE)
 source(file.path(PROJ, "tests/verify/owned_process_cleanup.R"), local = TRUE)
 PORT <- httpuv::randomPort()
 LOG_OUT <- tempfile(paste0("addin-runtime-refresh-", Sys.getpid(), "-"), fileext = ".out")

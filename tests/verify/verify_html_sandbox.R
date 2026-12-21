@@ -1,10 +1,15 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressMessages({ library(chromote); library(callr) })
 # OPT-009: stop and confirm every runner-owned descendant (app, callr supervisor,
 # Chrome) on any exit, so the bounded runner no longer reports LEAK.
-source("<shared>/shinyAssistantUI/tests/verify/owned_process_cleanup.R")
+source(aui_source_root("tests", "verify", "ide_isolation.R"))
+source(aui_source_root("tests", "verify", "owned_process_cleanup.R"))
 register_owned_process_cleanup()
-PROJ <- "<shared>/shinyAssistantUI"; PORT <- 8992
+PROJ <- aui_source_root(); PORT <- 8992
 proc <- callr::r_bg(function(proj, port) {
   setwd(proj); suppressMessages(library(shiny))
   shiny::runApp("tests/verify/html_sandbox_app.R", host="127.0.0.1", port=port, launch.browser=FALSE)

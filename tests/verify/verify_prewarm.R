@@ -2,9 +2,14 @@
 # 验证预热:
 #  A) example 11(prewarm=TRUE 默认):挂载时预热(指示器欢迎屏出现→消失),之后首条消息【不再】显示冷启动指示器。
 #  B) prewarm_off_app(prewarm=FALSE):挂载不预热,首条消息【仍】显示冷启动指示器。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 run_app <- function(appfile, port) callr::r_bg(function(proj,app,port){setwd(proj);readRenviron(file.path(proj,".Renviron"));suppressMessages(library(shiny));shiny::runApp(app,host="127.0.0.1",port=port,launch.browser=FALSE)}, args=list(proj=PROJ,app=appfile,port=port), stdout=sprintf("/tmp/pw%d.o",port), stderr=sprintf("/tmp/pw%d.e",port))
 ev <- function(b,js) tryCatch(b$Runtime$evaluate(js)$result$value, error=function(e) NA)
 send <- function(b,txt){ev(b,"(function(){var t=document.querySelector('textarea');if(t)t.focus();return !!t})()");Sys.sleep(0.4);b$Input$insertText(text=txt);Sys.sleep(0.3);b$Input$dispatchKeyEvent(type='keyDown',key='Enter',code='Enter',windowsVirtualKeyCode=13L);b$Input$dispatchKeyEvent(type='keyUp',key='Enter',code='Enter',windowsVirtualKeyCode=13L)}

@@ -3,7 +3,7 @@
 import { type ComponentProps, type FC, useMemo, useRef, useState } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { cva, type VariantProps } from "class-variance-authority";
-import { diffLines } from "diff";
+import { snippetDiffLines, type DiffLine, type DiffLines } from "@/tool-views/edit-diff";
 
 import { cn } from "@/lib/utils";
 import {
@@ -15,14 +15,7 @@ import {
   type ProgressiveOptions,
 } from "./progressive-lines";
 
-type DiffLineType = "add" | "del" | "normal";
-
-interface ParsedLine {
-  type: DiffLineType;
-  content: string;
-  oldLineNumber?: number;
-  newLineNumber?: number;
-}
+type ParsedLine = DiffLine;
 
 interface ParsedFile {
   oldName?: string | undefined;
@@ -71,38 +64,13 @@ function parseLooseDiff(text: string): ParsedFile[] {
   return [{ oldName: undefined, newName: undefined, lines, additions, deletions }];
 }
 
+// Snippet diff (old_string -> new_string); see srcjs/tool-views/edit-diff.ts.
 function computeDiff(
   oldContent: string,
   newContent: string,
   startLine = 1,
 ): { lines: ParsedLine[]; additions: number; deletions: number } {
-  const changes = diffLines(oldContent, newContent);
-  const lines: ParsedLine[] = [];
-  let oldLine = startLine;
-  let newLine = startLine;
-  let additions = 0;
-  let deletions = 0;
-
-  for (const change of changes) {
-    const contentLines = change.value.replace(/\n$/, "").split("\n");
-    for (const content of contentLines) {
-      if (change.added) {
-        additions++;
-        lines.push({ type: "add", content, newLineNumber: newLine++ });
-      } else if (change.removed) {
-        deletions++;
-        lines.push({ type: "del", content, oldLineNumber: oldLine++ });
-      } else {
-        lines.push({
-          type: "normal",
-          content,
-          oldLineNumber: oldLine++,
-          newLineNumber: newLine++,
-        });
-      }
-    }
-  }
-  return { lines, additions, deletions };
+  return snippetDiffLines(oldContent, newContent, startLine);
 }
 
 function pairLinesForSplit(lines: ParsedLine[]): SplitLinePair[] {
@@ -306,6 +274,18 @@ function DiffViewerLine({
   ...props
 }: DiffViewerLineProps) {
   const indicator = line.type === "add" ? "+" : line.type === "del" ? "-" : " ";
+  if (line.gap) {
+    return (
+      <div
+        data-slot="diff-viewer-gap"
+        aria-label="Unchanged lines hidden"
+        className={cn("text-muted-foreground bg-muted/40 px-2 text-center select-none", className)}
+        {...props}
+      >
+        ⋯
+      </div>
+    );
+  }
 
   return (
     <div
@@ -319,11 +299,11 @@ function DiffViewerLine({
           data-slot="diff-viewer-line-number"
           className="text-muted-foreground w-12 shrink-0 px-2 text-end select-none"
         >
+          {/* One column: removed lines show their old number, everything
+              else its number in the file after the edit. */}
           {line.type === "del"
             ? line.oldLineNumber
-            : line.type === "add"
-              ? line.newLineNumber
-              : line.oldLineNumber}
+            : line.newLineNumber ?? line.oldLineNumber}
         </span>
       )}
       <span
@@ -442,6 +422,8 @@ export type DiffViewerProps = Partial<SyntaxHighlighterProps> &
     showStats?: boolean;
     className?: string;
     startLine?: number;
+    /** Lines already computed by the caller (Edit card: one source for header and body). */
+    diff?: DiffLines;
     /** Plan 178: render the first 200 lines, the rest as they scroll into view. */
     progressive?: ProgressiveOptions;
     isRunning?: boolean;
@@ -460,6 +442,7 @@ function DiffViewer({
   size,
   className,
   startLine = 1,
+  diff,
   progressive,
   isRunning = false,
 }: DiffViewerProps) {
@@ -468,6 +451,9 @@ function DiffViewer({
   const parsedFiles = useMemo(() => {
     if (diffPatch) {
       return parseLooseDiff(diffPatch);
+    }
+    if (diff && oldFile && newFile) {
+      return [{ oldName: oldFile.name, newName: newFile.name, ...diff }];
     }
     if (oldFile && newFile) {
       const { lines, additions, deletions } = computeDiff(
@@ -486,7 +472,7 @@ function DiffViewer({
       ];
     }
     return [];
-  }, [diffPatch, oldFile, newFile, startLine]);
+  }, [diffPatch, oldFile, newFile, startLine, diff]);
 
   // Line numbers come from the complete diff; progressive mode only slices it.
   const totalLines = parsedFiles.reduce((sum, file) => sum + file.lines.length, 0);

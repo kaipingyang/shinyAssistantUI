@@ -418,3 +418,27 @@ describe("memory monitor v5 cpu block (OPT-007)", () => {
     bridge.dispose();
   });
 });
+
+describe("memory monitor v6 cpu.max core limit", () => {
+  const cpu = {
+    usageUsec: 1_000_000, nrThrottled: 3, throttledUsec: 5000,
+    usageDeltaUsec: 14_000_000, nrThrottledDelta: 2, throttledUsecDelta: 4000, intervalMs: 10000,
+    psiSomeAvg10: 62.5, psiFullAvg10: 0, loopLagMs: 2004, loopLagMaxMs: 2500, admission: "paused",
+  };
+  const v6Frame = (limit: Record<string, unknown> = { quotaUsec: 400000, periodUsec: 100000 }) => ({
+    ...v4Frame(), version: 6,
+    sample: { ...v4Frame().sample, cpu: { ...cpu, ...limit } },
+  });
+  it("accepts a quota, an unlimited quota and unknown; rejects v5 shape and bad values", () => {
+    expect(parseMemoryMonitorFrame(v6Frame())).toEqual(v6Frame());
+    expect(parseMemoryMonitorFrame(v6Frame({ quotaUsec: null, periodUsec: 100000 }))).toBeDefined();
+    expect(parseMemoryMonitorFrame(v6Frame({ quotaUsec: null, periodUsec: null }))).toBeDefined();
+    expect(parseMemoryMonitorFrame(v6Frame({ quotaUsec: 400000, periodUsec: null }))).toBeUndefined();
+    for (const value of [0, -1, 1.5, "4"]) {
+      expect(parseMemoryMonitorFrame(v6Frame({ quotaUsec: value, periodUsec: 100000 }))).toBeUndefined();
+    }
+    // v6 frames need both keys; v5 frames must not carry them.
+    expect(parseMemoryMonitorFrame({ ...v6Frame(), sample: { ...v6Frame().sample, cpu } })).toBeUndefined();
+    expect(parseMemoryMonitorFrame({ ...v6Frame(), version: 5 })).toBeUndefined();
+  });
+});

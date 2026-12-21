@@ -2,6 +2,7 @@
 # Screenshots of approval visibility over many turns in one conversation
 # (headless Chromium, installed package). Not a gate: it saves pictures to look at.
 #   AUI_SHOT_DIR=~/pwb_runs/approval-shots AUI_ROUNDS=12 Rscript tests/verify/shoot_approval_rounds.R
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 out <- path.expand(Sys.getenv("AUI_SHOT_DIR", "~/pwb_runs/approval-shots"))

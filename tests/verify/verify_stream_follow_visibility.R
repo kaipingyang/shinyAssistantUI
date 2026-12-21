@@ -1,17 +1,22 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
 })
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R")
 source("tests/verify/window_error_capture.R")
 
 main <- function() {
   project <- normalizePath(".")
-  home <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
-  shared <- "$AUI_SHARED_LIB"
+  home <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
+  shared <- Sys.getenv("AUI_FOLLOW_SHARED_LIB")  # optional second library allowed for AUI_FOLLOW_LIBRARY
   lib <- normalizePath(Sys.getenv("AUI_FOLLOW_LIBRARY", home))
-  stopifnot(lib %in% c(home, shared))
+  stopifnot(lib %in% c(home, shared[nzchar(shared)]))
   version <- as.character(packageVersion("shinyAssistantUI", lib.loc = lib))
   output <- Sys.getenv("AUI_FOLLOW_OUT", paste0(".kiro/verification-evidence/stream-follow-", version))
   dir.create(output, recursive = TRUE, showWarnings = FALSE)

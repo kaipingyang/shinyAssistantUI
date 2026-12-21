@@ -3,6 +3,29 @@
 import type { ArgsViewHint, ToolView, TodoItem, QueryField } from "./types";
 import { parseAskUserQuestionInput } from "./ask-user-question-args";
 import { getEditDiff, formatToolArgs } from "../helpers";
+import { diffStartLineOf, parsePatchHunks } from "./edit-diff";
+import {
+  TASK_ID_KEY_SET, TASK_TOOLS, fieldEntry, fieldsFromObject, isPlainObject, prettyJson, taskIdFromArgs,
+} from "./fields";
+
+// Tools with their own args view. When their input is malformed they keep the
+// JSON fallback (debug information stays visible); every other tool gets fields.
+const DEDICATED_ARGS_TOOLS = new Set([
+  "Bash", "Write", "Edit", "MultiEdit", "ExitPlanMode", "AskUserQuestion", "TodoWrite",
+  "Grep", "Glob", "WebSearch", "WebFetch",
+  // Kept as JSON on purpose (user decision, 2026-12-13).
+  "ToolSearch", "ListAgents",
+]);
+
+/** Whether a tool keeps its own args/result rendering (no generic field view). */
+export function hasDedicatedToolView(
+  toolName: string | undefined,
+  annotations?: Record<string, unknown>,
+): boolean {
+  return DEDICATED_ARGS_TOOLS.has(toolName ?? "") || isRunR(toolName) || !!annotations?.argsView;
+}
+
+const SEND_MESSAGE_ECHO = new Set(["to", "message", "content", "recipient", "recipient_kind", "type", "summary"]);
 
 // 文件扩展名 → 已在 syntax-highlighter 注册的 Prism 语言。未知文件保持纯文本，
 // 不能因为内容是字符串就把代码或任意文件解释成 Markdown。
@@ -171,10 +194,7 @@ export function resolveToolView(
   annotations?: Record<string, unknown>,
 ): ToolView {
   const a = (args ?? {}) as Record<string, unknown>;
-  const startLine =
-    typeof annotations?.diffStartLine === "number"
-      ? (annotations.diffStartLine as number)
-      : undefined;
+  const startLine = diffStartLineOf(annotations);
 
   // 1) 扩展点:R / MCP 工具声明的 argsView(最高优先级)。
   const hint = annotations?.argsView as ArgsViewHint | undefined;
@@ -220,7 +240,10 @@ export function resolveToolView(
 
   // 2) 内建 diff:Edit / MultiEdit(复用现有 helper)。
   const diff = getEditDiff(toolName, args);
-  if (diff) return { kind: "diff", ...diff, startLine };
+  if (diff) {
+    const hunks = parsePatchHunks(annotations?.diffHunks) ?? undefined;
+    return { kind: "diff", ...diff, startLine, ...(hunks ? { hunks } : {}) };
+  }
 
   // 3) 内建 code 工具。
   if (toolName === "Bash") {
@@ -293,8 +316,98 @@ export function resolveToolView(
   const q = queryFieldsFor(toolName, a);
   if (q && q.length) return { kind: "query", fields: q };
 
-  // 6) 兜底:JSON(保留 raw/json 双态)。
+  // 6) 0.5.8.9012: small dedicated views for agent-team, task and scheduling tools.
+  const special = specialToolView(toolName, a, args);
+  if (special) return special;
+
+  // 7) 兜底:未专门处理的工具把对象参数显示为字段;专属工具与非对象参数保留 JSON。
+  if (!hasDedicatedToolView(toolName, annotations) && isPlainObject(args)) {
+    return { kind: "fields", entries: fieldsFromObject(args), raw: prettyJson(args) };
+  }
   return jsonFallback(argsText);
+}
+
+function pick(
+  a: Record<string, unknown>,
+  labels: [label: string, keys: string[]][],
+): { entries: ReturnType<typeof fieldEntry>[]; used: Set<string> } {
+  const entries: ReturnType<typeof fieldEntry>[] = [];
+  const used = new Set<string>();
+  for (const [label, keys] of labels) {
+    const key = keys.find((k) => a[k] !== undefined);
+    if (key === undefined) continue;
+    keys.forEach((k) => used.add(k));
+    entries.push(fieldEntry(label, a[key]));
+  }
+  return { entries, used };
+}
+
+function specialToolView(
+  toolName: string | undefined,
+  a: Record<string, unknown>,
+  args: unknown,
+): ToolView | null {
+  if (!toolName || !isPlainObject(args)) return null;
+  const raw = () => prettyJson(args);
+  if (toolName === "SendMessage") {
+    const to = asString(a.to) ?? asString(a.recipient);
+    const message = a.message !== undefined ? a.message : a.content;
+    const text = asString(message);
+    if (to === undefined && message === undefined) return null;
+    const entries = isPlainObject(message) ? fieldsFromObject(message) : [];
+    entries.push(...fieldsFromObject(a, SEND_MESSAGE_ECHO));
+    const subtitle = asString(a.summary);
+    return {
+      kind: "message",
+      ...(to ? { to } : {}),
+      ...(text !== undefined ? { text } : {}),
+      ...(subtitle ? { subtitle } : {}),
+      entries,
+      raw: raw(),
+    };
+  }
+  if (TASK_TOOLS.has(toolName)) {
+    const taskId = taskIdFromArgs(a);
+    const description = asString(a.description);
+    const command = asString(a.command);
+    const skip = new Set([...TASK_ID_KEY_SET, "description", "command"]);
+    return {
+      kind: "task",
+      ...(taskId ? { taskId } : {}),
+      ...(description ? { description } : {}),
+      ...(command ? { command } : {}),
+      entries: fieldsFromObject(a, skip),
+      raw: raw(),
+    };
+  }
+  if (toolName === "Skill") {
+    const fields: QueryField[] = [];
+    const skill = asString(a.skill) ?? asString(a.name);
+    if (skill) fields.push({ label: "skill", value: skill });
+    const skillArgs = asString(a.args);
+    if (skillArgs) fields.push({ label: "args", value: skillArgs });
+    return fields.length ? { kind: "query", fields } : null;
+  }
+  if (toolName === "CronCreate" || toolName === "CronDelete" || toolName === "CronList") {
+    const { entries, used } = pick(a, [
+      ["schedule", ["cron", "schedule", "cron_expression"]],
+      ["id", ["id", "job_id", "ids"]],
+      ["recurring", ["recurring"]],
+      ["durable", ["durable"]],
+      ["prompt", ["prompt"]],
+    ]);
+    entries.push(...fieldsFromObject(a, used));
+    return { kind: "fields", entries, raw: raw() };
+  }
+  if (toolName === "PushNotification") {
+    const { entries, used } = pick(a, [
+      ["title", ["title"]],
+      ["body", ["body", "message", "text"]],
+    ]);
+    entries.push(...fieldsFromObject(a, used));
+    return { kind: "fields", entries, raw: raw() };
+  }
+  return null;
 }
 
 function queryFieldsFor(

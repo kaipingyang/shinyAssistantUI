@@ -2,7 +2,7 @@ library(shiny)
 
 verify_lib <- Sys.getenv(
   "SHINYASSISTANTUI_VERIFY_LIB",
-  Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 )
 library(shinyAssistantUI, lib.loc = verify_lib)
 

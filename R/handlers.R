@@ -371,7 +371,7 @@
 
 .read_claude_session_map <- function(path) {
   if (!file.exists(path)) return(list())
-  value <- tryCatch(readRDS(path), error = function(e) list())
+  value <- tryCatch(.aui_timed("read_session_map", readRDS(path)), error = function(e) list())
   if (is.list(value)) value else list()
 }
 
@@ -382,8 +382,8 @@
     path, ".tmp-", Sys.getpid(), "-", sample.int(.Machine$integer.max, 1L)
   )
   on.exit(unlink(temporary), add = TRUE)
-  saveRDS(value, temporary)
-  if (!file.rename(temporary, path)) {
+  .aui_timed("save_rds", saveRDS(value, temporary))
+  if (!.aui_timed("rename_rds", file.rename(temporary, path))) {
     stop("Could not atomically replace session map: ", path, call. = FALSE)
   }
   invisible(value)
@@ -427,7 +427,8 @@
 }
 .read_tool_decisions <- function(path) {
   if (is.null(path) || !nzchar(path %||% "") || !file.exists(path)) return(list())
-  tryCatch({ v <- readRDS(path); if (is.list(v)) v else list() }, error = function(e) list())
+  tryCatch({ v <- .aui_timed("read_tool_decisions", readRDS(path)); if (is.list(v)) v else list() },
+           error = function(e) list())
 }
 .record_tool_decision <- function(path, tool_call_id, decision) {
   if (is.null(path) || is.null(tool_call_id) || !nzchar(tool_call_id %||% "")) return(invisible(NULL))
@@ -458,7 +459,7 @@
 .read_tool_metadata <- function(path) {
   if (is.null(path) || !nzchar(path %||% "") || !file.exists(path)) return(list())
   tryCatch({
-    value <- readRDS(path)
+    value <- .aui_timed("read_tool_metadata", readRDS(path))
     if (is.list(value)) value else list()
   }, error = function(e) list())
 }
@@ -492,7 +493,19 @@
   invisible(NULL)
 }
 # 读某 session 的所有 tool_use id(删除前调用,此时 transcript 还在)。
+# 0.5.8.9027: a valid (or appendable) history sidecar already lists every
+# record's tool_use ids, so deleting a large session no longer runs the SDK's
+# full parse (~20 s for a 95 MB transcript). Ids are taken from the same
+# records the SDK returns (the chain of the latest leaf, assistant messages).
+# Without a usable sidecar the SDK parse below still runs.
 .session_tool_use_ids <- function(session_id, directory = NULL) {
+  indexed <- tryCatch(.session_tool_use_ids_indexed(session_id, directory),
+                      error = function(e) NULL)
+  if (is.character(indexed)) return(indexed)
+  .session_tool_use_ids_sdk(session_id, directory)
+}
+
+.session_tool_use_ids_sdk <- function(session_id, directory = NULL) {
   msgs <- tryCatch(
     .get_claude_session_messages(session_id, directory = directory),
     error = function(e) list()
@@ -509,6 +522,95 @@
     }
   }
   unique(ids)
+}
+
+# `build = TRUE` (workers only) parses the whole transcript when no sidecar can
+# be used, instead of returning NULL.
+.session_tool_use_ids_indexed <- function(session_id, directory = NULL,
+                                          cache_root = .claude_history_cache_root(),
+                                          build = FALSE) {
+  capability <- .claude_history_index_capability()
+  if (!isTRUE(capability$ok)) return(NULL)
+  path <- capability$finder(session_id, directory)
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !file.exists(path)) return(NULL)
+  source <- .claude_history_source(path)
+  sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  cached <- .history_index_upgrade(.read_history_sidecar(sidecar))
+  index <- if (.history_index_valid(cached, source)) cached else
+    .extend_claude_history_index(cached, source, capability$version)
+  if (!is.list(index) && isTRUE(build)) {
+    index <- .build_claude_history_index(source$path, sdk_version = capability$version,
+                                         source = source)
+  }
+  if (!is.list(index)) return(NULL)
+  .history_index_tool_use_ids(index)
+}
+
+.history_index_tool_use_ids <- function(index) {
+  # Same records as the SDK's messages: the chain of the latest leaf.
+  chain <- index$entries[.claude_index_chain_positions(.history_index_columns_for(index))]
+  ids <- unlist(lapply(chain, function(entry) {
+    if (identical(entry$type, "assistant")) entry$tool_uses else NULL
+  }), use.names = FALSE)
+  unique(as.character(ids %||% character(0)))
+}
+
+# Worker body (0.5.8.9042): the index (built in memory when needed), else the SDK.
+.session_tool_use_ids_full <- function(session_id, directory = NULL,
+                                       cache_root = .claude_history_cache_root()) {
+  ids <- tryCatch(.session_tool_use_ids_indexed(session_id, directory, cache_root,
+                                                build = TRUE),
+                  error = function(e) NULL)
+  if (is.character(ids)) return(ids)
+  .session_tool_use_ids_sdk(session_id, directory)
+}
+
+# 0.5.8.9042: the ids for a delete without blocking the main loop.
+# `on_done(ids)` is called once from the later loop. A valid sidecar or a small
+# append (at most `.history_sdk_background_bytes()` unparsed) is read here
+# (about 0.3 s for a 150 MB transcript). Otherwise a transcript above that size
+# is read in a worker (`.session_tool_use_ids_full()`: index built in memory,
+# else the SDK parse). Small or unknown transcripts keep the synchronous path. Failure gives no ids (the
+# session is still deleted; only the prune of stored decisions is skipped).
+.session_tool_use_ids_async <- function(session_id, directory = NULL, on_done,
+                                        cache_root = .claude_history_cache_root(),
+                                        timeout = .history_sdk_max_wait()) {
+  deliver <- function(ids) {
+    later::later(function() on_done(ids), 0)
+    invisible(function() invisible(NULL))
+  }
+  capability <- tryCatch(.claude_history_index_capability(), error = function(e) list(ok = FALSE))
+  path <- if (isTRUE(capability$ok)) tryCatch(capability$finder(session_id, directory),
+                                               error = function(e) NULL) else
+    .find_claude_session_file(session_id, directory)
+  known <- is.character(path) && length(path) == 1L && !is.na(path) && file.exists(path)
+  if (known && isTRUE(capability$ok)) {
+    plan <- tryCatch(.history_index_plan(path, cache_root), error = function(e) NULL)
+    if (is.list(plan) && (isTRUE(plan$valid) || (isTRUE(plan$extendable) &&
+        plan$pending_bytes <= .history_sdk_background_bytes()))) {
+      ids <- tryCatch({
+        index <- if (isTRUE(plan$valid)) plan$cached else
+          .extend_claude_history_index(plan$cached, plan$source, capability$version)
+        if (is.list(index)) .history_index_tool_use_ids(index) else NULL
+      }, error = function(e) NULL)
+      if (is.character(ids)) return(deliver(ids))
+    }
+  }
+  in_worker <- known && isTRUE(.aui_worker_available()) &&
+    isTRUE(file.size(path) > .history_sdk_background_bytes())
+  if (!in_worker) {
+    return(deliver(tryCatch(.session_tool_use_ids(session_id, directory),
+                            error = function(e) character(0))))
+  }
+  .aui_worker_run(
+    ".session_tool_use_ids_full",
+    list(session_id = session_id, directory = directory, cache_root = cache_root),
+    on_done = function(result) {
+      ids <- if (isTRUE(result$ok) && is.character(result$value)) result$value else character(0)
+      on_done(ids)
+    },
+    timeout = timeout
+  )
 }
 
 # ── 权限模式切换策略 ─────────────────────────────────────────────────────────
@@ -752,18 +854,110 @@
   terminal <- scalar(terminal)
   if (!nzchar(terminal)) return("")
   if (!nzchar(streamed)) return(terminal)
-  if (identical(trimws(streamed), trimws(terminal))) return("")
+  streamed_chars <- nchar(streamed)
+  terminal_chars <- nchar(terminal)
+  if (.claude_same_trimmed(streamed, streamed_chars, terminal, terminal_chars)) return("")
 
-  max_overlap <- min(nchar(streamed), nchar(terminal))
+  max_overlap <- min(streamed_chars, terminal_chars)
   if (max_overlap > 0L) {
-    for (size in seq.int(max_overlap, 1L)) {
-      streamed_end <- substr(streamed, nchar(streamed) - size + 1L, nchar(streamed))
+    # 0.5.8.9058: only the last `max_overlap` characters of the stream can
+    # overlap, and only sizes whose first character is the terminal's first
+    # character can match. The old loop took two substr() of the whole stream
+    # per size, O(stream x terminal): a long turn spent most of its time here.
+    tail <- substr(streamed, streamed_chars - max_overlap + 1L, streamed_chars)
+    # The usual case: the terminal text repeats the end of the stream.
+    if (identical(tail, substr(terminal, 1L, max_overlap)))
+      return(substr(terminal, max_overlap + 1L, terminal_chars))
+    sizes <- .claude_overlap_sizes(tail, terminal, max_overlap)
+    for (size in sizes) {
+      streamed_end <- substr(tail, max_overlap - size + 1L, max_overlap)
       terminal_start <- substr(terminal, 1L, size)
       if (identical(streamed_end, terminal_start))
-        return(substr(terminal, size + 1L, nchar(terminal)))
+        return(substr(terminal, size + 1L, terminal_chars))
     }
   }
   terminal
+}
+
+# identical(trimws(a), trimws(b)) for two strings of `na` and `nb` characters,
+# without trimws()'s two regular-expression passes over long streamed text.
+.CLAUDE_TRIM_SPACE <- c(" ", "\t", "\r", "\n")
+
+.claude_trim_bounds <- function(x, n) {
+  first <- 1L
+  while (first <= n && substr(x, first, first) %in% .CLAUDE_TRIM_SPACE) first <- first + 1L
+  last <- n
+  while (last >= first && substr(x, last, last) %in% .CLAUDE_TRIM_SPACE) last <- last - 1L
+  c(first, last)
+}
+
+.claude_same_trimmed <- function(a, na, b, nb) {
+  bounds_a <- .claude_trim_bounds(a, na)
+  bounds_b <- .claude_trim_bounds(b, nb)
+  if (bounds_a[[2L]] - bounds_a[[1L]] != bounds_b[[2L]] - bounds_b[[1L]]) return(FALSE)
+  identical(substr(a, bounds_a[[1L]], bounds_a[[2L]]), substr(b, bounds_b[[1L]], bounds_b[[2L]]))
+}
+
+# TRUE where nzchar(trimws(text)): the text has a character other than
+# space, tab, CR or LF (NA counts as visible, as nzchar(NA) does).
+.claude_has_visible_text <- function(text) {
+  visible <- grepl("[^\t\r\n ]", text, perl = TRUE)
+  visible[is.na(text)] <- TRUE
+  visible
+}
+
+# Sizes k (largest first) for which the last k characters of `tail` may equal
+# the first k characters of `terminal`; `.claude_terminal_suffix()` confirms
+# each with identical(), so a size may be a false candidate but a real overlap
+# is never left out. Valid UTF-8 text is compared through polynomial hashes of
+# its code points, all sizes at once (O(length)); otherwise the sizes are
+# those whose first character matches.
+.CLAUDE_OVERLAP_HASH_MOD <- 1000003
+.CLAUDE_OVERLAP_HASH_BASE <- 131
+
+.claude_hash_powers <- function(exponents, base) {
+  mod <- .CLAUDE_OVERLAP_HASH_MOD
+  result <- rep(1, length(exponents))
+  square <- base %% mod
+  exponents <- as.numeric(exponents)
+  while (any(exponents > 0)) {
+    odd <- exponents %% 2 == 1
+    result[odd] <- (result[odd] * square) %% mod
+    square <- (square * square) %% mod
+    exponents <- exponents %/% 2
+  }
+  result
+}
+
+.claude_overlap_sizes <- function(tail, terminal, max_overlap) {
+  plain <- function(x) validUTF8(x) && !(Encoding(x) %in% c("latin1", "bytes"))
+  if (plain(tail) && plain(terminal) &&
+      (identical(Encoding(tail), Encoding(terminal)) || isTRUE(l10n_info()[["UTF-8"]]))) {
+    mod <- .CLAUDE_OVERLAP_HASH_MOD
+    base <- .CLAUDE_OVERLAP_HASH_BASE
+    s <- utf8ToInt(tail) %% mod
+    t <- utf8ToInt(terminal)[seq_len(max_overlap)] %% mod
+    if (length(s) == max_overlap && !anyNA(s) && !anyNA(t)) {
+      m <- max_overlap
+      powers <- .claude_hash_powers(seq_len(m) - 1L, base)
+      # Prefix hashes of the terminal: sum t[i] * base^(i - 1).
+      prefix_t <- cumsum((t * powers) %% mod) %% mod
+      # Tail window [m - k + 1, m]: sum s[q] * base^(q - 1), which equals the
+      # terminal's prefix hash times base^(m - k) when the texts match.
+      prefix_s <- c(0, cumsum((s * powers) %% mod) %% mod)
+      k <- seq_len(m)
+      window <- (prefix_s[[m + 1L]] - prefix_s[m - k + 1L]) %% mod
+      shifted <- (prefix_t * powers[m - k + 1L]) %% mod
+      return(rev(k[window == shifted]))
+    }
+  }
+  starts <- tryCatch(
+    gregexpr(substr(terminal, 1L, 1L), tail, fixed = TRUE)[[1L]],
+    error = function(error) NULL
+  )
+  if (is.null(starts)) return(seq.int(max_overlap, 1L))
+  if (starts[[1L]] < 0L) return(integer())
+  max_overlap - as.integer(starts) + 1L
 }
 
 .claude_result_error_message <- function(message) {
@@ -1825,6 +2019,17 @@ make_ellmer_session_loader <- function(store) {
   params <- names(formals(callback))
   extra <- event[-(1:2)]
   if (!"..." %in% params) extra <- extra[names(extra) %in% params]
+  # LOCAL-018: a forwarding wrapper (`function(...)`, the page-owner dispatcher)
+  # hands the arguments to `.call_compatible_callback()`, which fills unmatched
+  # formals by position: a field the event lacks (`status` of a started task)
+  # took the next named one (`task_type`), so agents showed as
+  # "shell · local_agent". Wrappers get every standard field by name.
+  if (identical(params, "...")) {
+    standard <- c("description", "status", "tool_name", "summary")
+    args <- list(task_id = event$task_id, kind = event$kind)
+    for (name in standard) args[name] <- list(event[[name]])
+    return(do.call(callback, c(args, extra[setdiff(names(extra), standard)])))
+  }
   do.call(callback, c(list(event$task_id, event$kind), extra))
 }
 
@@ -1837,11 +2042,14 @@ make_ellmer_session_loader <- function(store) {
                           "cancelled", "canceled", "errored", "disconnected")
 }
 
+.CLAUDE_PASSIVE_CLASSES <- c(
+  "TaskStartedMessage", "TaskProgressMessage", "TaskNotificationMessage",
+  "TaskUpdatedMessage", "RateLimitEvent", "HookEventMessage", "SystemMessage"
+)
+
+# Called for every CLI message; one inherits() over the class list.
 .claude_passive_message <- function(message) {
-  any(vapply(c(
-    "TaskStartedMessage", "TaskProgressMessage", "TaskNotificationMessage",
-    "TaskUpdatedMessage", "RateLimitEvent", "HookEventMessage", "SystemMessage"
-  ), function(kind) inherits(message, kind), logical(1)))
+  inherits(message, .CLAUDE_PASSIVE_CLASSES)
 }
 
 .cancel_claude_approval <- function(promise) {
@@ -2766,6 +2974,37 @@ make_ellmer_session_loader <- function(store) {
 # Re-read the complete authoritative transcript until one full snapshot is
 # quiet. Snapshot identity includes content, not merely message ids, and the
 # project is part of the key because Claude session ids are not project-global.
+# The reconciler's snapshot when the transcript index cannot be used: the SDK
+# full parse. 0.5.8.9042: a large transcript is parsed in a worker; until it
+# ends the read is "index pending" (the reconciler retries on its own schedule,
+# up to its index timeout), and a failed parse is an error. Only the newest
+# `.history_fallback_limit()` messages come back from the worker.
+.claude_snapshot_fallback <- function(thread_id, session_id, project,
+                                      decisions = list(), metadata = list()) {
+  directory <- project
+  if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
+      !nzchar(as.character(directory[[1L]]))) {
+    directory <- NULL
+  } else {
+    directory <- as.character(directory[[1L]])
+  }
+  if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
+    requested <- .history_sdk_request(
+      paste("reconcile", thread_id, session_id, directory %||% "", sep = "\034"),
+      session_id, directory = directory, decisions = decisions, metadata = metadata
+    )
+    if (identical(requested$state, "ready")) return(requested$messages)
+    if (identical(requested$state, "failed")) {
+      stop(simpleError(paste0(
+        "Reading the conversation history failed (", requested$error, ")."
+      )))
+    }
+    stop(.claude_history_index_pending_error())
+  }
+  messages <- .get_claude_session_messages(session_id, directory = directory)
+  .claude_msgs_to_thread(messages, decisions = decisions, metadata = metadata)
+}
+
 .new_claude_transcript_reconciler <- function(
     read_snapshot,
     publish,
@@ -2797,7 +3036,6 @@ make_ellmer_session_loader <- function(store) {
   state_for <- function(key) {
     get0(key, envir = states, inherits = FALSE)
   }
-
   baseline <- function(thread_id, session_id, project) {
     snapshot <- read_snapshot(thread_id, session_id, project) %||% list()
     key <- key_for(thread_id, session_id, project)
@@ -2816,7 +3054,8 @@ make_ellmer_session_loader <- function(store) {
   reconcile <- function(thread_id, session_id, project, after_run_id,
                         must_advance = FALSE, is_current = function() TRUE,
                         on_complete = function(ok, reason = NULL) invisible(NULL),
-                        watch_updates = FALSE, observed_message_id = NULL) {
+                        watch_updates = FALSE, observed_message_id = NULL,
+                        pending_status = "pending") {
     force(thread_id)
     force(session_id)
     force(project)
@@ -2826,6 +3065,7 @@ make_ellmer_session_loader <- function(store) {
     force(on_complete)
     force(watch_updates)
     force(observed_message_id)
+    force(pending_status)
     key <- key_for(thread_id, session_id, project)
     previous_job <- get0(key, jobs, inherits = FALSE)
     if (is.function(previous_job)) previous_job()
@@ -2849,6 +3089,22 @@ make_ellmer_session_loader <- function(store) {
     last_observed <- is.null(observed_message_id)
     last_advanced <- !isTRUE(must_advance)
     summarized <- FALSE
+    # A cached reader returns the same snapshot object on every unchanged read;
+    # serializing and hashing a multi-MB transcript (~70 ms) on each retry was
+    # the main cost of a quiet wait. identical() returns at once for the same
+    # object and is cheaper than a hash for an equal copy. Held only while this
+    # job runs, so a settled reconciler keeps no snapshot alive.
+    last_snapshot <- NULL
+    last_fingerprint <- NULL
+    fingerprint_of <- function(snapshot) {
+      if (!is.null(last_fingerprint) && identical(last_snapshot, snapshot)) {
+        return(last_fingerprint)
+      }
+      fingerprint <- .claude_transcript_fingerprint(snapshot)
+      last_snapshot <<- snapshot
+      last_fingerprint <<- fingerprint
+      fingerprint
+    }
     duration_us <- function() {
       value <- elapsed(started) * 1e6
       if (length(value) != 1L || !is.finite(value) || value < 0) value <- 0
@@ -2894,6 +3150,8 @@ make_ellmer_session_loader <- function(store) {
       if (!isTRUE(ok)) summarize(outcome)
       settled <<- TRUE
       candidate_fingerprint <<- NULL
+      last_snapshot <<- NULL
+      last_fingerprint <<- NULL
       if (is.function(pending_timer)) pending_timer()
       pending_timer <<- NULL
       if (exists(key, jobs, inherits = FALSE) &&
@@ -2953,12 +3211,12 @@ make_ellmer_session_loader <- function(store) {
           class = c("claude_history_pending", "simpleError", "error", "condition")
         )
         notify(FALSE, reason)
-        deferred("pending", reason)
+        deferred(pending_status, reason)
       }
 
       attempt_count <<- attempt_count + 1
       snapshot <- tryCatch(
-        read_snapshot(thread_id, session_id, project) %||% list(),
+        .aui_timed("reconcile_read", read_snapshot(thread_id, session_id, project)) %||% list(),
         error = function(error) error
       )
       if (inherits(snapshot, "error")) {
@@ -2971,13 +3229,13 @@ make_ellmer_session_loader <- function(store) {
         if (!notified) {
           reason <- structure(snapshot, class = unique(c("claude_history_pending", class(snapshot))))
           notify(FALSE, reason)
-          deferred("pending", snapshot)
+          deferred(pending_status, snapshot)
         }
         retry_delay <<- min(1, max(quiet_delay, retry_delay * 2))
         schedule_tick(retry_delay)
         return(invisible(NULL))
       }
-      current_fingerprint <- .claude_transcript_fingerprint(snapshot)
+      current_fingerprint <- fingerprint_of(snapshot)
       stable <- !is.null(candidate_fingerprint) &&
         identical(current_fingerprint, candidate_fingerprint)
       candidate_fingerprint <<- current_fingerprint
@@ -3000,7 +3258,7 @@ make_ellmer_session_loader <- function(store) {
           }
           revision <- as.integer(state$revision %||% 0L) + 1L
           publish_error <- tryCatch({
-            publish(thread_id, snapshot, revision, after_run_id)
+            .aui_timed("reconcile_publish", publish(thread_id, snapshot, revision, after_run_id))
             NULL
           }, error = function(error) error)
           if (inherits(publish_error, "error")) {
@@ -3182,15 +3440,17 @@ make_ellmer_session_loader <- function(store) {
   scalar_string <- function(value) {
     is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value)
   }
-  if (!scalar_string(result$originalFile) || !scalar_string(result$oldString)) {
-    return(NULL)
+  # 0.5.8.9059: structuredPatch gives every hunk's real line numbers; current
+  # CLIs often send `originalFile = null`, which left the card unnumbered.
+  hunks <- .claude_edit_patch(result)
+  start_line <- if (scalar_string(result$originalFile) && scalar_string(result$oldString)) {
+    .tool_edit_start_line_from_content(result$originalFile, result$oldString)
   }
-  start_line <- .tool_edit_start_line_from_content(
-    result$originalFile,
-    result$oldString
-  )
-  if (is.null(start_line)) return(NULL)
-  list(args = cached_args, diffStartLine = start_line)
+  if (is.null(start_line) && is.null(hunks)) return(NULL)
+  out <- list(args = cached_args)
+  if (!is.null(start_line)) out$diffStartLine <- start_line
+  if (!is.null(hunks)) out$diffHunks <- hunks
+  out
 }
 
 .claude_ui_tool_result_max_bytes <- function() {
@@ -3287,33 +3547,150 @@ make_ellmer_session_loader <- function(store) {
   invisible(gc(full = TRUE))
 }
 
+# 0.5.8.9034: what a tool card shows as the result.
+# The CLI's `tool_use_result` is preferred for structured consumers (TaskCreate
+# ids, Agent/SendMessage summaries), but for Bash and the display-only
+# built-in tools the card used to receive it raw and render it as JSON.
+# - Bash: keep only the output fields, and only while small enough to be shown
+#   inline; longer output uses the block text so the lazy/truncation rules apply.
+# - Read (text), Edit, Write, Grep, Glob, WebFetch, WebSearch: the block text
+#   (what the model saw and what history shows); the structured value is still
+#   returned separately for Edit diff recovery.
+.CLAUDE_BASH_RESULT_FIELDS <- c(
+  "stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
+  "returnCodeInterpretation", "backgroundTaskId"
+)
+
+.claude_bash_tool_result <- function(value) {
+  if (!is.list(value) || is.null(names(value))) return(NULL)
+  scalar_chr <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  if (!scalar_chr(value$stdout) || !scalar_chr(value$stderr)) return(NULL)
+  value[intersect(.CLAUDE_BASH_RESULT_FIELDS, names(value))]
+}
+
+.claude_text_backed_tool_result <- function(value) {
+  if (!is.list(value) || is.null(names(value))) return(FALSE)
+  chr <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  has <- function(key) !is.null(value[[key]])
+  type <- if (chr(value$type)) value$type else ""
+  (is.list(value$file) && type %in% c("text", "file_unchanged", "notebook", "pdf")) ||
+    (chr(value$filePath) && has("oldString") && has("structuredPatch")) ||
+    (type %in% c("create", "update") && chr(value$filePath) && has("content")) ||
+    (chr(value$mode) && has("numFiles")) ||
+    (has("filenames") && has("numFiles") && has("durationMs")) ||
+    (chr(value$url) && has("codeText")) ||
+    (chr(value$query) && has("results") && has("durationSeconds")) ||
+    (chr(value$query) && has("matches") && has("total_deferred_tools"))
+}
+
+.claude_display_tool_result <- function(structured, text) {
+  has_text <- is.character(text) && length(text) == 1L && !is.na(text)
+  if (is.null(structured)) return(text)
+  bash <- .claude_bash_tool_result(structured)
+  if (!is.null(bash)) {
+    limit <- suppressWarnings(as.numeric(getOption(
+      "shinyAssistantUI.lazy_tool_result_threshold_bytes", 64 * 1024
+    ))[[1L]])
+    if (!is.finite(limit) || limit < 1) limit <- 64 * 1024
+    output_bytes <- nchar(bash$stdout, type = "bytes") + nchar(bash$stderr, type = "bytes")
+    if (output_bytes <= limit || !has_text) return(bash)
+    return(text)
+  }
+  if (has_text && nzchar(text) && .claude_text_backed_tool_result(structured)) return(text)
+  structured
+}
+
+.CLAUDE_NO_TEXT_RESULT <- "(no text result)"
+
+# 0.5.8.9055: the text a tool_result's content blocks stand for. Text blocks are
+# joined; ToolSearch's `tool_reference` blocks become "Loaded tools: A, B".
+# Missing content or only unknown blocks give `.CLAUDE_NO_TEXT_RESULT`, so the
+# card still finishes (it stayed pending, or showed "Session ended" in history).
+# NULL means "keep the raw blocks" (images and other blocks the card can show).
+.claude_tool_result_content_text <- function(content) {
+  if (is.character(content)) return(paste(content, collapse = "\n"))
+  if (!is.list(content) || !length(content)) return(.CLAUDE_NO_TEXT_RESULT)
+  scalar <- function(x) if (is.character(x) && length(x) == 1L && !is.na(x)) x else ""
+  texts <- vapply(content, function(item) {
+    if (inherits(item, "TextBlock")) return(scalar(item$text))
+    if (is.character(item) && length(item)) return(as.character(item[[1L]]))
+    if (is.list(item) && identical(item$type, "text")) return(scalar(item$text))
+    ""
+  }, character(1))
+  refs <- vapply(content, function(item) {
+    if (is.list(item) && identical(item$type, "tool_reference")) scalar(item$tool_name) else ""
+  }, character(1))
+  lines <- texts[nzchar(texts)]
+  if (any(nzchar(refs))) {
+    lines <- c(lines, paste0("Loaded tools: ", paste(unique(refs[nzchar(refs)]), collapse = ", ")))
+  }
+  if (length(lines)) return(paste(lines, collapse = "\n"))
+  shown <- vapply(content, function(item) {
+    inherits(item, "ImageBlock") || (is.list(item) && identical(item$type, "image"))
+  }, logical(1))
+  if (any(shown)) return(NULL)
+  .CLAUDE_NO_TEXT_RESULT
+}
+
 .claude_user_tool_results <- function(message) {
   if (!inherits(message, "UserMessage") || !is.list(message$content)) return(list())
   blocks <- Filter(function(block) inherits(block, "ToolResultBlock"), message$content)
   if (!length(blocks)) return(list())
   normalize_content <- function(content) {
-    if (is.character(content)) return(paste(content, collapse = "\n"))
-    if (is.list(content) && length(content)) {
-      texts <- vapply(content, function(item) {
-        if (inherits(item, "TextBlock")) return(as.character(item$text %||% ""))
-        if (is.character(item) && length(item)) return(as.character(item[[1L]]))
-        if (is.list(item) && identical(item$type, "text")) return(as.character(item$text %||% ""))
-        ""
-      }, character(1))
-      if (any(nzchar(texts))) return(paste(texts[nzchar(texts)], collapse = "\n"))
-    }
-    content
+    .claude_tool_result_content_text(content) %||% content
   }
   structured <- message$tool_use_result
   lapply(seq_along(blocks), function(index) {
     block <- blocks[[index]]
+    text <- normalize_content(block$content)
+    own <- if (length(blocks) == 1L) structured else NULL
     list(
       tool_use_id = block$tool_use_id,
-      result = if (length(blocks) == 1L && !is.null(structured)) structured
-        else normalize_content(block$content),
+      result = .claude_display_tool_result(own, text),
+      structured = own,
       is_error = isTRUE(block$is_error)
     )
   })
+}
+
+# 0.5.8.9019: turn the CLI's initialize `models` (list of {value, displayName,
+# description}) into picker options. Values are kept verbatim because they go
+# back to set_model unchanged. Malformed entries are dropped; NULL means "no
+# usable list" so callers keep the built-in fallback. The CLI's "default" goes
+# first; when the CLI has none, the built-in Default (the "no override"
+# sentinel) is prepended.
+.claude_cli_model_options <- function(models, max_items = 100L) {
+  if (is.data.frame(models)) {
+    models <- lapply(seq_len(nrow(models)), function(i) as.list(models[i, , drop = FALSE]))
+  }
+  if (!is.list(models) || !length(models)) return(NULL)
+  text <- function(x, max_chars) {
+    if (is.list(x) && length(x) == 1L) x <- x[[1L]]
+    if (!is.character(x) || length(x) != 1L || is.na(x) || !nzchar(trimws(x))) return(NULL)
+    if (nchar(x, type = "chars") > max_chars) return(NULL)
+    x
+  }
+  out <- list()
+  seen <- character()
+  for (entry in models) {
+    if (length(out) >= max_items) break
+    if (!is.list(entry)) next
+    value <- text(entry$value, 200L)
+    if (is.null(value) || value %in% seen) next
+    label <- text(entry$displayName, 200L) %||% text(entry$display_name, 200L) %||% value
+    option <- list(value = value, label = trimws(label))
+    description <- text(entry$description, 1000L)
+    if (!is.null(description)) option$description <- trimws(description)
+    out[[length(out) + 1L]] <- option
+    seen <- c(seen, value)
+  }
+  if (!length(out)) return(NULL)
+  first <- seen == "default"
+  if (!any(first)) {
+    return(c(list(list(value = "default", label = "Default",
+                       description = "Use the backend's default model")), out))
+  }
+  c(out[first], out[!first])
 }
 
 # Reconnect exactly one thread after a successful /reload-skills turn. A new
@@ -3337,10 +3714,11 @@ make_ellmer_session_loader <- function(store) {
   replacement <- resume_client(thread_id, sid)
   set_client(thread_id, replacement)
   info <- replacement$get_server_info() %||% list()
-  publish_commands(
-    info$commands %||% list(),
-    info$output_styles %||% info$outputStyles %||% list()
-  )
+  .call_compatible_callback(publish_commands, list(
+    commands = info$commands %||% list(),
+    output_styles = info$output_styles %||% info$outputStyles %||% list(),
+    models = info$models
+  ))
   invisible(replacement)
 }
 
@@ -3446,23 +3824,46 @@ make_ellmer_session_loader <- function(store) {
   NULL
 }
 
-.claude_usage_publisher <- function(on_usage, cost_usd, tokens, turns, duration_ms, model) {
+# 0.5.8.9021: `split` = list(input_tokens, cache_read_tokens, cache_write_tokens)
+# from the ResultMessage usage (each NULL when absent). They follow the established
+# fields, so callbacks with the old formals keep receiving the same values.
+.claude_usage_publisher <- function(on_usage, cost_usd, tokens, turns, duration_ms, model,
+                                    split = NULL) {
   force(on_usage)
   usage <- list(
     cost_usd = cost_usd, tokens = tokens, turns = turns,
     duration_ms = duration_ms, model = model
   )
+  split <- if (is.list(split)) split else list()
   function(context_tokens, context_window) {
+    args <- list(
+      cost_usd = usage$cost_usd, tokens = usage$tokens,
+      context_tokens = context_tokens, turns = usage$turns,
+      duration_ms = usage$duration_ms, model = usage$model,
+      context_window = context_window
+    )
+    extra <- Filter(Negate(is.null), split[c("input_tokens", "cache_read_tokens", "cache_write_tokens")])
+    if (length(extra)) args <- c(args, extra)
     tryCatch(
-      on_usage(
-        cost_usd = usage$cost_usd, tokens = usage$tokens,
-        context_tokens = context_tokens, turns = usage$turns,
-        duration_ms = usage$duration_ms, model = usage$model,
-        context_window = context_window
-      ),
+      if (length(extra)) .call_compatible_callback(on_usage, args) else do.call(on_usage, args),
       error = function(error) NULL
     )
   }
+}
+
+# Input / cache-read / cache-write token counts of one ResultMessage usage.
+.claude_usage_split <- function(u) {
+  part <- function(name) {
+    value <- tryCatch(u[[name]], error = function(e) NULL)
+    if (is.null(value) || length(value) != 1L || is.list(value)) return(NULL)
+    value <- suppressWarnings(as.numeric(value))
+    if (is.na(value) || !is.finite(value) || value < 0) NULL else value
+  }
+  list(
+    input_tokens = part("input_tokens"),
+    cache_read_tokens = part("cache_read_input_tokens"),
+    cache_write_tokens = part("cache_creation_input_tokens")
+  )
 }
 
 .new_claude_usage_probe_manager <- function(is_current, probe_timeout_secs = 30) {
@@ -3705,7 +4106,12 @@ make_ellmer_session_loader <- function(store) {
 #' @param thinking_provider Optional zero-argument function returning the current
 #'   thinking level to apply on connect.
 #' @param models Optional character vector of model ids to offer in the model
-#'   selector (a "Default" option is always prepended).
+#'   selector (a "Default" option is always prepended). When `NULL` (default),
+#'   the selector starts with the built-in tiers and switches to the Claude
+#'   CLI's own model list (its `initialize` response, read through
+#'   `get_server_info()`) once a client is connected; the CLI's values are
+#'   passed to `set_model` unchanged. An explicit `models` list always wins and
+#'   the CLI list is not used.
 #' @param memory_guard_config Optional internal memory-pressure guard configuration.
 #'   `NULL` keeps the guard disabled for generic handlers.
 #' @param on_memory_observation Optional callback receiving the guard's exact
@@ -3825,6 +4231,34 @@ make_claude_handler <- function(options       = NULL,
                                         description = paste("Switch to", m)))
   )
   model_values <- vapply(model_options, `[[`, character(1), "value")
+  # 0.5.8.9019: the CLI's own model list (initialize -> get_server_info()$models)
+  # replaces the built-in tiers in the picker once a client is connected. An
+  # explicit `models=` from the caller always wins, so it is never published.
+  cli_models <- new.env(parent = emptyenv())
+  cli_models$options <- NULL
+  known_model_values <- function() {
+    unique(c(model_values, vapply(cli_models$options %||% list(), `[[`, character(1), "value")))
+  }
+  # Read the connected client's cached initialize result (no extra CLI call)
+  # and publish its commands, output styles and (when usable) models.
+  publish_server_info <- function(client, on_commands) {
+    if (is.null(on_commands)) return(invisible(FALSE))
+    publish_info(client$get_server_info() %||% list(), on_commands)
+  }
+  publish_info <- function(info, on_commands) {
+    if (is.null(on_commands)) return(invisible(FALSE))
+    published <- NULL
+    if (!length(models)) {
+      published <- .claude_cli_model_options(info$models)
+      if (!is.null(published)) cli_models$options <- published
+    }
+    .call_compatible_callback(on_commands, list(
+      commands = info$commands %||% list(),
+      output_styles = info$output_styles %||% info$outputStyles %||% list(),
+      models = published
+    ))
+    invisible(TRUE)
+  }
   initial_model <- options$model %||% "default"
   if (!initial_model %in% model_values) initial_model <- "default"
   model_states <- new.env(parent = emptyenv())
@@ -3870,6 +4304,10 @@ make_claude_handler <- function(options       = NULL,
 
   clients <- list()
   pending_connections <- list()
+  # 0.5.8.9053: one record per thread while its warmup connects (see the
+  # "warmup" attribute). Any other get_client() call for that thread marks it
+  # joined, so cancelling the warmup never closes a CLI that a send now uses.
+  warmup_inflight <- list()
   connection_generations <- list()
   # /reload-skills 已确认的 SID 若重连失败，后续 turn 只能继续恢复该
   # SID；不得落入通用历史会话的 fresh fallback。
@@ -3917,7 +4355,11 @@ make_claude_handler <- function(options       = NULL,
       (!is.null(record) && !isTRUE(record$retired) &&
          isTRUE(tryCatch(record$coordinator$is_busy(), error = function(error) TRUE))) ||
       (!is.null(route) && length(tryCatch(route$background_tasks$active_ids(),
-                                          error = function(error) "unknown")) > 0L)
+                                          error = function(error) "unknown")) > 0L) ||
+      # 0.5.8.9056: background shells, monitors, subagents and scheduled jobs
+      # in the CLI's own snapshot or from its Cron/ScheduleWakeup calls.
+      (!is.null(route) && is.list(route$unattended) &&
+         isTRUE(tryCatch(route$unattended$busy(), error = function(error) TRUE)))
   }
   emit_handler_diagnostics <- function(event, metrics) {
     callbacks <- .diagnostics_unique_callbacks(lapply(persistent_routes, function(route) route$on_diagnostics))
@@ -3927,6 +4369,8 @@ make_claude_handler <- function(options       = NULL,
     }
     invisible(NULL)
   }
+  # 0.5.8.9048: conversations shown by a live page (R/cli-idle-viewing.R).
+  view_registry <- .new_claude_view_registry()
   reap_idle_clients <- function(now = Sys.time()) {
     minutes <- .claude_cli_idle_minutes()
     if (is.na(minutes)) return(invisible(character(0)))
@@ -3944,12 +4388,31 @@ make_claude_handler <- function(options       = NULL,
       }
       idle <- as.numeric(difftime(now, last, units = "mins"))
       if (idle < minutes) next
+      if (.claude_cli_idle_keep_viewed() &&
+          isTRUE(view_registry$viewed(thread_id, minutes, now = as.numeric(now)))) next
+      # What the log names: project folder, title (from the in-memory session
+      # list), the CLI's resident memory. Read before the client is retired.
+      project <- tryCatch(persistent_routes[[thread_id]]$project %||%
+                            consumer_records[[thread_id]]$project, error = function(error) NULL)
+      sid <- tryCatch(as.character(session_map[[thread_id]] %||% read_session_id(thread_id) %||% "")[1L],
+                      error = function(error) "")
+      rss <- tryCatch(.read_process_tree_rss(.claude_client_pid(clients[[thread_id]]))$bytes,
+                      error = function(error) NULL)
+      title <- tryCatch(.claude_cached_session_title(sid), error = function(error) NULL)
       client_activity[[thread_id]] <<- NULL
       retire_threads(thread_id, async = TRUE)
       closed <- c(closed, thread_id)
-      message("[CLAUDE] closed an idle Claude Code process (", round(idle),
-              " min idle); the next message resumes the conversation")
-      emit_handler_diagnostics("cli_idle_close", list(idle_minutes = round(idle)))
+      message(.claude_idle_close_line(project, title, sid, idle, rss, at = now))
+      project_key <- .claude_short_key(project)
+      session_key <- .claude_short_key(sid)
+      emit_handler_diagnostics("cli_idle_close", list(
+        idle_minutes = round(idle), project_key = project_key, session_key = session_key
+      ))
+      log_path <- .aui_stall_state$log_path
+      if (!is.null(log_path)) tryCatch(.claude_bg_log_event(
+        log_path, "cli_idle_close", duration_ms = round(idle * 60000),
+        project_key = project_key, session_key = session_key
+      ), error = function(error) NULL)
     }
     invisible(closed)
   }
@@ -4209,6 +4672,10 @@ make_claude_handler <- function(options       = NULL,
     route$on_tool_result <- NULL
     route$wait_for_approval <- NULL
     route$background_tasks <- .new_claude_background_task_ownership()
+    # LOCAL-018: output files the CLI named for this thread's background shells.
+    route$task_outputs <- .new_claude_task_outputs()
+    # 0.5.8.9056: unattended work (task snapshot, scheduled jobs) keeps the CLI.
+    route$unattended <- .new_claude_unattended_tracker()
     persistent_routes[[thread_id]] <<- route
     route
   }
@@ -4429,6 +4896,13 @@ make_claude_handler <- function(options       = NULL,
   thread_running <- function(thread_id) {
     isTRUE(active_turns[[as.character(thread_id %||% "")[[1L]]]])
   }
+  # The CLI is working on a turn it started by itself (no send from a page).
+  thread_background_turn <- function(thread_id) {
+    thread_id <- as.character(thread_id %||% "")[[1L]]
+    if (is.na(thread_id) || !nzchar(thread_id)) return(FALSE)
+    record <- consumer_records[[thread_id]]
+    is.environment(record) && isTRUE(record$idle_turn_open) && !isTRUE(record$closing)
+  }
 
   ui_owner_snapshot <- function(thread_id) {
     route <- persistent_routes[[as.character(thread_id)[[1L]]]]
@@ -4450,6 +4924,9 @@ make_claude_handler <- function(options       = NULL,
 
   publish_persistent_messages <- function(thread_id, messages, revision, after_run_id) {
     route <- route_for(thread_id)
+    # A turn the CLI started by itself is still running, so a snapshot that ends
+    # at its tool call has not "stopped": no interrupted-turn notice.
+    if (thread_background_turn(thread_id)) messages <- .mark_last_still_running(messages)
     payload <- list(
       messages = messages,
       revision = revision,
@@ -4485,16 +4962,8 @@ make_claude_handler <- function(options       = NULL,
           decisions_path, .claude_tool_metadata_path(session_map_path)
         ),
         fallback = function(thread_id, session_id, project) {
-          directory <- project
-          if (is.null(directory) || !length(directory) || is.na(directory[[1L]]) ||
-              !nzchar(as.character(directory[[1L]]))) {
-            directory <- NULL
-          } else {
-            directory <- as.character(directory[[1L]])
-          }
-          messages <- .get_claude_session_messages(session_id, directory = directory)
-          .claude_msgs_to_thread(
-            messages,
+          .claude_snapshot_fallback(
+            thread_id, session_id, project,
             decisions = .read_tool_decisions(decisions_path),
             metadata = .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
           )
@@ -4507,6 +4976,12 @@ make_claude_handler <- function(options       = NULL,
         route <- route_for(thread_id)
         if (!identical(route$last_run_id, after_run_id) ||
             isTRUE(active_turns[[thread_id]]) || !is.function(route$on_status)) {
+          return(invisible(NULL))
+        }
+        # A preview of a background turn that is still running is not a
+        # completed-history sync; say what is actually happening.
+        if (identical(status, "working")) {
+          route$on_status("background-working", text = "Claude is working in the background\u2026")
           return(invisible(NULL))
         }
         text <- if (identical(status, "complete")) NULL else if (identical(status, "pending")) {
@@ -4541,9 +5016,14 @@ make_claude_handler <- function(options       = NULL,
       message, foreground = FALSE,
       continuation = isTRUE(route$has_foreground_context)
     )
+    route$unattended$observe(message)
     safely <- function(callback, ...) {
       if (is.function(callback)) tryCatch(callback(...), error = function(error) NULL)
       invisible(NULL)
+    }
+    route$task_outputs$observe(message)
+    if (!is.null(log_event <- .claude_task_log_event(message))) {
+      safely(.claude_call_task, route$on_task, log_event)
     }
     if (inherits(message, "UserMessage")) {
       for (result in .claude_user_tool_results(message)) {
@@ -4648,14 +5128,40 @@ make_claude_handler <- function(options       = NULL,
     pending$promise
   }
 
+  # 0.5.8.9056: the CLI ended by itself (not closed by us). Say how, in the
+  # Job output and the lifecycle log; the idle failure shows the same line in
+  # the conversation (`record$exit_note`).
+  note_cli_exit <- function(thread_id, record) {
+    status <- .claude_client_exit_status(record$client)
+    if (is.null(status$exit_code) && is.null(status$signal)) return(invisible(FALSE))
+    record$exit_note <- .claude_cli_exit_note(status)
+    project <- tryCatch(record$project %||% persistent_routes[[thread_id]]$project,
+                        error = function(error) NULL)
+    sid <- tryCatch(as.character(record$session_id %||% read_session_id(thread_id) %||% "")[1L],
+                    error = function(error) "")
+    title <- tryCatch(.claude_short_title(.claude_cached_session_title(sid), sid),
+                      error = function(error) "")
+    folder <- if (is.character(project) && length(project) == 1L && !is.na(project)) basename(project) else ""
+    message(sprintf("[CLAUDE] %s %s (\"%s\")", format(Sys.time(), "%H:%M"), record$exit_note,
+                    if (nzchar(folder)) paste0(folder, " \u00b7 ", title) else title))
+    log_path <- .aui_stall_state$log_path
+    if (!is.null(log_path)) tryCatch(.claude_bg_log_event(
+      log_path, "cli_exited", exit_code = status$exit_code, signal = status$signal,
+      project_key = .claude_short_key(project), session_key = .claude_short_key(sid)
+    ), error = function(error) NULL)
+    invisible(TRUE)
+  }
+
   retire_consumer <- function(thread_id, record, reason = NULL) {
     if (isTRUE(record$retired)) return(invisible(FALSE))
     record$retired <- TRUE
+    if (!isTRUE(record$closing)) note_cli_exit(thread_id, record)
     if (identical(clients[[thread_id]], record$client)) clients[[thread_id]] <<- NULL
     commands_discovered[[thread_id]] <<- NULL
     route <- route_for(thread_id)
     task_ids <- route$background_tasks$active_ids()
     route$background_tasks$clear()
+    route$unattended$clear()
     if (is.function(route$on_task)) {
       for (task_id in task_ids) {
         tryCatch(route$on_task(
@@ -4712,6 +5218,14 @@ make_claude_handler <- function(options       = NULL,
     record$idle_preview_published <- FALSE
     record$idle_preview_sid <- NULL
     record$idle_preview_message_id <- NULL
+    # Last visible top-level assistant row of the current idle turn, and whether
+    # a background approval made its continuation required. Together they decide
+    # what the terminal reconcile has to see in the transcript.
+    record$idle_last_message_id <- NULL
+    record$idle_needs_continuation <- FALSE
+    # A turn the CLI started by itself (e.g. a Monitor or background task
+    # notification) is open: from its first event until its Result or failure.
+    record$idle_turn_open <- FALSE
     record$idle_finalizer <- NULL
     record$reconciler <- reconciler
     record$coordinator <- NULL
@@ -4759,6 +5273,7 @@ make_claude_handler <- function(options       = NULL,
         after_run_id = preview_route$last_run_id,
         must_advance = require_advance,
         observed_message_id = record$idle_preview_message_id,
+        pending_status = "working",
         is_current = consumer_guard(thread_id, record),
         on_complete = function(ok, reason = NULL) {
           record$idle_preview_running <- FALSE
@@ -4780,11 +5295,32 @@ make_claude_handler <- function(options       = NULL,
       )
       invisible(NULL)
     }
+    # What the terminal reconcile of an idle turn must see. The last visible
+    # assistant id proves the turn's rows are written; with no visible row and
+    # no approval continuation there is nothing to wait for (thinking and
+    # metadata rows do not change the converted snapshot).
+    idle_terminal_requirement <- function() {
+      observed <- record$idle_last_message_id
+      needs_change <- isTRUE(record$idle_must_advance) &&
+        !isTRUE(record$idle_preview_published)
+      list(
+        must_advance = needs_change &&
+          (isTRUE(record$idle_needs_continuation) || !is.null(observed)),
+        observed = observed
+      )
+    }
     request_idle_preview <- function(message) {
+      # Only a row with visible content (text or a tool call) can be proven to
+      # be in the transcript by its id. A thinking-only row converts to nothing,
+      # so a preview for it would wait for a change that never comes and keep
+      # re-reading until the next preview cancels it.
+      message_id <- .claude_history_message_id(message)
+      if (is.null(message_id)) return(invisible(NULL))
+      record$idle_last_message_id <- message_id
       sid <- message$session_id %||% message$sessionId %||% read_session_id(thread_id)
       if (valid_idle_sid(sid)) record$idle_preview_sid <- as.character(sid[[1L]])
       if (!valid_idle_sid(record$idle_preview_sid)) return(invisible(NULL))
-      record$idle_preview_message_id <- .claude_history_message_id(message)
+      record$idle_preview_message_id <- message_id
       record$idle_preview_requested <- TRUE
       run_idle_preview()
       invisible(NULL)
@@ -4919,6 +5455,7 @@ make_claude_handler <- function(options       = NULL,
             # the approved/denied tool continuation rather than accepting the
             # unchanged baseline snapshot.
             record$idle_must_advance <- TRUE
+            record$idle_needs_continuation <- TRUE
             on_complete()
           }, error = on_failure)
           invisible(NULL)
@@ -4937,8 +5474,10 @@ make_claude_handler <- function(options       = NULL,
       now = Sys.time,
       on_idle_event = function(message) {
         if (.claude_idle_opener(message)) {
+          record$idle_turn_open <- TRUE
           if (!isTRUE(record$idle_must_advance)) {
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
           }
           record$idle_must_advance <- TRUE
         }
@@ -4951,6 +5490,7 @@ make_claude_handler <- function(options       = NULL,
         dispatch_idle_event(thread_id, message)
       },
       on_idle_result = function(message, on_complete) {
+        record$idle_turn_open <- FALSE
         route_for(thread_id)$background_tasks$observe(message)
         if (isTRUE(message$is_error)) {
           error_text <- .claude_result_error_message(message)
@@ -4973,6 +5513,8 @@ make_claude_handler <- function(options       = NULL,
             record$idle_must_advance <- FALSE
             record$idle_preview_requested <- FALSE
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
+            record$idle_needs_continuation <- FALSE
             on_complete()
             return(invisible(NULL))
           }
@@ -4988,6 +5530,8 @@ make_claude_handler <- function(options       = NULL,
             record$idle_must_advance <- FALSE
             record$idle_preview_requested <- FALSE
             record$idle_preview_published <- FALSE
+            record$idle_last_message_id <- NULL
+            record$idle_needs_continuation <- FALSE
             record$reconciler$reconcile(
               thread_id, sid, record$project %||% route$project, route$last_run_id,
               is_current = consumer_guard(thread_id, record), watch_updates = TRUE
@@ -4996,20 +5540,22 @@ make_claude_handler <- function(options       = NULL,
             later::later(function() flush_pending_client_reset(), delay = 0)
             return(invisible(NULL))
           }
-          must_advance <- isTRUE(record$idle_must_advance) &&
-            !isTRUE(record$idle_preview_published)
+          requirement <- idle_terminal_requirement()
           record$reconciler$reconcile(
             thread_id = thread_id,
             session_id = sid,
             project = record$project %||% route$project,
             after_run_id = route$last_run_id,
-            must_advance = must_advance,
+            must_advance = requirement$must_advance,
+            observed_message_id = requirement$observed,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reason = NULL) {
               record$idle_must_advance <- FALSE
               record$idle_preview_requested <- FALSE
               record$idle_preview_published <- FALSE
+              record$idle_last_message_id <- NULL
+              record$idle_needs_continuation <- FALSE
               if (!isTRUE(ok) && !inherits(reason, "claude_history_pending") &&
                   is.function(route$on_status)) {
                 tryCatch(route$on_status(
@@ -5031,6 +5577,7 @@ make_claude_handler <- function(options       = NULL,
         invisible(NULL)
       },
       on_idle_failure = function(reason, on_complete, terminal_result = NULL, retired = FALSE) {
+        record$idle_turn_open <- FALSE
         if (isTRUE(record$closing)) {
           on_complete()
           return(invisible(NULL))
@@ -5043,9 +5590,11 @@ make_claude_handler <- function(options       = NULL,
           record$idle_must_advance <- FALSE
           record$idle_preview_requested <- FALSE
           record$idle_preview_published <- FALSE
+          record$idle_last_message_id <- NULL
+          record$idle_needs_continuation <- FALSE
           if (is.function(failure_route$on_status)) {
             tryCatch(failure_route$on_status(
-              "proactive-error", text = conditionMessage(reason)
+              "proactive-error", text = record$exit_note %||% conditionMessage(reason)
             ), error = function(error) NULL)
           }
           on_complete()
@@ -5058,13 +5607,14 @@ make_claude_handler <- function(options       = NULL,
             finish_failure()
             return(invisible(NULL))
           }
+          # A failed or interrupted idle turn may never write more rows; publish
+          # what is there instead of waiting for a change.
           record$reconciler$reconcile(
             thread_id = thread_id,
             session_id = as.character(sid[[1L]]),
             project = record$project %||% failure_route$project,
             after_run_id = failure_route$last_run_id,
-            must_advance = isTRUE(record$idle_must_advance) &&
-              !isTRUE(record$idle_preview_published),
+            must_advance = FALSE,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reconcile_reason = NULL) finish_failure()
@@ -5081,6 +5631,7 @@ make_claude_handler <- function(options       = NULL,
       handle_idle_permission = handle_associated_permission,
       deny_idle_permission = function(message, interrupt = FALSE) {
         record$idle_must_advance <- TRUE
+        record$idle_needs_continuation <- TRUE
         client$deny_tool(
           message$request_id,
           "Denied because no interactive foreground run owns this request",
@@ -5115,7 +5666,9 @@ make_claude_handler <- function(options       = NULL,
   }
 
   get_client <- function(thread_id, project = NULL, async = FALSE,
-                         is_cancelled = function() FALSE) {
+                         is_cancelled = function() FALSE, warmup_record = NULL) {
+    inflight <- warmup_inflight[[thread_id]]
+    if (!is.null(inflight) && !identical(inflight, warmup_record)) inflight$joined <- TRUE
     generation <- connection_generations[[thread_id]] %||% 0L
     connection_cancelled <- function() {
       isTRUE(is_cancelled()) ||
@@ -5202,6 +5755,7 @@ make_claude_handler <- function(options       = NULL,
           record$coordinator$invalidate()
           record$reconciler$invalidate()
           route_for(thread_id)$background_tasks$clear()
+          route_for(thread_id)$unattended$clear()
         }
         if (identical(clients[[thread_id]], client)) clients[[thread_id]] <<- NULL
         if (identical(consumer_records[[thread_id]], record)) {
@@ -5310,7 +5864,7 @@ make_claude_handler <- function(options       = NULL,
     tryCatch({
       if (grepl("^model:", id)) {
         model <- sub("^model:", "", id)
-        if (!model %in% model_values) {
+        if (!model %in% known_model_values()) {
           err(paste0("Unknown model: ", model)); return(invisible(NULL))
         }
         if (!is.null(pending_model_switch(thread_id))) {
@@ -5678,6 +6232,7 @@ make_claude_handler <- function(options       = NULL,
       route$pending_messages <- NULL
       for (target in names(persistent_callback_aliases)) route[[target]] <- NULL
       tryCatch(route$background_tasks$clear(), error = function(error) NULL)
+      tryCatch(route$unattended$clear(), error = function(error) NULL)
     }
     for (reconciler in transcript_reconcilers) {
       if (!is.null(reconciler) && is.function(reconciler$invalidate)) {
@@ -6035,12 +6590,7 @@ make_claude_handler <- function(options       = NULL,
       # Commands belong to this client; discover them only on its first send.
       if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
         commands_discovered[[thread_id]] <<- TRUE
-        tryCatch({
-          info <- client$get_server_info()
-          cmds <- info$commands %||% list()
-          styles <- info$output_styles %||% info$outputStyles %||% list()
-          on_commands(cmds, styles)
-        }, error = function(e) NULL)
+        tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
       }
       if (finish_cancelled_before_send()) return(FALSE)
 
@@ -6071,6 +6621,9 @@ make_claude_handler <- function(options       = NULL,
     assistant_terminal_resolves_post_tool <- FALSE
     assistant_terminal_force_text <- ""
     assistant_stop_reason    <- NULL
+    # Transcript id of the last visible top-level assistant row of this turn;
+    # the terminal reconcile waits to observe it instead of a changed snapshot.
+    last_visible_message_id  <- NULL
     thinking_content_seen    <- FALSE
     structured_tool_seen     <- FALSE
     tool_result_boundary_seen <- FALSE
@@ -6090,7 +6643,7 @@ make_claude_handler <- function(options       = NULL,
 
     remember_edit_call <- function(id, name, args, annotations) {
       id <- as.character(id %||% "")
-      if (!nzchar(id) || !identical(as.character(name %||% ""), "Edit")) {
+      if (!nzchar(id) || !(as.character(name %||% "") %in% c("Edit", "MultiEdit"))) {
         return(invisible(NULL))
       }
       pending_edit_calls[[id]] <- list(
@@ -6162,7 +6715,7 @@ make_claude_handler <- function(options       = NULL,
       flush_tool_blocks(mark_completed = TRUE)
       chunk_count <<- chunk_count + 1L
       streamed_text$append(text)
-      has_visible_text <- nzchar(trimws(text))
+      has_visible_text <- .claude_has_visible_text(text)
       if (has_visible_text) {
         visible_text_seen <<- TRUE
         if (isTRUE(resolves_post_tool)) awaiting_post_tool_text <<- FALSE
@@ -6186,7 +6739,10 @@ make_claude_handler <- function(options       = NULL,
     }
 
     flush_tool_blocks <- function(mark_completed = FALSE) {
-      for (key in ls(tb)) {
+      # Runs for every emitted text chunk; usually there is no tool block.
+      keys <- ls(tb)
+      if (!length(keys)) return(invisible(NULL))
+      for (key in keys) {
         blk <- tb[[key]]
         if (isTRUE(blk$approval_handled)) next
         if (!isTRUE(blk$emitted)) next
@@ -6279,6 +6835,11 @@ make_claude_handler <- function(options       = NULL,
 
     process_message <- function(msg) {
       route$background_tasks$observe(msg, foreground = TRUE)
+      route$unattended$observe(msg)
+      route$task_outputs$observe(msg)
+      if (!is.null(on_task) && !is.null(log_event <- .claude_task_log_event(msg))) {
+        tryCatch(.claude_call_task(on_task, log_event), error = function(error) NULL)
+      }
       # Only a freshly resumed connection runs the CLI bookkeeping turn first.
       if (isTRUE(cold) && .claude_result_is_prelude(msg, turn_activity_seen)) {
         persist_session(thread_id, msg$session_id)
@@ -6382,7 +6943,9 @@ make_claude_handler <- function(options       = NULL,
           pending_edit <- pending_edit_calls[[tuid]]
           if (!isTRUE(tool_result$is_error) && !is.null(pending_edit)) {
             recovery <- tryCatch(
-              .claude_edit_result_recovery(tool_result$result, pending_edit$args),
+              .claude_edit_result_recovery(
+                tool_result$structured %||% tool_result$result, pending_edit$args
+              ),
               error = function(error) NULL
             )
             if (!is.null(recovery)) {
@@ -6392,7 +6955,7 @@ make_claude_handler <- function(options       = NULL,
                 args = recovery$args,
                 annotations = utils::modifyList(
                   pending_edit$annotations,
-                  list(diffStartLine = recovery$diffStartLine)
+                  recovery[intersect(c("diffStartLine", "diffHunks"), names(recovery))]
                 )
               )
             }
@@ -6423,6 +6986,8 @@ make_claude_handler <- function(options       = NULL,
           return("continue")
         }
         assistant_stop_reason <<- msg$stop_reason %||% assistant_stop_reason
+        visible_id <- .claude_history_message_id(msg)
+        if (!is.null(visible_id)) last_visible_message_id <<- visible_id
         assistant_text_so_far <- ""
         message_resolves_post_tool <- FALSE
         message_force_text <- FALSE
@@ -6758,8 +7323,9 @@ make_claude_handler <- function(options       = NULL,
               strict_resume_sids[[id]] <<- NULL
               resumed
             },
-            publish_commands = function(commands, output_styles) {
-              if (!is.null(on_commands)) on_commands(commands, output_styles)
+            publish_commands = function(commands, output_styles, models = NULL) {
+              publish_info(list(commands = commands, output_styles = output_styles,
+                                models = models), on_commands)
             }
           )
           record <<- coordinator_for(thread_id, client, reload_project)
@@ -6786,7 +7352,8 @@ make_claude_handler <- function(options       = NULL,
           # completion. Context occupancy is a distinct value; leave it
           # unknown unless the non-blocking async probe supplies it later.
           publish_usage <- .claude_usage_publisher(
-            on_usage, u_cost, tokens, u_turns, u_dur, model_name
+            on_usage, u_cost, tokens, u_turns, u_dur, model_name,
+            split = .claude_usage_split(u)
           )
           publish_usage(NULL, NULL)
           async_usage <- tryCatch(
@@ -6971,10 +7538,12 @@ make_claude_handler <- function(options       = NULL,
       if (!is.null(terminal_sid) && length(terminal_sid) &&
           !is.na(terminal_sid[[1L]]) && nzchar(as.character(terminal_sid[[1L]]))) {
         terminal_sid <- as.character(terminal_sid[[1L]])
+        # A failed or interrupted turn may stop writing at any point, so its
+        # snapshot need not change; publish whatever is there once stable.
         if (!is.null(terminal_error)) {
           record$reconciler$reconcile(
             thread_id, terminal_sid, record$project, run_id,
-            must_advance = TRUE,
+            must_advance = FALSE,
             watch_updates = TRUE,
             is_current = consumer_guard(thread_id, record),
             on_complete = function(ok, reason = NULL) invisible(NULL)
@@ -6989,7 +7558,8 @@ make_claude_handler <- function(options       = NULL,
                 session_id = terminal_sid,
                 project = record$project,
                 after_run_id = run_id,
-                must_advance = TRUE,
+                must_advance = !isTRUE(interrupted),
+                observed_message_id = if (!isTRUE(interrupted)) last_visible_message_id else NULL,
                 watch_updates = TRUE,
                 is_current = consumer_guard(thread_id, record),
                 on_complete = function(ok, reason = NULL) {
@@ -7206,6 +7776,9 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "cleanup") <- cleanup
   # Plan 204 test hooks.
   attr(handler_fn, ".reap_idle_clients") <- reap_idle_clients
+  attr(handler_fn, ".dispatch_idle_event") <- dispatch_idle_event
+  # 0.5.8.9048: pages report the conversation they show (`.bind_cli_viewing()`).
+  attr(handler_fn, "note_viewing") <- view_registry$note
   attr(handler_fn, ".touch_client") <- function(thread_id, at = Sys.time()) {
     client_activity[[as.character(thread_id)[[1L]]]] <<- at
     invisible(TRUE)
@@ -7225,6 +7798,16 @@ make_claude_handler <- function(options       = NULL,
   attr(handler_fn, "adopt_pending_approval") <- adopt_pending_approval
   attr(handler_fn, "cancel_kept_turn") <- cancel_kept_turn
   attr(handler_fn, "thread_running") <- thread_running
+  attr(handler_fn, "thread_background_turn") <- thread_background_turn
+  # LOCAL-018: the tail of a background shell's output file, read only from the
+  # path the CLI named for that task in that thread.
+  attr(handler_fn, "task_output") <- function(thread_id, task_id, known_size = NULL,
+                                              known_mtime = NULL) {
+    thread_id <- .task_log_scalar(thread_id)
+    route <- if (is.null(thread_id)) NULL else persistent_routes[[thread_id]]
+    path <- if (is.null(route)) NULL else route$task_outputs$path(task_id)
+    .claude_read_task_output(path, known_size = known_size, known_mtime = known_mtime)
+  }
   attr(handler_fn, "ui_owner_snapshot") <- ui_owner_snapshot
   # Internal read-only hooks keep generation/retention tests on the same route
   # machinery used by idle reconciliation without exposing captured UI closures.
@@ -7279,15 +7862,61 @@ make_claude_handler <- function(options       = NULL,
     context_view = list(version = 1L)
   )
   # 预热:提前 get_client(连接 CLI 子进程并缓存),使该线程首条消息不再冷启动。
-  attr(handler_fn, "warmup") <- function(thread_id, project = NULL) {
+  # 0.5.8.9053: the CLI connects asynchronously (connect_async), so a large
+  # --resume no longer blocks the main loop for seconds. Returns a promise while
+  # connecting (attr "cancel" stops it unless a send has joined the connection)
+  # or NULL when the client was already connected or the fake client is
+  # synchronous. A send during warmup reuses the pending connection.
+  attr(handler_fn, "warmup") <- function(thread_id, project = NULL, on_commands = NULL) {
     if (!memory_guard_admits("warmup")) {
       stop(memory_guard_block_message("warmup"), call. = FALSE)
     }
-    client <- get_client(thread_id, project)
-    coordinator_for(thread_id, client, project)$coordinator$start_idle(
-      .claude_idle_start_delay_seconds()
+    record <- new.env(parent = emptyenv())
+    record$joined <- FALSE
+    record$cancelled <- FALSE
+    finish <- function(client) {
+      # 0.5.8.9019: a prewarmed client is connected, so the picker can show the
+      # CLI's models before the first message.
+      if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
+        commands_discovered[[thread_id]] <<- TRUE
+        tryCatch(publish_server_info(client, on_commands), error = function(e) NULL)
+      }
+      coordinator_for(thread_id, client, project)$coordinator$start_idle(
+        .claude_idle_start_delay_seconds()
+      )
+      invisible(NULL)
+    }
+    release <- function() {
+      if (identical(warmup_inflight[[thread_id]], record)) warmup_inflight[[thread_id]] <<- NULL
+    }
+    # A send already connecting owns that connection; the warmup only waits.
+    record$joined <- !is.null(pending_connections[[thread_id]])
+    warmup_inflight[[thread_id]] <<- record
+    client <- tryCatch(
+      get_client(thread_id, project, async = TRUE,
+                 is_cancelled = function() isTRUE(record$cancelled) && !isTRUE(record$joined),
+                 warmup_record = record),
+      error = function(e) { release(); stop(e) }
     )
-    invisible(NULL)
+    if (!inherits(client, "promise")) {
+      release()
+      return(finish(client))
+    }
+    result <- promises::then(
+      client,
+      function(value) { release(); finish(value) },
+      function(error) { release(); stop(error) }
+    )
+    attr(result, "cancel") <- function() {
+      if (isTRUE(record$joined) || isTRUE(record$cancelled)) return(invisible(FALSE))
+      # Keep the record until the promise settles: a send arriving now still
+      # marks it joined, and the connected check then keeps the client.
+      record$cancelled <- TRUE
+      pending <- pending_connections[[thread_id]]
+      if (!is.null(pending) && is.function(pending$cancel)) pending$cancel()
+      invisible(TRUE)
+    }
+    result
   }
   attr(handler_fn, "record_tool_metadata") <- function(
       tool_call_id, tool_name, annotations, thread_id = NULL, project = NULL) {
@@ -7338,8 +7967,10 @@ make_claude_handler <- function(options       = NULL,
 #' @export
 list_claude_sessions <- function(directory = here::here(), limit = 100L,
                                  archived_ids = character()) {
+  # 0.5.8.9026: same result as ClaudeAgentSDK::list_sessions(), with per-file
+  # metadata and worktree caches (R/session-list-cache.R).
   raw <- tryCatch(
-    ClaudeAgentSDK::list_sessions(directory = directory, limit = limit),
+    .claude_list_sessions_cached(directory = directory, limit = limit),
     error = function(e) list()
   )
   sessions <- lapply(raw, function(s) {
@@ -7423,8 +8054,12 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
       ),
       error = function(error) NULL
     )
-    if (!identical(requested$state, "ready") ||
-        !identical(requested$index$revision, decoded$r)) next
+    # 0.5.8.9036: a build in progress is reported so the loader can wait for it.
+    if (identical(requested$state, "pending")) {
+      return(list(pending = TRUE, retry_at = requested$retry_at))
+    }
+    if (!identical(requested$state, "ready")) next
+    if (is.null(decoded$a) && !identical(requested$index$revision, decoded$r)) next
     page <- .claude_index_page(
       requested$index, cursor = cursor, limit = limit, traversal_id = decoded$t,
       decisions = decisions, metadata = metadata
@@ -7476,13 +8111,38 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     }
     invisible(NULL)
   }
+  # 0.5.8.9036: newest older-page request per session; a request still waiting
+  # for an index build stays silent once a newer one arrives.
+  older_requests <- new.env(parent = emptyenv())
+  older_serial <- 0L
+  # 0.5.8.9042: the index this loader read last (one transcript). It is only a
+  # base for `.request_claude_history_index(cached =)`, which validates it
+  # against the transcript like the sidecar copy, so "Load older" no longer
+  # reads the sidecar (readRDS, 0.2-0.5 s for 9-16 MB) for every page.
+  last_index <- NULL
+  remember_index <- function(index) {
+    if (is.list(index) && is.list(index$source)) {
+      index$sidecar_path <- NULL
+      last_index <<- index
+    }
+    invisible(index)
+  }
+  request_index <- function(path, ...) {
+    .call_compatible_callback(.request_claude_history_index,
+                              list(path, ..., cached = last_index))
+  }
   finish_page <- function(page, session_key, traversal_id, send_thread) {
     if (!isTRUE(page$has_more)) release_traversal(session_key, traversal_id)
-    .call_history_callback(send_thread, list(
+    args <- list(
       messages = page$messages,
       cursor = page$cursor,
       has_more = page$has_more
-    ))
+    )
+    # 0.5.8.9036: an older page that cannot be served says why ("stale",
+    # "index-failed", "index-timeout") instead of arriving empty.
+    error <- page$error %||% if (isTRUE(page$stale)) "stale" else NULL
+    if (!is.null(error)) args$error <- error
+    .call_history_callback(send_thread, args)
   }
 
   function(session_id, thread_id, send_thread, cursor = NULL, limit = 50L,
@@ -7509,7 +8169,9 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     decisions <- .read_tool_decisions(.claude_decisions_path(session_map_path))
     metadata <- .read_tool_metadata(.claude_tool_metadata_path(session_map_path))
 
-    if (!is.null(cursor)) {
+    # Serves one older page. Returns list(pending = TRUE, retry_at) while the
+    # transcript index is being built; otherwise sends the page.
+    serve_cursor <- function() {
       decoded <- .decode_history_cursor(cursor)
       active_id <- get0(session_key, envir = active_traversals, inherits = FALSE)
       # OPT-012: the cursor published with a bounded authoritative tail starts
@@ -7520,6 +8182,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           decoded, cursor, session_id, thread_id, directory, session_map_path,
           limit = limit, decisions = decisions, metadata = metadata
         )
+        if (isTRUE(tail_page$pending)) return(tail_page)
         if (is.null(tail_page)) {
           return(finish_page(.history_stale_page(), session_key, NULL, send_thread))
         }
@@ -7544,14 +8207,19 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (identical(state$backend, "index")) {
         capability <- .claude_history_index_capability()
         requested <- if (isTRUE(capability$ok) && file.exists(state$path)) tryCatch(
-          .request_claude_history_index(
+          request_index(
             state$path, cache_root = .claude_history_cache_root(),
             sdk_version = capability$version, background = TRUE
           ),
           error = function(error) NULL
         ) else NULL
-        index <- if (identical(requested$state, "ready")) requested$index else NULL
-        if (is.null(index) || !identical(index$revision, state$revision)) {
+        if (identical(requested$state, "pending")) {
+          return(list(pending = TRUE, retry_at = requested$retry_at))
+        }
+        index <- if (identical(requested$state, "ready")) remember_index(requested$index) else NULL
+        # 0.5.8.9036: a grown transcript has a new revision; the anchored
+        # cursor still finds its place in it (`.claude_index_page()`).
+        if (is.null(index) || !identical(index$source$path, state$path)) {
           release_traversal(session_key, active_id)
           return(finish_page(
             .history_stale_page(state$revision), session_key, active_id, send_thread
@@ -7561,6 +8229,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           index, cursor = cursor, limit = limit, traversal_id = active_id,
           decisions = decisions, metadata = metadata
         )
+        if (isTRUE(page$has_more) && !identical(index$revision, state$revision)) {
+          state$revision <- index$revision
+          traversals$set(active_id, state)
+        }
         return(finish_page(page, session_key, active_id, send_thread))
       }
       if (!identical(state$backend, "fallback")) {
@@ -7574,7 +8246,41 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (!isTRUE(page$has_more)) {
         traversals$set(paste0("last:", .history_hash_text(session_key)), state)
       }
-      return(finish_page(page, session_key, active_id, send_thread))
+      finish_page(page, session_key, active_id, send_thread)
+    }
+
+    if (!is.null(cursor)) {
+      # 0.5.8.9036: while the index is being built the page waits for it (as
+      # the first page does) and is sent when ready. A build that failed and is
+      # backing off, or one that outlives `history_older_max_wait` seconds,
+      # ends the request with an error the page can retry. Before, both came
+      # back as an empty last page.
+      older_serial <<- older_serial + 1L
+      request_serial <- older_serial
+      assign(session_key, request_serial, envir = older_requests)
+      started <- Sys.time()
+      max_wait <- suppressWarnings(as.numeric(
+        getOption("shinyAssistantUI.history_older_max_wait", 120)
+      )[[1L]])
+      if (!is.finite(max_wait) || max_wait < 0) max_wait <- 120
+      attempt <- function() {
+        if (!identical(get0(session_key, envir = older_requests, inherits = FALSE),
+                       request_serial)) return(invisible(NULL))
+        outcome <- serve_cursor()
+        if (!isTRUE(outcome$pending)) return(invisible(NULL))
+        waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+        if (!is.null(outcome$retry_at) || waited >= max_wait) {
+          finish_page(
+            .history_error_page(cursor, if (!is.null(outcome$retry_at)) "index-failed"
+                                else "index-timeout"),
+            session_key, NULL, send_thread
+          )
+          return(invisible(NULL))
+        }
+        .history_index_schedule(attempt, if (waited < 12) 0.25 else 1)
+        invisible(NULL)
+      }
+      return(attempt())
     }
 
     initial_serial <<- initial_serial + 1L
@@ -7594,6 +8300,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     )
 
     serve_indexed <- function(indexed) {
+      remember_index(indexed)
       page <- .claude_index_page(
         indexed, limit = limit, traversal_id = traversal_id,
         decisions = decisions, metadata = metadata
@@ -7613,30 +8320,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       finish_page(page, session_key, traversal_id, send_thread)
     }
 
-    serve_fallback <- function() {
-      # Compatibility fallback: exactly one public SDK full parse for this new
-      # traversal, then retain only a capped converted tail in the byte-bounded LRU.
-      loaded <- tryCatch(
-        list(ok = TRUE, messages = .get_claude_session_messages(
-          session_id, directory = directory
-        )),
-        error = function(error) list(ok = FALSE)
-      )
-      messages <- if (isTRUE(loaded$ok)) {
-        converted <- .claude_msgs_to_thread(
-          loaded$messages, decisions = decisions, metadata = metadata
-        )
-        fallback_limit <- suppressWarnings(as.integer(
-          getOption("shinyAssistantUI.history_fallback_messages", 200L)
-        )[[1L]])
-        if (is.na(fallback_limit) || fallback_limit < 1L) fallback_limit <- 200L
-        fallback_limit <- min(fallback_limit, 1000L)
-        utils::tail(converted, fallback_limit)
-      } else if (identical(previous_state$backend, "fallback")) {
-        previous_state$messages
-      } else {
-        list()
-      }
+    serve_fallback_messages <- function(messages) {
       revision <- .history_hash_text(c(
         "fallback", traversal_id, length(messages),
         if (length(messages)) messages[[length(messages)]]$id %||% "" else ""
@@ -7655,6 +8339,65 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         page$cursor <- NULL
       }
       finish_page(page, session_key, traversal_id, send_thread)
+    }
+
+    # 0.5.8.9042: the SDK full parse of a large transcript (above
+    # `.history_sdk_background_bytes()`) runs in a worker. The page waits in
+    # "Loading history…" ("history-reading") and is served when the worker
+    # ends (woken by the worker, no polling); a failed or timed-out parse
+    # (`shinyAssistantUI.history_sdk_max_wait`, default 180 s) sends
+    # "history-read-failed", which the page shows with Retry.
+    serve_fallback_in_worker <- function() {
+      report_status("history-reading", "Reading a large conversation history\u2026")
+      key <- paste("loader", session_key, sep = "\034")
+      attempt <- function() {
+        if (!is_current_request()) return(invisible(NULL))
+        requested <- .history_sdk_request(
+          key, session_id, directory = directory, decisions = decisions,
+          metadata = metadata, on_ready = attempt
+        )
+        if (identical(requested$state, "pending")) return(invisible(NULL))
+        previous_id <<- get0(session_key, envir = active_traversals, inherits = FALSE)
+        if (identical(requested$state, "ready")) {
+          serve_fallback_messages(requested$messages)
+          report_status("idle")
+        } else if (identical(previous_state$backend, "fallback")) {
+          serve_fallback_messages(previous_state$messages)
+          report_status("idle")
+        } else {
+          report_status(
+            "history-read-failed",
+            "Could not read this conversation's history. Retry to read it again."
+          )
+        }
+        invisible(NULL)
+      }
+      attempt()
+    }
+
+    serve_fallback <- function() {
+      if (isTRUE(.history_sdk_parse_in_worker(session_id, directory))) {
+        return(serve_fallback_in_worker())
+      }
+      # Compatibility fallback: exactly one public SDK full parse for this new
+      # traversal, then retain only a capped converted tail in the byte-bounded LRU.
+      loaded <- tryCatch(
+        list(ok = TRUE, messages = .get_claude_session_messages(
+          session_id, directory = directory
+        )),
+        error = function(error) list(ok = FALSE)
+      )
+      messages <- if (isTRUE(loaded$ok)) {
+        converted <- .claude_msgs_to_thread(
+          loaded$messages, decisions = decisions, metadata = metadata
+        )
+        utils::tail(converted, .history_fallback_limit())
+      } else if (identical(previous_state$backend, "fallback")) {
+        previous_state$messages
+      } else {
+        list()
+      }
+      serve_fallback_messages(messages)
     }
 
     report_status <- function(status, text = NULL) {
@@ -7684,7 +8427,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         if (!is_current_request()) return(invisible(NULL))
         waited <- as.numeric(difftime(Sys.time(), started, units = "secs"))
         requested <- tryCatch(
-          .request_claude_history_index(
+          request_index(
             transcript_path, cache_root = .claude_history_cache_root(),
             sdk_version = sdk_version, background = TRUE
           ),
@@ -7722,15 +8465,12 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         # Plan 193: checking and starting the index of a large transcript blocks
         # for seconds (longer when another reply is streaming). Tell the browser
         # first so its 15 s initial wait is extended instead of expiring.
-        large <- suppressWarnings(as.numeric(getOption(
-          "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
-        ))[[1L]])
-        if (!is.finite(large) || large < 0) large <- 16 * 1024^2
+        large <- .history_index_background_bytes()
         if (isTRUE(file.size(transcript_path) > large)) {
           report_status("history-reading", "Reading a large conversation history\u2026")
         }
         requested <- tryCatch(
-          .request_claude_history_index(
+          request_index(
             transcript_path, cache_root = .claude_history_cache_root(),
             sdk_version = capability$version, background = TRUE
           ),
@@ -7835,11 +8575,14 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   ")"
 )
 
+# The pattern with trimws()'s leading whitespace allowed, so long user texts
+# (compact summaries) are not copied twice by trimws() first. Every alternative
+# starts with a non-blank character, so blank text still never matches.
+.SYNTHETIC_SYSTEM_USER_LEADING_RE <- paste0("^[\\t\\r\\n ]*", substring(.SYNTHETIC_SYSTEM_USER_RE, 2L))
+
 .is_synthetic_system_user_text <- function(text) {
   if (!is.character(text) || length(text) != 1L) return(FALSE)
-  trimmed <- trimws(text)
-  if (!nzchar(trimmed)) return(FALSE)
-  grepl(.SYNTHETIC_SYSTEM_USER_RE, trimmed, perl = TRUE)
+  grepl(.SYNTHETIC_SYSTEM_USER_LEADING_RE, text, perl = TRUE)
 }
 
 # ── 任务 D：编辑揭示 tracker ─────────────────────────────────────────────────
@@ -7886,25 +8629,39 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
 # ── ClaudeAgentSDK JSONL → ThreadMessageLike（内部辅助）──────────────────────
 .claude_msgs_to_thread <- function(msgs, decisions = list(), metadata = list()) {
   result <- list()
+  # Tool-call args and their (message, part) positions; argsText is serialized
+  # once for all of them after the loop.
+  args_pending <- list()
+  args_at <- list()
   # 预扫:收集 user 轮里的 tool_result(按 tool_use_id),供历史工具卡显示真实结果/审批态
   # (之前一律写死 "Session ended",看不出跑了什么/是否被拒)。
   tool_results <- new.env(parent = emptyenv())
   for (m in msgs) {
     if (identical(m$type, "user") && is.list(m$message$content)) {
+      # 0.5.8.9034: the record's Bash `tool_use_result` (kept by the index reader)
+      # gives history the same stdout/stderr split as the live card.
+      n_results <- sum(vapply(m$message$content, function(b) {
+        is.list(b) && identical(b[["type"]], "tool_result")
+      }, logical(1)))
+      bash_structured <- if (n_results == 1L) .claude_bash_tool_result(m$tool_use_result) else NULL
+      # 0.5.8.9059: Edit/MultiEdit patch hunks (index reader keeps them as
+      # `edit_patch`; SDK records may carry the raw tool_use_result).
+      edit_patch <- if (n_results == 1L) {
+        m$edit_patch %||% .claude_edit_patch(m$tool_use_result)
+      }
       for (b in m$message$content) {
         if (identical(b[["type"]], "tool_result")) {
           tuid <- b[["tool_use_id"]]
           if (is.null(tuid) || !nzchar(tuid)) next
-          cc <- b[["content"]]
-          txt <- if (is.character(cc)) paste(cc, collapse = "\n")
-                 else if (is.list(cc))
-                   paste(vapply(cc, function(x)
-                     if (is.list(x)) (x[["text"]] %||% "") else as.character(x %||% ""),
-                     character(1)), collapse = "\n")
-                 else ""
+          # 0.5.8.9055: a recorded result always finishes the card; only a
+          # missing record means "Session ended" (ToolSearch's tool_reference
+          # blocks used to read as empty text and hit that fallback).
+          txt <- .claude_tool_result_content_text(b[["content"]]) %||% ""
+          if (!nzchar(txt)) txt <- .CLAUDE_NO_TEXT_RESULT
           assign(tuid, list(
-            text = .claude_ui_tool_result(txt),
-            is_error = isTRUE(b[["is_error"]])
+            text = .claude_ui_tool_result(.claude_display_tool_result(bash_structured, txt)),
+            is_error = isTRUE(b[["is_error"]]),
+            edit_patch = edit_patch
           ), envir = tool_results)
         }
       }
@@ -7959,7 +8716,7 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
             tuid_h <- blk[["id"]]
             tr <- if (is.character(tuid_h) && length(tuid_h) == 1L && nzchar(tuid_h))
               get0(tuid_h, envir = tool_results, inherits = FALSE, ifnotfound = NULL) else NULL
-            res_txt <- if (!is.null(tr) && nzchar(tr$text)) tr$text else "Session ended"
+            res_txt <- if (!is.null(tr) && (is.list(tr$text) || nzchar(tr$text))) tr$text else "Session ended"
             is_err  <- if (!is.null(tr)) isTRUE(tr$is_error) else FALSE
             # 历史审批状态回填:用户当时的允许/拒绝(decisions 按 tool_use id)→ artifact.approvalResult,
             # 使工具卡重开后仍显示 "✓ Approved / ✕ Denied";isError 也放进 artifact 让前端渲染错误态。
@@ -7986,8 +8743,14 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
             artifact_h <- c(
               list(isError = is_err),
               if (!is.null(dec_status)) list(approvalResult = dec_status) else list(),
-              if (!is.null(diff_start_line)) list(diffStartLine = diff_start_line) else list()
+              if (!is.null(diff_start_line)) list(diffStartLine = diff_start_line) else list(),
+              if (!is_err && !is.null(tr$edit_patch) &&
+                  isTRUE(blk[["name"]] %in% c("Edit", "MultiEdit"))) {
+                list(diffHunks = tr$edit_patch)
+              } else list()
             )
+            args_pending[[length(args_pending) + 1L]] <- args_val
+            args_at[[length(args_at) + 1L]] <- c(length(result) + 1L, length(parts) + 1L)
             parts[[length(parts) + 1L]] <- list(
               type       = "tool-call",
               toolCallId = blk[["id"]] %||% paste0("h-tool-", length(parts)),
@@ -7996,7 +8759,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
               # 必须 as.character():jsonlite::toJSON 返回 "json" 类对象,直接放进
               # sendCustomMessage 会被 Shiny 当【原样 JSON】序列化 → 浏览器收到的是
               # 对象而非字符串 → ToolFallback.Args 渲染 {argsText} 触发 React #31。
-              argsText   = tryCatch(as.character(jsonlite::toJSON(args_val, auto_unbox=TRUE)), error=function(e) "{}"),
+              # Filled after the loop by one batched toJSON() (.claude_json_texts()).
+              argsText   = "{}",
               result     = res_txt,
               isError    = is_err,
               artifact   = artifact_h
@@ -8021,7 +8785,71 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       result[[length(result) + 1L]] <- entry
     }
   }
+  if (length(args_pending)) {
+    texts <- .claude_json_texts(args_pending)
+    for (k in seq_along(args_at)) {
+      at <- args_at[[k]]
+      result[[at[[1L]]]]$content[[at[[2L]]]]$argsText <- texts[[k]]
+    }
+  }
   result
+}
+
+# argsText of history tool calls: the same text as
+#   tryCatch(as.character(jsonlite::toJSON(v, auto_unbox = TRUE)), error = function(e) "{}")
+# for every value, but with one toJSON() call for the whole list. Each call
+# costs ~0.2 ms of argument matching and dispatch, the bulk of converting a
+# long history. The batch is split at its top-level commas; anything unusual
+# (non-list values, attributes, an error, a count mismatch) falls back to the
+# per-value calls.
+.claude_json_text_one <- function(value) {
+  tryCatch(as.character(jsonlite::toJSON(value, auto_unbox = TRUE)), error = function(e) "{}")
+}
+
+.claude_json_texts <- function(values) {
+  count <- length(values)
+  if (!count) return(character())
+  plain <- vapply(values, function(value) {
+    is.list(value) && !is.object(value) &&
+      all(names(attributes(value)) %in% "names")
+  }, logical(1))
+  if (count == 1L || !all(plain)) return(vapply(values, .claude_json_text_one, character(1)))
+  batch <- tryCatch(
+    as.character(jsonlite::toJSON(unname(values), auto_unbox = TRUE)),
+    error = function(error) NULL
+  )
+  texts <- if (is.character(batch)) .claude_json_array_elements(batch) else NULL
+  if (length(texts) != count) return(vapply(values, .claude_json_text_one, character(1)))
+  texts
+}
+
+# Top-level elements of a compact JSON array (no whitespace between tokens, as
+# jsonlite::toJSON() writes it). Strings are matched as whole tokens, so
+# brackets and commas inside them do not count. Works on bytes: UTF-8
+# continuation bytes are never `"`, `\` or a structural character.
+.claude_json_array_elements <- function(json) {
+  bytes <- charToRaw(json)
+  size <- length(bytes)
+  if (size < 2L || bytes[[1L]] != charToRaw("[") || bytes[[size]] != charToRaw("]")) {
+    return(NULL)
+  }
+  tokens <- gregexpr('"(?:[^"\\\\]++|\\\\.)*+"|[][{},]', json, perl = TRUE,
+                     useBytes = TRUE)[[1L]]
+  if (tokens[[1L]] < 0L) return(NULL)
+  at <- as.integer(tokens)
+  kind <- bytes[at]
+  depth <- cumsum((kind == charToRaw("[") | kind == charToRaw("{")) -
+                    (kind == charToRaw("]") | kind == charToRaw("}")))
+  if (depth[[length(depth)]] != 0L || at[[length(at)]] != size) return(NULL)
+  commas <- at[kind == charToRaw(",") & depth == 1L]
+  starts <- c(2L, commas + 1L)
+  ends <- c(commas - 1L, size - 1L)
+  if (any(ends < starts)) return(NULL)
+  texts <- vapply(seq_along(starts), function(index) {
+    rawToChar(bytes[starts[[index]]:ends[[index]]])
+  }, character(1))
+  Encoding(texts) <- "UTF-8"
+  texts
 }
 
 # The CLI writes this assistant entry itself when it repairs a transcript that

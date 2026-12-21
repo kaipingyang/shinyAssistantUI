@@ -1,11 +1,15 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
   library(jsonlite)
 })
 
-project <- "<shared>/shinyAssistantUI"
-home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+project <- aui_source_root()
+home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 expected_package <- file.path(home_lib, "shinyAssistantUI")
 installed_package <- find.package(
   "shinyAssistantUI", lib.loc = home_lib, quiet = TRUE
@@ -20,6 +24,7 @@ installed_version <- as.character(utils::packageVersion(
 cat("HOME_PACKAGE_PATH=", normalizePath(installed_package), "\n", sep = "")
 cat("HOME_PACKAGE_VERSION=", installed_version, "\n", sep = "")
 
+source(file.path(project, "tests", "verify", "ide_isolation.R"))
 source(file.path(project, "tests", "verify", "owned_process_cleanup.R"))
 run_id <- paste0(Sys.getpid(), "-", as.integer(Sys.time()))
 paths <- file.path("/tmp", paste0("aui-memory-guard-", run_id, c(
@@ -137,6 +142,11 @@ app <- callr::r_bg(
     # this temporary HOME and would hold the submission; use copilot (as
     # verify_addin_session_independence does).
     stopifnot(shinyAssistantUI:::.write_addin_backend("copilot"))
+    # No copilot-api startup script exists in this temporary HOME either; without this the
+    # submission waits on "copilot-api is not ready" and never reaches SDK construction
+    # (same setting as verify_addin_session_independence).
+    settings <- shinyAssistantUI:::.write_addin_settings(list(autoStartCopilotApi = FALSE))
+    stopifnot(identical(settings$autoStartCopilotApi, FALSE))
     guard_config <- list(
       enabled = TRUE,
       soft_pss_bytes = 100,
@@ -283,33 +293,42 @@ check(
   paste(grep("GUARD_", read_log(stdout_path), value = TRUE), collapse = " | ")
 )
 check("Performance Orb expands for backend refresh", click_selector("button[aria-label='Performance diagnostics']"))
-check("Performance Orb refresh control appears", wait_js(
-  "!!document.querySelector(\"button[aria-label='Refresh backend memory']\")", 8
+# 0.5.8.9014 Performance view: the Orb shows a quick popover; the process/tree/session
+# details and Refresh live in the drawer's Performance tab (CLAUDE.md "性能视图").
+check("Performance Orb offers the drawer", wait_js(
+  "!!document.querySelector('[data-slot=aui_performance_open_panel]')", 8
 ))
 check("initial Orb opening reaches R as openId 1", wait_js(
   "((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible']?.openId === 1", 8
 ))
+check("Performance drawer opens from the Orb", click_selector("[data-slot=aui_performance_open_panel]") && wait_js(
+  "document.querySelector('[data-slot=aui_inspector]')?.getAttribute('data-tab')==='performance'", 8
+))
+check("Performance Orb refresh control appears", wait_js(
+  "!!document.querySelector(\"[data-slot=aui_performance_drawer] button[aria-label='Refresh backend memory']\")", 8
+))
 check("backend panel separates process from process tree", wait_js(
-  paste0("(function(){const t=document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'';",
-         "return /RSS /.test(t)&&/Process tree /.test(t)&&!!document.querySelector('[data-slot=aui_session_memory]');})()"), 8
+  paste0("(function(){const p=document.querySelector('[data-slot=aui_backend_memory]');",
+         "return !!p?.querySelector('[data-slot=aui_guard_rss]')&&!!p.querySelector('[data-slot=aui_process_tree]')&&",
+         "!!document.querySelector('[data-slot=aui_session_memory]');})()"), 8
 ))
 check("first frame reports a process tree covering at least the R process", wait_js(
-  paste0("(function(){const t=document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'';",
-         "const m=t.match(/Process tree ([^\\n]*)/);return !!m&&!/Unavailable/.test(m[1])&&/procs/.test(m[1]);})()"), 10
-), paste("panel=", value(
-  "(document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'').replace(/\\n/g,' | ')"
+  paste0("(function(){const t=(document.querySelector('[data-slot=aui_backend_memory] [data-slot=aui_process_tree]')?.textContent||'').trim();",
+         "return !!t&&!/Unavailable/.test(t)&&/procs/.test(t);})()"), 10
+), paste("tree=", value(
+  "(document.querySelector('[data-slot=aui_backend_memory] [data-slot=aui_process_tree]')?.textContent||'')"
 )))
 check("backend refresh uses a real pointer click", click_selector(
-  "button[aria-label='Refresh backend memory']"
+  "[data-slot=aui_performance_drawer] button[aria-label='Refresh backend memory']"
 ))
 check("refresh advances exact memory opening to openId 2", wait_js(
-  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===5&&v?.visible===true&&v?.openId===2&&v?.sample===null&&Object.keys(v).length===6;})()", 8
+  "(function(){const v=((window.Shiny&&Shiny.shinyapp&&Shiny.shinyapp.$inputValues)||{})['chat_input_memory_monitor_visible'];return v?.version===6&&v?.visible===true&&v?.openId===2&&v?.sample===null&&Object.keys(v).length===6;})()", 8
 ))
 check("refreshed backend panel remains rendered", wait_js(
-  "(document.querySelector('[data-slot=aui_backend_memory]')?.innerText||'').includes('Backend memory')", 8
+  "!!document.querySelector('[data-slot=aui_backend_memory] [data-slot=aui_guard_rss]')", 8
 ))
-check("Performance Orb collapses after refresh proof", click_selector(
-  "button[aria-label='Performance diagnostics']"
+check("Performance Orb collapses after refresh proof", click_selector("[data-slot=aui_inspector_close]") && wait_js(
+  "!document.querySelector('[data-slot=aui_performance_drawer]')&&document.querySelector(\"button[aria-label='Performance diagnostics']\")?.getAttribute('aria-expanded')==='false'", 8
 ))
 check("no SDK client before submission", !file.exists(sentinel_path))
 

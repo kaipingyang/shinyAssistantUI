@@ -1,6 +1,10 @@
 # OPT-008 gate: sidebar search hit -> open session -> scroll to the matching message,
 # open its turn footer, highlight briefly; older pages loaded when needed (bounded);
 # an honest notice when the loaded history has no match. Installed HOME package only.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -8,11 +12,12 @@ suppressPackageStartupMessages({
 })
 
 main <- function() {
+  source("tests/verify/ide_isolation.R", local = TRUE)
   source("tests/verify/owned_process_cleanup.R", local = TRUE)
   source("tests/verify/window_error_capture.R", local = TRUE)
   `%||%` <- function(x, y) if (is.null(x)) y else x
   project <- normalizePath(".", winslash = "/", mustWork = TRUE)
-  expected <- file.path(Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4"), "shinyAssistantUI")
+  expected <- file.path(Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1]), "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI")), expected))
   for (file in c("shinyAssistantUI.js", "style.css")) {
     stopifnot(identical(

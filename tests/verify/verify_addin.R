@@ -3,9 +3,14 @@
 #  (1) gadget app 在浏览器渲染 + 端到端能出回复(证明 addin 的 handler/cwd/options 全接线)。
 #  (2) 直连 R SDK 证明 .addin_context_text 经 SystemPromptPreset(append=) 到达模型
 #      (UI 里让 tool-happy 的 agent 复述选区不稳定,故用直连断言机制本身)。
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressMessages({library(chromote);library(callr)})
 `%||%`<-function(x,y)if(is.null(x))y else x
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 chk<-function(n,c,d="")cat(sprintf("[%s] %-32s %s\n",if(isTRUE(c))"PASS" else "FAIL",n,d))
 
 # ---- (1) UI e2e ----

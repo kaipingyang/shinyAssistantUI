@@ -1,3 +1,7 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -6,10 +10,11 @@ suppressPackageStartupMessages({
 
 verify_performance_observability <- function() {
   project <- normalizePath(".")
-  home_lib <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_lib <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   expected <- file.path(home_lib, "shinyAssistantUI")
   stopifnot(identical(normalizePath(find.package("shinyAssistantUI", lib.loc = home_lib)),
                       expected))
+  source(file.path(project, "tests/verify/ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests/verify/owned_process_cleanup.R"), local = TRUE)
   root <- tempfile("aui-performance-observability-")
   dir.create(root, mode = "0700")
@@ -273,13 +278,20 @@ verify_performance_observability <- function() {
   ))
 
   click("button[aria-label='Performance diagnostics']")
-  check("memory v4 has a real timestamp", wait_until(function() timestamp("aui_memory_sample_time") > 0))
-  # OPT-007 made v5 the default protocol; the visible envelope keeps its v4 shape.
-  check("visible envelope keeps its exact shape (v4/v5)", isTRUE(value(
-    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return (v.version===4||v.version===5)&&v.sample===null&&Object.keys(v).length===6})()"
-  )))
-  check("performance panel is inside the viewport", isTRUE(value(
-    "(()=>{const r=document.querySelector('[data-slot=aui_performance_orb] [role=status]').getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth})()"
+  # 0.5.8.9014 Performance view: the Orb opens a quick popover; the sample times, Refresh and
+  # long-task counter live in the drawer's Performance tab (CLAUDE.md "性能视图").
+  check("performance panel is inside the viewport", wait_js(
+    "(()=>{const e=document.querySelector('[data-slot=aui_performance_orb] [role=status]');if(!e)return false;const r=e.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth})()"
+  ))
+  click("[data-slot=aui_performance_open_panel]")
+  check("Performance drawer tab opens", wait_js(
+    "document.querySelector('[data-slot=aui_inspector]')?.getAttribute('data-tab')==='performance'&&!!document.querySelector('[data-slot=aui_performance_drawer]')"
+  ))
+  check("memory sample has a real timestamp", wait_until(function() timestamp("aui_memory_sample_time") > 0))
+  # The default memory-monitor protocol is v6 (OPT-007 v5, 0.5.8.9014 v6); the visible
+  # envelope keeps its six keys.
+  check("visible envelope keeps its exact v6 shape", isTRUE(value(
+    "(()=>{const v=Shiny.shinyapp.$inputValues.chat_input_memory_monitor_visible;return v.version===6&&v.visible===true&&v.sample===null&&Object.keys(v).length===6})()"
   )))
   first_sample <- timestamp("aui_memory_sample_time")
   click("#pressure")
@@ -318,7 +330,9 @@ verify_performance_observability <- function() {
   check("controlled browser long task increments the visible counter", wait_js(sprintf(
     "Number(document.querySelector('[data-slot=aui_long_tasks]').dataset.count)>=%s", tasks + 1
   )))
-  click("button[aria-label='Performance diagnostics']")
+  # Closing the drawer ends the sampling session (PerformanceTab unmount), which writes the summaries.
+  click("[data-slot=aui_inspector_close]")
+  check("Performance drawer closes", wait_js("!document.querySelector('[data-slot=aui_performance_drawer]')"))
   check("frontend frame, heap and terminal summaries all reach the real writer", wait_until(function() {
     all(vapply(c("frame_summary", "page_js_heap_sample", "owned_commit_summary"), has_event, logical(1)))
   }))

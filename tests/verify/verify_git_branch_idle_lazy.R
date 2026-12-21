@@ -1,3 +1,8 @@
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 .libPaths(c(Sys.getenv("R_LIBS_USER"), strsplit(Sys.getenv("AUI_EXTRA_LIBS"), ":", fixed = TRUE)[[1]], .libPaths()))
 suppressPackageStartupMessages({
   library(callr)
@@ -9,6 +14,14 @@ project <- normalizePath(".", winslash = "/")  # run from the package root
 port <- httpuv::randomPort()
 stdout_log <- tempfile("branch-idle-browser-", fileext = ".out")
 stderr_log <- tempfile("branch-idle-browser-", fileext = ".err")
+# A throwaway Git repository with a known branch. The tree under test may be an exported
+# source without .git (release check), where the source root has no branch to show.
+branch_project <- tempfile("branch-idle-repo-")
+dir.create(branch_project)
+gate_branch <- "aui-gate/idle-lazy"
+git_init <- suppressWarnings(system2("git", c("-C", shQuote(branch_project), "init", "-q",
+                                            "-b", shQuote(gate_branch)), stdout = TRUE, stderr = TRUE))
+if (!is.null(attr(git_init, "status"))) stop("git init failed: ", paste(git_init, collapse = " "))
 app <- callr::r_bg(
   function(project, port) {
     .libPaths(c(Sys.getenv("R_LIBS_USER"), strsplit(Sys.getenv("AUI_EXTRA_LIBS"), ":", fixed = TRUE)[[1]], .libPaths()))
@@ -20,11 +33,13 @@ app <- callr::r_bg(
     )
   },
   args = list(project = project, port = port),
-  stdout = stdout_log, stderr = stderr_log
+  stdout = stdout_log, stderr = stderr_log,
+  env = c(callr::rcmd_safe_env(), AUI_GIT_BRANCH_PROJECT = branch_project)
 )
 on.exit({
   try(app$kill(), silent = TRUE)
   unlink(c(stdout_log, stderr_log))
+  unlink(branch_project, recursive = TRUE)
 }, add = TRUE)
 
 for (i in seq_len(120L)) {
@@ -133,6 +148,7 @@ check("widget and three history sessions loaded", wait_for(
   15
 ))
 expected_branch <- evaluate("document.getElementById('expected_branch').textContent.trim()")
+check("fixture reads the throwaway repository's branch", identical(expected_branch, gate_branch), expected_branch)
 check("Git branch appears below composer", nzchar(expected_branch) && isTRUE(evaluate(sprintf(
   "document.querySelector('[data-slot=aui_git_branch]')?.textContent.trim() === %s",
   jsonlite::toJSON(expected_branch, auto_unbox = TRUE)

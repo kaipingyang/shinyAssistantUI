@@ -36,7 +36,7 @@ describe("ToolArgsView questions", () => {
 
 describe("ToolArgsView historical AskUserQuestion answers", () => {
   it("renders single and multiple submitted answers readably", () => {
-    const { container, getByText } = render(
+    const { container } = render(
       <ToolArgsView
         view={{
           kind: "questions",
@@ -58,7 +58,10 @@ describe("ToolArgsView historical AskUserQuestion answers", () => {
       />,
     );
 
-    expect(getByText("R, SQL")).toBeTruthy();
+    // 0.5.8.9059: choice answers are checked options (✓); free text is an "Other" row.
+    expect(container.querySelector("[data-question-answer]")).toBeNull();
+    expect(container.querySelector("[data-question-option-other]")?.textContent).toContain("SQL");
+    expect(container.querySelectorAll("[data-question-check]")).toHaveLength(3);
     const blue = container.querySelector('[data-question-option="Blue"]');
     const r = container.querySelector('[data-question-option="R"]');
     const sql = container.querySelector('[data-question-option="SQL"]');
@@ -314,5 +317,41 @@ describe("ToolArgsView Edit diff line-number truthfulness", () => {
     );
     expect(numbers).toEqual(["4", "4"]);
     expect(numbers).not.toContain("1");
+  });
+
+  it("numbers every hunk from Claude Code's structuredPatch, with a gap between hunks", () => {
+    const { container } = render(
+      <ToolArgsView view={{
+        kind: "diff",
+        oldContent: "b <- 1",
+        newContent: "b <- 2",
+        fileName: "demo.R",
+        hunks: [
+          { oldStart: 120, oldLines: 3, newStart: 120, newLines: 3, lines: [" a", "-b <- 1", "+b <- 2", " c"] },
+          { oldStart: 300, oldLines: 1, newStart: 300, newLines: 2, lines: ["-z", "+z", "+z2"] },
+        ],
+      } as never} />,
+    );
+    expect(container.querySelector('[data-arg-view="diff"]')?.getAttribute("data-diff-source")).toBe("patch");
+    const numbers = Array.from(
+      container.querySelectorAll('[data-slot="diff-viewer-line-number"]'),
+      (node) => node.textContent?.trim(),
+    );
+    expect(numbers).toEqual(["120", "121", "121", "122", "300", "300", "301"]);
+    expect(container.querySelectorAll('[data-slot="diff-viewer-gap"]')).toHaveLength(1);
+    // File header stats = patch counts (+3 −2), same numbers the card header shows.
+    const stats = container.querySelector('[data-slot="diff-viewer-file"]')?.textContent ?? "";
+    expect(stats).toContain("+3");
+    expect(stats).toContain("-2");
+  });
+
+  it("body counts ignore a missing final newline (matches the card header)", () => {
+    const { container } = render(
+      <ToolArgsView view={{
+        kind: "diff", oldContent: "a\nb", newContent: "a\nb\nc\nd", fileName: "demo.R",
+      } as never} />,
+    );
+    expect(container.querySelectorAll('[data-slot="diff-viewer-line"][data-type="add"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-slot="diff-viewer-line"][data-type="del"]')).toHaveLength(0);
   });
 });

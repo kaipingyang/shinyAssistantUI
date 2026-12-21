@@ -1,9 +1,15 @@
 #!/usr/bin/env Rscript
 # 批量验证 examples/ 下所有 Shiny app:能否启动 + widget(.aui-root/composer)渲染。
 # 需外部 AI 后端的 app 无凭证不发消息,只验证 boot + mount(handler 惰性,不阻塞启动)。
+# Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
 
-PROJ <- "<shared>/shinyAssistantUI"
+PROJ <- aui_source_root()
 apps <- sort(list.files(file.path(PROJ, "examples"), pattern = "\\.R$"))
 # 每个 app 期望的 widget 数(默认 1;多 widget 的单列)
 nwidget <- c(dual_widget_approval.R = 2, strings.R = 2, theming.R = 3)

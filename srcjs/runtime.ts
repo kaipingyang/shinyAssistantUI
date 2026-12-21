@@ -1,7 +1,7 @@
 // useShinyRuntime — ExternalStoreRuntime + 多线程 + localStorage 持久化
 
 import { useMcpStatus, type McpActionResult } from "./mcp-status";
-import { useContextView } from "./context-view";
+import { appendUsagePoint, useContextView, type UsagePoint } from "./context-view";
 import { useRef, useCallback, useState, useEffect, useMemo, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -51,6 +51,7 @@ import {
   type MemoryMonitorFrame,
   type MemoryMonitorSample,
 } from "./memory-monitor-addon";
+import { appendBackendPoint, backendPoint, type BackendPoint } from "./performance-model";
 import {
   createRunRReviewBridge,
   parseRunRReviewAddon,
@@ -80,7 +81,9 @@ import {
   selectThreadTaskMonitor,
 } from "./task-monitor";
 import { detectInterruptedTurn, isContinueText, type InterruptedTurn } from "./interrupted-turn";
+import { createDesktopNotifier, parseDesktopNotifyAddon, type DesktopNotifier } from "./desktop-notify";
 import { parseConnectionRecoveryAddon, takeConnectionGap } from "./connection-recovery";
+import { effectiveModelOptions, parseServerModelOptions, type ModelOption } from "./model-options";
 import {
   normalizeAssistantTextSize,
   type AssistantTextSize,
@@ -92,6 +95,7 @@ import {
   mergePendingUiMessages, markToolApprovalSubmitted, reuseUnchangedMessages,
   extractAttachments, expandSlashCommands, applyEdit, matchSlashAction,
   resolveToolFileReference,
+  resolveAgentLabel,
 } from "./helpers";
 import {
   A2uiProtocolController,
@@ -107,8 +111,12 @@ import { adoptLocalAliases, projectLabel, reuseThreadMetadata, sessionsToWorkspa
 import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-tool-result";
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
+import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
+import { createProjectTreeClient, type ProjectTreeClient } from "./project-tree";
+import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
+import { agentLogFiles, createTurnFilesStore, turnEditPaths, turnSummaries, type TurnFilesStore } from "./turn-files";
 import { createFileOpenClient } from "./file-open";
-import { parseViewerRestoreTarget, type PageView } from "./viewer-restore";
+import { initialRestoreTarget, type PageView } from "./viewer-restore";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
 import {
   AppMessageRepository,
@@ -270,6 +278,10 @@ const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
 // reports a background index build (server cap: history_index_max_wait, 600 s).
 const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
 const HISTORY_INDEXING_TIMEOUT_MS = 660_000;
+// 0.5.8.9042: a delete waits for the server's result at most this long
+// (server cap for reading a large transcript: history_sdk_max_wait, 180 s).
+const DELETE_RESULT_TIMEOUT_MS = 240_000;
+const DELETE_FAILED_SHOWN_MS = 6_000;
 
 const isCompactPhase = (value: unknown): value is CompactPhase =>
   value === "starting" || value === "compacting" || value === "complete" || value === "error";
@@ -284,6 +296,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     ? configuredPersistence
     : "client";
   const usesClientPersistence = persistence === "client";
+  const deleteProtocol = config?.delete_session_protocol === 1;
   const workspaceMode = config?.workspace_mode === true;
   const initialSelectedProject = typeof config?.working_dir === "string" ? config.working_dir : "";
   const workingDirRef = useRef(initialSelectedProject);
@@ -355,6 +368,27 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   if (!bridge.current) {
     bridge.current = createShinyBridge(inputId);
   }
+  // 0.5.8.9056 (Plan 214): desktop notifications (addin only; off by default and
+  // every call returns at once while off). Titles and the thread switch read refs
+  // filled in later in this hook.
+  const notifyThreadTitlesRef = useRef<(threadId: string) => string | undefined>(() => undefined);
+  const notifyActivateRef = useRef<(threadId: string) => void>(() => undefined);
+  const desktopNotifierRef = useRef<DesktopNotifier | null | undefined>(undefined);
+  if (desktopNotifierRef.current === undefined) {
+    desktopNotifierRef.current = parseDesktopNotifyAddon(config) && typeof window !== "undefined"
+      ? createDesktopNotifier({
+        inputId,
+        win: window as never,
+        storage: (() => { try { return window.localStorage; } catch { return undefined; } })(),
+        getThreadTitle: (threadId) => notifyThreadTitlesRef.current(threadId),
+        getAgentLabel: () => resolveAgentLabel(config),
+        onActivate: (threadId) => notifyActivateRef.current(threadId),
+        // Notify mode "other": events of a conversation this page does not show.
+        getShownThread: () => currentThreadIdRef.current,
+      })
+      : null;
+  }
+  useEffect(() => () => desktopNotifierRef.current?.dispose(), []);
   const diagnosticsMonitorRef = useRef<DiagnosticsMonitor | null>(null);
   useEffect(() => {
     const parsed = parseDiagnosticsConfig(config?.diagnostics);
@@ -409,6 +443,38 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onFileReferences((data) => fileReferenceClient.current.accept(data));
   }
   useEffect(() => () => fileReferenceClient.current.clear(), []);
+  // 0.5.8.9003 (LOCAL-016): file content for the inspector's Files tab.
+  const filePreviewClient = useRef<FilePreviewClient>(null!);
+  if (!filePreviewClient.current) {
+    filePreviewClient.current = createFilePreviewClient((request) => bridge.current.requestFilePreview(request));
+    bridge.current.onFilePreview((data) => filePreviewClient.current.accept(data));
+  }
+  useEffect(() => () => filePreviewClient.current.clear(), []);
+  // 0.5.8.9020: files changed by commands in a turn (git, checked once per turn).
+  const turnFilesStore = useRef<TurnFilesStore>(null!);
+  if (!turnFilesStore.current) {
+    turnFilesStore.current = createTurnFilesStore((request) => bridge.current.requestTurnFiles(request));
+    bridge.current.onTurnFiles((data) => turnFilesStore.current.accept(data));
+  }
+  useEffect(() => () => turnFilesStore.current.clear(), []);
+  const turnFilesEnabledRef = useRef(false);
+  turnFilesEnabledRef.current = config?.turn_files_protocol === 1;
+  // Page-clock start of each thread's current turn (the check keeps files newer than it).
+  const turnStartedAtRef = useRef<Record<string, number>>({});
+  // 0.5.8.9011: directory listings for the inspector's Project tab.
+  const projectTreeClient = useRef<ProjectTreeClient>(null!);
+  if (!projectTreeClient.current) {
+    projectTreeClient.current = createProjectTreeClient((request) => bridge.current.requestProjectTree(request));
+    bridge.current.onProjectTree((data) => projectTreeClient.current.accept(data));
+  }
+  useEffect(() => () => projectTreeClient.current.clear(), []);
+  // LOCAL-018: output tails of background shells for the activity rows.
+  const taskOutputClient = useRef<TaskOutputClient>(null!);
+  if (!taskOutputClient.current) {
+    taskOutputClient.current = createTaskOutputClient((request) => bridge.current.requestTaskOutput(request));
+    bridge.current.onTaskOutput((data) => taskOutputClient.current.accept(data));
+  }
+  useEffect(() => () => taskOutputClient.current.clear(), []);
   const fileOpenClient = useRef<ReturnType<typeof createFileOpenClient>>(null!);
   if (!fileOpenClient.current) {
     fileOpenClient.current = createFileOpenClient((request) => bridge.current.sendOpenFile(
@@ -463,9 +529,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // Plan 193: the initial request outlived its 15 s wait; the late reply is
     // still accepted and the user can retry.
     stalled?: boolean;
+    // 0.5.8.9042: R could not read the history ("history-read-failed").
+    readFailed?: boolean;
+    // 0.5.8.9036: the older-page request outlived its 15 s wait (its late reply
+    // is still accepted), or R said why it could not read the page.
+    olderStalled?: boolean;
+    olderError?: string;
   };
   const emptyHistoryPage: HistoryPageState = {
-    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false,
+    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false, readFailed: false,
   };
   const [historyPageStates, setHistoryPageStates] = useState<Record<string, HistoryPageState>>({});
   const historyPageStatesRef = useRef<Record<string, HistoryPageState>>({});
@@ -485,6 +557,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // Protect live in-memory turns from an older transcript snapshot.
   const activeRunsRef = useRef<Set<string>>(new Set());
   const deletedThreadIdsRef = useRef<Set<string>>(new Set());
+  // 0.5.8.9042: conversations whose delete the server has not answered yet
+  // ("deleting") or refused ("failed", shown for a few seconds). The row stays
+  // in the list until the answer (`<id>:delete-session-result`).
+  const [deletingThreads, setDeletingThreads] = useState<Record<string, "deleting" | "failed">>({});
+  const deleteRequestsRef = useRef<Map<string, { threadId: string; timer: number }>>(new Map());
   const activeTaskRunIdsRef = useRef<Record<string, string>>({});
   const settledRunIdsRef = useRef<Record<string, string>>({});
   const cancelledRunIdsRef = useRef<Record<string, string>>({});
@@ -597,7 +674,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
     updateHistoryPage(threadId, (previous) => ({
       ...previous, reading: true, hasMore: false, cursor: null, loadingOlder: false,
-      indexing: false, stalled: false,
+      indexing: false, stalled: false, readFailed: false,
     }));
     bridge.current.sendLoadSession(threadId, threadId, requestId, projectForThreadId(threadId));
     armInitialHistoryTimeout(threadId, requestId, HISTORY_REQUEST_TIMEOUT_MS);
@@ -618,7 +695,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const [ideContext, setIdeContext] = useState<IdeContextMeta | undefined>(undefined);
   const [selectionVisible, setSelectionVisibleState] = useState(true);
   const [workspaceMentions, setWorkspaceMentions] = useState<{
-    enabled: boolean; query: string; items: WorkspaceMentionItem[]; loading: boolean;
+    enabled: boolean; query: string; items: WorkspaceMentionItem[]; loading: boolean; indexing?: boolean;
   }>({ enabled: capabilityContract.workspace, query: "", items: [], loading: false });
   const ideRequestSeq = useRef(0);
   // 工作目录选择器（addin）：初始值来自 config；切换后由 :working-dir 消息更新。
@@ -685,9 +762,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     frame: MemoryMonitorFrame | null;
     receivedAt: number | null;
     refreshing: boolean;
+    /** Performance view sparklines: snapshots received so far, bounded (no polling). */
+    history: readonly BackendPoint[];
   };
   const [memoryMonitorView, setMemoryMonitorView] = useState<MemoryMonitorView | undefined>(
-    () => memoryMonitorConfig ? { state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false } : undefined,
+    () => memoryMonitorConfig ? { state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false, history: [] } : undefined,
   );
   const [diagnosticsSettingsSnapshot, setDiagnosticsSettingsSnapshot] =
     useState<DiagnosticsSettingsSnapshot | undefined>(undefined);
@@ -712,7 +791,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
     const monitorBridge = createMemoryMonitorBridge(inputId, parsed);
     memoryMonitorBridgeRef.current = monitorBridge;
-    setMemoryMonitorView({ state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false });
+    setMemoryMonitorView({ state: "waiting", sample: null, frame: null, receivedAt: null, refreshing: false, history: [] });
     monitorBridge.onPendingChange((refreshing) => {
       setMemoryMonitorView((previous) => {
         if (!previous || memoryMonitorBridgeRef.current !== monitorBridge ||
@@ -724,7 +803,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const receivedAt = Date.now();
       setMemoryMonitorView((previous) => {
         if (!previous || memoryMonitorBridgeRef.current !== monitorBridge) return previous;
-        return { state: frame.sample.state, sample: frame.sample, frame, receivedAt, refreshing: false };
+        return {
+          state: frame.sample.state, sample: frame.sample, frame, receivedAt, refreshing: false,
+          history: appendBackendPoint(previous.history, backendPoint(frame.sample, receivedAt)),
+        };
       });
     });
     return () => {
@@ -861,7 +943,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // Plan 211: the conversation to reopen when the Job brought this page back into
   // the Viewer (read once; applied when the first catalog arrives).
   const restoreTargetRef = useRef<PageView | null | undefined>(undefined);
-  if (restoreTargetRef.current === undefined) restoreTargetRef.current = parseViewerRestoreTarget(config);
+  // 0.5.8.9045: or the view this page saved before it reloaded itself (the newer one).
+  if (restoreTargetRef.current === undefined) restoreTargetRef.current = initialRestoreTarget(config, inputId);
   const [pendingRestore, setPendingRestore] = useState<(PageView & { switchTo: boolean }) | null>(null);
   // 每次 render 更新 ref，让注册一次的回调（onSessions 等）始终读到最新值
   currentThreadIdRef.current = currentThreadId;
@@ -880,25 +963,35 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setCurrentThreadIdState(threadId);
   }, [rememberComposerDraft]);
 
-  const loadOlderHistory = useCallback(() => {
+  // `retry` is the explicit Retry: scrolling and jump paging never re-ask after a
+  // stalled or failed older page, so a failing page cannot loop.
+  const loadOlderHistory = useCallback((retry = false) => {
     const threadId = currentThreadIdRef.current;
     const page = historyPageStatesRef.current[threadId];
     if (!page?.hasMore || page.loadingOlder || page.cursor == null) return;
+    if (!retry && (page.olderStalled || page.olderError)) return;
 
-    updateHistoryPage(threadId, (previous) => ({ ...previous, loadingOlder: true }));
+    updateHistoryPage(threadId, (previous) => ({
+      ...previous, loadingOlder: true, olderStalled: false, olderError: undefined,
+    }));
     const requestId = `history-page-${Date.now()}-${++historyRequestSeqRef.current}`;
     historyOlderRequestsRef.current.set(threadId, requestId);
     bridge.current.sendLoadSessionPage(threadId, threadId, page.cursor, 50, requestId, projectForThreadId(threadId));
     const existingTimer = olderPageRetryTimers.current.get(threadId);
     if (existingTimer !== undefined) window.clearTimeout(existingTimer);
+    // 0.5.8.9036 (Plan 193 for older pages): after the wait the button shows
+    // "taking longer" with Retry instead of silently resetting. The request
+    // stays registered, so its late reply is still shown; Retry replaces it.
     const timer = window.setTimeout(() => {
       if (historyOlderRequestsRef.current.get(threadId) === requestId) {
-        historyOlderRequestsRef.current.delete(threadId);
+        // A late reply must carry its request id (no legacy guessing).
         historyRequiresRequestIdRef.current.add(threadId);
-        updateHistoryPage(threadId, (previous) => ({ ...previous, loadingOlder: false }));
+        updateHistoryPage(threadId, (previous) => ({
+          ...previous, loadingOlder: false, olderStalled: true,
+        }));
         olderPageRetryTimers.current.delete(threadId);
       }
-    }, 15_000);
+    }, HISTORY_REQUEST_TIMEOUT_MS);
     olderPageRetryTimers.current.set(threadId, timer);
   }, [updateHistoryPage, projectForThreadId]);
 
@@ -1110,8 +1203,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const activeArtifactId = activeArtifactIds[currentThreadId] ?? null;
 
   // ── ClaudeAgentSDK 能力对齐状态 ────────────────────────────────────────────
-  type UsageInfo = { costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number };
+  type UsageInfo = {
+    costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;
+    inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; receivedAt?: number;
+  };
   const [usageMap, setUsageMap] = useState<Record<string, UsageInfo>>({});          // #1 每线程最新用量
+  // 0.5.8.9021: per-turn usage points as they arrive (≤ USAGE_HISTORY_MAX per thread).
+  const [usageHistoryMap, setUsageHistoryMap] = useState<Record<string, UsagePoint[]>>({});
   const [agentStateMap, setAgentStateMap] = useState<Record<string, unknown>>({});   // Plan 36 每线程 agent 状态
   const [taskMonitorState, setTaskMonitorState] = useState(createTaskMonitorState);
   const taskMonitorStateRef = useRef(taskMonitorState);
@@ -1513,6 +1611,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       hasMore: payload.hasMore === true && payloadCursor != null && !windowTruncated,
       cursor: windowTruncated ? null : payloadCursor,
     });
+    desktopNotifierRef.current?.history(threadId, payload.messages as never);
     setMessagesMap((previous) => {
       const updated = buildReplacement(previous[threadId] ?? []);
       messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
@@ -1584,6 +1683,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const [modelPending, setModelPending] = useState<Record<string, ModelPending>>({});
   const [modelErrors, setModelErrors] = useState<Record<string, string | null>>({});
   const [modelPickerOpen, setModelPickerOpen] = useState(false);                       // /model 弹选择器
+  // 0.5.8.9019: the CLI's model list (latest connected client); null = built-in list.
+  const [cliModelOptions, setCliModelOptions] = useState<ModelOption[] | null>(null);
   const permissionPendingRef = useRef<Record<string, PermissionPending>>({});
   const permissionRequestsRef = useRef(new Map<string, { threadId: string; requested: string }>());
   const modelPendingRef = useRef<Record<string, ModelPending>>({});
@@ -1872,11 +1973,20 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // ── #1 用量/成本 ─────────────────────────────────────────────────────────
     bridge.current.onUsage((d) => {
       const tid = d.threadId ?? currentThreadIdRef.current;
+      const receivedAt = Date.now();
+      const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
       setUsageMap((prev) => ({ ...prev, [tid]: {
         costUsd: d.costUsd, tokens: d.tokens, turns: d.turns, durationMs: d.durationMs, model: d.model,
         contextTokens: d.contextTokens,
         contextWindow: d.contextWindow,
+        inputTokens: finite(d.inputTokens), cacheReadTokens: finite(d.cacheReadTokens),
+        cacheWriteTokens: finite(d.cacheWriteTokens), receivedAt,
       } }));
+      setUsageHistoryMap((prev) => ({ ...prev, [tid]: appendUsagePoint(prev[tid], {
+        t: receivedAt, costUsd: finite(d.costUsd), tokens: finite(d.tokens), turns: finite(d.turns),
+        durationMs: finite(d.durationMs), contextTokens: finite(d.contextTokens), contextWindow: finite(d.contextWindow),
+        inputTokens: finite(d.inputTokens), cacheReadTokens: finite(d.cacheReadTokens), cacheWriteTokens: finite(d.cacheWriteTokens),
+      }) }));
     });
     // ── Plan 36 Agent 共享状态(per-thread 快照)───────────────────────────────
     bridge.current.onStateSnapshot((d) => {
@@ -1916,6 +2026,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         subagentType: d.subagentType,
         toolUseId: d.toolUseId,
         text: d.text,
+        entries: d.entries,
         tasks: d.tasks,
       }));
       const activeRunId = activeTaskRunIdsRef.current[tid];
@@ -1948,19 +2059,24 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // status line) and extends that request's timeout; the server delivers
       // the page when the build finishes. Without a pending request it is stale.
       if (d.status === "history-indexing" || d.status === "history-index-timeout" ||
-          d.status === "history-reading") {
+          d.status === "history-reading" || d.status === "history-read-failed") {
         // Plan 193: the indexing status of a request whose 15 s wait already
         // expired (R was busy) puts that request back to waiting.
         const late = d.threadId ? historyLateRequestsRef.current.get(d.threadId) : undefined;
-        if (late && d.status !== "history-index-timeout" && d.threadId &&
+        if (late && d.status !== "history-index-timeout" &&
+            d.status !== "history-read-failed" && d.threadId &&
             !historyReplaceRequestsRef.current.has(d.threadId) &&
             sessionLoadStates.current.get(d.threadId) === "unloaded") {
           historyLateRequestsRef.current.delete(d.threadId);
           historyReplaceRequestsRef.current.set(d.threadId, late);
           sessionLoadStates.current.set(d.threadId, "loading");
-          updateHistoryPage(d.threadId, (previous) => ({ ...previous, reading: true, stalled: false }));
+          updateHistoryPage(d.threadId, (previous) => ({ ...previous, reading: true, stalled: false, readFailed: false }));
         }
         const pending = d.threadId ? historyReplaceRequestsRef.current.get(d.threadId) : undefined;
+        if (!pending && late && d.threadId && d.status === "history-read-failed") {
+          updateHistoryPage(d.threadId, (previous) => ({ ...previous, readFailed: true }));
+          return;
+        }
         if (!pending) return;
         if (d.status === "history-indexing") {
           updateHistoryPage(tid, (previous) => ({ ...previous, indexing: true }));
@@ -1974,6 +2090,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           return;
         }
         expireInitialHistoryRequest(tid, pending.requestId);
+        // 0.5.8.9042: say that reading failed (Retry stays), not "taking longer".
+        if (d.status === "history-read-failed") {
+          updateHistoryPage(tid, (previous) => ({ ...previous, readFailed: true }));
+          return;
+        }
       }
       // Run-scoped statuses can arrive late from the CLI after done. Never let
       // them resurrect a terminal thread's status line; persistent statuses
@@ -2106,6 +2227,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         description: (c.description ?? c.summary) as string | undefined,
       })).filter((c) => c.name);
       setServerCommandsByThread((previous) => ({ ...previous, [tid]: mapped }));
+      const models = parseServerModelOptions((d as { models?: unknown }).models);
+      if (models) setCliModelOptions(models);
     });
     bridge.current.onIdeContext((data) => {
       if (!data.requestId || data.requestId !== latestIdeRequest.current) return;
@@ -2115,8 +2238,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onWorkspaceResults((data) => {
       if (!data.requestId || data.requestId !== latestWorkspaceRequest.current) return;
       if (data.threadId && data.threadId !== currentThreadIdRef.current) return;
+      // 0.5.8.9042: `indexing` — the project's file list is still being built
+      // off the R main loop; the same request gets the results when it is done.
       setWorkspaceMentions((prev) => ({
         ...prev, items: Array.isArray(data.items) ? data.items : [], loading: false,
+        indexing: data.indexing === true,
       }));
     });
 
@@ -2194,6 +2320,32 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // has a valid mainThreadId.
       if (sessions.length === 0) {
         if (persistence !== "server") return;
+        // OPT-054: a conversation started in this page before the first snapshot
+        // arrived (a send within the first few hundred ms) is not on disk yet. Keep
+        // it, its messages and its run; drop only what the server snapshot covers.
+        const keep = new Set(Array.from(knownThreadIdsRef.current).filter((id) =>
+          thisSessionThreadIds.current.has(id) && !deletedThreadIdsRef.current.has(id) &&
+          ((messagesMapRef.current[id]?.length ?? 0) > 0 || activeRunsRef.current.has(id))
+        ));
+        if (keep.size > 0) {
+          for (const item of pendingSubmissionsRef.current) {
+            if (!keep.has(item.threadId)) cancelPendingSubmissions(item.threadId);
+          }
+          for (const trackedId of Array.from(sessionLoadStates.current.keys())) {
+            if (!keep.has(trackedId)) clearThreadHistoryTracking(trackedId);
+          }
+          serverSessionIdsRef.current.clear();
+          knownThreadIdsRef.current = new Set(keep);
+          setThreads((previous) => previous.filter((thread) => keep.has(thread.id)));
+          setArchivedThreads([]);
+          setMessagesMap((previous) => Object.fromEntries(
+            Object.entries(previous).filter(([id]) => keep.has(id)),
+          ));
+          if (!keep.has(currentThreadIdRef.current)) {
+            switchCurrentThread(keep.values().next().value as string, false);
+          }
+          return;
+        }
         cancelPendingSubmissions();
         messageQueueRef.current.clear();
         pendingCancelledEditsRef.current.clear();
@@ -2362,6 +2514,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         const olderTimer = olderPageRetryTimers.current.get(threadId);
         if (olderTimer !== undefined) window.clearTimeout(olderTimer);
         olderPageRetryTimers.current.delete(threadId);
+        // 0.5.8.9036: R could not read the page; keep what is shown and say why.
+        if (typeof data.error === "string" && data.error) {
+          const error = data.error;
+          updateHistoryPage(threadId, (previous) => ({
+            ...previous,
+            loadingOlder: false,
+            olderStalled: false,
+            olderError: error,
+            hasMore: data.hasMore === true,
+            cursor: data.hasMore === true ? (data.cursor ?? previous.cursor) : previous.cursor,
+          }));
+          return;
+        }
       } else {
         // Plan 193: a reply to a request whose wait expired is still the newest one.
         const late = historyLateRequestsRef.current.get(threadId);
@@ -2388,8 +2553,16 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const runSuperseded = !isOlderPage && requestedAtRunSeq !== undefined &&
         (runSeqRef.current[threadId] ?? 0) !== requestedAtRunSeq;
       if (runSuperseded) {
+        // OPT-054: the request cleared hasMore/cursor. The snapshot is not applied,
+        // but when the shown messages still contain its first message, its cursor
+        // continues the shown window, so older pages stay reachable during the run.
+        const incoming = Array.isArray(data.messages) ? data.messages as ThreadMessageLike[] : [];
+        const firstId = incoming[0]?.id;
+        const contiguous = data.hasMore === true && data.cursor != null && firstId != null &&
+          (messagesMapRef.current[threadId] ?? []).some((message) => message.id === firstId);
         updateHistoryPage(threadId, (previous) => ({
           ...previous, reading: false, loadingOlder: false, indexing: false,
+          ...(contiguous ? { hasMore: true, cursor: data.cursor ?? null } : {}),
         }));
         return;
       }
@@ -2477,6 +2650,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);
         return { ...prev, [threadId]: updated };
       });
+      if (data.prepend !== true) desktopNotifierRef.current?.history(threadId, incomingForWindow);
       if (hydratedA2ui) {
         syncA2uiMessageParts(threadId);
         bridge.current.sendA2uiRestore(
@@ -2488,7 +2662,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
       updateHistoryPage(threadId, () => ({
         reading: false,
-        stalled: false,
+        stalled: false, readFailed: false,
         hasMore: data.hasMore === true && !browserWindowTruncated,
         cursor: browserWindowTruncated ? null : (data.cursor ?? null),
         loadingOlder: false,
@@ -2515,6 +2689,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     return {
       onToolCall: (toolCall) => {
         diagnosticsMonitorRef.current?.record("tool_delta_summary", { count: 0, bytes: 0, toolCount: 1 });
+        const annotations = toolCall.annotations as Record<string, unknown> | undefined;
+        if (annotations?.requiresApproval === true && !annotations.approvalResult) {
+          desktopNotifierRef.current?.approval(threadId, toolCall.toolCallId, toolCall.toolName);
+        }
         const startedAt = Date.now();
         streamingIdsRef.current[threadId] = null;
         setMessagesMap((prev) => {
@@ -2624,9 +2802,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       const mySeq = (runSeqRef.current[threadId] ?? 0) + 1;
       runSeqRef.current[threadId] = mySeq;
       const runId = `run-${Date.now()}-${threadId}-${mySeq}`;
+      turnStartedAtRef.current[threadId] = Date.now();
       activeTaskRunIdsRef.current[threadId] = runId;
       a2uiControllerRef.current!.activateRun(threadId, runId);
       clearLatestTaskActivity(threadId);
+      desktopNotifierRef.current?.runStarted(threadId, runId);
       const isLatestRun = () => runSeqRef.current[threadId] === mySeq;
 
       bridge.current.setRunCallbacks(threadId, {
@@ -2891,6 +3071,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           diagnosticsMonitorRef.current?.record("run_state", {
             phase: cancelled ? "cancelled" : "complete",
           });
+          // The body is read after this run's last text is committed (flush effect).
+          if (cancelled) desktopNotifierRef.current?.runCancelled(threadId, runId);
+          else desktopNotifierRef.current?.markDone(threadId, runId);
           const ownedMessages = messagesMapRef.current[threadId] ?? [];
           const ownedToolCount = ownedMessages.reduce((count, message) => count +
             (Array.isArray(message.content)
@@ -2922,6 +3105,22 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             bridge.current.retireRunCallbacks(threadId);
           }
           advancePendingSubmissionsRef.current(threadId, runId, true);
+          // 0.5.8.9020: a turn that used Bash asks once which files commands changed.
+          if (turnFilesEnabledRef.current && isLatestRun()) {
+            const turnMessages = messagesMapRef.current[threadId] ?? [];
+            const lastAssistant = [...turnMessages].reverse().find((message) => message.role === "assistant");
+            const summary = typeof lastAssistant?.id === "string" ? turnSummaries(turnMessages).get(lastAssistant.id) : undefined;
+            const startedAt = turnStartedAtRef.current[threadId];
+            if (summary?.bashKey && summary.bashCount > 0 && startedAt) {
+              const tasks = Object.values(taskMonitorStateRef.current.byThread[threadId] ?? {});
+              turnFilesStore.current.start({
+                threadId, bashKey: summary.bashKey, startedAt, bashCount: summary.bashCount,
+                project: projectForThreadId(threadId) || workingDirRef.current || undefined,
+                exclude: turnEditPaths(summary, agentLogFiles(tasks)),
+                candidates: summary.candidates,
+              });
+            }
+          }
           setMessagesMap((prev) => {
             // 收口：把任何未完成的 tool-call part 标记中断。正常结束时无半截卡
             // （changed=false，零影响）；中断 drain 时 R 可能漏发 on_tool_result，
@@ -2953,6 +3152,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             content: [{ type: "text", text: `⚠ Error: ${errMsg}` }],
           };
           diagnosticsMonitorRef.current?.record("run_state", { phase: "error" });
+          if (cancelled) desktopNotifierRef.current?.runCancelled(threadId, runId);
+          else desktopNotifierRef.current?.runError(threadId, runId, String(errMsg ?? ""));
           const ownedMessages = messagesMapRef.current[threadId] ?? [];
           const ownedToolCount = ownedMessages.reduce((count, message) => count +
             (Array.isArray(message.content)
@@ -3121,6 +3322,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // ── onNew ────────────────────────────────────────────────────────────────
   const onNew = useCallback(
     async (msg: AppendMessage) => {
+      // 0.5.8.9056: notifications default on; the first Send asks for the permission once
+      // (synchronously, inside the user's gesture; sending is not delayed).
+      desktopNotifierRef.current?.userSent();
       if (blockingActionsRef.current[currentThreadId]) return;
       composerDraftsRef.current.delete(currentThreadId);
       // 气泡显示用原始文本（含 /commandName chip 序列化结果）
@@ -3836,6 +4040,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     );
   }, [messages, projectForThreadId, config?.file_open_protocol]);
   const fileOpeningEnabled = config?.file_open === true;
+  // 0.5.8.9041: "Show in Files pane" for images (R `on_reveal_file`).
+  const fileRevealEnabled = config?.file_reveal === true;
+  const revealFile = useCallback((path: string) => {
+    if (!path) return;
+    const threadId = currentThreadIdRef.current;
+    bridge.current.sendRevealFile(path, threadId, projectForThreadId(threadId));
+  }, [projectForThreadId]);
   const fileReferenceCandidate = useCallback((path: string) =>
     resolveToolFileReference(path, messages), [messages]);
   const fileReferences: FileReferenceView | undefined = fileOpeningEnabled && config?.file_reference_protocol === 1
@@ -3902,6 +4113,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setArtifactsMap((previous) => omitThread(previous));
     setActiveArtifactIds((previous) => omitThread(previous));
     setUsageMap((previous) => omitThread(previous));
+    setUsageHistoryMap((previous) => omitThread(previous));
     setAgentStateMap((previous) => omitThread(previous));
     setRateLimitMap((previous) => omitThread(previous));
     setStatusTextMap((previous) => omitThread(previous));
@@ -3934,6 +4146,69 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
   }, [setBlockingActionForThread, setThreadRunning]);
 
+  // Remove a deleted conversation's row from the active and archived lists.
+  const removeThreadRows = useCallback((threadId: string) => {
+    setThreads((prev) => {
+      const inActive = prev.some((t) => t.id === threadId);
+      if (!inActive) return prev;
+      const next = prev.filter((t) => t.id !== threadId);
+      saveThreads(inputId, usesClientPersistence, next);
+      deleteMessages(inputId, usesClientPersistence, threadId);
+      if (threadId === currentThreadIdRef.current) {
+
+        switchAwayFrom(threadId, prev, false);
+      }
+      return next;
+    });
+    setArchivedThreads((prev) => {
+      const inArchived = prev.some((t) => t.id === threadId);
+      if (!inArchived) return prev;
+      const next = prev.filter((t) => t.id !== threadId);
+      saveArchivedThreads(inputId, usesClientPersistence, next);
+      deleteMessages(inputId, usesClientPersistence, threadId);
+      return next;
+    });
+  }, [inputId, usesClientPersistence, switchAwayFrom]);
+  const removeThreadRowsRef = useRef(removeThreadRows);
+  removeThreadRowsRef.current = removeThreadRows;
+
+  // 0.5.8.9042: the server's answer to a delete. Done: the row goes. Failed:
+  // the row comes back (the server also re-sends the catalog) and says so.
+  useEffect(() => {
+    bridge.current.onDeleteSessionResult((data) => {
+      const request = data.requestId ? deleteRequestsRef.current.get(data.requestId) : undefined;
+      if (!request || !data.requestId) return;
+      deleteRequestsRef.current.delete(data.requestId);
+      window.clearTimeout(request.timer);
+      const threadId = request.threadId;
+      if (data.ok) {
+        removeThreadRowsRef.current(threadId);
+        setDeletingThreads((previous) => {
+          const next = { ...previous };
+          delete next[threadId];
+          return next;
+        });
+        return;
+      }
+      deletedThreadIdsRef.current.delete(threadId);
+      knownThreadIdsRef.current.add(threadId);
+      setDeletingThreads((previous) => ({ ...previous, [threadId]: "failed" }));
+      window.setTimeout(() => {
+        setDeletingThreads((previous) => {
+          if (previous[threadId] !== "failed") return previous;
+          const next = { ...previous };
+          delete next[threadId];
+          return next;
+        });
+      }, DELETE_FAILED_SHOWN_MS);
+    });
+    const requests = deleteRequestsRef.current;
+    return () => {
+      for (const request of requests.values()) window.clearTimeout(request.timer);
+      requests.clear();
+    };
+  }, []);
+
   // ── threadList adapter ───────────────────────────────────────────────────
   const threadListThreads = useMemo(() => threads.map((thread) => {
     const phase = runPhaseMap[thread.id];
@@ -3941,18 +4216,27 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     const custom = { ...(thread.custom ?? {}) };
     if (activePhase) custom.runPhase = phase;
     else delete custom.runPhase;
+    const deleting = deletingThreads[thread.id];
+    if (deleting) custom.deleting = deleting;
+    else delete custom.deleting;
     if (workspaceMode) {
       const taskCount = selectThreadTaskMonitor(taskMonitorState, thread.id).active.length;
       if (taskCount > 0) custom.activeTaskCount = taskCount;
       else delete custom.activeTaskCount;
     }
     return { ...thread, custom };
-  }), [threads, runPhaseMap, taskMonitorState, workspaceMode]);
+  }), [threads, runPhaseMap, taskMonitorState, workspaceMode, deletingThreads]);
+  const archivedListThreads = useMemo(() => {
+    if (!Object.keys(deletingThreads).length) return archivedThreads;
+    return archivedThreads.map((thread) => deletingThreads[thread.id]
+      ? { ...thread, custom: { ...(thread.custom ?? {}), deleting: deletingThreads[thread.id] } }
+      : thread);
+  }, [archivedThreads, deletingThreads]);
   const threadListAdapter = useMemo(
     () => ({
       threadId: currentThreadId,
       threads: threadListThreads,
-      archivedThreads,
+      archivedThreads: archivedListThreads,
       onSwitchToNewThread: switchToNewThread,
       onSwitchToThread: (threadId: string) => {
         // Plan 209: leaving a blank new chat drops its row.
@@ -4036,6 +4320,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (activeRunsRef.current.has(threadId)) {
           bridge.current.sendCancel(threadId, activeTaskRunIdsRef.current[threadId]);
         }
+        // 0.5.8.9042: with the result protocol the row stays (marked "Deleting…")
+        // until the server confirms; the rest of the thread state goes now.
+        const awaitResult = deleteProtocol && wasServerSession;
+        if (awaitResult && deletingThreads[threadId] === "deleting") return;
         deletedThreadIdsRef.current.add(threadId);
         knownThreadIdsRef.current.delete(threadId);
         clearProactiveThreadTracking(threadId);
@@ -4043,27 +4331,25 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         cancelPendingSubmissions(threadId);
         clearThreadRuntimeState(threadId);
         clearThreadHistoryTracking(threadId);
-        // 从活跃或归档列表中删除
-        setThreads((prev) => {
-          const inActive = prev.some((t) => t.id === threadId);
-          if (!inActive) return prev;
-          const next = prev.filter((t) => t.id !== threadId);
-          saveThreads(inputId, usesClientPersistence, next);
-          deleteMessages(inputId, usesClientPersistence, threadId);
-          if (threadId === currentThreadId) {
-
-            switchAwayFrom(threadId, prev, false);
-          }
-          return next;
-        });
-        setArchivedThreads((prev) => {
-          const inArchived = prev.some((t) => t.id === threadId);
-          if (!inArchived) return prev;
-          const next = prev.filter((t) => t.id !== threadId);
-          saveArchivedThreads(inputId, usesClientPersistence, next);
-          deleteMessages(inputId, usesClientPersistence, threadId);
-          return next;
-        });
+        if (awaitResult) {
+          if (threadId === currentThreadId) switchAwayFrom(threadId, threads, false);
+          const requestId = `delete-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          const timer = window.setTimeout(() => {
+            // No answer at all (R gone): give the row back; nothing was confirmed.
+            if (!deleteRequestsRef.current.delete(requestId)) return;
+            deletedThreadIdsRef.current.delete(threadId);
+            setDeletingThreads((previous) => {
+              const next = { ...previous };
+              delete next[threadId];
+              return next;
+            });
+          }, DELETE_RESULT_TIMEOUT_MS);
+          deleteRequestsRef.current.set(requestId, { threadId, timer });
+          setDeletingThreads((previous) => ({ ...previous, [threadId]: "deleting" }));
+          bridge.current.sendDeleteSession(threadId, projectForThreadId(threadId), requestId);
+          return;
+        }
+        removeThreadRows(threadId);
         // 方案B：server 上真实存在的 session 才通知后端真删磁盘 transcript（不可逆）。
         // 本次新建、从未上传 server 的空白线程只在本地移除。
         if (wasServerSession) {
@@ -4073,7 +4359,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }),
     [inputId, currentThreadId, threads, threadListThreads, archivedThreads, switchAwayFrom,
       cancelPendingSubmissions, clearThreadHistoryTracking, clearThreadRuntimeState,
-      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId, dropBlankLocalThreads]
+      clearProactiveThreadTracking, setBlockingActionForThread, workspaceMode, projectForThreadId, dropBlankLocalThreads,
+      archivedListThreads, deleteProtocol, deletingThreads, removeThreadRows]
   );
 
   const sendToolApproval = useCallback(
@@ -4138,9 +4425,21 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       }
     : undefined;
 
+  const currentModelValue = modelCapability
+    ? modelValues[currentThreadId] ?? modelCapability.value
+    : undefined;
+  const modelOptions = useMemo(
+    () => modelCapability
+      ? effectiveModelOptions(modelCapability.options, cliModelOptions, currentModelValue)
+      : [],
+    [modelCapability, cliModelOptions, currentModelValue],
+  );
+  const selectableModelsRef = useRef<ModelOption[]>([]);
+  selectableModelsRef.current = modelOptions;
   const setModel = useCallback((nextValue: string) => {
     if (!modelCapability) return;
-    if (!modelCapability.options.some((o) => o.value === nextValue)) return;
+    const target = selectableModelsRef.current.find((o) => o.value === nextValue);
+    if (!target || target.notOffered) return;
     const threadId = currentThreadIdRef.current;
     if (modelPendingRef.current[threadId]) return;
     const requestId = makeActionRequestId();
@@ -4159,8 +4458,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const currentModelPending = modelPending[currentThreadId];
   const model = modelCapability
     ? {
-        value: modelValues[currentThreadId] ?? modelCapability.value,
-        options: modelCapability.options,
+        value: currentModelValue ?? modelCapability.value,
+        options: modelOptions,
         pending: Boolean(currentModelPending),
         requested: currentModelPending?.requested ?? null,
         error: modelErrors[currentThreadId] ?? null,
@@ -4238,6 +4537,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
   }, []);
   const currentTaskMonitor = selectThreadTaskMonitor(taskMonitorState, currentThreadId);
+  // 0.5.8.9020: background agents' Edit/Write calls, for the end-of-turn card.
+  const turnAgentFiles = useMemo(
+    () => agentLogFiles(Object.values(taskMonitorState.byThread[currentThreadId] ?? {})),
+    [taskMonitorState, currentThreadId],
+  );
   const latestTaskActivityId = latestTaskActivityIds[currentThreadId];
   const latestTaskActivity = latestTaskActivityId
     ? currentTaskMonitor.recentTerminal.find((task) => task.taskId === latestTaskActivityId)
@@ -4274,6 +4578,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     },
   });
   runtimeRef.current = runtime;
+  if (desktopNotifierRef.current) {
+    notifyThreadTitlesRef.current = (threadId) =>
+      (threads.find((thread) => thread.id === threadId) ??
+        archivedThreads.find((thread) => thread.id === threadId))?.title;
+    notifyActivateRef.current = (threadId) => {
+      try { void runtime.threads.switchToThread(threadId); } catch { /* thread gone */ }
+    };
+  }
+  // Plan 214: a finished run's notification reads its committed last text.
+  // No-op unless a run just ended with notifications on.
+  useEffect(() => {
+    desktopNotifierRef.current?.flush((threadId) => messagesMapRef.current[threadId]);
+  }, [messagesMap]);
 
   useEffect(() => {
     const composer = runtimeRef.current?.thread.composer;
@@ -4284,11 +4601,24 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
   return {
     runtime, currentThreadId, lazyToolResults: lazyToolResults.current,
+    desktopNotifier: desktopNotifierRef.current ?? undefined,
     lazyFullText: lazyFullText.current,
     dispatchA2uiAction,
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,
-    fileOpeningEnabled, fileReferences,
+    fileOpeningEnabled, fileReferences, fileRevealEnabled, revealFile,
+    // 0.5.8.9046: R also confirms inline folder candidates.
+    dirReferencesEnabled: !!fileReferences && config?.dir_reference === true,
+    filePreviewEnabled: config?.file_preview_protocol === 1,
+    // 0.5.8.9050: the eye on a folder reference lists the folder in the Files tab.
+    dirListEnabled: config?.file_preview_protocol === 1 && config?.dir_list_protocol === 1,
+    filePreviewClient: filePreviewClient.current,
+    projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,
+    projectTreeClient: projectTreeClient.current,
+    filePreviewScope: { threadId: currentThreadId, project: projectForThreadId(currentThreadId) || workingDir || undefined },
+    turnFilesEnabled: config?.turn_files_protocol === 1,
+    turnFilesStore: turnFilesStore.current,
+    turnAgentFiles,
     runInConsole, consoleRunEnabled,
     invokeAction, permissionMode, thinking, model, mcp, contextView,
     blockingAction: blockingActions[currentThreadId],
@@ -4400,6 +4730,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       environmentOverride: diagnosticsLaunchConfig?.environmentOverride ?? "none",
       launchKind: diagnosticsLaunchConfig?.launchKind ?? (config?.modal === true ? "foreground" : "job"),
       writerStartup: diagnosticsLaunchConfig?.writerStartup ?? (diagnosticsLaunchEnabled ? "started" : "off"),
+      writerReason: diagnosticsLaunchConfig?.writerReason,
       saving: diagnosticsSettingsSnapshot?.fields.diagnosticsEnabled.pending === true,
       saveFailed: !!diagnosticsSettingsSnapshot?.fields.diagnosticsEnabled.category &&
         diagnosticsSettingsSnapshot.fields.diagnosticsEnabled.category !== "ok",
@@ -4417,11 +4748,22 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     readingHistory: historyPageStates[currentThreadId]?.reading ?? false,
     historyIndexing: historyPageStates[currentThreadId]?.indexing ?? false,
     historyStalled: historyPageStates[currentThreadId]?.stalled ?? false,
+    historyReadFailed: historyPageStates[currentThreadId]?.readFailed ?? false,
     retryHistory: () => requestSessionLoad(currentThreadIdRef.current),
     historyHasMore: historyPageStates[currentThreadId]?.hasMore ?? false,
     historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,
     loadingOlder: historyPageStates[currentThreadId]?.loadingOlder ?? false,
     loadOlderHistory,
+    historyOlderStalled: historyPageStates[currentThreadId]?.olderStalled ?? false,
+    historyOlderError: historyPageStates[currentThreadId]?.olderError,
+    retryOlderHistory: () => {
+      // A changed transcript cannot be paged from this cursor: reload the conversation.
+      if (historyPageStatesRef.current[currentThreadIdRef.current]?.olderError === "stale") {
+        requestSessionLoad(currentThreadIdRef.current, true);
+      } else {
+        loadOlderHistory(true);
+      }
+    },
     artifacts, activeArtifactId,
     openArtifact: (id: string) => setActiveArtifactIds((previous) => ({
       ...previous, [currentThreadId]: id,
@@ -4431,6 +4773,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     })),
     // ── ClaudeAgentSDK 能力对齐(当前线程视图)────────────────────────────────
     usage: usageMap[currentThreadId],                                    // #1
+    usageHistory: usageHistoryMap[currentThreadId],                      // 0.5.8.9021
     agentState: agentStateMap[currentThreadId],                          // Plan 36
     tasks: currentTaskMonitor.active,                                    // #2
     recentTasks: isRunning && latestTaskActivity ? [latestTaskActivity] : [],
@@ -4452,6 +4795,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     warmingResuming: warmingResumingThreads.has(currentThreadId),        // 该冷启动是否为"恢复历史"
     stopTask,
     backgroundActivity: (now: number) => selectBackgroundActivity(taskMonitorState, currentThreadId, now),
+    taskOutput: config?.task_output_protocol === 1
+      ? { client: taskOutputClient.current, threadId: currentThreadId }
+      : undefined,
     // Plan 192: what Quit addin would stop, across all threads.
     activeReplyCount: usesRunStateProtocol
       ? Object.values(runPhaseMap).filter((phase) => phase === "running" || phase === "connecting" || phase === "queued").length

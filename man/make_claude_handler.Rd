@@ -29,7 +29,12 @@ providers remain compatible.}
 thinking level to apply on connect.}
 
 \item{models}{Optional character vector of model ids to offer in the model
-selector (a "Default" option is always prepended).}
+selector (a "Default" option is always prepended). When \code{NULL} (default),
+the selector starts with the built-in tiers and switches to the Claude
+CLI's own model list (its \code{initialize} response, read through
+\code{get_server_info()}) once a client is connected; the CLI's values are
+passed to \code{set_model} unchanged. An explicit \code{models} list always wins and
+the CLI list is not used.}
 
 \item{session_map_path}{Path to the \code{.rds} file used to persist
 \code{thread_id -> session_id} mappings. Defaults to

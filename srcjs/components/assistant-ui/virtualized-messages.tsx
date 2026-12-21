@@ -26,6 +26,8 @@ import {
   hoverableTurnEnd,
   messageFooterStates,
   messageRowGaps,
+  overlayFooterRows,
+  withOverlayFooterGaps,
   messageRowKindSignature,
   parseMessageRowKinds,
   type MessageFooterState,
@@ -52,6 +54,7 @@ import {
   findJumpTarget,
   useMessageJumpRequest,
 } from "@/message-jump";
+import { UserBubbleContext, createUserBubbleStore } from "@/user-bubble";
 import { useShinyConfig } from "@/shiny-config-context";
 
 export const MESSAGE_GAP = COMFORTABLE_MESSAGE_SPACING.turn;
@@ -93,11 +96,14 @@ const MessageContext = createContext<{
 } | null>(null);
 
 const MessageFooterContext = createContext<MessageFooterState | null>(null);
+/** True when this row's footer floats in the row gap (see overlayFooterRows). */
+const MessageFooterOverlayContext = createContext(false);
 /**
  * Footer state of the current message row inside the virtualized list (Plan 172):
  * `open` shows the Copy/Reload footer, `closed`/`none` reserve no space. Null outside the list.
  */
 export const useMessageFooterState = () => useContext(MessageFooterContext);
+export const useMessageFooterOverlay = () => useContext(MessageFooterOverlayContext);
 
 const WindowMessage = () => {
   const context = useContext(MessageContext);
@@ -139,12 +145,14 @@ const JUMP_HIGHLIGHT_STYLE = {
 // `legend + *` sibling rule turns every child insertion into a parent-subtree
 // invalidation), so each idle chunk would cost as much as the entire mounted page.
 const MessageRow = memo(({
-  id, index, gap, footer, register, highlighted = false, placeholderHeight,
+  id, index, gap, footer, overlayFooter = false, register, highlighted = false, placeholderHeight,
 }: {
   id: string;
   index: number;
   gap: number;
   footer: MessageFooterState;
+  /** The footer floats in this row's gap instead of taking layout. */
+  overlayFooter?: boolean;
   register: (id: string, element: HTMLDivElement | null) => void;
   highlighted?: boolean;
   /** Set while the row is deferred: total row height (content estimate + gap). */
@@ -181,7 +189,9 @@ const MessageRow = memo(({
         : { display: "flow-root", paddingBottom: gap }}
     >
       <MessageFooterContext.Provider value={footer}>
-        <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+        <MessageFooterOverlayContext.Provider value={overlayFooter}>
+          <ThreadPrimitive.Unstable_MessageById messageId={id} components={MESSAGE_COMPONENTS} />
+        </MessageFooterOverlayContext.Provider>
       </MessageFooterContext.Provider>
     </div>
   );
@@ -207,13 +217,15 @@ const MessageWindow = memo(({
   // OPT-008 jump target: pinned, scrolled into view, its turn footer opened and
   // highlighted for JUMP_HIGHLIGHT_MS.
   const [jumpedId, setJumpedId] = useState<string | null>(null);
+  // 0.5.8.9012: expanded long user bubbles, per conversation (this window is keyed by thread).
+  const [bubbleStore] = useState(createUserBubbleStore);
   const [jumpNotice, setJumpNotice] = useState(false);
   const jumpStore = useContext(MessageJumpContext);
   const jumpRequest = useMessageJumpRequest(threadId);
   const jumpQuery = jumpRequest?.query ?? null;
   const jumpTargetId = useAuiState((s) =>
     jumpQuery === null ? null : findJumpTarget(s.thread.messages, jumpQuery));
-  const { historyHasMore, loadingOlder, loadOlderHistory } = useShinyConfig();
+  const { historyHasMore, loadingOlder, loadOlderHistory, historyOlderError } = useShinyConfig();
   const jumpPagesRef = useRef({ token: 0, pages: 0, waitingLength: -1 });
   const hoverTimerRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<string | null>(null);
@@ -241,7 +253,11 @@ const MessageWindow = memo(({
   // Rows mounted (not placeholders) in the last commit.
   const mountedRef = useRef<ReadonlySet<string>>(new Set());
   const kinds = useMemo(() => parseMessageRowKinds(kindSignature), [kindSignature]);
-  const gaps = useMemo(() => messageRowGaps(kinds, spacing), [kinds, spacing]);
+  const overlayFooters = useMemo(() => overlayFooterRows(kinds), [kinds]);
+  const gaps = useMemo(
+    () => withOverlayFooterGaps(messageRowGaps(kinds, spacing), overlayFooters),
+    [kinds, spacing, overlayFooters],
+  );
   const layout = useMemo(
     () => buildMessageLayout(ids, heightsRef.current, 120, gaps),
     [ids, heightRevision, gaps],
@@ -460,7 +476,15 @@ const MessageWindow = memo(({
       jumpStore.settle(threadId, token);
       followingRef.current = false;
       setJumpNotice(false);
+      // A collapsed long prompt opens so the match is visible.
+      bubbleStore.setExpanded(jumpTargetId, true);
       setJumpedId(jumpTargetId);
+      return;
+    }
+    // 0.5.8.9036: an older page that failed ends the jump (no automatic retry).
+    if (historyOlderError) {
+      jumpStore.settle(threadId, token);
+      setJumpNotice(true);
       return;
     }
     if (loadingOlder || pages.waitingLength === ids.length) return;
@@ -475,7 +499,7 @@ const MessageWindow = memo(({
     jumpStore.settle(threadId, token);
     setJumpNotice(true);
   }, [jumpRequest, jumpStore, jumpTargetId, layout, ids.length, historyHasMore, loadingOlder,
-    loadOlderHistory, threadId, followingRef]);
+    loadOlderHistory, historyOlderError, threadId, followingRef, bubbleStore]);
   // A page that never arrives must not strand the request.
   useEffect(() => {
     if (!jumpRequest || !jumpStore) return;
@@ -600,6 +624,7 @@ const MessageWindow = memo(({
   }, [viewportRef, updateViewport, correctScroll, measureRows]);
 
   return (
+    <UserBubbleContext.Provider value={bubbleStore}>
     <MessageContext.Provider value={context}>
       <div
         ref={listRef}
@@ -645,6 +670,7 @@ const MessageWindow = memo(({
             index={item.index}
             gap={gaps[item.index] ?? 0}
             footer={footers[item.index] ?? "none"}
+            overlayFooter={overlayFooters[item.index] ?? false}
             register={register}
             highlighted={item.id === jumpedId}
             placeholderHeight={item.deferred
@@ -654,6 +680,7 @@ const MessageWindow = memo(({
         ))}
       </div>
     </MessageContext.Provider>
+    </UserBubbleContext.Provider>
   );
 });
 MessageWindow.displayName = "MessageWindow";

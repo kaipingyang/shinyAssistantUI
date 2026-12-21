@@ -35,7 +35,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **claude-kiro 安装器（9026–9028）**：安装器句柄存进进程级 `.claude_kiro_installer_store`（callr 句柄被 GC 回收会杀子进程，
   曾在用户粘贴 key 时关掉安装器）；安装器打开期间 launcher 变 current 或 `~/.bashrc`/`~/.Renviron` 变化时重试 Kiro 代理。
   入口：Settings “claude-kiro setup”（Kiro 后端常驻）、代理失败时 “Open setup”，共用 `openClaudeKiroInstaller()`。
-  `inst/claude-kiro/` 必须与 Z 盘团队仓库 `$CLAUDE_KIRO_SOURCE` 逐字节一致（`test-claude-kiro-copy.R`）：
+  `inst/claude-kiro/` 必须与 团队仓库 `$CLAUDE_KIRO_SOURCE`（真实路径见本地 `.claude/local-paths.md`） 逐字节一致（`test-claude-kiro-copy.R`）：
   `SOURCE.json` 只记仓库内相对路径（`Rspace/setup-claude-kiro`），副本里不得出现绝对路径（9057 前删掉了原版末尾写死的团队目录兜底）；
   **先改团队原版并提交，再 `bash tools/sync-claude-kiro.sh sync`**，不要只改包内副本。真实门禁 `verify_claude_kiro_new_user.R`
   （临时 HOME，key 只在进程内读取、从不打印）。
@@ -78,16 +78,28 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **Viewer 白屏自动恢复（Plan 201，OPT-040）**：Workbench 刷新/重新登录后 Viewer 框架可能停在 `about:blank`（Job 仍健康，Addins 菜单再开可恢复）。
   页面（addon `viewerRestore`，仅 Job）监听同源 IDE 父窗口的 `pagehide`，以 `priority: "event"` 同步上报 `<id>_page_unload = list(reason="ide_unload")`；
   `R/addin-viewer-restore.R` 在最后一个页面**因任何原因**离开（Quit/disable 除外；9043 起，现场见过 Workbench 不重载 IDE、只清空 Viewer，
-  页面离开时 unload=none）且 6 s（9054 起；9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
-  **Background Job 里 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测），所以由主会话显示：
+  页面离开时 unload=none）且 4 s（0.5.8.9002 起；9054 为 6 s，9053 为 10 s，原 20 s）内无新会话时，Job 原子写 `<lifecycle log>.viewer-request`（内容 `left_at=<epoch>`）；
+  **Background Job 里无参数的 `rstudioapi::isAvailable()` 为 FALSE、`viewer()` 只退回系统浏览器**（真实 RStudio 实测；`isAvailable(child_ok = TRUE)` 在 Job 里本身就是一次到主会话的 IPC 往返，最长 10 s，见下方 9056 “IDE IPC 限时”），所以由主会话显示：
   `.run_claude_bg_job()` 的 `open_viewer()`（新建/复用统一出口）挂 `.watch_viewer_restore()`（later 每 1 s（9053 起；原 2 s）查文件，连续两次探测不到 Job 即停止）。
   `watch_viewer_restore` 默认参数须在 `show_viewer` 取默认值之前求值（惰性求值曾让检查永不启动）；
   主会话不抢别人的 Viewer：`.install_viewer_tracker()` 幂等包装 `options(viewer=)`（保留原函数，记录出错不影响调用），插件自己的显示在
-  `.viewer_restore_own()` 内；`left_at` 之后、或插件上次显示（`own_at`，由 `.viewer_restore_own()` 记录）之后 Viewer 交给过非插件内容，则只消费请求不显示（0.5.8：widget 或应用把插件挤出 Viewer 时，页面离开晚于那次调用）。多个插件 Job 共用主会话：`.viewer_restore_own(owner = <请求文件路径>)` 按插件记 `.viewer_restore_seen$shown`，`.viewer_restore_taken()` 把**仍在被看门的其他插件**后来的显示也当作外来内容（0.5.8.1：Claude Chat 与 Kiro Chat 曾互相恢复、不停刷新）；看门结束时删掉自己的记录。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
+  `.viewer_restore_own()` 内；`left_at` 之后、或插件上次显示（`own_at`，由 `.viewer_restore_own()` 记录）之后 Viewer 交给过非插件内容，则只消费请求不显示（0.5.8：widget 或应用把插件挤出 Viewer 时，页面离开晚于那次调用）。多个插件 Job 共用主会话：`.viewer_restore_own(owner = <请求文件路径>)` 按插件记 `.viewer_restore_seen$shown`，`.viewer_restore_taken()` 把**仍在被看门的其他插件**后来的显示也当作外来内容（0.5.8.9001：Claude Chat 与 Kiro Chat 曾互相恢复、不停刷新）；看门结束时删掉自己的记录。注意：RStudio 里 `rstudioapi::viewer()` 直接走 IDE 接口、不经 `getOption("viewer")`，这样打开的内容察觉不到（htmlwidgets、Shiny 应用、R Markdown 预览都经该选项，可察觉；真实 RStudio 实测）。手动清掉插件页也会回来（用户接受，彻底关闭用 Quit）。
   Quit 时 `disable()`。诊断事件 `page_session`（start/end/restore，`unload` 仍区分 ide_unload/none）。
   门禁 `verify_viewer_restore.R` 用同源父页面 + iframe 模拟 IDE，**用 reload 而不是跳走**（跳走会进 bfcache，WebSocket 不断开）。
   真实 RStudio 用例 `.claude/skills/shinyassistantui-ide-cases/scripts/case_viewer_restore.R`（负载高时在 Workbench Pod 上跑）。
   诊断写入器就绪等待 10 s（option `shinyAssistantUI.diagnostics_ready_timeout`）；原 2 s 在高负载下使诊断静默关闭。
+  **0.5.8.9039（白屏排查补强）**：Job 卡住（事件循环被同步大读取阻塞）时页面心跳 5 s 无 pong（`network-watch.ts` 每个 ping 一个一次性计时器）
+  或断线后探测 fetch（AbortController 5 s）超时 → 连接状态 `not_responding`，横幅 Restart… 只给说明（Quit 到不了卡住的 Job：Console 跑
+  `addin_status()`、Background Jobs 面板停掉、Addins 菜单重开），pong 回来自动恢复；network-watch 记 `not_responding/responding`（schema 枚举已加）。
+  主会话 `.watch_viewer_restore(watchdog=)` 的 `.new_job_watchdog()`（`R/addin-job-watchdog.R`）每 15 s 查实例文件刷新（> max(180 s, 3×刷新周期)）
+  或对 `127.0.0.1:port` 发只有 R 才回的请求（非阻塞 socket，后续 tick 读，3 s 判失败）；同一 Job 只 message 一次、写 `job_not_responding/job_responding`，
+  从不停 Job；判为卡住且 pid 还在时 watcher 不再因 alive 失败而停止。幽灵会话：`.new_viewer_restore(heartbeat_secs=)` 按会话 id 记最后一次
+  start/page_ping，只有 2 个心跳周期内的算 open；最后一个有心跳的页面离开（`page_left reason=last_page`）或全部静默（一次性检查，每次 ping 重排，`silent`）
+  即排恢复；心跳 0 照旧计数。生命周期日志（纯文本）加 page_start/page_end（open_sessions）、page_left（next_secs/reason）、
+  diagnostics_start/diagnostics_disabled（category）、vanished 的 last_refresh。诊断：lease/closed 的 version 按数值比较（JSON 读回是 double），
+  无 lease 且无日志的 .closed 清理；worker 遇 retention lock 忙退避（0.25 s 翻倍到 8 s）重试 ≤ 60 s，经 `.writer-<token>.state` 报 busy/failed=<类别>
+  后退出，主进程据此 disable、打一行 `[ADDIN]`、Settings 显示 `writerStartup` busy/failed + `writerReason`。network-watch key = 插件模式+用户的哈希
+  （`.network_watch_key()`），新 Job 的页面补报旧 Job 页面的记录（门禁要同一端口才同源）。门禁 `verify_whitescreen_watch.R`（Pod）。
 - **页面断开后台不停（Plan 203，9044）**：`assistantUIServer(keep_runs_on_disconnect=)`，插件仅 Job 方式传 TRUE；需 handler 声明
   `attr(,"keep_runs_on_disconnect")` 且 `detach_ui_owner(ui_owner, keep_active=)`（Claude 有，Kiro 无 → 旧行为）。teardown 不取消、
   待审批 resolver 交给 `adopt_pending_approval`。handler 的 `kept_turns`：前台回调绑定的 owner/generation 失配但匹配 kept 时走
@@ -122,7 +134,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **恢复回到原对话与跨主机实例（Plan 211，9053）**：页面经 `<id>_page_view`（threadId/project/draft，草稿 800 ms 防抖）报给 Job，
   `.new_viewer_restore()` 的 `note_view` 记住；恢复写请求后（`restore_at`，30 分钟内）连上的第一个页面由 `.bind_viewer_restore()` 在 addon
   `viewerRestore.restore` 拿到目标，前端 `parseViewerRestoreTarget` → 首个会话目录到达时按 id/aliases 匹配未归档会话并打开（`pendingRestore` effect，
-  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 6（9054 起，9053 为 10）。实例文件带 `host_id`
+  复用 `dropBlankLocalThreads`/`switchCurrentThread`/`requestSessionLoad`）。等待默认 `.viewer_restore_grace_secs()` = 4（0.5.8.9002 起；9054 为 6，9053 为 10）。实例文件带 `host_id`
   （`.aui_host_id()` = 主机名 + `/proc/self/ns/pid`）；`.aui_instance_gone_here()`：别的主机从不判死/写 vanished/删文件，旧格式文件须停止刷新
   （`.aui_instance_stale_secs()` = max(300, 5 × 刷新周期)）且 pid 不在才清理。门禁 `verify_viewer_restore.R`（主会话重显用重设框架地址，
   不要导航 IDE 页——往返缓存会留住带活页面的旧页）、`verify_instance_remote_host.R`。
@@ -140,6 +152,81 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   Job 在 runApp 前 `later` 排一行版本，addon `addinVersion` → Settings 底部（`AddinVersionLine`）与 Quit 确认框；库只显示标签，共享库标签来自
   option `shinyAssistantUI.library_labels` / 环境变量 `SHINYASSISTANTUI_LIBRARY_LABELS`（仓库里不写路径）。快速弹出框统一用 `PopoverHeader`
   （`aui_popover_header` / `aui_popover_body`，胶囊 `.aui-open-panel-chip`）。Edit/Write 方块靛蓝，Agent 墨色 `#8E35C9`。门禁 `verify_boot_and_version.R`。
+
+- **Viewer 恢复重试（0.5.8.9002，LOCAL-017）**：重新登录时第一次显示会在 IDE 重连前丢失。`.new_viewer_restore()` 的 `state$run`
+  按 `retry_delays`（15/30/60 s，之后每 60 s）重写请求，上限 `.viewer_restore_retry_max_secs()`（option `shinyAssistantUI.viewer_restore_retry_max_secs`，默认 7200，0 不限）；
+  页面回来、Quit、主会话写的 `<request>.skipped` 回执（`.viewer_restore_taken_reason()`：other_content/other_addin）或到上限即停。每步一行带 UTC 时间的
+  `[ADDIN]` 输出 + 生命周期事件 `viewer_restore_request/back/stop`（attempt、next_secs、reason）。`.viewer_restore_own(url=, kind=)` 把插件自己的显示写进
+  `logs/viewer.log`（经 tracker 时不重复）。`/proc/.../children` 警告按用户要求保留。真实 RStudio 用例只在 Workbench Pod 上跑。
+
+- **抽屉文件预览（0.5.8.9003，LOCAL-016）**：`assistantUIServer(file_preview_reader=)`（默认 NULL；插件传 `.file_preview_read` + `.addin_resolve_file_path`），
+  输入 `<id>_file_preview` → 消息 `<id>:file-preview`（requestId 对应），config `file_preview_protocol = 1`。前端 `srcjs/file-preview.ts`（纯逻辑：行对比、
+  `turnFileChanges` 按消息数组缓存、`createFilePreviewClient`）+ `components/assistant-ui/file-preview-ui.tsx`（眼睛按钮、`TurnFilesCard`、`FilesTab`，抽屉标签 `files`）。
+  **点文件名的打开行为不动**；眼睛按钮要求文件引用已确认**且**确认路径在当前项目内（`insideProject`；文件引用确认对项目外绝对路径也会返回已确认）。
+  本轮改动卡片挂在 `AssistantMessage`，运行中的最后一轮返回 null。门禁 `verify_file_preview.R`（假 CLI `fixtures/claude_file_preview.py`，只在 Pod 上跑）。
+
+- **抽屉 Project 标签（0.5.8.9011，`R/project-tree.R`、`srcjs/project-tree.ts`、`components/assistant-ui/project-tab.tsx`）**：`assistantUIServer(project_tree_reader=)`
+  （需同时有 `file_preview_reader`，config `project_tree_protocol = 1`），输入 `<id>_project_tree`（op list/search）→ 消息 `<id>:project-tree`。R 每次只列一层
+  （`.project_tree_list`，2000 项分页 cursor，隐藏 `.WORKSPACE_BLOCK_DIRS` / 点开头项 / `git check-ignore`），筛选用 `@` 索引（`.project_tree_search`；索引的 `incomplete` 属性）。
+  前端 store 按项目存在 AssistantUI（切标签不丢），窗口化渲染；不轮询，只在 Refresh 或回合结束（`dirsToRefresh`）时重读已展开目录。门禁 `verify_project_tab.R`。
+
+- **性能视图（0.5.8.9014）**：`srcjs/performance-model.ts`（状态映射、有界历史 `appendBounded`/`appendBackendPoint`、推导值、格式化）、
+  `performance-charts.tsx`（内联 SVG，宽度用 ResizeObserver，不在更新时 getBoundingClientRect）、`performance-view.tsx`（Orb 快速弹出框 `PerformanceQuick` +
+  抽屉 `PerformanceDrawer`）。状态只映射现有状态（guard soft/recovering → Warning、hard → Critical；admission paused → Warning；Orb warning → Warning），
+  会话 cgroup 数值不参与状态。折线历史：后台快照每收到一份记一点（runtime `memoryMonitorView.history`，≤ 60，重复快照不记）；帧 p95 借 Orb 已有 1 s 刷新。
+  memory-monitor 协议默认 **v6**：cpu 对象加 `quotaUsec`/`periodUsec`（`cpu.max`；`max` = quota null + period 有值）；v5 帧不带这两个键。详细 slot 在抽屉里，
+  门禁先点 Orb 再点 `aui_performance_open_panel`；Refresh（`aria-label="Refresh backend memory"`）在抽屉工具条。
+
+- **Viewer 全屏按钮跟随布局（0.5.8.9037，`srcjs/viewer-zoom-addon.ts`）**：同源时经 `window.frameElement` 比较 `.windowframe` 与
+  `.gwt-SplitLayoutPanel-Workbench`（宽 ≥ 95 % 且高 ≥ 98 % 为放大），IDE 窗口的 ResizeObserver 触发，不轮询；不用 `windowframe-*` 类（会残留）。
+  跨源时退回本地状态。门禁 `verify_viewer_zoom_sync.R`；真实 RStudio 用例 `case_viewer_zoom_sync.R`（实测尺寸见 NEWS 9037）。
+
+- **隐藏页面不算离开（0.5.8.9045，`R/addin-viewer-restore.R`、`srcjs/network-watch.ts`、`srcjs/viewer-restore.ts`）**：浏览器限流隐藏标签页/Viewer 的计时器（Chrome 最慢 1 分钟一次），
+  心跳变稀。`.new_viewer_restore()` 的 `note_state` 记最后一次 `page_state`；为 hidden 的会话按 max(2 个心跳, 10 分钟) 判静默，`page_state` 报告也算一次心跳；
+  不发心跳的幽灵会话仍在 10 分钟后识别。页面隐藏时不启动 5 s 无 pong 计时器，隐藏期间到期的忽略，重新可见时立即补一次心跳；横幅文案 “The addin did not answer within 5 s.”。
+  被判 silent 的页面再来心跳时 Job 停止重显并记 `viewer_restore_stop reason=page_alive`（原来 `ask()` 静默返回，重试链停在 try 2，之后不会再开新一轮）。
+  Reconnect/自动重连刷新前把对话、项目、草稿写进 sessionStorage `aui-reload-view:v1:<key>`（2 分钟有效、按插件区分），新页面挂载时读一次；
+  Job 恢复目标带 `at`（按 addon 的 `now` 换算到页面时钟），两者都有取较新的。门禁 `verify_whitescreen_watch.R` 新增隐藏页面场景。
+
+- **文件夹引用（0.5.8.9046，`parseDirRef()`、`srcjs/dir-reference.ts`、`R/addin-context.R`）**：行内代码里以 `/` 结尾的路径，或绝对/`~/` 开头且末段无扩展名的路径算文件夹候选；
+  正文不识别，相对路径必须以 `/` 结尾（`and/or`、`1.5` 不受影响），通配符、`$`、`..`、`//`、URL、单独 `/`、`./` 都不算。复用文件引用的批量确认（不新增轮询）：
+  R 先按文件确认，不是文件再按文件夹（`.addin_resolve_reference()` / `.addin_resolve_dir_path()`，只 stat 不列目录，相对路径须在项目内，`.file_preview_sensitive()` 的目录确认为不可打开）。
+  回执 `<id>:file-references` 的文件夹条目带 `kind = "dir"`，项目内另带 `projectPath`（项目本身为 `""`）；文件条目不变。点击：项目内 → 抽屉 Project 标签逐级展开并高亮
+  （`store.reveal()`，≤ 32 层，只请求未加载的层，必要时打开 Show hidden）；项目外 → Files 面板（`<id>_reveal_file` → `on_reveal_file`）。仅当 `on_reveal_file` 或 Project 标签可用时开启
+  （config `dir_reference`），否则页面不发候选、R 不确认文件夹。门禁 `verify_project_tab.R` 的文件夹场景。
+
+- **主循环卡顿记录、异步 git、保留正在看的 CLI（0.5.8.9048）**：`R/stall-recorder.R`（仅 Job）用 `.aui_timed()` / `.aui_stall_enter()` 给可能阻塞主线程的同步调用计时
+  （git、session map / tool decisions / tool metadata / sidecar 的 RDS 读写、历史索引请求、reconcile、实例刷新、文件引用确认、`git check-ignore`、`git diff` 等），最近 64 次进环形缓冲区
+  （只有固定标签与时间，不含路径或用户内容）。memory guard 已有 tick 偏差 ≥ `shinyAssistantUI.stall_threshold_secs`（2 s）时追加到 `<生命周期日志>.stall`（> 1 MB 轮换 `.stall.1`），
+  生命周期日志记 `main_loop_stall`（duration_ms、category = 窗口内最长调用）；不新增定时器。`shinyAssistantUI.stall_profile = TRUE` 另跑 `Rprof(event = "elapsed")`，第一次卡顿留下
+  `.stall.prof`（每 Job 一次）。新的可能阻塞调用要包进 `.aui_timed()`。`.addin_git_branch()` / `.addin_git_head()` 改为 processx 子进程，最多等 `git_wait_secs`（0.25 s），
+  未结束先用缓存值，结束经 `later::later_fd()` 更新，`git_timeout_secs`（10 s）杀掉；每项目同时一个子进程；rebuild worker 里同步等。
+  `R/cli-idle-viewing.R`：最近 max(60 s, 3 × 心跳) 有心跳、正显示某对话、且未隐藏满 `cli_idle_minutes` 的页面，其 CLI 空闲也不回收（`shinyAssistantUI.cli_idle_keep_viewed = FALSE` 关闭）；
+  回收的 `[CLAUDE]` 行写项目名、对话标题（≤ 40 字符）、空闲分钟数与 RSS，诊断 `cli_idle_close` 只记 `projectKey` / `sessionKey` 哈希。门禁 `verify_main_loop_nonblocking.R`。
+- **Show in Files pane 与文件夹预览（0.5.8.9050，`R/dir-list.R`、`InlineDirRef`）**：RStudio 把 Files 与 Viewer 放在同一窗格，只 `filesPaneNavigate()` 时
+  Files 标签留在插件后面；`.addin_reveal_file()` 导航成功后再执行 `activateFiles`（`.addin_files_pane_navigate(activate = FALSE)` 默认不切，跟随工作目录不挤走插件）。
+  项目外文件夹引用点名字（及眼睛、卡片 Preview）在抽屉 Files 标签列一层（`data-dir-ref-action = "files-tab"`，插件留在前面）；只有悬停卡片的
+  “Show in Files pane”（文件夹、图片）才动 RStudio 的 Files 面板；Files 标签列不了的（凭据目录、无 `dir_list_protocol`）点名字仍走 Files 面板。
+  项目内文件夹仍开 Project 标签。列表复用 `<id>_file_preview` 的 `op = "list"`（只 stat、≤ 500 项、敏感目录拒绝、敏感文件标记）。
+  门禁 `verify_project_tab.R`；真实 RStudio 用例 `case_folder_reveal.R`（窄 Viewer 里抽屉是覆盖模式会盖住回复，用例点完名字先关抽屉）。
+- **抽屉按标签的默认宽度（0.5.8.9051，`srcjs/inspector.tsx`）**：Activity/Context/MCP/Performance 360 px（`INSPECTOR_WIDTH`），Project 320 px（`PROJECT_WIDTH`），
+  Files 按 9035 计算，Artifacts `clamp(360px, 45%, 720px)`；push 模式按根宽与侧栏实测（`drawerDefaultWidth()` / `useDrawerRow()`，聊天列 ≥ 480 px、抽屉 ≤ 60%）。
+  拖动只在当前标签这一次打开有效，切标签/关闭重开/双击回默认；抽屉不写 localStorage，挂载时删旧键 `aui-panel-width:v1:inspector` / `inspector-wide`。
+  push 模式宽度变化统一 180 ms 过渡（拖动与 reduced-motion 不过渡）。门禁 `verify_drawer_tab_widths.R`、`verify_panel_resize.R`。
+- **抽屉文件列表统一（0.5.8.9055，`srcjs/file-list.ts`、`srcjs/file-menu.ts`、`file-context-menu.tsx`）**：Project 树与 Files 列表用 `FileTypeTile size={20}`（无 tone 时按 `entryTile()` 的 `data-kind` 着色，颜色在 globals.css 与 `TILE_KIND_COLORS` 两处，须一致），文件夹在前按名称；树行显示修改时间：R 回复里与 `entries` 平行的 `mtimes` 数组（同一次 `file.info()`；每条目加字段会让 2000 项的 JSON 慢约 40%），< 360 px 隐藏（9056 起，原 300；用树视口已有的 ResizeObserver 写 `data-narrow`，不用容器查询；默认 320 px 抽屉只显示名称，拖到 ≥ 360 px 才显示时间，title 仍是完整时间）；Files 表头排序只在页面。右键菜单每插件一个 base-ui Menu（`FileMenuProvider`，行只调 `openMenu()`；Esc 由弹层 preventDefault，抽屉与放大面板见到菜单就不关）。不可打开的行用 `aria-disabled`（disabled 按钮收不到 contextmenu）。注意：bslib 页面里 Bootstrap 的 `.grid { gap: var(--bs-gap, 1.5rem) }` 未分层，盖过 Tailwind `gap-*`（`globals.css` 只回退了列模板）；新列表用 flex 或行内 gap。门禁 `verify_project_tab.R`、计时 `verify_file_list_perf.R`。
+- **Markdown front matter（0.5.8.9055，`srcjs/markdown-front-matter.ts`、`front-matter-block.tsx`）**：第一行恰为 `---`、后有 `---`/`...` 收尾时，工具卡 Preview 与抽屉 Files 标签 Rendered 把这块显示为 YAML 代码块；`---` 后紧跟空行、未收尾、不在第一行时照旧。只扫开头 ≤ 400 行、按内容缓存 16 份；Source 视图与聊天消息 Markdown 不变。门禁 `verify_front_matter.R`。
+- **ToolSearch 结果（0.5.8.9055，`R/handlers.R` 的 `.claude_tool_result_content_text()`）**：tool_result 里的 `tool_reference` 块显示为 “Loaded tools: A, B”，实时与历史相同；有结果记录但无可显示内容时为 “(no text result)”，只有缺结果记录才是 “Session ended”。ToolSearch 仍并入后面真实工具的 “×N” 组。门禁 `verify_toolsearch_result.R`（假 CLI `fixtures/claude_toolsearch.py`）。
+- **桌面通知（Plan 214，0.5.8.9056，`srcjs/desktop-notify.ts`）**：addon `desktopNotify`（插件声明，两种后端），Settings “Desktop notifications” **默认开**（9056 用户决定：已授权直接生效；从未询问时第一次 Send 在 `onNew` 开头同步 `userSent()` 问一次，`aui-desktop-notify:v1:asked` 记住、不再自动问；denied 从不问；用户关掉存 `"0"`，无存值 = 开），偏好存 localStorage `aui-desktop-notify:v1`（故意不进 v2 设置文件：字段列表严格一致，加字段会让共用存储的旧版本判为损坏）。回复结束/出错/审批卡各发一次（tag `aui:<thread>:<kind>`），时机由 Settings “When to notify” 定（localStorage `aui-desktop-notify:v1:mode`，缺省 `other`）：`other` = 事件对话不是本页当前对话（`getShownThread` = `currentThreadIdRef`）或用户离开（页面隐藏/同源顶层窗口无焦点），`always` = 都发，`away` = 只在离开时；其他对话的事件经 bridge 按对话的 run 回调/后台工具回调到达发起页，不加消息；点击经 `onSwitchToThread`（Workspace 同时切项目），挂在 `startRun` 的 onDone/onError、`makeToolCallbacks().onToolCall`、`onLoadThread`/`commitProactiveReplacement` 上；结束正文在 `messagesMap` effect 里读已提交文字（`flush`）。离开期间结束的回复靠 localStorage `aui-notify-runs:v1:<inputId>` + `pagehide` 补发一次。不加定时器；偏好关时不读写存储、不碰 `Notification`。无头 Chrome：同源 iframe 共享权限、可直接构造；未授权时 `requestPermission()` 直接 denied，门禁用 CDP `Browser.grantPermissions`。门禁 `verify_desktop_notify.R`。
+- **Files 标签 Back 与面包屑（0.5.8.9056，`srcjs/files-tab-history.ts`、`FilesTab` / `PathLine`）**：标题行 ← Back（Alt+Left，输入框里不拦截）回上一个文件夹/文件视图，历史只在内存（≤ 50 条，最近 10 条带内容缓存，Back 不发请求；更早的 Back 时重读），切对话清空；恢复滚动、排序、预览视图。路径行是面包屑（家目录由 `~/` 请求与 resolvedPath 推出后写作 `~`），父级段在 Files 标签里 `op = "list"`，不切 Project 标签；文件夹视图 Refresh 只在点击时重列。不加消息、定时器或轮询。抽屉标题区不要用 `grid gap-*`（Bootstrap `.grid` gap 1.5rem），用 `flex flex-col gap-*`。门禁 `verify_project_tab.R`。
+- **空闲回收保留无人值守工作（0.5.8.9056，`R/cli-idle-unattended.R`）**：`thread_busy` 另看最近一次 `background_tasks_changed` 快照（shell/Monitor/子代理）、成功的 `CronCreate`（到对应 `CronDelete`；一次性任务过时刻 30 分钟；其余 `shinyAssistantUI.cli_idle_schedule_max_days` 天，默认 7）与 `ScheduleWakeup`（延时后 30 分钟，`stop: true` 结束）；只用已收到的消息，不轮询 CLI。CLI 自行退出时输出 `[CLAUDE] … ended by itself (exit code N | signal N)` 并记 `cli_exited`。门禁 `verify_idle_cli_reclaim.R`。
+- **CLI 自己开始的回合（0.5.8.9056，`thread_background_turn()`）**：`<task-notification>` 等唤醒的一轮由空闲消费者处理，从首条消息到 Result 记 `record$idle_turn_open`；期间的快照与重开历史把末条标 `stillRunning`，不出现中断提示。仍是逐条预览，无流式与 Stop。门禁 `verify_cli_initiated_turns.R`（假 CLI `fixtures/claude_cli_initiated.py`）。
+- **IDE IPC 限时（0.5.8.9056，`R/addin-ide-ipc.R`）**：插件里所有 rstudioapi 调用（含 isAvailable）都经 R/addin-ide-ipc.R：isAvailable 每个 Job 只问一次（超时不缓存），发送路径限时，新的 IDE 调用必须进卡顿记录；不要直接调 rstudioapi::isAvailable / getSourceEditorContext / documentSave（Plan 58 定的规则，9056 前只记在 plan 里，后来的 `.addin_save_dirty_docs` / `.addin_editor_context` 又加回了每次调用的 isAvailable）。Job 里每个 rstudioapi 调用都是到主会话的 IPC 往返（最长 10 s），主会话忙时 Job 主线程卡在 `Sys.sleep()`。发送路径（`ide_available`/`ide_context`/`ide_save_dirty`）与回合结束自动揭示（含 `navigateToFile`）最多等 `shinyAssistantUI.ide_timeout_secs`（0.4 s），超时后 `shinyAssistantUI.ide_slow_cooldown_secs`（10 s）内跳过；`isAvailable` 每 Job 只问一次（超时不缓存）；每次调用前删残留回复文件。用户点击的操作仍用 rstudioapi 自己的超时。插件里不要直接调 `rstudioapi::isAvailable`，新 IDE 调用要进卡顿记录。门禁 `verify_main_loop_nonblocking.R`。
+- **审批卡跳动的根因（0.5.8.9057，`markdown-text.tsx` 的 `markdownRevealProps()`）**：已结束但不是最后一条的助手消息，`useSmooth` 只在 effect 里补上全文，文字晚一帧出现，把下面刚画出的审批卡推下约 26 px，再一帧视图跟随又推回，点击落在旧位置。不是最后一条的消息关闭逐字显示与延迟渲染、同一次提交显示全文；最后一条的流式效果不变。不要给非末条消息恢复 smooth。门禁点击前先等目标位置稳定（`verify_tool_approval.R` 的 `click_sel`）。
+- **Stop 确认（0.5.8.9057，`srcjs/components/assistant-ui/stop-confirm.tsx`）**：SDK `interrupt` 会让 Claude Code 结束对话的全部后台子代理（CLI 说明 “the sweep of background subagents when an SDK or IDE client interrupts”，`agents_killed`；子代理自己的 shell 随之结束，主对话的 shell/Monitor 不受影响），无法保留。`countInterruptEndedAgents()` 只数 agent 类型、在 `background_tasks_changed` 快照里（`inSnapshot`）、未结束且未在 Stop 中的任务；> 0 时 Stop 按钮与输入框 Esc（`EscapeStopPlugin`，有 gate 时关掉 `LexicalComposerInput` 的 `cancelOnEscape`）先弹 `aui_stop_confirm`（Cancel 默认焦点，Esc = Cancel），否则立即停。按钮拦截要写在 `ComposerPrimitive.Cancel` 自己的 `onClick` 上 `preventDefault()`（asChild 子元素的 onClick 拦不住 Slot 合并的处理），并且 `stopPropagation()`：弹框的 outside-press / Escape 监听在打开它的同一事件冒泡途中就装上，不拦会立刻关掉（jsdom 测不出，只有真实浏览器门禁能抓到）。Kiro 无任务事件 → 不弹。门禁 `verify_stop_confirm.R`。
+- **R 热路径提速（0.5.8.9058，`R/handlers.R`、`R/history-pager.R`，基准 `tools/bench/`）**：`.claude_terminal_suffix()` 原来逐长度试重叠（流式文字 × 消息文字的二次复杂度，80 KB 回复要几十秒），现在先试完全重叠，否则用码点多项式哈希一次算出候选长度再 `identical()` 确认（非 UTF-8 退回精确比较）；索引构建用 `grepRaw()` 找换行、`jsonlite::parse_json()` 解析（schema 不升级）；`.claude_msgs_to_thread()` 的 `argsText` 整页一次 `toJSON()` 后按顶层逗号切分（`.claude_json_texts()`，异常时逐个退回）。改热路径前先用 `tools/bench/` 的合成 transcript 测，结果须与原实现 `identical()`（`compare-history.R`）。测试 `test-perf-hot-paths.R`。
+- **门禁稳定与两处 runtime 修复（0.5.8.9059，OPT-054，`srcjs/runtime.ts`、`tests/verify/browser_nav.R`）**：空的会话目录快照不再清掉本页新建、已有消息或正在运行的对话（只去掉快照覆盖的服务端对话；原来页面挂载后立即发送的第一条消息会消失）。发送打断历史刷新时，显示的消息里仍有那份历史的第一条则沿用它的 cursor，“Load older messages” 仍可用。门禁导航/发送统一用 `browser_nav.R`：`aui_navigate()` / `aui_reload()` 先注册 load 监听再导航，`aui_send()` 等输入框与 Send 就绪、发送后等输入框清空；门禁按状态等待，不加长固定 sleep。
+- **AskUserQuestion 卡片（0.5.8.9059，`srcjs/tool-ui/ask-user-question-tool.tsx`、`ask-user-question-result.ts`）**：回答/跳过后与历史里都保持展开（`useToolCard` 的 `openOnSettle`、`completedDefaultOpen`），不并进 “×N” 组；选中项带 ✓，Other 文字单独一行，备注与 preview 显示在问题下；原始 Result 块（实时 JSON、历史文字）不再显示，只在拒绝/出错/记录答案不同时加一行说明（`data-ask-result-note`），认不出的结果格式照旧显示原块。文字结果解析认 CLI 2.1.x 的三种开头。仅前端，R 不变。门禁 `verify_askuser_card.R`。
+- **Edit 行号来自 structuredPatch（0.5.8.9059，`R/tool-view.R` 的 `.claude_edit_patch()`、`srcjs/tool-views/edit-diff.ts`）**：CLI 的 Edit 结果常把 `originalFile` 置 null（`diffStartLine` 推不出），但总带 `structuredPatch`；校验后作为 `annotations.diffHunks` 发给页面（实时结果到达时重发工具卡；历史索引只为 Edit/MultiEdit 保留 hunk），超过 `shinyAssistantUI.edit_patch_max_lines`（4000）不发。标题 “+N −M” 与正文都来自 `editDiffLines()`（旧的 `lineChange()` 已删，不要恢复第二套计数）；没有 hunk 也没有起始行时隐藏行号列，不显示片段内序号。门禁 `verify_edit_line_numbers.R`（假 CLI `fixtures/claude_edit_patch.py`）。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
@@ -325,6 +412,8 @@ R CMD INSTALL --no-multiarch --with-keep.source .    # 再把 R + inst/www/ 一�
 
 ### R 库安装与发布通道（强制门禁）
 
+共享库写作 `$AUI_DEV_LIB`（Dev）、`$AUI_SHARED_LIB`（稳定）；真实路径见本地 `.claude/local-paths.md`（不进 git），装共享库前先读它。
+
 1. **日常开发/验证默认只安装到当前用户 Home 库**（不传 `--library`）：
    `R CMD INSTALL --no-multiarch --with-keep.source .`。浏览器门禁也先验证这个安装。
 2. **Dev 共享库仅用于用户测试**：只有用户明确表示需要让体验用户测试时，才安装到
@@ -341,6 +430,8 @@ R CMD INSTALL --no-multiarch --with-keep.source .    # 再把 R + inst/www/ 一�
 等新代码"没生效"排查半天。改完即装。
 
 ## 测试
+
+**本机测试不得连到真实 IDE**：RStudio 终端里起的 R 继承 IPC 变量，`rstudioapi::isAvailable(child_ok = TRUE)` 会为 TRUE，测试里的 `navigateToFile()`/`filesPaneNavigate()` 会真的弹到用户 IDE。单元测试靠 `tests/testthat/setup-isolate-ide.R`，`tests/verify/` 靠 `ide_isolation.R`；本机直接跑 R 时先 `env -u RSTUDIO -u RS_RPOSTBACK_PATH -u RSTUDIOAPI_IPC_REQUESTS_FILE -u RSTUDIOAPI_IPC_RESPONSE_FILE -u RSTUDIOAPI_IPC_SHARED_SECRET -u RSTUDIO_SESSION_STREAM -u RSTUDIO_WORKBENCH_JOB -u RS_SERVER_ADDRESS -u RS_SESSION_RPC_COOKIE -u PWB_SESSION_RUNTIME_DIR`。需要 IDE 的测试用 mock。
 
 纯逻辑抽到独立模块（无 React/DOM 强耦合）：`srcjs/helpers.ts`（纯函数）、`srcjs/error-boundary.tsx`（ErrorBoundary class）。bridge.ts 用全局 `Shiny`，mock 即可测。
 
@@ -368,7 +459,14 @@ devtools::load_all("."); testthat::test_dir("tests/testthat")
 
 `shiny::testServer()` 跑不出浏览器专属故障（async promise、reactive flush、Lexical
 contenteditable、web-component 时序）。用 `chromote` 驱动真实无头 Chromium，读 DOM 真值断言。
-脚本在 `tests/verify/`（已 `.Rbuildignore` 排除，不参与 R CMD check）：
+脚本在 `tests/verify/`（已 `.Rbuildignore` 排除，不参与 R CMD check）。
+**一键发布检查**在 `tools/release-check/release-check.sh <ref> [--quick]`（Workbench Pod 上跑单元测试 + 门禁，
+路径全部来自环境变量，见 `tools/release-check/common.sh` 开头；`.claude/skills/shinyassistantui-verify/scripts/release-check/release-check.sh`
+是转调它的薄包装）。完整检查默认 4 个门禁 Pod × 2 lane（`--gate-pods n`），门禁按最近 3 次完整检查的首轮用时中位数
+分配（最长的 4 个与 load-sensitive 分散到不同 Pod）；重跑一波在门禁 Pod 结束后就开始，不等 R CMD check。
+中间检查用 `--changed [--base <ref>]`：单元测试 + `smoke-gates.txt` 核心门禁 + `tools/release-check/gate-map.tsv`
+（glob → 门禁）列出的门禁；默认 base 为最近一次 PASS 且是祖先的完整检查，否则 origin/dev；改动文件未登记或映射为 ALL
+时自动转完整检查。**新增源文件要在 gate-map.tsv 登记**；发布候选必须跑完整检查。
 
 ```r
 Rscript tests/verify/verify_e2e.R       # 15 项:流式/thinking/工具卡/sub-agent 层级/建议/附件/侧边栏

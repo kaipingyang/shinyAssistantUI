@@ -3,12 +3,14 @@
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
+import { PreviewFileButton, useFilePreview, usePreviewableFile } from "@/components/assistant-ui/file-preview-ui";
+import { fileChangesFromParts, toolFilePath } from "@/file-preview";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { ToolFallback, type ToolHeader } from "@/components/assistant-ui/tool-fallback";
 import { toolHeaderName, toolKind, toolResultSummary } from "./tool-header";
-import { ShinyToolResult } from "@/shiny-tool-result";
-import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary } from "@/helpers";
-import { resolveToolView } from "@/tool-views/resolve";
+import { SendMessageResult, ShinyToolResult } from "@/shiny-tool-result";
+import { computeToolDepth, toolHistoryDefaultOpen, toolCallSummary, isPreviewImagePath } from "@/helpers";
+import { hasDedicatedToolView, resolveToolView } from "@/tool-views/resolve";
 import { ToolArgsView } from "@/tool-views/ToolArgsView";
 import { useShinyConfig } from "@/shiny-config-context";
 import { resolveApprovalHandler } from "@/approval-registry";
@@ -126,6 +128,8 @@ type ToolCardOptions = {
   collapseOnSettle?: boolean;
   completedDefaultOpen?: boolean;
   pendingDefaultOpen?: boolean;
+  /** 0.5.8.9059: open when the user decides and when the result arrives (AskUserQuestion). */
+  openOnSettle?: boolean;
 };
 
 // 共享工具卡状态 + 审批决策派发(供外壳与各交互体消费)。
@@ -150,7 +154,9 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     ? false
     : options.completedDefaultOpen === false && !pending
       ? false
-      : toolHistoryDefaultOpen(
+      : options.completedDefaultOpen === true && !pending
+        ? true
+        : toolHistoryDefaultOpen(
         ann as { defaultOpen?: boolean } | undefined,
         status?.type === "requires-action" || (pending && needsApproval) || editLikeTool,
       );
@@ -194,9 +200,12 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     } else if (options.collapseOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
       settlementClosed.current = true;
       setOpen(false);
+    } else if (options.openOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
+      settlementClosed.current = true;
+      setOpen(true);
     }
     wasAwaitingDecision.current = awaitingDecision;
-  }, [awaitingDecision, options.collapseOnSettle, options.pendingDefaultOpen]);
+  }, [awaitingDecision, options.collapseOnSettle, options.openOnSettle, options.pendingDefaultOpen]);
 
   const argsSummary = toolCallSummary(toolName, args);
   const displayTitle = argsSummary ? `${toolName}(${argsSummary})` : toolName;
@@ -205,7 +214,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     kind: toolKind(toolName),
     name: toolHeaderName(toolName),
     args: argsSummary || undefined,
-    summary: toolResultSummary(toolName, args, result, failed, pending),
+    summary: toolResultSummary(toolName, args, result, failed, pending, ann),
     failed,
   };
 
@@ -224,17 +233,13 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     return computeToolDepth(toolCallId, scoped);
   })();
 
-  const fileArg = args as { file_path?: unknown; path?: unknown } | undefined;
-  const filePath =
-    typeof fileArg?.file_path === "string" && fileArg.file_path
-      ? fileArg.file_path
-      : typeof fileArg?.path === "string" && fileArg.path
-        ? fileArg.path
-        : undefined;
+  // file_path, then notebook_path (0.5.8.9043: NotebookEdit), then path.
+  const filePath = toolFilePath(args) ?? undefined;
 
   const decide = (approved: boolean, opts?: ToolDecideOpts) => {
     // Persist before dispatch: the message update can remount this card.
     if (options.collapseOnSettle) setOpen(false);
+    if (options.openOnSettle) setOpen(true);
     resolveApprovalHandler(ann?.inputId as string | undefined)?.(toolCallId, approved, opts);
     _decisionRegistry.set(registryKey, approved ? "approved" : "denied");
     if (opts) _decisionOptsRegistry.set(registryKey, opts);
@@ -261,9 +266,17 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 
 // 工具卡外壳:头部(图标/server badge/文件路径)+ 折叠 chrome(参数 + 结果)+ 审批区
 // (pending && needsApproval && 未决策 时显示 meta + 传入的 approvalBody)+ 决策指示。
-export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approvalBody?: ReactNode }) {
+export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: {
+  card: ToolCard;
+  approvalBody?: ReactNode;
+  /** 0.5.8.9059: replaces the Result block once the call has a result (null = none). */
+  resultBody?: ReactNode;
+  /** 0.5.8.9059: the card body shows the decision itself (AskUserQuestion). */
+  hideDecision?: boolean;
+}) {
   const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
   const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
+  const filePreview = useFilePreview();
   const {
     toolName, displayArgs, argsText, result, status, timing, ann, registryKey,
     pending, needsApproval, decision, depth, open, setOpen,
@@ -280,6 +293,10 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     card.toolCallId,
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  // 0.5.8.9003 (LOCAL-016): this call's own change, for the Files tab's diff view.
+  const previewChange = useMemo(() => fileChangesFromParts([{
+    type: "tool-call", toolName, args: card.args, result, isError: cardFailed,
+  }])[0], [toolName, card.args, result, cardFailed]);
   // Plan 179 (OPT-005): large args / html-table-image results arrive as descriptors.
   const lazyArgsDescriptor = isLazyToolResultDescriptor(ann?.lazyArgs) &&
     ann.lazyArgs.toolCallId === `${card.toolCallId}::args`
@@ -289,6 +306,40 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     result.toolCallId === `${card.toolCallId}::full`
     ? result
     : undefined;
+  // 0.5.8.9043: the file's Open / Preview buttons sit in the title row (the separate
+  // path row is gone); the full path is the name's tooltip and clicking the name opens it.
+  // An image the Files tab can show previews instead (RStudio's editor refuses binary
+  // files; same rule as the inline references in 0.5.8.9040).
+  const previewable = usePreviewableFile(filePath ?? "");
+  const imagePreview = !!filePath && previewable && isPreviewImagePath(filePath);
+  const headerFile = filePath && onOpenFile ? {
+    path: filePath,
+    onOpen: imagePreview
+      ? () => filePreview?.open(filePath, previewChange ? { change: previewChange } : {})
+      : () => openFile(filePath),
+  } : undefined;
+  const fileActions = headerFile ? (
+    <>
+      {!imagePreview && (
+        <button
+          type="button"
+          data-open-file={filePath}
+          data-file-open-state={opening ? "opening" : failed ? "failed" : "idle"}
+          aria-busy={opening}
+          aria-label={opening ? `Opening ${filePath}` : failed ? `Could not open ${filePath}. Retry` : `Open ${filePath} in RStudio`}
+          title={opening ? `Opening ${filePath}…` : failed ? `Could not open ${filePath}. Click to retry.` : `Open ${filePath} in RStudio`}
+          onClick={(event) => { event.stopPropagation(); openFile(filePath!); }}
+          className={"border-border bg-background hover:text-foreground hover:border-[var(--aui-link-color)] inline-flex h-[22px] w-6 shrink-0 items-center justify-center rounded-md border transition-colors " +
+            (failed ? "text-destructive" : "text-muted-foreground")}
+        >
+          {opening
+            ? <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />
+            : <ExternalLinkIcon aria-hidden="true" className="size-3.5" />}
+        </button>
+      )}
+      <PreviewFileButton path={filePath!} change={previewChange} />
+    </>
+  ) : undefined;
   const nearViewport = useNearViewport(rootRef, !!(lazyArgsDescriptor || fullResultDescriptor));
   const lazyArgs = useLazyFullText(lazyFullText, lazyArgsDescriptor, open && nearViewport);
   const fullResult = useLazyFullText(lazyFullText, fullResultDescriptor, open && nearViewport);
@@ -304,6 +355,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
     toolName, viewArgs, fullArgs ? lazyArgs.text ?? argsText : argsText, ann,
   );
   const argsPending = !!lazyArgsDescriptor && !fullArgs;
+  const objectFields = !hasDedicatedToolView(toolName, ann);
   const pointerRegionRef = useRef<string | null>(null);
   const upwardIntentRegionsRef = useRef(new Set<string>());
   const regionTarget = (target: EventTarget | null): HTMLElement | null =>
@@ -469,10 +521,15 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
       className="aui-shiny-tool"
       data-tool-depth={depth}
       data-tool-name={toolName}
-      data-tool-attention={triggerStatus?.type === "running" || showApproval || decision !== null || cardFailed ? "true" : undefined}
-      style={depth > 0 ? { marginInlineStart: `${Math.min(depth, 4) * 16}px` } : undefined}
+      // 0.5.8.9052: a closed run hides every card except one waiting for the user's
+      // approval. Running, failed and decided cards used to stay out, so closing
+      // "Bash ×2 · 2 failed" left both cards showing; the run header shows the
+      // spinner and the failure count instead.
+      data-tool-attention={showApproval ? "true" : undefined}
+      // 0.5.8.9005: indentation and the rails are drawn in CSS from --aui-tool-depth.
+      style={depth > 0 ? ({ "--aui-tool-depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
     >
-      {(isServerTool || ToolIcon || (filePath && onOpenFile)) && (
+      {(isServerTool || ToolIcon) && (
         <div className="mb-1 flex items-center gap-1.5">
           {ToolIcon && <ToolIcon className="text-muted-foreground size-3.5 shrink-0" data-tool-icon={iconName} />}
           {isServerTool && (
@@ -483,28 +540,11 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
               🌐 server tool
             </span>
           )}
-          {filePath && onOpenFile && (
-            <button
-              type="button"
-              data-open-file={filePath}
-              data-file-open-state={opening ? "opening" : failed ? "failed" : "idle"}
-              aria-busy={opening}
-              aria-label={opening ? `Opening ${filePath}` : failed ? `Could not open ${filePath}. Retry` : `Open ${filePath} in RStudio`}
-              title={opening ? `Opening ${filePath}…` : failed ? `Could not open ${filePath}. Click to retry.` : `Open ${filePath} in RStudio`}
-              onClick={() => openFile(filePath)}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-[11px] transition-colors"
-            >
-              {opening ? (
-                <><LoaderCircleIcon aria-hidden="true" className="size-3 shrink-0 animate-spin" /><span>Opening…</span></>
-              ) : (
-                <><ExternalLinkIcon className="size-3 shrink-0" /><span className="aui-tool-file-path break-all text-start">{filePath}</span></>
-              )}
-            </button>
-          )}
         </div>
       )}
       <ToolFallback.Root open={open} onOpenChange={setOpen}>
-        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header} />
+        <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header}
+          file={headerFile} actions={fileActions} />
         <ToolFallback.Content>
           {lazyArgsDescriptor && argsPending && (
             <p
@@ -523,10 +563,12 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
               view={argsView}
               isRunning={ann?.argsStreaming === true}
               progressive={{ memoryKey: registryKey, enabled: !_hasSavedArgsScroll(registryKey) }}
+              result={result}
             />
           )}
 
-          {!pending && (
+          {!pending && resultBody !== undefined && resultBody}
+          {!pending && resultBody === undefined && (
             <div className="aui-shiny-tool-result">
               <p className="text-muted-foreground text-xs font-medium">Result:</p>
               <div
@@ -543,6 +585,8 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         resultLang={resultLang}
                         isError={isError}
                         annotations={ann}
+                        objectFields={objectFields}
+                        toolName={toolName} failed={cardFailed}
                       />
                     ) : fullResult.error ? (
                       <p role="alert" className="text-destructive text-xs">{fullResult.error}</p>
@@ -580,14 +624,21 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
                         resultLang={resultLang}
                         isError={isError}
                         annotations={ann}
+                        objectFields={objectFields}
+                        toolName={toolName} failed={cardFailed}
                       />
                     )}
                     {lazyResult.snapshot.loading && (
                       <p data-lazy-result-loading className="text-muted-foreground text-xs">Loading…</p>
                     )}
                   </div>
+                ) : toolName === "SendMessage" && !isError ? (
+                  <SendMessageResult result={result}>
+                    <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} toolName={toolName} failed={cardFailed} />
+                  </SendMessageResult>
                 ) : (
-                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} />
+                  <ShinyToolResult result={result} resultType={resultType} resultLang={resultLang} isError={isError} annotations={ann} toolName={toolName} failed={cardFailed}
+                    objectFields={objectFields} />
                 )}
               </div>
             </div>
@@ -619,7 +670,7 @@ export function ToolCardFrame({ card, approvalBody }: { card: ToolCard; approval
           {approvalBody}
         </div>
       )}
-      {decision && (
+      {decision && !hideDecision && (
         <div
           data-approval-result={decision}
           className={"aui-shiny-approval-result mt-1 text-xs font-medium " + (decision === "approved" ? "text-green-600" : "text-destructive")}

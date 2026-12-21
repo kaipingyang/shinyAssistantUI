@@ -40,12 +40,13 @@ run_plan123_gate <- function() {
   })
 
   project <- normalizePath(getwd(), winslash = "/")
-  home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+  home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
   installed <- normalizePath(find.package("shinyAssistantUI"), winslash = "/")
   expected_installed <- file.path(home_library, "shinyAssistantUI")
   if (!identical(installed, expected_installed)) {
     stop("Plan123 gate must use the HOME-installed package")
   }
+  source(file.path(project, "tests", "verify", "ide_isolation.R"), local = TRUE)
   source(file.path(project, "tests", "verify", "owned_process_cleanup.R"), local = TRUE)
   sidecar_path <- file.path(project, "tests", "verify", "plan123_performance_sidecar.js")
   sidecar_source <- paste(readLines(sidecar_path, warn = FALSE), collapse = "\n")
@@ -695,4 +696,11 @@ run_plan123_gate <- function() {
   invisible(artifact)
 }
 
-if (sys.nframe() == 0L) run_plan123_gate()
+if (sys.nframe() == 0L) {
+  # Only when run as a script: tests source this file for its helpers and must not change directory.
+  # Locate the source tree under test from this script's own path (see verify_root.R).
+  source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+    file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+  setwd(aui_source_root())
+  run_plan123_gate()
+}

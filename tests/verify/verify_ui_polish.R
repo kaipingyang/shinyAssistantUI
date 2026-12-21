@@ -17,6 +17,10 @@
 #   (c) 420 px with the sidebar open: composer toolbar controls do not overlap, stay inside
 #       the composer, and nothing scrolls horizontally (Claude and Kiro)
 #   0 console errors / exceptions / window errors on every page.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 
 repo <- normalizePath(".", mustWork = TRUE)
@@ -249,6 +253,16 @@ card <- page$val(paste0("(()=>{const c=document.querySelector('.aui-shiny-approv
 deny_label <- page$val("document.querySelector('[data-approval-deny-with-msg]').textContent.trim()")
 chk("kiro approval: Deny & tell Kiro…", identical(deny_label, "Deny & tell Kiro…"), deny_label)
 chk("kiro approval card has no 'Claude'", !grepl("Claude", card$text, fixed = TRUE), card$text)
+# The card can still be moving (the thread scrolls to the new card) when it first
+# appears; a coordinate click must wait until the button stops moving.
+local({
+  last <- NULL
+  for (i in 1:25) {
+    p <- page$point("[data-approval-deny-with-msg]", 0L)
+    if (!is.null(p) && identical(p, last)) break
+    last <- p; Sys.sleep(0.2)
+  }
+})
 page$click("[data-approval-deny-with-msg]")
 page$waitf("!!document.querySelector('[data-approval-deny-input]')", 5, "deny input")
 ph <- page$val("document.querySelector('[data-approval-deny-input]').placeholder")

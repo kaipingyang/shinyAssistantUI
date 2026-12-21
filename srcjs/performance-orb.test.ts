@@ -115,4 +115,32 @@ describe("Performance Orb scheduler", () => {
     expect(listener).not.toHaveBeenCalled();
     controller.dispose();
   });
+
+  it("records frame p95 history on the existing 1 s refresh only, bounded to 60 and reset on open", () => {
+    vi.useFakeTimers();
+    let nextFrame: FrameRequestCallback | undefined;
+    let clock = 0;
+    const controller = createPerformanceOrbController({
+      requestAnimationFrame: (callback) => { nextFrame = callback; return 1; },
+      cancelAnimationFrame: vi.fn(), now: () => clock,
+    });
+    controller.setExpanded(true);
+    let frameTime = 0;
+    for (let second = 0; second < 70; second += 1) {
+      for (let i = 0; i < 3; i += 1) { frameTime += 16; nextFrame?.(frameTime); }
+      clock += 1000;
+      vi.advanceTimersByTime(1000);
+    }
+    const history = controller.snapshot().frameHistory;
+    expect(history).toHaveLength(60);
+    expect(history[59]).toEqual({ t: 70_000, p95Ms: 16 });
+    expect(history[0]!.t).toBe(11_000);
+    // No frames, no timer: nothing is added while idle.
+    vi.advanceTimersByTime(5000);
+    expect(controller.snapshot().frameHistory).toHaveLength(60);
+    controller.setExpanded(false);
+    controller.setExpanded(true);
+    expect(controller.snapshot().frameHistory).toEqual([]);
+    controller.dispose();
+  });
 });

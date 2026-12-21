@@ -5,7 +5,9 @@ suppressPackageStartupMessages({
 })
 
 options(shinyAssistantUI.claude_idle_start_delay = 0)
-project <- normalizePath(getwd(), winslash = "/", mustWork = TRUE)
+# The gate passes a throwaway Git repository: the tree under test can be an exported
+# source without .git (release check), so it cannot supply the branch itself.
+project <- normalizePath(Sys.getenv("AUI_GIT_BRANCH_PROJECT", getwd()), winslash = "/", mustWork = TRUE)
 state <- new.env(parent = emptyenv())
 state$clients <- 0L
 state$polls <- 0L

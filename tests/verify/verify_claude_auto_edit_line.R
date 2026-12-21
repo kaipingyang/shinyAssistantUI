@@ -1,4 +1,9 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -6,8 +11,8 @@ suppressPackageStartupMessages({
 })
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
-package_project <- "<shared>/shinyAssistantUI"
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+package_project <- aui_source_root()
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 arguments <- commandArgs(trailingOnly = TRUE)
 permission_mode <- if (length(arguments)) arguments[[1L]] else "bypassPermissions"
 valid_modes <- c("default", "acceptEdits", "bypassPermissions", "yolo")

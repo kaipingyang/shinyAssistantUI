@@ -390,7 +390,7 @@ OPT-020 验收时发现：右下角 Orb 与 composer 发送按钮重叠（窄宽
 RStudio 2026.10.1 已有 Sidebar 区域（命令 `layoutZoomSidebar` / `layoutZoomChat`；Posit Assistant 1.7.0 也在此）。
 `side::kick()`（simonpcouch/side）的做法与本插件相同：后台 Job + `rstudioapi::viewer()`，由用户把 Viewer 放进 Sidebar。
 因此无需迁移：① 使用说明加“把插件放进侧边栏”一节（零代码）；② 可选“在侧边栏打开”（`writeRStudioPreference` 改
-面板布局，必须用户主动且可恢复）；③ OPT-024 全屏在 Sidebar 内应调 `layoutZoomSidebar`。另：Posit Assistant 支持
+面板布局，必须用户主动且可恢复）；③ ~~OPT-024 全屏在 Sidebar 内应调 `layoutZoomSidebar`~~（0.5.8.9037 实测：Sidebar 内 `layoutZoomViewer` 与 `layoutZoomSidebar`、Sidebar 自带 Maximize 结果相同，无需改命令；按钮状态改为从 IDE 布局读取）。另：Posit Assistant 支持
 
 2026-12-02 真实 RStudio 2026.10.1 核实：命令面板与 Sidebar 有关的只有 Show/Hide Sidebar、Move Sidebar Location Left/Right、Zoom Sidebar（Ctrl+Alt+Shift+F10）、Adjust Sidebar Splitter，**没有“把 Viewer 放进 Sidebar”的命令**；做法是空 Sidebar 的 Configure Panes…（= Tools → Global Options → Pane Layout）在 *Sidebar on Left* 列勾选 Viewer。已写入 README 与更新教程（含截图，`~/pwb_runs/sidebar-shot/shots.R` 可重拍）。注意：Sidebar 默认约 400 px，插件历史列表展开时聊天区很窄（约 170 px），建议拖宽或收起历史列表；可考虑 Viewer 宽度 < 480 px 时默认收起插件历史列表。
 MCP/自定义 provider，可考虑把 run_r / AskUserForm 注册给它、把 claude-kiro 代理作为其 Anthropic baseURL（均未实测）。
@@ -563,3 +563,53 @@ pagehide 同步写进 localStorage（键带 Job 每进程随机 key，不用 non
 - 审批：`release_run_ownership()` 删掉仍在等的审批 resolver 而不结算 → 后台任务的审批卡片点了无效、任务永远等待。改为解除与回复的绑定（run = NULL），cancel 句柄按 resolver 比较；归档/删除/关页之后才注册的审批立即拒绝（保持运行时交给下一页）。
 - `Tool ×N` 合并跳过 `defaultOpen = TRUE` 的结果（HTML 报告等），`verify_html_lazy_mount.R` 由此恢复通过。
 - 库标签：已安装包目录下 `LIBRARY_LABEL` 文件（发布脚本写入）。
+
+### OPT-052 Viewer 恢复重试与日志　【完成，P1；LOCAL-017；0.5.8.9002】
+现场（2026-12-09/10）：重新登录时 Job 6 s 后请求一次，主会话约 1 s 内显示；IDE 若晚于请求十几秒以上才重连（还在登录页），这次显示丢失，
+RStudio 还原旧 Viewer 地址（`system error 111 (Connection refused)`），之后再无请求。改为首次 4 s，未回来按 15/30/60 s、之后每 60 s 重试，
+最多 2 h；页面回来/Quit/Viewer 被占用（主会话 `.skipped` 回执）/到上限即停。Job 面板每步带 UTC 时间，生命周期事件
+`viewer_restore_request/back/stop`；插件自己的显示写进 `logs/viewer.log`。门禁 `verify_viewer_restore.R`（Pod）。
+
+### OPT-053 右侧抽屉文件预览　【完成，P2；LOCAL-016；0.5.8.9003】
+用户确认原型（2026-12-10）。点文件名照旧在 RStudio 打开；工具卡眼睛按钮与回复末尾“本轮改动的文件”卡片打开抽屉 Files 标签。
+协议：输入 `<id>_file_preview`、消息 `<id>:file-preview`（按 requestId 对应，带 threadId/project），`assistantUIServer(file_preview_reader=)` 默认关闭、插件启用；
+R 端 `.file_preview_read()` 复用 `.addin_resolve_file_path`，限项目内、512 KB / 5000 行、NUL 判二进制、图片 ≤ 2 MB 转 data URI。
+改动对比由工具参数计算（`srcjs/file-preview.ts` 的 LCS 行对比），不读磁盘历史。文件引用确认对项目外绝对路径也返回已确认，眼睛按钮因此另判项目内。
+未做：只认 Read/Edit/Write/MultiEdit/NotebookEdit/NotebookRead 这些工具名，其他后端工具名不同时不显示眼睛、不进卡片；大文件只截断，不分页。
+
+### OPT-054 完整发布检查里的时好时坏门禁　【进行中，P1；0.5.8.9059 已修 11 个门禁的已知原因，待连续 3 次完整检查确认】
+完整检查（`tools/release-check/release-check.sh`）里反复出现、重跑一波后通过的门禁：
+`verify_settings_ux`、`verify_long_task_lifecycle`、`verify_history_search`、`verify_foreground_pump`、
+`verify_connection_recovery`、`verify_p1_correctness`；偶发：`verify_storage_migration`、`verify_timestamps`、
+`verify_desktop_notify`、`verify_inspector_mcp_kiro`、`verify_cpu_pressure`。
+做法：逐个看失败那一项的断言与当时负载（区分门禁时序问题与产品问题；0.5.8.9057 的 `verify_tool_approval` 偶发查明是产品问题，
+见回归清单 #64）。按回归清单规则不删门禁：门禁时序问题改为等状态稳定再断言、加重试与负载记录；产品问题修复并登记回归。
+完成标准：连续 3 次完整检查首轮都不出现这些门禁。
+0.5.8.9059（分支 prerelease/0.5.9-checks）逐个看首轮失败日志：
+- 产品问题 2 个：空的第一份会话目录快照清掉刚发出的消息（`verify_inspector_mcp_kiro`，回归清单 #66）；发送打断进行中的历史刷新后 hasMore 不恢复（`verify_long_task_lifecycle`，#5）。
+- 门禁时序：`navigate(); loadEventFired()` 错过 load（settings_ux、timestamps、connection_recovery、desktop_notify）→ `tests/verify/browser_nav.R`；
+  点到移动中的目标（p1_correctness 的 Refresh、history_search 的 Show more）→ 稳定 + 命中 + 悬停后复核；回复在页面隐藏前就结束（desktop_notify）→ 假 CLI `hold_stream`；
+  迁移在页面挂载前就完成（storage_migration）→ 延迟 30 s；单次时延阈值（history_search）→ 3 次取最小；真实事件循环滞后超过 1 s（cpu_pressure）→ 阈值 1.5 s、阻塞 3 s；
+  启动耗时算进被测一轮的超时（foreground_pump）→ 分开计时。
+- 验证：Pod（单个，2 lane）第一版 5 轮中 8 个门禁 5/5；其余在本机复现并修好后各连续 ≥ 3 次通过（见 NEWS 0.5.8.9059）。
+
+### OPT-055 CLI 自己开始的回合没有流式与 Stop　【待定，P2；0.5.8.9056 后】
+`<task-notification>` 等唤醒的一轮由空闲消费者处理（`on_idle_event`），0.5.8.9056 起不再误显示中断提示（回归清单 #62），
+但仍只按完整的助手消息逐条预览：没有逐字流式，也没有 Stop 按钮，用户无法打断这一轮。
+可能做法：`record$idle_turn_open` 期间把这一轮接到页面的运行态（类似 Plan 207 的 `background-run`），转发流式事件，Stop 走同一个 interrupt。
+注意 OPT-056：interrupt 会结束全部后台子代理，Stop 需同样走确认。
+
+### OPT-056 SDK interrupt 结束全部后台子代理　【待定，P3；上游 Claude Code】
+Stop 经 SDK `interrupt` 打断回复后，Claude Code 结束这个对话的全部后台子代理（CLI 2.1.351：“the sweep of background subagents when an SDK or IDE client interrupts”，
+系统消息 `agents_killed`），子代理开的 shell 随之结束；没有保留它们的选项。0.5.8.9057 只能在 Stop 前确认（回归清单 #65）。
+后续：向上游提功能请求，要一种只打断前台回复、保留后台任务的 interrupt；上游支持后插件改用它并去掉或改写确认框。对外内容按用户规则先给用户审阅草稿。
+
+### OPT-057 审批等待时隐藏 “Generating…” 卡片　【待定，P3；UX 选择，非 bug】
+有审批卡等待回答时，下方仍显示 “Generating…”，而回复实际在等用户。可选：审批待答期间隐藏或改写这张卡片。先由用户决定要不要改。
+
+### OPT-058 bslib 页面里其他 `grid gap-*` 容器的间距　【待定，P2；0.5.8.9055/9056 后】
+Bootstrap 未分层的 `.grid { gap: var(--bs-gap, 1.5rem) }` 盖过 Tailwind `gap-*`（`globals.css` 的 `.aui-root .grid` 只回退了列模板与 `--bs-gap` 变量）。
+9055 修了 Files 列表、9056 修了 Files/Project 标签标题区（改为 `flex flex-col` 或行内 gap）。仍用 `grid` + `gap-*` 的地方（dev @987097c6 行号）：
+`srcjs/components/assistant-ui/file-preview-ui.tsx` 416（本轮改动卡片行）、516、570（`aui_turn_files` 卡片）、662、770（Changed 悬停卡）；
+`context-display.tsx:214`；`context-view.tsx:109`；`thread.tsx:1744`（9056 记录时为 1727）；`srcjs/components/ui/` 的 dialog、card、alert、chart。
+做法：逐个在 bslib 页面量实际间距，确有多出的改为 flex 或行内 gap；或在 `globals.css` 里 `.aui-root .grid` 回退 `gap`（需确认不影响有意依赖 1.5rem 的地方）。门禁：间距断言加进 `verify_ui_polish.R` 或对应组件门禁。

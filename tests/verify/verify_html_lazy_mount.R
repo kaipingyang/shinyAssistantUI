@@ -1,13 +1,18 @@
 #!/usr/bin/env Rscript
 # Gate for OPT-006 (Plan 180): sandboxed HTML results mount iframes only near the
 # viewport, keep equal-height placeholders, and stay sandboxed. No AI backend.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project <- "<shared>/shinyAssistantUI"
+project <- aui_source_root()
 setwd(project)
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 source("tests/verify/window_error_capture.R")
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 port <- 9749L
 out_path <- "/tmp/aui-html-lazy.out"; err_path <- "/tmp/aui-html-lazy.err"
 unlink(c(out_path, err_path))

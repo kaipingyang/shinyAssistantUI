@@ -1,4 +1,9 @@
 #!/usr/bin/env Rscript
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({
   library(callr)
   library(chromote)
@@ -6,8 +11,8 @@ suppressPackageStartupMessages({
 })
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
-project_root <- "<shared>/shinyAssistantUI"
-home_library <- Sys.getenv("AUI_VERIFY_LIB", "~/R/x86_64-pc-linux-gnu-library/4.4")
+project_root <- aui_source_root()
+home_library <- Sys.getenv("AUI_VERIFY_LIB", .libPaths()[1])
 port <- 9327L
 stdout_path <- "/tmp/claude-workspace-browser.out"
 stderr_path <- "/tmp/claude-workspace-browser.err"

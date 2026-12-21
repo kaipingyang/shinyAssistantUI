@@ -1,7 +1,13 @@
 #!/usr/bin/env Rscript
+# Keep R children away from the user's RStudio (helper sits next to this script).
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[[1L]]))), "ide_isolation.R"))
 suppressMessages({ library(chromote); library(callr) })
-devtools::load_all("<shared>/shinyAssistantUI", quiet = TRUE)
-PROJ <- "<shared>/shinyAssistantUI"
+devtools::load_all(aui_source_root(), quiet = TRUE)
+PROJ <- aui_source_root()
 
 # app → (var, 期望 hex 或 NA=base 默认)
 cases <- list(

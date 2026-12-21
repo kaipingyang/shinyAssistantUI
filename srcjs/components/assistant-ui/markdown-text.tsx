@@ -10,6 +10,7 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
+import { useAuiState } from "@assistant-ui/react";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -20,10 +21,12 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { SyntaxHighlighter, resolveCodeLanguage } from "@/components/assistant-ui/syntax-highlighter";
 import { DiffCodeBlock } from "@/components/assistant-ui/diff-viewer";
 import { cn } from "@/lib/utils";
-import { safeUrl, parseFileRef } from "@/helpers";
+import { safeUrl, parseFileRef, parseDirRef } from "@/helpers";
 import { useShinyConfig } from "@/shiny-config-context";
 import { useOpeningFile } from "@/hooks/use-opening-file";
-import { useResolvedFileReference } from "@/file-reference";
+import { useResolvedDirReference, useResolvedFileReference } from "@/file-reference";
+import { dirReferenceAction } from "@/dir-reference";
+import { InlineDirRef, InlineFileRef } from "./file-preview-ui";
 
 export const preprocessLatexMarkdown = (text: string): string =>
   escapeCurrencyDollars(normalizeMathDelimiters(text));
@@ -44,7 +47,24 @@ export const timedOwnedMarkdownPreprocess = (
   return result;
 };
 
+/**
+ * Reveal settings for an assistant text part. The last message keeps the
+ * typewriter reveal and the deferred markdown render. A message that is no
+ * longer last (a tool call or a newer reply was added below it) renders its
+ * text in full in the same commit: otherwise the reveal fills the bubble one
+ * or more frames after the new message below has painted, and that message
+ * moves down (then up again when the view follows the bottom). Seen as the
+ * approval card's buttons moving 26 px after the card first appeared.
+ */
+export const markdownRevealProps = (isLast: boolean): { smooth: boolean; defer: boolean } =>
+  isLast ? { smooth: true, defer: true } : { smooth: false, defer: false };
+
 const MarkdownTextImpl = () => {
+  // Outside a message (file preview, tests) there is no message scope: keep the defaults.
+  const isLast = useAuiState((state) => {
+    try { return state.message.isLast !== false; } catch { return true; }
+  });
+  const reveal = markdownRevealProps(isLast);
   // LaTeX 数学(Plan 34,opt-in via assistantUIServer(latex=TRUE))。默认关。
   const { latex, recordOwnedMarkdownPreprocess } = useShinyConfig();
   const remarkPlugins = useMemo(
@@ -74,7 +94,8 @@ const MarkdownTextImpl = () => {
         diff: { SyntaxHighlighter: DiffCodeBlock },
         patch: { SyntaxHighlighter: DiffCodeBlock },
       }}
-      defer
+      smooth={reveal.smooth}
+      defer={reveal.defer}
     />
   );
 };
@@ -323,15 +344,54 @@ const defaultComponents = memoizeMarkdownComponents({
   ),
   code: function Code({ className, children, ...props }) {
     const isCodeBlock = useIsMarkdownCodeBlock();
-    const { onOpenFile, fileReferences } = useShinyConfig();
+    const { onOpenFile, fileReferences, dirReferences, onShowProjectDir, onRevealFile } = useShinyConfig();
     const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
     const text = typeof children === "string"
       ? children
       : Array.isArray(children) ? children.filter((c) => typeof c === "string").join("") : "";
-    const fileRef = !isCodeBlock ? parseFileRef(text) : null;
-    const confirmedPath = useResolvedFileReference(onOpenFile ? fileReferences : undefined, fileRef?.path);
+    const namedFile = !isCodeBlock ? parseFileRef(text) : null;
+    // 0.5.8.9046: inline code only; R decides whether the candidate is a folder or a file.
+    const dirRef = !isCodeBlock && !namedFile && dirReferences ? parseDirRef(text) : null;
+    const references = onOpenFile ? fileReferences : undefined;
+    const confirmedPath = useResolvedFileReference(references, namedFile?.path ?? dirRef?.path);
+    const confirmedDir = useResolvedDirReference(dirRef ? references : undefined, dirRef?.path);
+    // An extensionless absolute path R found to be a file (`~/bin/run`) opens like any file.
+    const fileRef = namedFile ?? (dirRef && confirmedPath ? { path: dirRef.path, line: undefined } : null);
+    const dirAction = dirRef ? dirReferenceAction(confirmedDir, { projectTab: !!onShowProjectDir, filesPane: !!onRevealFile }) : null;
+    if (dirRef && confirmedDir && dirAction) {
+      return <InlineDirRef path={dirRef.path} dir={confirmedDir} action={dirAction} className={className}>{children}</InlineDirRef>;
+    }
     if (fileRef && confirmedPath && onOpenFile) {
+      // 0.5.8.9020: the wrapper adds the preview eye, the changed-this-turn dot and the hover card.
       return (
+        <InlineFileRef path={fileRef.path} resolved={confirmedPath} line={fileRef.line} render={(changed, previewImage) => (
+        previewImage ? (
+          // 0.5.8.9040: RStudio's editor refuses binary files, so an image name previews it.
+          <code
+            role="button"
+            tabIndex={0}
+            data-file-ref={fileRef.path}
+            data-file-ref-action="preview"
+            data-resolved-file={confirmedPath}
+            aria-label={`Preview ${confirmedPath}`}
+            title={`Preview ${confirmedPath}`}
+            onClick={previewImage}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                previewImage();
+              }
+            }}
+            className={cn(
+              "aui-md-inline-code aui-file-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
+              changed && "aui-file-ref-changed",
+              className,
+            )}
+            {...props}
+          >
+            {children}
+          </code>
+        ) :
         <code
           role="button"
           tabIndex={0}
@@ -354,6 +414,7 @@ const defaultComponents = memoizeMarkdownComponents({
             "aui-md-inline-code aui-file-ref bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2",
             opening && "inline-flex items-center gap-1",
             failed && "text-destructive",
+            changed && "aui-file-ref-changed",
             className,
           )}
           {...props}
@@ -362,15 +423,17 @@ const defaultComponents = memoizeMarkdownComponents({
             <><LoaderCircleIcon aria-hidden="true" className="size-3 animate-spin" /><span>Opening…</span></>
           ) : children}
         </code>
+        )} />
       );
     }
     return (
       <code
         data-file-ref-candidate={fileRef?.path}
+        data-dir-ref-candidate={dirRef && !fileRef ? dirRef.path : undefined}
         className={cn(
           !isCodeBlock &&
             "aui-md-inline-code rounded-md px-1.5 py-0.5 font-mono text-[0.85em]",
-          !isCodeBlock && (fileRef ? "bg-muted text-foreground" : "bg-blue-500/10 text-blue-700 dark:text-blue-300"),
+          !isCodeBlock && (fileRef || dirRef ? "bg-muted text-foreground" : "bg-blue-500/10 text-blue-700 dark:text-blue-300"),
           className,
         )}
         {...props}

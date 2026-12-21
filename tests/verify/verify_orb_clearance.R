@@ -9,6 +9,10 @@
 # one finished turn: the orb is visible inside the widget, its rect does not intersect any visible
 # control of the composer footer (composer, toolbar, send, meta footer) nor the footer box itself,
 # and the scroll-to-bottom button when it is visible. 0 console errors / exceptions / window errors.
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 
 repo <- normalizePath(".", mustWork = TRUE)

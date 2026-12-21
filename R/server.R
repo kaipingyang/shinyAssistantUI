@@ -209,6 +209,52 @@
 #'   Defaults to checking explicit paths or paths relative to `working_dir` when
 #'   `on_open_file` is supplied. The Claude addin also uses its warm workspace index.
 #'   It must not read file contents or build a recursive index.
+#'   Folder candidates in inline code (ending in `/`, or absolute / `~/` without an
+#'   extension) go through the same resolver; a folder result is sent with
+#'   `kind = "dir"` (and its project-relative path when inside the project) only
+#'   when `on_reveal_file` or the Project tab can show it. The default also
+#'   confirms folders by stat (relative ones inside `working_dir`, never
+#'   credential folders such as `.ssh`).
+#' @param file_preview_reader Optional `function(path, thread_id = NULL, project = NULL, cursor = NULL)`
+#'   returning a list describing a file for the inspector's Files tab (`ok`, `kind`
+#'   (`"text"`, `"image"`, `"binary"`, `"too_large"`), `content`, `lines`,
+#'   `truncated`, `dataUri`, or `error`; optionally `render` (`"html"`,
+#'   `"markdown"`, `"csv"`), `large` (over the render limit: shown as source) and,
+#'   for CSV, `table` (`columns`, `rows`, `shown`, `totalRows`, `nextCursor`)). A
+#'   reader that declares `cursor` also returns later CSV pages: called with the
+#'   `nextCursor` of an earlier reply, it returns `kind = "page"` and `table`
+#'   (`rows`, `shown`, `cursor`, `nextCursor`). When supplied,
+#'   tool cards show a preview button next to confirmed file paths. The Claude
+#'   addin reads project files only. When the reader returns `ok = TRUE` with a
+#'   `resolvedPath` that is a readable regular file (not one that commonly holds
+#'   credentials), the reply also carries `downloadUrl`: a link, valid only in
+#'   this Shiny session, that streams the file from disk (the Files tab's
+#'   Download button).
+#' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
+#'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
+#'   inspector's Project tab. `op = "list"` returns one directory level of the
+#'   project (`ok`, `root`, `entries` (each `name`, `path`, `type`, and flags such as
+#'   `sensitive`), `total`, `nextCursor`, `hiddenCount`); `op = "search"` returns
+#'   files whose names match `query` (`entries`, `incomplete`, `truncated`). Used
+#'   only together with `file_preview_reader` (the tab previews files through the
+#'   Files tab). The Claude and Kiro addins list folders inside the project only.
+#' @param turn_files_checker Optional `function(since, exclude = character(),
+#'   thread_id = NULL, project = NULL, on_done)` that finds files commands changed
+#'   in a turn. It must not block: it calls `on_done(result)` once, later, with
+#'   `ok`, `status` (`"ok"`, `"timeout"`, `"not_git"`, `"error"`), `files` (each
+#'   `path` relative to the project, `added`, `removed`, `created`, `binary`) and
+#'   `elapsedMs`, and returns a function that cancels the check. The page asks once
+#'   when a turn that used Bash ends (and again on "Check now"). The Claude addin
+#'   runs `git status` in a child process with a 10 s budget and one retry. When the
+#'   checker also declares `candidates` it receives the paths the turn named (at most
+#'   200); when it declares `on_partial` it may call that before `on_done` with
+#'   `partial = TRUE` and the files found so far (the page shows them while it waits).
+#' @param on_reveal_file Optional `function(path, thread_id = NULL, project = NULL)`
+#'   called when the user asks to show a file in the IDE's file browser (the Files
+#'   preview offers it for images, which an editor cannot open). The Claude addin
+#'   navigates RStudio's Files pane to the file's folder. It also receives inline
+#'   folder references outside the project (the addin shows that folder). Return
+#'   `FALSE` to report failure.
 #' @param on_run_in_console Optional `function(code)` called when the user clicks
 #'   "Run in Console" on an R code block. The Claude addin wires this to
 #'   `rstudioapi::sendToConsole(code, execute = TRUE)` so the code runs in the user's
@@ -221,7 +267,11 @@
 #' @param on_delete_session Optional `function(session_id)` called when the user
 #'   confirms deleting a session. This is destructive: the Claude addin wires it to
 #'   `ClaudeAgentSDK::delete_session()`, permanently removing the transcript from
-#'   disk. The UI requires an explicit confirmation before invoking it.
+#'   disk. The UI requires an explicit confirmation before invoking it. A
+#'   callback with an `on_done` argument may finish later: call `on_done(TRUE)`
+#'   or `on_done(FALSE)` once; the conversation leaves the sidebar after that
+#'   (it shows "Deleting…" meanwhile). Without `on_done`, a `FALSE` return value
+#'   reports a failure.
 #' @param theme Optional named list of theme tokens to recolor the widget, e.g.#'   from [assistant_theme()]. Colors may be hex/named/`rgb()` strings and are
 #'   converted to assistant-ui's HSL-component format. Applied as scoped CSS
 #'   variables on this widget only (multiple widgets can have different themes).
@@ -315,7 +365,10 @@
 #' @param allow_warmup Logical (default `TRUE`); allow per-thread cold-start
 #'   warmup of the handler. Warmups are deduplicated, limited to one at a time,
 #'   deferred while any foreground run is active or queued, and cancelled when
-#'   the Shiny session ends. The backend connect itself may still be synchronous.
+#'   the Shiny session ends. A `warmup` may return a promise (with an optional
+#'   `cancel` attribute); the next warmup starts after it settles, and opening
+#'   another conversation or ending the session calls `cancel`.
+#'   [make_claude_handler()] connects asynchronously.
 #' @param max_concurrent_runs Positive integer global limit for runs in different
 #'   threads (default `1`, clamped to `8`). The requested limit is honored only
 #'   when `handler` explicitly declares
@@ -407,7 +460,11 @@ assistantUIServer <- function(id, handler,
                               max_concurrent_runs = 1L,
                               diagnostics       = NULL,
                               file_reference_resolver = NULL,
-                              keep_runs_on_disconnect = FALSE) {
+                              keep_runs_on_disconnect = FALSE,
+                              file_preview_reader = NULL,
+                              project_tree_reader = NULL,
+                              turn_files_checker = NULL,
+                              on_reveal_file = NULL) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -430,9 +487,28 @@ assistantUIServer <- function(id, handler,
   force(on_rename)
   force(on_open_file)
   force(file_reference_resolver)
+  force(file_preview_reader)
+  if (!is.null(file_preview_reader) && !is.function(file_preview_reader)) {
+    stop("`file_preview_reader` must be a function or NULL.", call. = FALSE)
+  }
+  force(project_tree_reader)
+  if (!is.null(project_tree_reader) && !is.function(project_tree_reader)) {
+    stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
+  }
+  force(turn_files_checker)
+  force(on_reveal_file)
+  if (!is.null(on_reveal_file) && !is.function(on_reveal_file)) {
+    stop("`on_reveal_file` must be a function or NULL.", call. = FALSE)
+  }
+  if (!is.null(turn_files_checker) && !is.function(turn_files_checker)) {
+    stop("`turn_files_checker` must be a function or NULL.", call. = FALSE)
+  }
   if (!is.null(file_reference_resolver) && !is.function(file_reference_resolver)) {
     stop("`file_reference_resolver` must be a function or NULL.", call. = FALSE)
   }
+  # 0.5.8.9046: inline folder references need somewhere to show the folder.
+  dir_references <- is.function(on_open_file) && (is.function(on_reveal_file) ||
+    (is.function(project_tree_reader) && is.function(file_preview_reader)))
   force(on_archive_session)
   force(on_delete_session); force(workspace_mode)
   # 若 handler 暴露了内置动作分发器(如 make_claude_handler 的 ClaudeSDKClient 控制操作)
@@ -489,6 +565,9 @@ assistantUIServer <- function(id, handler,
   handler_adopt_pending_approval <- attr(handler, "adopt_pending_approval")
   handler_cancel_kept_turn <- attr(handler, "cancel_kept_turn")
   handler_thread_running <- attr(handler, "thread_running")
+  handler_thread_background_turn <- attr(handler, "thread_background_turn")
+  # LOCAL-018: background shell output tails, read on request.
+  handler_task_output <- attr(handler, "task_output")
 
   diagnostics_service <- attr(handler, "diagnostics_service")
   if (!is.list(diagnostics_service) ||
@@ -707,7 +786,25 @@ assistantUIServer <- function(id, handler,
     config$file_open <- TRUE
     config$file_open_protocol <- 1L
     config$file_reference_protocol <- 1L
+    # 0.5.8.9046: folder references, when the Files pane or the Project tab can show them.
+    if (dir_references) config$dir_reference <- TRUE
   }
+  # 0.5.8.9041: images in the Files preview offer "Show in Files pane" instead of an editor.
+  if (is.function(on_reveal_file)) config$file_reveal <- TRUE
+  # 0.5.8.9003: the Files tab of the inspector reads file content through this reader.
+  if (is.function(file_preview_reader)) config$file_preview_protocol <- .file_preview_config(file_preview_reader)
+  # 0.5.8.9050: the eye on a folder reference lists the folder in the Files tab
+  # (op = "list" on the file-preview channel, `.dir_list_read()`).
+  dir_listing <- isTRUE(config$dir_reference) && is.function(file_preview_reader)
+  if (dir_listing) config$dir_list_protocol <- 1L
+  # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
+  config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
+  # 0.5.8.9042: the page waits for `<id>:delete-session-result` before removing
+  # a deleted conversation (the delete may take seconds off the main loop).
+  if (is.function(on_delete_session)) config$delete_session_protocol <- 1L
+  # 0.5.8.9020: files changed by commands (Bash) in a turn, checked with git once.
+  config$turn_files_protocol <- .turn_files_config(turn_files_checker)
+  if (is.function(handler_task_output)) config$task_output_protocol <- 1L
   if (diagnostics_active) {
     config$diagnostics <- list(
       version = 2L,
@@ -1155,14 +1252,22 @@ assistantUIServer <- function(id, handler,
         )
       },
       # #1 成本/用量:ResultMessage 的 total_cost_usd / tokens / turns / duration。
+      # 0.5.8.9021: optional input / cache-read / cache-write split of `tokens`
+      # (inputTokens, cacheReadTokens, cacheWriteTokens; omitted when unknown).
       on_usage = function(cost_usd = NULL, tokens = NULL, context_tokens = NULL, turns = NULL,
-                          duration_ms = NULL, model = NULL, context_window = NULL) {
-        session$sendCustomMessage(paste0(input_id, ":usage"),
-                                  list(costUsd = cost_usd, tokens = tokens,
-                                       contextTokens = context_tokens, turns = turns,
-                                       durationMs = duration_ms, model = model,
-                                       contextWindow = context_window,
-                                       threadId = thread_id))
+                          duration_ms = NULL, model = NULL, context_window = NULL,
+                          input_tokens = NULL, cache_read_tokens = NULL,
+                          cache_write_tokens = NULL) {
+        payload <- list(costUsd = cost_usd, tokens = tokens,
+                        contextTokens = context_tokens, turns = turns,
+                        durationMs = duration_ms, model = model,
+                        contextWindow = context_window,
+                        threadId = thread_id)
+        split <- list(inputTokens = input_tokens, cacheReadTokens = cache_read_tokens,
+                      cacheWriteTokens = cache_write_tokens)
+        split <- Filter(Negate(is.null), split)
+        if (length(split)) payload <- c(payload, split)
+        session$sendCustomMessage(paste0(input_id, ":usage"), payload)
       },
       # #2 子agent/Task 进度:kind = "started" | "progress" | "notification"。
       on_task = function(task_id, kind, description = NULL, status = NULL,
@@ -1186,10 +1291,13 @@ assistantUIServer <- function(id, handler,
                                   list(status = status, text = text, threadId = thread_id))
       },
       # #5 命令自动发现:get_server_info() 拉到的 CLI slash 命令 + output styles。
-      on_commands = function(commands = list(), output_styles = list()) {
-        session$sendCustomMessage(paste0(input_id, ":server-commands"),
-                                  list(commands = commands, outputStyles = output_styles,
-                                       threadId = thread_id))
+      # 0.5.8.9019: `models` (optional) = the CLI's model list as picker options
+      # (value/label/description); omitted when the backend has none to offer.
+      on_commands = function(commands = list(), output_styles = list(), models = NULL) {
+        payload <- list(commands = commands, outputStyles = output_styles,
+                        threadId = thread_id)
+        if (length(models)) payload$models <- models
+        session$sendCustomMessage(paste0(input_id, ":server-commands"), payload)
       },
       # 每线程冷启动指示:client 首次连接(spawn CLI 子进程)期间 active=TRUE。
       on_warming = function(active, resuming = FALSE) {
@@ -1377,14 +1485,35 @@ assistantUIServer <- function(id, handler,
         thread_id = msg$threadId,
         project = msg$project
       )
-      items <- tryCatch(
+      search <- function() tryCatch(
         .call_compatible_callback(workspace_search_provider, args),
         error = function(e) list()
       )
-      session$sendCustomMessage(
-        paste0(input_id, ":workspace-results"),
-        list(requestId = msg$requestId, threadId = msg$threadId, items = items %||% list())
-      )
+      # 0.5.8.9042: results marked `indexing` (the file index is still being
+      # built off the main loop) are sent at once and again, for the same
+      # request, when the provider's `when_ready` callback fires.
+      send_results <- function(items) {
+        indexing <- isTRUE(attr(items, "indexing"))
+        when_ready <- attr(items, "when_ready")
+        items <- items %||% list()
+        attributes(items) <- NULL
+        payload <- list(requestId = msg$requestId, threadId = msg$threadId,
+                        items = items %||% list())
+        if (indexing) payload$indexing <- TRUE
+        tryCatch(session$sendCustomMessage(paste0(input_id, ":workspace-results"), payload),
+                 error = function(e) NULL)
+        if (indexing && is.function(when_ready)) {
+          tryCatch(when_ready(function() {
+            if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+            again <- search()
+            # Ask once more at most: a list still building is shown as it is.
+            if (isTRUE(attr(again, "indexing"))) attr(again, "when_ready") <- NULL
+            send_results(again)
+          }), error = function(e) NULL)
+        }
+        invisible(NULL)
+      }
+      send_results(search())
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
@@ -1500,6 +1629,32 @@ assistantUIServer <- function(id, handler,
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
+  # 0.5.8.9041: "Show in Files pane" (images): `<id>_reveal_file` -> on_reveal_file.
+  if (is.function(on_reveal_file)) {
+    shiny::observeEvent(session$input[[paste0(input_id, "_reveal_file")]], {
+      msg <- session$input[[paste0(input_id, "_reveal_file")]]
+      ok_string <- function(value) {
+        is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+          nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
+      }
+      if (!is.list(msg) || !ok_string(msg$path) ||
+          (!is.null(msg$threadId) && !ok_string(msg$threadId)) ||
+          (!is.null(msg$project) && !ok_string(msg$project))) {
+        warning("Invalid reveal-file request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        .call_compatible_callback(on_reveal_file, list(
+          path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir)),
+        error = function(e) FALSE)
+      if (identical(result, FALSE) && !session_finalized) {
+        shiny::showNotification(paste0("Unable to show ", basename(msg$path), " in the Files pane."),
+                                type = "warning", session = session)
+      }
+      invisible(NULL)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+
   # 点击文件引用 → on_open_file 回调（addin 用 rstudioapi::navigateToFile 在编辑器打开）。
   file_reference_queue <- NULL
   if (is.function(on_open_file)) {
@@ -1548,7 +1703,7 @@ assistantUIServer <- function(id, handler,
     resolve_file_reference <- file_reference_resolver
     if (is.null(resolve_file_reference)) {
       resolve_file_reference <- function(path, project = NULL) {
-        .addin_resolve_file_path(path, project %||% working_dir %||% getwd())
+        .addin_resolve_reference(path, project %||% working_dir %||% getwd())
       }
     }
     valid_reference_string <- function(value) {
@@ -1563,6 +1718,16 @@ assistantUIServer <- function(id, handler,
         ))
         if (!is.null(resolved) && !valid_reference_string(resolved)) {
           stop("Invalid file-reference resolver result.", call. = FALSE)
+        }
+        # 0.5.8.9046: a folder candidate confirmed as a folder carries kind = "dir" and,
+        # inside the project, its project-relative path (the page opens the Project tab).
+        if (!is.null(resolved) && .addin_dir_ref_shape(path) && isTRUE(dir.exists(resolved))) {
+          if (!dir_references) return(NULL)
+          if (.file_preview_sensitive(paste0(sub("/+$", "", resolved), "/"))) return(NULL)
+          entry <- list(resolvedPath = resolved, kind = "dir")
+          rel <- .dir_reference_project_path(resolved, request$project %||% working_dir)
+          if (!is.null(rel)) entry$projectPath <- rel
+          return(entry)
         }
         resolved
       })),
@@ -1589,6 +1754,220 @@ assistantUIServer <- function(id, handler,
         return()
       }
       file_reference_queue$submit(msg)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # 0.5.8.9003 (LOCAL-016): the Files tab asks for a file's content. One reply per
+  # requestId; a reader error is sent back as `read_failed`, never swallowed.
+  file_download <- NULL
+  if (is.function(file_preview_reader)) {
+    # 0.5.8.9035: a confirmed preview also gets a session-only download link.
+    file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
+    preview_string <- function(value) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_file_preview")]], {
+      msg <- session$input[[paste0(input_id, "_file_preview")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !preview_string(msg$requestId) || !preview_string(msg$threadId) ||
+          !preview_string(msg$path) || (!is.null(msg$project) && !preview_string(msg$project))) {
+        warning("Invalid file-preview request.", call. = FALSE)
+        return()
+      }
+      # 0.5.8.9050: `op = "list"` asks for one level of a folder (`.dir_list_read()`).
+      if (identical(msg$op, "list")) {
+        result <- if (!dir_listing) list(ok = FALSE, error = "unavailable") else tryCatch(
+          .dir_list_read(msg$path, msg$project %||% working_dir),
+          error = function(e) list(ok = FALSE, error = "list_failed", detail = conditionMessage(e))
+        )
+        if (session_finalized) return()
+        session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+          list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+          result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+        ))
+        return()
+      }
+      # 0.5.8.9032: `op = "page"` asks for the CSV/TSV rows after byte offset `cursor`.
+      page <- identical(msg$op, "page")
+      if ((!is.null(msg$op) && !page) ||
+          (page && (!is.numeric(msg$cursor) || length(msg$cursor) != 1L || !is.finite(msg$cursor) ||
+                    msg$cursor < 1 || msg$cursor != floor(msg$cursor)))) {
+        warning("Invalid file-preview request.", call. = FALSE)
+        return()
+      }
+      args <- list(path = msg$path, thread_id = msg$threadId, project = msg$project %||% working_dir)
+      if (page) args$cursor <- as.numeric(msg$cursor)
+      reader_formals <- names(formals(file_preview_reader))
+      result <- if (page && !any(c("cursor", "...") %in% reader_formals)) {
+        list(ok = FALSE, error = "paging_unsupported")
+      } else tryCatch(
+        .call_compatible_callback(file_preview_reader, args),
+        error = function(e) list(ok = FALSE, error = "read_failed", detail = conditionMessage(e))
+      )
+      if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed", detail = "Invalid reader result.")
+      if (session_finalized) return()
+      result$downloadUrl <- NULL
+      if (!page && !is.null(file_download) && isTRUE(result$ok) && is.character(result$resolvedPath)) {
+        result$downloadUrl <- tryCatch(file_download$link(result$resolvedPath), error = function(e) NULL)
+      }
+      session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+        result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+      ))
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # 0.5.8.9011: the Project tab asks for one directory level ("list") or a filename
+  # filter ("search"). One reply per requestId; a lister error is sent back as
+  # `list_failed`, never swallowed.
+  if (is.function(project_tree_reader) && is.function(file_preview_reader)) {
+    tree_string <- function(value, max = 4096L, empty = FALSE) {
+      is.character(value) && length(value) == 1L && !is.na(value) && (empty || nzchar(value)) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_project_tree")]], {
+      msg <- session$input[[paste0(input_id, "_project_tree")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !tree_string(msg$requestId, 256L) || !tree_string(msg$threadId, 256L) ||
+          !(identical(msg$op, "list") || identical(msg$op, "search")) ||
+          (!is.null(msg$path) && !tree_string(msg$path, empty = TRUE)) ||
+          (!is.null(msg$query) && !tree_string(msg$query, 200L, empty = TRUE)) ||
+          (!is.null(msg$cursor) && !(is.numeric(msg$cursor) && length(msg$cursor) == 1L &&
+                                     is.finite(msg$cursor) && msg$cursor >= 0)) ||
+          (!is.null(msg$showHidden) && !(is.logical(msg$showHidden) && length(msg$showHidden) == 1L)) ||
+          (!is.null(msg$project) && !tree_string(msg$project))) {
+        warning("Invalid project-tree request.", call. = FALSE)
+        return()
+      }
+      read_tree <- function() tryCatch(
+        .call_compatible_callback(project_tree_reader, list(
+          op = msg$op, path = msg$path %||% "", cursor = msg$cursor,
+          show_hidden = isTRUE(msg$showHidden), query = msg$query,
+          thread_id = msg$threadId, project = msg$project %||% working_dir
+        )),
+        error = function(e) list(ok = FALSE, error = "list_failed", detail = conditionMessage(e))
+      )
+      reply <- function(result) {
+        if (!is.list(result)) result <- list(ok = FALSE, error = "list_failed", detail = "Invalid lister result.")
+        if (session_finalized) return(invisible(NULL))
+        attr(result, "when_ready") <- NULL
+        session$sendCustomMessage(paste0(input_id, ":project-tree"), c(
+          list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, op = msg$op),
+          result[setdiff(names(result), c("version", "requestId", "threadId", "op"))]
+        ))
+        invisible(NULL)
+      }
+      result <- read_tree()
+      # 0.5.8.9044: a filename filter that found the index still building
+      # (0.5.8.9042 builds it in a worker) answers once, when the build ends.
+      when_ready <- if (is.list(result)) attr(result, "when_ready") else NULL
+      if (is.function(when_ready)) {
+        waiting <- tryCatch(when_ready(function() {
+          if (session_finalized) return(invisible(NULL))
+          reply(read_tree())
+        }), error = function(e) FALSE)
+        if (isTRUE(waiting)) return()
+        # FALSE: the build already ended, so the index can be read now.
+        result <- read_tree()
+      }
+      reply(result)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # 0.5.8.9020: when a turn that used Bash ends (or on "Check now") the page asks
+  # which files commands changed. The checker answers later (child processes);
+  # one check per thread at a time, all cancelled when the session ends.
+  turn_files_cancels <- new.env(parent = emptyenv())
+  if (is.function(turn_files_checker)) {
+    turn_string <- function(value, max = 4096L) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_turn_files")]], {
+      msg <- session$input[[paste0(input_id, "_turn_files")]]
+      exclude <- if (is.list(msg) && !is.null(msg$exclude)) msg$exclude else list()
+      candidates <- if (is.list(msg) && !is.null(msg$candidates)) msg$candidates else list()
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !turn_string(msg$requestId, 256L) || !turn_string(msg$threadId, 256L) ||
+          !(is.numeric(msg$elapsedMs) && length(msg$elapsedMs) == 1L &&
+            is.finite(msg$elapsedMs) && msg$elapsedMs >= 0 && msg$elapsedMs <= 7 * 86400000) ||
+          !(is.list(exclude) || is.character(exclude)) || length(exclude) > 200L ||
+          !all(vapply(exclude, turn_string, logical(1))) ||
+          !(is.list(candidates) || is.character(candidates)) || length(candidates) > 200L ||
+          !all(vapply(candidates, turn_string, logical(1))) ||
+          (!is.null(msg$project) && !turn_string(msg$project))) {
+        warning("Invalid turn-files request.", call. = FALSE)
+        return()
+      }
+      thread_id <- msg$threadId
+      request_id <- msg$requestId
+      previous <- turn_files_cancels[[thread_id]]
+      if (is.function(previous)) tryCatch(previous(), error = function(e) NULL)
+      since <- as.numeric(Sys.time()) - msg$elapsedMs / 1000
+      send <- function(result) {
+        partial <- is.list(result) && isTRUE(result$partial)
+        if (!partial && exists(thread_id, envir = turn_files_cancels, inherits = FALSE) &&
+            identical(turn_files_cancels[[thread_id]], cancel)) rm(list = thread_id, envir = turn_files_cancels)
+        if (partial && !identical(turn_files_cancels[[thread_id]], cancel)) return(invisible(NULL))
+        if (session_finalized) return(invisible(NULL))
+        if (!is.list(result)) result <- list(ok = FALSE, status = "error", detail = "Invalid checker result.")
+        session$sendCustomMessage(paste0(input_id, ":turn-files"), c(
+          list(version = 1L, requestId = request_id, threadId = thread_id),
+          result[setdiff(names(result), c("version", "requestId", "threadId"))]
+        ))
+        invisible(NULL)
+      }
+      cancel <- NULL
+      # 0.5.8.9041: the turn's named paths and the partial callback go only to a
+      # checker that declares them.
+      checker_formals <- names(formals(turn_files_checker))
+      extra <- list()
+      if (any(c("candidates", "...") %in% checker_formals)) extra$candidates <- as.character(unlist(candidates))
+      if (any(c("on_partial", "...") %in% checker_formals)) extra$on_partial <- function(result) {
+        send(c(result, list(partial = TRUE)))
+      }
+      cancel <- tryCatch(
+        do.call(turn_files_checker, c(list(
+          since = since, exclude = as.character(unlist(exclude)),
+          thread_id = thread_id, project = msg$project %||% working_dir,
+          on_done = send), extra)),
+        error = function(e) {
+          send(list(ok = FALSE, status = "error", detail = conditionMessage(e)))
+          NULL
+        }
+      )
+      if (is.function(cancel)) turn_files_cancels[[thread_id]] <- cancel
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  }
+  # LOCAL-018: while a background shell row is open the page asks for the end of
+  # its output (about every 1.5 s, page-driven). The handler reads only the file
+  # the CLI named for that task; the page never sends a path.
+  if (is.function(handler_task_output)) {
+    task_output_string <- function(value, max = 256L) {
+      is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
+        nchar(value, type = "bytes") <= max && !grepl("[\r\n]", value)
+    }
+    task_output_number <- function(value) {
+      is.null(value) || (is.numeric(value) && length(value) == 1L && is.finite(value) && value >= 0)
+    }
+    shiny::observeEvent(session$input[[paste0(input_id, "_task_output")]], {
+      msg <- session$input[[paste0(input_id, "_task_output")]]
+      if (!is.list(msg) || !identical(as.integer(msg$version), 1L) ||
+          !task_output_string(msg$requestId) || !task_output_string(msg$threadId) ||
+          !task_output_string(msg$taskId, 64L) ||
+          !task_output_number(msg$knownSize) || !task_output_number(msg$knownMtime)) {
+        warning("Invalid task-output request.", call. = FALSE)
+        return()
+      }
+      result <- tryCatch(
+        handler_task_output(msg$threadId, msg$taskId, known_size = msg$knownSize,
+                            known_mtime = msg$knownMtime),
+        error = function(e) list(ok = FALSE, error = "read_failed")
+      )
+      if (!is.list(result)) result <- list(ok = FALSE, error = "read_failed")
+      if (session_finalized) return()
+      session$sendCustomMessage(paste0(input_id, ":task-output"), c(
+        list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, taskId = msg$taskId),
+        result[setdiff(names(result), c("version", "requestId", "threadId", "taskId"))]
+      ))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
   # 代码块"Run in Console" → 在用户的活 R 会话执行,并把捕获结果回传前端(喂给 Claude)。
@@ -1685,10 +2064,25 @@ assistantUIServer <- function(id, handler,
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
       assign(ev$sessionId, TRUE, envir = closed_threads)
-      tryCatch(.call_compatible_callback(on_delete_session, list(
-        session_id = ev$sessionId,
-        project = ev$project
-      )), error = function(e) NULL)
+      # 0.5.8.9042: one result per request. A callback that takes `on_done`
+      # answers later (its work runs off the main loop); others answer now
+      # (FALSE means it failed).
+      replied <- FALSE
+      reply <- function(ok) {
+        if (replied) return(invisible(NULL))
+        replied <<- TRUE
+        tryCatch(session$sendCustomMessage(
+          paste0(input_id, ":delete-session-result"),
+          list(sessionId = ev$sessionId, requestId = ev$requestId, ok = isTRUE(ok))
+        ), error = function(e) NULL)
+        invisible(NULL)
+      }
+      async <- "on_done" %in% names(formals(on_delete_session))
+      args <- list(session_id = ev$sessionId, project = ev$project)
+      if (async) args$on_done <- reply
+      result <- tryCatch(.call_compatible_callback(on_delete_session, args),
+                         error = function(e) structure(FALSE, failed = TRUE))
+      if (!async || isTRUE(attr(result, "failed"))) reply(!identical(as.vector(result), FALSE))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
@@ -1884,6 +2278,11 @@ assistantUIServer <- function(id, handler,
   warmup_closed <- FALSE
   warmup_timer <- NULL
   warmup_yield_timer <- NULL
+  # 0.5.8.9053: a handler warmup may return a promise (Claude connects the CLI
+  # with connect_async). The pump waits for it before the next warmup; its
+  # "cancel" attribute stops the connection on cancel_warmup() and teardown.
+  warmup_cancel <- NULL
+  warmup_serial <- 0L
 
   schedule_warmup_pump <- NULL
   pump_warmups <- NULL
@@ -1940,29 +2339,46 @@ assistantUIServer <- function(id, handler,
         schedule_warmup_pump(0.05)
         return(invisible(NULL))
       }
-      succeeded <- tryCatch(
-        {
-          .call_compatible_callback(.warmup_fn, list(
-            thread_id = thread_id,
-            project = project
-          ))
-          TRUE
-        },
-        interrupt = function(e) FALSE,
-        error = function(e) FALSE
+      warmup_serial <<- warmup_serial + 1L
+      serial <- warmup_serial
+      settle <- function(succeeded) {
+        # A cancelled or torn-down warmup was already settled by its canceller.
+        if (!identical(warmup_serial, serial) || !identical(warmup_current_thread, thread_id)) {
+          return(invisible(NULL))
+        }
+        warmup_cancel <<- NULL
+        tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
+        warmup_active <<- FALSE
+        warmup_current_thread <<- NULL
+        if (isTRUE(succeeded)) {
+          assign(thread_id, "warmed", envir = warmup_states)
+        } else if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
+          rm(list = thread_id, envir = warmup_states)
+        }
+        if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
+          rm(list = thread_id, envir = warmup_projects)
+        }
+        schedule_warmup_pump()
+        invisible(NULL)
+      }
+      result <- tryCatch(
+        .call_compatible_callback(.warmup_fn, list(
+          thread_id = thread_id,
+          project = project,
+          on_commands = cbs$on_commands
+        )),
+        interrupt = function(e) e,
+        error = function(e) e
       )
-      tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
-      warmup_active <<- FALSE
-      warmup_current_thread <<- NULL
-      if (isTRUE(succeeded)) {
-        assign(thread_id, "warmed", envir = warmup_states)
-      } else if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
-        rm(list = thread_id, envir = warmup_states)
-      }
-      if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
-        rm(list = thread_id, envir = warmup_projects)
-      }
-      schedule_warmup_pump()
+      if (inherits(result, "condition")) return(settle(FALSE))
+      if (!inherits(result, "promise")) return(settle(TRUE))
+      cancel <- attr(result, "cancel", exact = TRUE)
+      warmup_cancel <<- if (is.function(cancel)) cancel else function() invisible(FALSE)
+      promises::then(
+        result,
+        function(value) settle(TRUE),
+        function(error) settle(FALSE)
+      )
       invisible(NULL)
     }, 0.05)
     invisible(TRUE)
@@ -1996,11 +2412,17 @@ assistantUIServer <- function(id, handler,
       warmup_timer()
       warmup_timer <<- NULL
     }
-    if (identical(warmup_current_thread, thread_id) && is.function(warmup_yield_timer)) {
-      warmup_yield_timer()
+    if (identical(warmup_current_thread, thread_id) &&
+        (is.function(warmup_yield_timer) || is.function(warmup_cancel))) {
+      if (is.function(warmup_yield_timer)) warmup_yield_timer()
       warmup_yield_timer <<- NULL
+      cancel <- warmup_cancel
+      warmup_cancel <<- NULL
+      # The serial bump makes the promise's later settle a no-op.
+      warmup_serial <<- warmup_serial + 1L
       warmup_active <<- FALSE
       warmup_current_thread <<- NULL
+      if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
       tryCatch(make_callbacks(thread_id)$on_warming(FALSE), error = function(e) NULL)
     }
     if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
@@ -2034,6 +2456,12 @@ assistantUIServer <- function(id, handler,
         !nzchar(trimws(msg$text %||% "")) &&
         length(msg$attachments %||% list()) == 0) return()
 
+    # 0.5.8.9053: opening another conversation stops a warmup still connecting
+    # (unless a send joined it); the user left that thread.
+    if (is_initial_history && !is.null(warmup_current_thread) &&
+        !identical(warmup_current_thread, msg$threadId)) {
+      cancel_warmup(warmup_current_thread)
+    }
     if (is_history_request && !is.null(on_session_load)) {
       if (is.function(handler_attach_ui_owner)) {
         history_callbacks <- make_callbacks(msg$threadId, NULL, msg$project)
@@ -2060,14 +2488,20 @@ assistantUIServer <- function(id, handler,
       }
       kept_running <- is.function(handler_thread_running) &&
         isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))
+      # A turn the CLI started by itself (e.g. after a Monitor event) is running
+      # too: its history must not read as interrupted.
+      background_turn <- is.function(handler_thread_background_turn) &&
+        isTRUE(tryCatch(handler_thread_background_turn(msg$threadId), error = function(e) FALSE))
       if (kept_running && is_initial_history) {
         diagnostics_emit("run_state", list(phase = "reattached"), msg$threadId, NULL)
       }
       send_thread <- function(messages, cursor = NULL, has_more = FALSE,
-                              a2ui_checkpoint = NULL) {
+                              a2ui_checkpoint = NULL, error = NULL) {
         # Plan 203: the reply is still running in the background, so the last
         # tool call has not "stopped": no interrupted-turn notice.
-        if (kept_running && length(messages)) messages <- .mark_last_still_running(messages)
+        if ((kept_running || background_turn) && length(messages)) {
+          messages <- .mark_last_still_running(messages)
+        }
         messages <- prepare_lazy_history_results(messages, msg$threadId)
         if (!is_older_history && !is.null(a2ui_checkpoint)) {
           restored <- a2ui_transport$restore_authority(msg$threadId, messages, a2ui_checkpoint)
@@ -2082,6 +2516,9 @@ assistantUIServer <- function(id, handler,
           prepend = is_older_history
         )
         if (!is.null(a2ui_checkpoint)) payload$a2uiCheckpoint <- a2ui_checkpoint
+        # 0.5.8.9036: why an older page could not be read (the page shows it with Retry).
+        if (is_older_history && is.character(error) && length(error) == 1L &&
+            !is.na(error) && nzchar(error)) payload$error <- error
         session$sendCustomMessage(
           paste0(input_id, ":load-thread"),
           payload
@@ -2251,9 +2688,14 @@ assistantUIServer <- function(id, handler,
   handler_cleanup <- attr(handler, "cleanup")
   session_finalized <- FALSE
   teardown_session <- function() {
+    for (name in ls(turn_files_cancels)) {
+      cancel <- turn_files_cancels[[name]]
+      if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
+    }
     if (session_finalized) return(invisible(FALSE))
     session_finalized <<- TRUE
     diagnostics_closing <<- TRUE
+    if (!is.null(file_download)) tryCatch(file_download$close(), error = function(error) NULL)
     if (!is.null(file_reference_queue)) {
       tryCatch(file_reference_queue$close(), error = function(error) message(
         "[shinyAssistantUI] File reference cleanup failed: ", conditionMessage(error)
@@ -2276,6 +2718,12 @@ assistantUIServer <- function(id, handler,
     }
     warmup_timer <<- NULL
     warmup_yield_timer <<- NULL
+    if (is.function(warmup_cancel)) {
+      cancel <- warmup_cancel
+      warmup_cancel <<- NULL
+      warmup_serial <<- warmup_serial + 1L
+      tryCatch(cancel(), error = function(error) NULL)
+    }
     kept_threads <- character()
     if (keep_runs_on_disconnect) {
       # Plan 203: hand running replies over instead of cancelling them.
@@ -2515,7 +2963,8 @@ assistantUIServer <- function(id, handler,
                                   tool_name = NULL, summary = NULL, thread_id = NULL,
                                   run_id = NULL, task_type = NULL, parent_task_id = NULL,
                                   owned_by_subagent = NULL, subagent_type = NULL,
-                                  tasks = NULL, tool_use_id = NULL, text = NULL, ...) {
+                                  tasks = NULL, tool_use_id = NULL, text = NULL,
+                                  entries = NULL, ...) {
   payload <- list(taskId = task_id, kind = kind, description = description,
                   status = status, toolName = tool_name, summary = summary,
                   threadId = thread_id, runId = run_id)
@@ -2525,6 +2974,7 @@ assistantUIServer <- function(id, handler,
   if (!is.null(subagent_type)) payload$subagentType <- subagent_type
   if (!is.null(tool_use_id)) payload$toolUseId <- tool_use_id
   if (identical(kind, "output") && is.character(text) && length(text) == 1L) payload$text <- text
+  if (identical(kind, "log") && is.list(entries)) payload$entries <- unname(entries)
   if (identical(kind, "snapshot")) payload$tasks <- if (is.list(tasks)) unname(tasks) else list()
   payload
 }

@@ -16,14 +16,24 @@
 }
 # 把 RStudio Files 面板导航到某目录（纯前端 rstudioapi 调用，gadget 占用 console 也生效）。
 # rstudioapi 不可用/无该函数/非目录时安全无操作。抽出以便复用（切目录 + 开启同步时）与测试。
-.addin_files_pane_navigate <- function(path) {
-  if (is.null(path) || !nzchar(path)) return(invisible(FALSE))
+# 0.5.8.9050: `activate = TRUE` (an explicit "Show in Files pane") also brings the
+# Files pane to the front ("activateFiles", View > Show Files). filesPaneNavigate()
+# only changes the folder: in a real RStudio the Files tab stays behind the Viewer
+# tab that shows the addin (both sit in the same pane by default), so the click
+# looked like it did nothing. Following the working folder never activates.
+.addin_files_pane_navigate <- function(path, activate = FALSE) {
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
+      !dir.exists(path)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
+    .addin_ide_available() &&
     ("filesPaneNavigate" %in% getNamespaceExports("rstudioapi"))
   if (!ok) return(invisible(FALSE))
-  tryCatch({ rstudioapi::filesPaneNavigate(path); TRUE },
-           error = function(e) FALSE)
+  moved <- tryCatch({ .aui_timed("ide_files_pane", rstudioapi::filesPaneNavigate(path)); TRUE },
+                    error = function(e) FALSE)
+  if (moved && isTRUE(activate)) {
+    tryCatch(rstudioapi::executeCommand("activateFiles", quiet = TRUE), error = function(e) NULL)
+  }
+  moved
 }
 
 # Run an RStudio dialog (folder/file picker) from the background Job and wait for
@@ -48,6 +58,19 @@
   .addin_rstudio_dialog(select, timeout = timeout)
 }
 
+# 0.5.8.9041: "Show in Files pane" for a file (images, which the editor refuses):
+# the Files pane goes to the file's folder. rstudioapi 0.19 has no call that selects
+# a file there (filesPaneNavigate() on a file also goes to its folder).
+.addin_reveal_file <- function(path, project = NULL, workspace_index_peek = NULL,
+                               navigate = function(dir) .addin_files_pane_navigate(dir, activate = TRUE)) {
+  # 0.5.8.9046: a folder reference outside the project shows the folder itself.
+  folder <- .addin_resolve_dir_path(path, project)
+  if (!is.null(folder)) return(invisible(isTRUE(navigate(folder))))
+  resolved <- .addin_resolve_file_path(path, project, workspace_index_peek)
+  if (is.null(resolved) || !isTRUE(file_test("-f", resolved))) return(invisible(FALSE))
+  invisible(isTRUE(navigate(dirname(resolved))))
+}
+
 # 延迟一拍再导航 Files 面板：修复"selectDirectory 模态返回后紧跟 filesPaneNavigate 被吞"
 # (background job 里两个子进程 rstudioapi 调用相邻时,第二个不被主会话处理)。用 later 在
 # 下一个事件循环 tick 执行,让模态的 RPC 上下文完全退出;收藏/手输路径(无模态)也照常工作。
@@ -66,7 +89,7 @@
 .addin_send_to_console <- function(code) {
   if (is.null(code) || !nzchar(code)) return(invisible(FALSE))
   ok <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE)) &&
+    .addin_ide_available() &&
     ("sendToConsole" %in% getNamespaceExports("rstudioapi"))
   if (!ok) return(invisible(FALSE))
   tryCatch({ rstudioapi::sendToConsole(code, execute = TRUE); TRUE },
@@ -99,7 +122,7 @@
 .addin_project <- function() {
   proj <- NULL
   if (requireNamespace("rstudioapi", quietly = TRUE) &&
-      isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) {
+      .addin_ide_available()) {
     proj <- tryCatch(rstudioapi::getActiveProject(), error = function(e) NULL)
   }
   if (is.null(proj) || !nzchar(proj)) getwd() else proj
@@ -193,13 +216,24 @@
   } else {
     "failed"
   }
+  # 0.5.8.9039: a started writer that later stopped is "failed", one waiting for
+  # the retention lock is "busy"; `writerReason` says why (category).
+  scalar <- function(x) if (is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)) x else NULL
+  writer_reason <- NULL
   writer_startup <- if (!launch_enabled) {
     "off"
   } else if (identical(service_state, "started")) {
-    "started"
+    stopped <- scalar(service_snapshot$disabled_category) %||%
+      (if (isFALSE(service_snapshot$enabled)) scalar(service_snapshot$category) %||% "closed")
+    if (!is.null(stopped)) {
+      writer_reason <- stopped; "failed"
+    } else if (identical(service_snapshot$category, "busy")) {
+      writer_reason <- "busy"; "busy"
+    } else "started"
   } else if (identical(service_state, "pending")) {
     "pending"
   } else {
+    writer_reason <- scalar(service_snapshot$start_category) %||% "start_failed"
     "failed"
   }
   environment_override <- if (identical(captured_diagnostics$source, "env")) {
@@ -207,13 +241,15 @@
   } else {
     "none"
   }
-  list(
+  out <- list(
     version = 2L,
     launchEnabled = launch_enabled,
     environmentOverride = environment_override,
     launchKind = launch_kind,
     writerStartup = writer_startup
   )
+  if (!is.null(writer_reason)) out$writerReason <- writer_reason
+  out
 }
 
 .claude_chat_app <- function(project, ctx = NULL, options = NULL,
@@ -305,9 +341,17 @@
     }
   )
   diagnostics_config <- if (!is.null(diagnostics)) diagnostics else launch_values$diagnostics
+  # 0.5.8.9039: the Job's lifecycle log (next to the Viewer request file); NULL
+  # outside a Background Job.
+  lifecycle_log <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
+                       !is.na(viewer_restore_request) && nzchar(viewer_restore_request))
+    sub("\\.viewer-request$", "", viewer_restore_request) else NULL
   diagnostics_service <- if (isTRUE(diagnostics_config) ||
       (is.list(diagnostics_config) && isTRUE(diagnostics_config$enabled))) {
-    tryCatch(.new_diagnostics_service(diagnostics_config), error = function(error) NULL)
+    tryCatch(.new_diagnostics_service(
+      diagnostics_config,
+      on_event = function(event, category) .diagnostics_lifecycle_note(lifecycle_log, event, category)
+    ), error = function(error) NULL)
   } else NULL
   # Plan 201: one restorer per Job app (process), shared by all of its pages.
   # `viewer_restore_request`: the Job's request file (see .viewer_restore_request_path);
@@ -315,15 +359,25 @@
   viewer_restore <- if (is.character(viewer_restore_request) && length(viewer_restore_request) == 1L &&
                         !is.na(viewer_restore_request) && nzchar(viewer_restore_request)) {
     grace <- .viewer_restore_grace_secs()
+    # 0.5.8.9002: each ask, the page coming back and why the asks stopped go to the
+    # Job's lifecycle log (the request file sits next to it).
     .new_viewer_restore(
       reopen = function(left_at) .viewer_restore_request(viewer_restore_request, left_at = left_at),
       emit = if (!is.null(diagnostics_service)) diagnostics_service$emit else NULL,
       grace = grace,
-      allow = function() .aui_package_watch_allows_restore(package_watch)
+      allow = function() .aui_package_watch_allows_restore(package_watch),
+      retry_max = .viewer_restore_retry_max_secs(),
+      skipped = function() .viewer_restore_read_skip(viewer_restore_request),
+      # 0.5.8.9039: same heartbeat as the network watch below (0 = off).
+      heartbeat_secs = .network_heartbeat_secs(),
+      log_event = function(event, ...) .claude_bg_log_event(lifecycle_log, event, ...)
     )
   } else NULL
   # Plan 212: heartbeat + network events around a blank Viewer (Job only, like the restorer).
-  network_watch <- if (!is.null(viewer_restore)) .new_network_watch() else NULL
+  # 0.5.8.9039: storage key fixed per addin mode and user (see .network_watch_key()).
+  network_watch <- if (!is.null(viewer_restore))
+    .new_network_watch(mode = paste(backend, if (isTRUE(workspace)) "workspace" else "chat", sep = "-"))
+  else NULL
   # Plan 210: package-change events go to diagnostics too.
   if (!is.null(package_watch) && is.function(package_watch$set_emit) && !is.null(diagnostics_service))
     package_watch$set_emit(diagnostics_service$emit)
@@ -596,7 +650,7 @@
 
     # 工作目录选择器：RStudio 有原生目录弹窗；apply_working_dir 由下方定义（惰性引用 ctrl/push_sessions）。
     native_picker <- requireNamespace("rstudioapi", quietly = TRUE) &&
-      isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+      .addin_ide_available()
     on_pick_wd <- function() {
       if (!native_picker) return(invisible(NULL))
       d <- .addin_select_directory(path = cur_dir())
@@ -834,9 +888,13 @@
         network = if (!is.null(network_binding)) network_binding$stats else NULL
       )
     }
+    # 0.5.8.9048: idle CLI reclaim keeps the conversation this page shows.
+    if (is_claude) tryCatch(.bind_cli_viewing(handler, session, "chat_input"), error = function(e) NULL)
     # Plan 194: after a lost connection (long idle, laptop sleep) the page reloads
     # itself once the user is back and the app still answers.
     ui_addons$connectionRecovery <- list(version = 1L)
+    # Plan 214: optional desktop notifications (browser-local preference, off by default).
+    ui_addons$desktopNotify <- list(version = 1L)
     # LOCAL-011: the version line in Settings and the Quit confirmation.
     ui_addons$addinVersion <- .aui_addin_version_addon(version_info)
     if (!is.null(settings_binding)) {
@@ -997,18 +1055,65 @@
           .addin_open_file(path, line, target, peek, focus = focus)
         }
       } else NULL,
+      # 0.5.8.9041: images: show the file's folder in RStudio's Files pane
+      # (rstudioapi has no call that selects a file there).
+      on_reveal_file = if (native_picker) {
+        function(path, thread_id = NULL, project = NULL) {
+          target <- project_for(thread_id, project)
+          peek <- if (isTRUE(workspace)) {
+            function() workspace_index_peek(target)
+          } else workspace_index_peek
+          .addin_reveal_file(path, target, peek)
+        }
+      } else NULL,
       file_reference_resolver = if (native_picker) {
         function(path, thread_id = NULL, project = NULL) {
           target <- project_for(thread_id, project)
           peek <- if (isTRUE(workspace)) {
             function() workspace_index_peek(target)
           } else workspace_index_peek
-          .addin_resolve_file_path(path, target, peek)
+          .addin_resolve_reference(path, target, peek)
         }
       } else NULL,
-      on_run_in_console = if (requireNamespace("rstudioapi", quietly = TRUE) &&
-                              isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE),
-                                              error = function(e) FALSE))) {
+      # 0.5.8.9003 (LOCAL-016): the inspector's Files tab reads project files only.
+      file_preview_reader = function(path, thread_id = NULL, project = NULL, cursor = NULL) {
+        target <- project_for(thread_id, project)
+        peek <- if (isTRUE(workspace)) {
+          function() workspace_index_peek(target)
+        } else workspace_index_peek
+        .file_preview_read(path, target, resolve = function(path, project) {
+          .addin_resolve_file_path(path, project, peek)
+        }, cursor = cursor)
+      },
+      # 0.5.8.9011: the inspector's Project tab lists the conversation's project
+      # folder one level at a time; its filter reuses the `@` mention index.
+      project_tree_reader = function(op, path = "", cursor = NULL, show_hidden = FALSE,
+                                     query = NULL, thread_id = NULL, project = NULL) {
+        target <- project_for(thread_id, project)
+        if (identical(op, "search")) {
+          if (isTRUE(workspace)) {
+            searcher <- searcher_for(target)
+            search <- if (is.null(searcher)) NULL else function(...) searcher(...)
+            peek <- function() workspace_index_peek(target)
+          } else {
+            search <- function(...) workspace_search(...)
+            peek <- workspace_index_peek
+          }
+          return(.project_tree_search(target, query %||% "", search, peek, show_hidden = show_hidden))
+        }
+        .project_tree_list(target, path, cursor = cursor, show_hidden = show_hidden)
+      },
+      # 0.5.8.9020: files commands (Bash) changed in a turn, from git in child processes.
+      # 0.5.8.9041: plus the paths the turn named, found by mtime when git does not list them.
+      turn_files_checker = function(since, exclude = character(), thread_id = NULL,
+                                    project = NULL, on_done, candidates = character(),
+                                    on_partial = NULL) {
+        .turn_files_check(project_for(thread_id, project), since = since,
+                          exclude = exclude, on_done = on_done, candidates = candidates,
+                          on_partial = on_partial)
+      },
+      on_run_in_console =if (requireNamespace("rstudioapi", quietly = TRUE) &&
+                              .addin_ide_available()) {
         if (!is.null(console_url))
           function(code) .addin_run_r_remote(console_url, code)          # 主会话 .GlobalEnv + 捕获回传
         else
@@ -1039,24 +1144,30 @@
         }
       },
       on_delete_session = if (adapter_supports(adapter, "delete_session")) {
-        function(session_id, project = NULL) {
+        function(session_id, project = NULL, on_done = NULL) {
         # 删前断开该 session 的 client（避免 CLI 写回）；真删失败不再静默——重推让它重现。
         # Plan 208: a local thread id deletes the session it maps to.
         target <- if (is_claude) .claude_resolve_session_id(session_map_path, session_id) else session_id
         # A local chat that never reached a session has nothing to delete on disk.
         if (is_claude && identical(target, session_id) && isTRUE(startsWith(as.character(session_id)[1], "t_"))) return(invisible(FALSE))
-        adapter$delete_session(
+        args <- list(
           target, project = project_for(session_id, project),
           on_reappear = function() tryCatch(push_sessions(), error = function(e) NULL),
           diagnostics_service = diagnostics_service
         )
+        # 0.5.8.9042: an adapter that takes `on_done` reports through it (the
+        # delete does not block the main loop); others answer synchronously.
+        if (is.function(on_done) && "on_done" %in% names(formals(adapter$delete_session))) {
+          return(do.call(adapter$delete_session, c(args, list(on_done = on_done))))
+        }
+        ok <- do.call(adapter$delete_session, args)
+        if (is.function(on_done)) on_done(!identical(ok, FALSE))
+        ok
         }
       },
-      ide_context_provider = function(thread_id = NULL, project = NULL) {
-        # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
-        .addin_save_dirty_docs()
-        .addin_editor_context(project_for(thread_id, project))
-      },
+      # 提交前保存活动文档（有路径的；untitled 跳过）→ Claude 编辑基于最新、且不丢未保存改动。
+      # 0.5.8.9056: one bounded IDE round trip per send (R/addin-ide-ipc.R).
+      ide_context_provider = .addin_ide_context_provider(project_for),
       workspace_search_provider = workspace_search,
       warming_label    = if (is_claude) "Starting Claude Code\u2026" else "Starting Kiro\u2026",
       prewarm          = prewarm,
@@ -1073,15 +1184,24 @@
 
     # 统一的会话推送：带 archived 标记（服务端权威）。闭包惰性引用 ctrl（用户点击时
     # 才运行，ctrl 已赋值）。按当前工作目录 cur_dir() 分桶。
-    push_sessions <- function() {
-      payload <- if (isTRUE(workspace)) {
-        snapshot <- .workspace_session_snapshot(
+    collect_sessions <- function() {
+      if (isTRUE(workspace)) {
+        .workspace_session_snapshot(
           workspace_router$projects(),
           archived_path = archived_path,
           list_sessions = function(directory, limit = NULL, archived_ids = character()) {
             .addin_adapter_list_sessions(adapter, directory, archived_ids)
           }
         )
+      } else {
+        .addin_adapter_list_sessions(
+          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
+        )
+      }
+    }
+    send_collected <- function(collected) {
+      payload <- if (isTRUE(workspace)) {
+        snapshot <- collected
         if (!isTRUE(workspace_router$order_initialized())) {
           workspace_router$reorder(.workspace_project_activity_order(
             workspace_router$projects(),
@@ -1099,10 +1219,7 @@
         }
         list(sessions = snapshot, projectOrder = as.list(project_order))
       } else {
-        sessions <- .addin_adapter_list_sessions(
-          adapter, cur_dir(), .read_archived_ids(archived_path, cur_dir())
-        )
-        list(sessions = sessions)
+        list(sessions = collected)
       }
       # Plan 208: list the local thread ids of each session so a chat created in
       # this page and its catalog entry show as one row.
@@ -1114,6 +1231,30 @@
         )
       }
       ctrl$send_sessions(payload)
+    }
+    # 0.5.8.9042: the scan runs in budgeted steps (`.session_list_budgeted()`,
+    # 0.25 s each); a step that ran out of time or waits for `git worktree list`
+    # schedules the next one (woken by the git child, or on the next loop turn)
+    # and only a complete scan is sent. Until then the sidebar keeps what it
+    # showed (the skeleton on first open). A push asked for while a scan is
+    # pending is served by that scan. Sending partial catalogs would drop rows
+    # and the Viewer restore target, which is matched on the first catalog.
+    push_state <- new.env(parent = emptyenv())
+    push_state$scheduled <- FALSE
+    push_sessions <- function() {
+      if (isTRUE(push_state$scheduled)) return(invisible(NULL))
+      step <- .session_list_budgeted(collect_sessions)
+      if (isTRUE(step$complete)) {
+        send_collected(step$value)
+        return(invisible(NULL))
+      }
+      push_state$scheduled <- TRUE
+      .session_list_schedule(step$waits, function() {
+        push_state$scheduled <- FALSE
+        if (isTRUE(tryCatch(session$isClosed(), error = function(e) FALSE))) return(invisible(NULL))
+        tryCatch(push_sessions(), error = function(e) NULL)
+      })
+      invisible(NULL)
     }
 
     # Session discovery can traverse several projects on shared storage. Running
@@ -1238,33 +1379,48 @@
 # 再真删磁盘 transcript。删除失败**不静默**：warning + on_reappear（重推列表，让该会话重新出现，
 # 诚实反馈而非假装删了）。成功才清归档/映射。返回 TRUE/FALSE。
 # `handler` may be the backend adapter (addin shell) or a bare Claude handler.
+# 0.5.8.9042: with `on_done`, the tool_use ids are collected without blocking the
+# main loop (`.session_tool_use_ids_async()`; a large transcript without a usable
+# sidecar is read in a worker), the transcript is deleted afterwards and
+# `on_done(ok)` is called once from the later loop; the call returns NA at once.
 .claude_delete_session <- function(session_id, project, handler,
                                    archived_path, session_map_path,
                                    on_reappear = function() invisible(NULL),
-                                   diagnostics_service = NULL) {
+                                   diagnostics_service = NULL,
+                                   on_done = NULL) {
   .addin_adapter_call(.addin_as_adapter(handler), "release", session_id,
                       diagnostics_service = diagnostics_service)
-  # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
-  tool_ids <- tryCatch(
-    .session_tool_use_ids(session_id, directory = project),
-    error = function(e) character(0)
-  )
-  ok <- tryCatch({ .delete_claude_session(session_id, directory = project); TRUE },
-                 error = function(e) {
-                   warning("[CLAUDE] delete_session failed: ", conditionMessage(e), call. = FALSE)
-                   FALSE
-                 })
-  if (isTRUE(ok)) {
-    .toggle_archived_id(archived_path, project, session_id, FALSE)
-    tryCatch(.remove_claude_session_map(session_map_path, session_id), error = function(e) NULL)
-    tryCatch(.prune_tool_decisions(.claude_decisions_path(session_map_path), tool_ids),
-             error = function(e) NULL)
-    tryCatch(.prune_tool_metadata(.claude_tool_metadata_path(session_map_path), tool_ids),
-             error = function(e) NULL)
-  } else {
-    tryCatch(on_reappear(), error = function(e) NULL)
+  finish <- function(tool_ids) {
+    ok <- tryCatch({ .delete_claude_session(session_id, directory = project); TRUE },
+                   error = function(e) {
+                     warning("[CLAUDE] delete_session failed: ", conditionMessage(e), call. = FALSE)
+                     FALSE
+                   })
+    if (isTRUE(ok)) {
+      .toggle_archived_id(archived_path, project, session_id, FALSE)
+      tryCatch(.remove_claude_session_map(session_map_path, session_id), error = function(e) NULL)
+      tryCatch(.prune_tool_decisions(.claude_decisions_path(session_map_path), tool_ids),
+               error = function(e) NULL)
+      tryCatch(.prune_tool_metadata(.claude_tool_metadata_path(session_map_path), tool_ids),
+               error = function(e) NULL)
+    } else {
+      tryCatch(on_reappear(), error = function(e) NULL)
+    }
+    ok
   }
-  invisible(ok)
+  if (!is.function(on_done)) {
+    # 删前抓该 session 的 tool_use id（transcript 还在）；Workspace 必须在对应项目目录查找。
+    tool_ids <- tryCatch(
+      .session_tool_use_ids(session_id, directory = project),
+      error = function(e) character(0)
+    )
+    return(invisible(finish(tool_ids)))
+  }
+  .session_tool_use_ids_async(session_id, directory = project, on_done = function(tool_ids) {
+    ok <- tryCatch(finish(tool_ids), error = function(e) FALSE)
+    tryCatch(on_done(isTRUE(ok)), error = function(e) NULL)
+  })
+  invisible(NA)
 }
 
 # ── 工作目录收藏夹（persistent，跨会话）：字符向量，最近保存在前、去重。─────────────
@@ -1330,12 +1486,12 @@
 # 把本轮编辑推进 RStudio Markers 面板（可点击跳转）。非 RStudio/空则 no-op。
 .addin_show_edit_markers <- function(edits, project) {
   if (!requireNamespace("rstudioapi", quietly = TRUE) ||
-      !isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))) return(invisible(NULL))
+      !.addin_ide_available()) return(invisible(NULL))
   markers <- .addin_edit_markers(edits, project)
   if (!length(markers)) return(invisible(NULL))
   tryCatch(
-    rstudioapi::sourceMarkers(name = "Claude edits", markers = markers,
-                              basePath = project, autoSelect = "none"),
+    .aui_timed("ide_markers", rstudioapi::sourceMarkers(name = "Claude edits", markers = markers,
+                                                         basePath = project, autoSelect = "none")),
     error = function(e) NULL
   )
   invisible(NULL)
@@ -1486,7 +1642,11 @@
 .claude_bg_log_event <- function(path, event, mode = NULL, generation = NULL,
                                  nonce = NULL, port = NULL, condition = NULL,
                                  duration_ms = NULL, summary = NULL,
-                                 reason = NULL, exit_code = NULL, signal = NULL) {
+                                 reason = NULL, exit_code = NULL, signal = NULL,
+                                 attempt = NULL, next_secs = NULL,
+                                 open_sessions = NULL, category = NULL,
+                                 last_refresh = NULL, project_key = NULL,
+                                 session_key = NULL) {
   if (!is.numeric(duration_ms) || length(duration_ms) != 1L ||
       is.na(duration_ms) || !is.finite(duration_ms) || duration_ms < 0 ||
       duration_ms != floor(duration_ms) || duration_ms > 2^53 - 1) {
@@ -1515,7 +1675,18 @@
       # Plan 204: exit records (normal/quit/error/killed/vanished).
       reason = reason,
       exit_code = exit_code,
-      signal = signal
+      signal = signal,
+      # 0.5.8.9002: Viewer restore asks (try number, seconds to the next ask).
+      attempt = attempt,
+      next_secs = next_secs,
+      # 0.5.8.9039: pages open after a page start/end; diagnostics writer start
+      # result or disable category; a vanished Job's last instance refresh.
+      open_sessions = open_sessions,
+      category = category,
+      last_refresh = last_refresh,
+      # 0.5.8.9048: cli_idle_close names the conversation by hashes only.
+      project_key = project_key,
+      session_key = session_key
     )
     values <- vapply(fields, .claude_bg_log_value, character(1), USE.NAMES = FALSE)
     keep <- !vapply(fields, is.null, logical(1))
@@ -1878,6 +2049,12 @@
       package_watch = package_watch
     ), backend_args))
     .claude_bg_log_event(log_path, "app_built", mode = mode, nonce = nonce, port = port)
+    # 0.5.8.9048: main-loop stalls of 2 s or more go to `<log>.stall`
+    # (R/stall-recorder.R) plus a `main_loop_stall` row in this log.
+    tryCatch(.aui_stall_configure(log_path, on_stall = function(duration_ms, category) {
+      .claude_bg_log_event(log_path, "main_loop_stall", mode = mode, port = port,
+                           duration_ms = duration_ms, category = category)
+    }), error = function(e) NULL)
     # Plan 204: what addin_status() reads; refreshed every minute, removed at exit.
     stop_instance <- .aui_instance_start_writer(.aui_instance_path(log_path), list(
       version = 1L, pid = Sys.getpid(), start_token = .aui_process_token(Sys.getpid()),
@@ -1982,14 +2159,20 @@
   open_viewer <- function(record) {
     if (isTRUE(watch_viewer_restore)) tryCatch(.install_viewer_tracker(), error = function(e) NULL)
     .viewer_restore_own(function() .call_compatible_callback(show_viewer, list(u = record$url)),
-                        owner = .viewer_restore_request_path(record$log_path))
+                        owner = .viewer_restore_request_path(record$log_path),
+                        url = record$url, kind = "open")
     # Plan 201: if an IDE reload later leaves the Viewer blank, the Job asks for the
     # page again and this (main) session shows it; the watcher ends with the Job.
     if (isTRUE(watch_viewer_restore)) {
       tryCatch(.watch_viewer_restore(
         .viewer_restore_request_path(record$log_path), record$url,
         show = function(u) .call_compatible_callback(show_viewer, list(u = u)),
-        alive = function() probe_record(record)
+        alive = function() probe_record(record),
+        # 0.5.8.9039: say so (once) when this Job stops answering.
+        watchdog = .new_job_watchdog(
+          read_record = function() .aui_instance_read_json(.aui_instance_path(record$log_path)),
+          log_event = function(event, ...) .claude_bg_log_event(record$log_path, event, ...)
+        )
       ), error = function(e) NULL)
     }
     invisible(NULL)
@@ -2297,8 +2480,10 @@
 #'   completes. Set `FALSE` to defer connecting until the first message.
 #' @param models Optional character vector of model names/aliases to offer in the Settings
 #'   "Model" selector (e.g. `c("sonnet", "opus")`). A "Default" option is always prepended.
-#'   Omit to use the built-in tiers (Default/Haiku/Sonnet/Opus). Switching is a live
-#'   `set_model` (no reconnect).
+#'   Omit to offer the models the Claude CLI reports once it is connected (the built-in
+#'   tiers Default/Haiku/Sonnet/Opus are shown until then, or if the CLI reports none);
+#'   a list given here always wins over the CLI's. Switching is a live `set_model`
+#'   (no reconnect).
 #' @param options Optional [ClaudeAgentSDK::ClaudeAgentOptions] to fully override all defaults.
 #' @param background Logical (default `TRUE`). Run the chat as an RStudio/Positron
 #'   **background job** (via [rstudioapi::jobRunScript()]) shown in the Viewer, so the R console
@@ -2306,6 +2491,15 @@
 #'   save-before-edit) still works from the job via child-process `rstudioapi`. Falls back to the
 #'   classic blocking gadget when background jobs aren't available (e.g. plain R / browser). Set
 #'   `FALSE` to force the classic gadget.
+#' @section Idle Claude Code processes:
+#' A conversation's Claude Code process is closed after
+#' `getOption("shinyAssistantUI.cli_idle_minutes", 30)` minutes without
+#' activity (`0` turns this off); the next message resumes the conversation.
+#' It is never closed while a reply runs, an approval waits, or the process
+#' still has unattended work: background shells and monitors, background
+#' subagents, or jobs scheduled with `CronCreate`, `/loop` or `ScheduleWakeup`
+#' (counted until deleted, until a one-shot job's time, or for
+#' `getOption("shinyAssistantUI.cli_idle_schedule_max_days", 7)` days).
 #' @return Invisibly, the result of [shiny::runGadget()].
 #' @export
 #' @examples
@@ -2385,7 +2579,7 @@ claude_workspace_addin <- function(
   }
   project <- project %||% .addin_project()
   in_rstudio <- requireNamespace("rstudioapi", quietly = TRUE) &&
-    isTRUE(tryCatch(rstudioapi::isAvailable(child_ok = TRUE), error = function(e) FALSE))
+    .addin_ide_available()
   # Plan 176: merge old-file drift before reading launch settings (no pin: the
   # main session follows layout.json; only app processes pin).
   .aui_storage_startup(pin = FALSE)

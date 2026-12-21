@@ -5,6 +5,11 @@
 # Performance from the Orb (Background Job app, temporary HOME).
 #   Rscript tests/verify/verify_inspector_drawer.R
 #   AUI_SHOTS=/tmp/plan196-shots Rscript tests/verify/verify_inspector_drawer.R
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 `%||%` <- function(x, y) if (is.null(x)) y else x
@@ -127,9 +132,10 @@ ev("document.querySelector('[data-slot=aui_performance_open_panel]').click()")
 chk("Performance opens in the drawer", waitf(paste0(drawer, "?.getAttribute('data-tab')==='performance'&&!!", drawer,
   ".querySelector('[data-slot=aui_backend_memory]')"), 5))
 chk("the Orb popover is not shown twice", isTRUE(ev("!document.querySelector('[data-slot=aui_performance_orb] [data-slot=aui_backend_memory]')")))
-# Plans 197/199: the Claude addin also offers Context and MCP.
-chk("the Claude addin offers its tabs", identical(unlist(ev(paste0("[...", drawer, ".querySelectorAll('[data-slot=aui_inspector_tab]')].map(t=>t.getAttribute('data-tab'))"))),
-                                        c("activity", "context", "mcp", "performance")))
+# Plans 197/199: the Claude addin also offers Context and MCP; 0.5.8.9011: and Project.
+drawer_tabs <- unlist(ev(paste0("[...", drawer, ".querySelectorAll('[data-slot=aui_inspector_tab]')].map(t=>t.getAttribute('data-tab'))")))
+chk("the Claude addin offers its tabs", identical(drawer_tabs, c("activity", "context", "mcp", "performance", "project")),
+    paste(drawer_tabs, collapse = ","))
 shot("73-drawer-performance")
 ev("document.querySelector('[data-slot=aui_inspector_close]').click()")
 chk("closing the drawer leaves the Orb closed", waitf(paste0("!", drawer, "&&!document.querySelector('[data-slot=aui_backend_memory]')"), 3))

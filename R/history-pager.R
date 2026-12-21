@@ -147,6 +147,8 @@
 }
 
 .claude_history_source <- function(path) {
+  token <- .aui_stall_enter("history_source")
+  on.exit(.aui_stall_leave(token), add = TRUE)
   path <- normalizePath(path, winslash = "/", mustWork = TRUE)
   info <- file.info(path)
   if (is.na(info$size) || info$size < 0) stop("Claude transcript is unavailable")
@@ -161,7 +163,31 @@
   )
 }
 
-.claude_history_revision <- function(source, sdk_version) {
+# 0.5.8.9027: a sidecar is a pure function of the transcript bytes and of this
+# package's parser (`.history_parse_index_line()`, `.history_content_metadata()`,
+# `.is_synthetic_system_user_text()`): records are decoded with jsonlite from
+# the raw JSONL, never from ClaudeAgentSDK output, and SDK-shaped messages are
+# only built when a page is read (`.read_claude_index_entries()`). So validity
+# is bound to this parser schema, not to the SDK version: an SDK upgrade no
+# longer rebuilds every sidecar. Bump the constant whenever the parser output
+# (entry fields or their meaning) changes.
+.history_index_parser_schema <- 1L
+
+.claude_history_revision <- function(source, sdk_version = NULL,
+                                     parser = .history_index_parser_schema) {
+  .history_hash_text(c(
+    "history-index-v3", paste0("parser-", parser), source$path,
+    format(source$size, scientific = FALSE),
+    format(source$mtime, digits = 17, scientific = FALSE),
+    format(source$complete_end, scientific = FALSE),
+    source$sample_hash,
+    source$prefix_probe %||% ""
+  ))
+}
+
+# Revision formula of sidecars written before 0.5.8.9027 (bound to the SDK
+# version). Used only to accept such a sidecar once, without a rebuild.
+.claude_history_legacy_revision <- function(source, sdk_version) {
   .history_hash_text(c(
     "history-index-v3", sdk_version, source$path,
     format(source$size, scientific = FALSE),
@@ -195,7 +221,8 @@
       }
     }
     joined <- paste(text, collapse = "")
-    renderable <- nzchar(trimws(joined)) &&
+    # Same as nzchar(trimws(joined)) without copying the text twice.
+    renderable <- nzchar(joined) && grepl("[^\t\r\n ]", joined, perl = TRUE) &&
       (compact || !.is_synthetic_system_user_text(joined))
   } else if (identical(entry[["type"]], "assistant")) {
     if (is.character(content)) renderable <- any(nzchar(content))
@@ -224,8 +251,10 @@
 # Parse one complete JSONL record (without its line terminator) into index
 # metadata. Returns NULL for records the history never renders or links.
 .history_parse_index_line <- function(line, start, end) {
+  # parse_json(): fromJSON() first validates short strings and treats invalid
+  # ones as a URL or file path; a transcript line is always JSON text.
   entry <- tryCatch(
-    jsonlite::fromJSON(line, simplifyVector = FALSE),
+    jsonlite::parse_json(line, simplifyVector = FALSE),
     error = function(error) NULL
   )
   if (is.null(entry) || !is.list(entry) || is.null(names(entry)) ||
@@ -280,7 +309,8 @@
     position <- position + length(bytes)
     buffer <- if (length(carry)) c(carry, bytes) else bytes
     buffer_start <- position - length(buffer)
-    breaks <- which(buffer == as.raw(10L))
+    # grepRaw() scans without the 4-byte-per-byte logical vector of `==`.
+    breaks <- grepRaw(as.raw(10L), buffer, fixed = TRUE, all = TRUE)
     if (!length(breaks)) {
       carry <- buffer
       next
@@ -310,6 +340,11 @@
 # Column vectors over index entries, kept alongside `entries` so chain/unit
 # selection is vectorized instead of walking 10^4-10^5 entry lists per read.
 .history_index_columns <- function(entries) {
+  # Entries written by `.history_parse_index_line()` always have these field
+  # types, so the columns are read with the primitive `[[`; anything else (an
+  # old or damaged sidecar) takes the per-entry checks below.
+  fast <- tryCatch(.history_index_columns_fast(entries), error = function(error) NULL)
+  if (!is.null(fast)) return(fast)
   list(
     uuid = vapply(entries, function(entry) entry$uuid, character(1)),
     parent = vapply(entries, function(entry) {
@@ -325,6 +360,32 @@
     start = vapply(entries, function(entry) as.numeric(entry$start), numeric(1)),
     end = vapply(entries, function(entry) as.numeric(entry$end), numeric(1)),
     results = vapply(entries, function(entry) length(entry$tool_results), integer(1))
+  )
+}
+
+.history_index_columns_fast <- function(entries) {
+  flag <- function(name) {
+    value <- vapply(entries, `[[`, NA, name)
+    value[is.na(value)] <- FALSE
+    value
+  }
+  parent_raw <- lapply(entries, `[[`, "parent")
+  parent <- rep(NA_character_, length(entries))
+  one <- lengths(parent_raw) == 1L
+  if (any(one)) {
+    if (!all(vapply(parent_raw[one], is.character, NA))) stop("parent is not character")
+    parent[one] <- unlist(parent_raw[one], use.names = FALSE)
+  }
+  list(
+    uuid = vapply(entries, `[[`, character(1), "uuid"),
+    parent = parent,
+    type = vapply(entries, `[[`, character(1), "type"),
+    main = !flag("is_sidechain") & !flag("is_meta") & !flag("has_team"),
+    renderable = flag("renderable"),
+    compact = flag("compact"),
+    start = vapply(entries, `[[`, numeric(1), "start"),
+    end = vapply(entries, `[[`, numeric(1), "end"),
+    results = lengths(lapply(entries, `[[`, "tool_results"))
   )
 }
 
@@ -350,42 +411,100 @@
   entries <- .history_parse_index_range(source$path, 0, source$complete_end)
   list(
     schema = 3L,
-    sdk_version = sdk_version,
+    parser = .history_index_parser_schema,
+    sdk_version = sdk_version,   # informational only (see .history_index_parser_schema)
     source = source,
-    revision = .claude_history_revision(source, sdk_version),
+    revision = .claude_history_revision(source),
     entries = entries,
     columns = .history_index_columns(entries)
   )
 }
 
-# Extend a schema-3 index whose indexed prefix is unchanged. Returns NULL when
-# the cached index cannot be extended (other path/SDK/schema, shrink, rewrite).
-.extend_claude_history_index <- function(cached, source, sdk_version) {
+# TRUE when `cached` can be extended to `source`: same path, parser and schema,
+# the transcript did not shrink, and the head/tail sample and prefix probe of the
+# indexed prefix are unchanged (so only appended lines need parsing).
+.history_index_extendable <- function(cached, source) {
   if (!is.list(cached) || !identical(cached$schema, 3L) ||
-      !identical(cached$sdk_version, as.character(sdk_version)) ||
+      !identical(cached$parser, .history_index_parser_schema) ||
       !is.list(cached$entries) || !is.list(cached$source) ||
-      !identical(cached$source$path, source$path)) return(NULL)
+      !identical(cached$source$path, source$path)) return(FALSE)
   previous_end <- suppressWarnings(as.numeric(cached$source$complete_end))
   if (length(previous_end) != 1L || !is.finite(previous_end) || previous_end < 0 ||
-      source$complete_end < previous_end || source$size < previous_end) return(NULL)
+      source$complete_end < previous_end || source$size < previous_end) return(FALSE)
   if (!is.character(cached$source$sample_hash) || !is.character(cached$source$prefix_probe)) {
-    return(NULL)
+    return(FALSE)
   }
-  if (!identical(.history_source_sample_hash(source$path, previous_end),
-                 cached$source$sample_hash) ||
-      !identical(.history_prefix_probe(source$path, previous_end),
-                 cached$source$prefix_probe)) return(NULL)
+  identical(.history_source_sample_hash(source$path, previous_end),
+            cached$source$sample_hash) &&
+    identical(.history_prefix_probe(source$path, previous_end),
+              cached$source$prefix_probe)
+}
+
+# Extend a schema-3 index whose indexed prefix is unchanged. Returns NULL when
+# the cached index cannot be extended (other path/SDK/schema, shrink, rewrite).
+.extend_claude_history_index <- function(cached, source, sdk_version = NULL) {
+  cached <- .history_index_upgrade(cached)
+  if (!isTRUE(.history_index_extendable(cached, source))) return(NULL)
+  previous_end <- as.numeric(cached$source$complete_end)
   appended <- .history_parse_index_range(source$path, previous_end, source$complete_end)
   list(
     schema = 3L,
-    sdk_version = as.character(sdk_version),
+    parser = .history_index_parser_schema,
+    sdk_version = as.character(sdk_version %||% cached$sdk_version %||% "unknown"),
     source = source,
-    revision = .claude_history_revision(source, sdk_version),
+    revision = .claude_history_revision(source),
     entries = c(cached$entries, appended),
     columns = .history_bind_columns(
       .history_index_columns_for(cached), .history_index_columns(appended)
     )
   )
+}
+
+# 0.5.8.9042: what serving the index of `path` would cost, without parsing.
+# `valid`: the cached index (sidecar, or `cached` from the caller) is current;
+# `extendable`: only appended lines need parsing; `pending_bytes`: bytes still
+# to parse (the whole transcript when the cached index cannot be extended).
+# 0.5.8.9044: when the caller's copy is extendable but more than
+# `sidecar_above` bytes behind, the sidecar is read too and used when it is
+# closer. A background worker writes the extended index only to the sidecar;
+# without this check the caller's stale copy kept counting the same append as
+# pending and every request started another worker.
+.history_index_plan <- function(path, cache_root = .claude_history_cache_root(),
+                                cached = NULL, source = NULL, sidecar_above = Inf) {
+  source <- source %||% .claude_history_source(path)
+  sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  memory <- if (is.list(cached) && identical(cached$source$path, source$path)) {
+    .history_index_upgrade(cached)
+  } else NULL
+  valid <- isTRUE(.history_index_valid(memory, source))
+  extendable <- !valid && isTRUE(.history_index_extendable(memory, source))
+  cached <- memory
+  if (extendable &&
+      source$complete_end - as.numeric(memory$source$complete_end) > sidecar_above) {
+    disk <- .history_index_upgrade(.read_history_sidecar(sidecar))
+    if (isTRUE(.history_index_valid(disk, source))) {
+      cached <- disk
+      valid <- TRUE
+      extendable <- FALSE
+    } else if (isTRUE(.history_index_extendable(disk, source)) &&
+               as.numeric(disk$source$complete_end) > as.numeric(memory$source$complete_end)) {
+      cached <- disk
+    }
+  }
+  if (!valid && !extendable) {
+    # A caller's copy that no longer fits: the sidecar may be newer (written by
+    # the background worker), so it is read instead.
+    cached <- .history_index_upgrade(.read_history_sidecar(sidecar))
+    valid <- isTRUE(.history_index_valid(cached, source))
+    extendable <- !valid && isTRUE(.history_index_extendable(cached, source))
+  }
+  pending <- if (valid) 0 else if (extendable) {
+    source$complete_end - as.numeric(cached$source$complete_end)
+  } else {
+    source$complete_end
+  }
+  list(source = source, sidecar = sidecar, cached = cached, valid = valid,
+       extendable = extendable, pending_bytes = as.numeric(pending))
 }
 
 .claude_history_cache_root <- function() {
@@ -454,9 +573,24 @@
   invisible(list(entries = length(files), bytes = sum(sizes)))
 }
 
-.history_index_valid <- function(index, source, sdk_version) {
+# A pre-9027 sidecar (no `parser` field) was written by the same parser
+# (schema 1); it is relabelled in memory when its legacy revision checks out,
+# so the upgrade does not rebuild every sidecar. Anything else is returned as is.
+.history_index_upgrade <- function(index) {
+  if (!is.list(index) || !identical(index$schema, 3L) || !is.null(index$parser) ||
+      !is.character(index$sdk_version) || !is.list(index$source)) return(index)
+  if (!identical(index$revision,
+                 .claude_history_legacy_revision(index$source, index$sdk_version))) {
+    return(index)
+  }
+  index$parser <- 1L
+  index$revision <- .claude_history_revision(index$source, parser = 1L)
+  index
+}
+
+.history_index_valid <- function(index, source, sdk_version = NULL) {
   is.list(index) && identical(index$schema, 3L) &&
-    identical(index$sdk_version, as.character(sdk_version)) &&
+    identical(index$parser, .history_index_parser_schema) &&
     is.list(index$entries) && is.list(index$source) &&
     identical(index$source$path, source$path) &&
     identical(index$source$size, source$size) &&
@@ -464,7 +598,7 @@
     identical(index$source$complete_end, source$complete_end) &&
     identical(index$source$sample_hash, source$sample_hash) &&
     identical(index$source$prefix_probe, source$prefix_probe) &&
-    identical(index$revision, .claude_history_revision(source, sdk_version))
+    identical(index$revision, .claude_history_revision(source))
 }
 
 .write_history_sidecar <- function(index, path) {
@@ -482,7 +616,7 @@
 
 .read_history_sidecar <- function(sidecar) {
   if (!file.exists(sidecar)) return(NULL)
-  tryCatch(readRDS(sidecar), error = function(error) NULL)
+  tryCatch(.aui_timed("read_history_sidecar", readRDS(sidecar)), error = function(error) NULL)
 }
 
 # Returns the index for the current transcript: the cached sidecar when it is
@@ -495,7 +629,7 @@
   sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
   source <- source %||% .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
-  cached <- cached %||% .read_history_sidecar(sidecar)
+  cached <- .history_index_upgrade(cached %||% .read_history_sidecar(sidecar))
   if (.history_index_valid(cached, source, sdk_version)) {
     try(Sys.setFileTime(sidecar, Sys.time()), silent = TRUE)
     .prune_history_sidecars(cache_root, keep = sidecar)
@@ -517,8 +651,10 @@
 
 .history_index_job_count <- function() length(ls(.history_index_jobs, all.names = TRUE))
 
+# 0.5.8.9027: callr, else a plain Rscript through processx (callr depends on
+# processx, so this only matters when callr itself is missing).
 .history_background_available <- function() {
-  requireNamespace("callr", quietly = TRUE)
+  requireNamespace("callr", quietly = TRUE) || requireNamespace("processx", quietly = TRUE)
 }
 
 .history_index_schedule <- function(callback, delay) {
@@ -526,7 +662,9 @@
 }
 
 .history_worker_dev_path <- function() {
-  if (!requireNamespace("pkgload", quietly = TRUE)) return(NULL)
+  # 0.5.8.9025: a dev load means pkgload is already loaded. Loading it here
+  # just to ask cost ~0.8 s on the main thread before each worker start.
+  if (!isNamespaceLoaded("pkgload")) return(NULL)
   dev <- tryCatch(pkgload::is_dev_package("shinyAssistantUI"), error = function(error) FALSE)
   if (!isTRUE(dev)) return(NULL)
   path <- tryCatch(getNamespaceInfo("shinyAssistantUI", "path"), error = function(error) NULL)
@@ -542,6 +680,26 @@
     "shinyAssistantUI.history_index_worker_delay", 0
   ))[[1L]])
   if (is.na(delay) || delay < 0) delay <- 0
+  dev_path <- .history_worker_dev_path()
+  if (!requireNamespace("callr", quietly = TRUE)) {
+    code <- paste(
+      "a <- commandArgs(TRUE)",
+      "if (as.numeric(a[[4L]]) > 0) Sys.sleep(as.numeric(a[[4L]]))",
+      "options(shinyAssistantUI.history_index_entries = as.integer(a[[5L]]), shinyAssistantUI.history_index_bytes = as.numeric(a[[6L]]))",
+      "if (nzchar(a[[7L]])) pkgload::load_all(a[[7L]], quiet = TRUE, helpers = FALSE, attach_testthat = FALSE)",
+      "invisible(asNamespace('shinyAssistantUI')$.load_claude_history_index(a[[1L]], cache_root = a[[2L]], sdk_version = a[[3L]]))",
+      sep = "; "
+    )
+    rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+    return(processx::process$new(
+      rscript,
+      c("--vanilla", "-e", code, path, cache_root, as.character(sdk_version),
+        format(delay, scientific = FALSE), as.character(limits$entries),
+        format(limits$bytes, scientific = FALSE), dev_path %||% ""),
+      env = c("current", R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)),
+      stdin = NULL, stdout = NULL, stderr = NULL, cleanup = TRUE
+    ))
+  }
   callr::r_bg(
     function(path, cache_root, sdk_version, dev_path, entries, bytes, delay) {
       if (delay > 0) Sys.sleep(delay)
@@ -560,52 +718,108 @@
     },
     args = list(
       path = path, cache_root = cache_root, sdk_version = sdk_version,
-      dev_path = .history_worker_dev_path(),
+      dev_path = dev_path,
       entries = limits$entries, bytes = limits$bytes, delay = delay
     ),
     stdout = NULL, stderr = NULL, supervise = TRUE, package = FALSE
   )
 }
 
+# Did a finished worker fail? callr: get_result() errors; processx: non-zero exit.
+.history_worker_failed <- function(process) {
+  if (is.function(process$get_result)) {
+    outcome <- tryCatch(process$get_result(), error = function(error) error)
+    return(inherits(outcome, "error"))
+  }
+  status <- tryCatch(process$get_exit_status(), error = function(error) NA_integer_)
+  !identical(as.integer(status), 0L)
+}
+
+# 0.5.8.9027: failed or unstartable background builds are retried after a
+# growing delay (`shinyAssistantUI.history_index_retry_secs`, default 5, 15,
+# 60, 300 s, then 300 s) instead of building the whole index synchronously on
+# the main thread. Until the next attempt the request answers "pending"
+# without reading the sidecar.
+.history_index_failures <- new.env(parent = emptyenv())
+
+.history_index_retry_delays <- function() {
+  delays <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_index_retry_secs", c(5, 15, 60, 300)
+  )))
+  delays <- delays[is.finite(delays) & delays >= 0]
+  if (!length(delays)) delays <- c(5, 15, 60, 300)
+  delays
+}
+
+.history_index_note_failure <- function(sidecar) {
+  previous <- get0(sidecar, envir = .history_index_failures, inherits = FALSE)
+  count <- (if (is.list(previous)) previous$count else 0L) + 1L
+  delays <- .history_index_retry_delays()
+  delay <- delays[[min(count, length(delays))]]
+  record <- list(count = count, next_at = as.numeric(Sys.time()) + delay)
+  assign(sidecar, record, envir = .history_index_failures)
+  record
+}
+
+# Unparsed bytes above which an index build or extension runs in a worker
+# (`shinyAssistantUI.history_index_background_bytes`). 0.5.8.9044: default
+# 4 MiB, the same as the SDK parse limit used by the delete path
+# (`.history_sdk_background_bytes()`); at 16 MiB a turn-end reconcile after a
+# large append parsed up to 16 MiB on the main loop.
+.history_index_background_bytes <- function() {
+  value <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_index_background_bytes", 4 * 1024^2
+  ))[[1L]])
+  if (is.na(value) || value < 0) value <- 4 * 1024^2
+  value
+}
+
 # Non-blocking index request. Returns list(state = "ready", index = ...) or
 # list(state = "pending") while a background worker builds a large index.
-# Work below `shinyAssistantUI.history_index_background_bytes` (default 16 MiB
-# of unparsed bytes), or any work when callr is unavailable, stays synchronous.
+# Work below `.history_index_background_bytes()` (default 4 MiB of unparsed
+# bytes) stays synchronous. Larger work only runs in a worker: a
+# worker that fails or cannot start is retried with backoff (state "pending",
+# `retry_at`), never replaced by a synchronous full build. Only a process with
+# neither callr nor processx (or `background = FALSE`) builds synchronously.
 .request_claude_history_index <- function(
     path, cache_root = .claude_history_cache_root(), sdk_version = NULL,
     background = TRUE, cached = NULL) {
+  token <- .aui_stall_enter("history_index_request")
+  on.exit(.aui_stall_leave(token), add = TRUE)
   sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
   source <- .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
   job <- get0(sidecar, envir = .history_index_jobs, inherits = FALSE)
-  worker_failed <- FALSE
   if (!is.null(job)) {
     alive <- tryCatch(job$process$is_alive(), error = function(error) FALSE)
     if (alive) return(list(state = "pending", sidecar = sidecar, started = job$started))
     rm(list = sidecar, envir = .history_index_jobs)
-    outcome <- tryCatch(job$process$get_result(), error = function(error) error)
-    worker_failed <- inherits(outcome, "error")
+    if (.history_worker_failed(job$process)) .history_index_note_failure(sidecar)
   }
+  # 0.5.8.9036: the backoff only delays starting another worker. A valid
+  # sidecar or a small append is still served during it; before, every request
+  # answered "pending" for up to 300 s after one failed worker, and older
+  # history pages of an active conversation came back empty.
+  failure <- get0(sidecar, envir = .history_index_failures, inherits = FALSE)
   # An in-memory index from the caller is only a base to extend: it is
   # validated against the transcript exactly like the sidecar copy.
-  if (!is.list(cached) || !identical(cached$source$path, source$path)) {
-    cached <- .read_history_sidecar(sidecar)
-  }
-  pending_bytes <- 0
-  if (!.history_index_valid(cached, source, sdk_version)) {
-    previous_end <- suppressWarnings(as.numeric(cached$source$complete_end %||% 0))
-    if (!length(previous_end) || !is.finite(previous_end)) previous_end <- 0
-    appendable <- is.list(cached) && identical(cached$schema, 3L) &&
-      identical(cached$sdk_version, sdk_version) &&
-      previous_end <= source$complete_end
-    pending_bytes <- source$complete_end - if (appendable) previous_end else 0
-  }
-  threshold <- suppressWarnings(as.numeric(getOption(
-    "shinyAssistantUI.history_index_background_bytes", 16 * 1024^2
-  ))[[1L]])
-  if (is.na(threshold) || threshold < 0) threshold <- 16 * 1024^2
-  if (isTRUE(background) && !worker_failed && pending_bytes > threshold &&
-      isTRUE(.history_background_available())) {
+  # 0.5.8.9042: an index counts as appendable only when its prefix samples
+  # still match (`.history_index_extendable()`). Before, a rewritten prefix
+  # (compact, edit) with a small size change looked like a small append, and
+  # the full rebuild then ran here on the main loop (8.6-13.6 s for 85-150 MB);
+  # now all `complete_end` bytes are pending and a large rebuild goes to the
+  # background worker.
+  threshold <- .history_index_background_bytes()
+  offload <- isTRUE(background) && isTRUE(.history_background_available())
+  plan <- .history_index_plan(source$path, cache_root, cached = cached, source = source,
+                              sidecar_above = if (offload) threshold else Inf)
+  cached <- plan$cached
+  pending_bytes <- plan$pending_bytes
+  if (offload && pending_bytes > threshold) {
+    if (is.list(failure) && as.numeric(Sys.time()) < failure$next_at) {
+      return(list(state = "pending", sidecar = sidecar, retry_at = failure$next_at,
+                  failures = failure$count))
+    }
     process <- tryCatch(
       .start_history_index_worker(source$path, cache_root, sdk_version),
       error = function(error) NULL
@@ -615,14 +829,18 @@
              envir = .history_index_jobs)
       return(list(state = "pending", sidecar = sidecar, started = Sys.time()))
     }
+    failure <- .history_index_note_failure(sidecar)
+    return(list(state = "pending", sidecar = sidecar, retry_at = failure$next_at,
+                failures = failure$count))
   }
-  list(
-    state = "ready",
-    index = .load_claude_history_index(
-      source$path, cache_root = cache_root, sdk_version = sdk_version,
-      source = source, cached = cached
-    )
+  index <- .load_claude_history_index(
+    source$path, cache_root = cache_root, sdk_version = sdk_version,
+    source = source, cached = cached
   )
+  if (exists(sidecar, envir = .history_index_failures, inherits = FALSE)) {
+    rm(list = sidecar, envir = .history_index_failures)
+  }
+  list(state = "ready", index = index)
 }
 
 
@@ -681,9 +899,35 @@
   entries[.claude_index_chain_positions(.history_index_columns(entries))]
 }
 
-.claude_index_units <- function(index) {
+# 0.5.8.9036: the path from the root to the record `uuid` (its ancestors and
+# itself), with the same parent rules as `.claude_index_chain_positions()`.
+# Empty when the record is not in the index.
+.claude_index_ancestor_positions <- function(columns, uuid) {
+  uuids <- columns$uuid
+  start <- match(uuid, uuids)
+  if (is.na(start)) return(integer())
+  parent_index <- match(columns$parent, uuids)
+  visited <- logical(length(uuids))
+  path <- integer(length(uuids))
+  length_path <- 0L
+  current <- start
+  while (!is.na(current) && !visited[[current]]) {
+    visited[[current]] <- TRUE
+    length_path <- length_path + 1L
+    path[[length_path]] <- current
+    current <- parent_index[[current]]
+  }
+  rev(path[seq_len(length_path)])
+}
+
+# Units of the latest chain, or (with `anchor`, a record uuid) of the path that
+# ends at that record. Older pages use the anchor: the units before a record
+# never change when the transcript only grows, whatever the latest leaf is
+# (a reply in progress, a new compact boundary).
+.claude_index_units <- function(index, anchor = NULL) {
   columns <- .history_index_columns_for(index)
-  positions <- .claude_index_chain_positions(columns)
+  positions <- if (is.null(anchor)) .claude_index_chain_positions(columns) else
+    .claude_index_ancestor_positions(columns, anchor)
   chain <- index$entries[positions]
   carrier_positions <- positions[columns$results[positions] > 0L]
   empty <- list(chain = chain, units = list(), unit_positions = list(),
@@ -706,10 +950,15 @@
   empty
 }
 
-.encode_history_cursor <- function(traversal_id, revision, upper) {
-  payload <- as.character(jsonlite::toJSON(list(
-    v = 1L, t = traversal_id, r = revision, u = as.integer(upper)
-  ), auto_unbox = TRUE))
+# `anchor` (0.5.8.9036, optional field `a`): uuid of the first record of the
+# oldest unit already sent. With it the next page is found by record, so the
+# cursor stays usable after the transcript grows (the revision changes).
+.encode_history_cursor <- function(traversal_id, revision, upper, anchor = NULL) {
+  value <- list(v = 1L, t = traversal_id, r = revision, u = as.integer(upper))
+  if (is.character(anchor) && length(anchor) == 1L && !is.na(anchor) && nzchar(anchor)) {
+    value$a <- anchor
+  }
+  payload <- as.character(jsonlite::toJSON(value, auto_unbox = TRUE))
   base64enc::base64encode(charToRaw(payload))
 }
 
@@ -724,6 +973,8 @@
         is.null(value$u)) return(NULL)
     value$u <- as.integer(value$u)
     if (is.na(value$u) || value$u < 0L) return(NULL)
+    if (!is.null(value$a) && !(is.character(value$a) && length(value$a) == 1L &&
+                               !is.na(value$a) && nzchar(value$a))) return(NULL)
     value
   }, error = function(error) NULL)
 }
@@ -742,14 +993,23 @@
     seek(connection, where = item$start, origin = "start")
     bytes <- readBin(connection, what = "raw", n = item$end - item$start)
     while (length(bytes) && tail(bytes, 1L) %in% as.raw(c(10L, 13L))) bytes <- head(bytes, -1L)
-    entry <- jsonlite::fromJSON(rawToChar(bytes), simplifyVector = FALSE)
-    list(
+    entry <- jsonlite::parse_json(rawToChar(bytes), simplifyVector = FALSE)
+    out <- list(
       type = entry[["type"]], uuid = entry[["uuid"]] %||% "",
       session_id = entry[["sessionId"]] %||% "",
       message = entry[["message"]],
       is_compact_summary = entry[["isCompactSummary"]],
       is_visible_in_transcript_only = entry[["isVisibleInTranscriptOnly"]]
     )
+    # 0.5.8.9034: only a Bash result's output fields; other tool_use_result
+    # values (file contents) stay out of memory.
+    bash <- .claude_bash_tool_result(entry[["toolUseResult"]])
+    if (!is.null(bash)) out$tool_use_result <- bash
+    # 0.5.8.9059: Edit/MultiEdit patch hunks only (line-budgeted), for real
+    # line numbers in history diffs.
+    patch <- if (is.null(bash)) .claude_edit_patch(entry[["toolUseResult"]])
+    if (!is.null(patch)) out$edit_patch <- patch
+    out
   })
 }
 
@@ -844,15 +1104,31 @@
   tools_of <- function(position) {
     unique(unlist(lapply(units[[position]], `[[`, "tool_uses"), use.names = FALSE))
   }
-  bytes_of <- function(position) {
-    rows <- indexed$unit_positions[[position]]
-    own <- sum(columns$end[rows] - columns$start[rows])
-    tools <- tools_of(position)
-    own + if (length(tools) && length(result_ids)) {
-      sum(result_sizes[!is.na(match(result_ids, tools))])
-    } else 0
-  }
   upper <- length(units)
+  # Bytes of each unit the loop below can reach (the newest `max_units`): its
+  # own records plus the results of its tool calls. Computed together, with the
+  # result bytes summed per tool id once, instead of matching every result id
+  # against each unit's tools (0.5.8.9058).
+  reach <- seq.int(max(1L, upper - as.integer(ceiling(min(max_units, upper))) + 1L), upper)
+  own <- vapply(reach, function(position) {
+    rows <- indexed$unit_positions[[position]]
+    sum(columns$end[rows] - columns$start[rows])
+  }, numeric(1))
+  dependent <- numeric(length(reach))
+  if (length(result_ids)) {
+    by_id <- rowsum(result_sizes, result_ids, reorder = FALSE)
+    reach_tools <- lapply(reach, tools_of)
+    counts <- lengths(reach_tools)
+    sizes <- by_id[match(unlist(reach_tools, use.names = FALSE), rownames(by_id)), 1L]
+    sizes[is.na(sizes)] <- 0
+    # Byte counts are whole numbers, so the cumulative differences are exact.
+    totals <- c(0, cumsum(sizes))
+    ends <- cumsum(counts)
+    dependent <- totals[ends + 1L] - totals[ends - counts + 1L]
+  }
+  unit_bytes <- numeric(upper)
+  unit_bytes[reach] <- own + dependent
+  bytes_of <- function(position) unit_bytes[[position]]
   lower <- upper
   total <- bytes_of(upper)
   while (lower > 1L && (upper - lower + 1L) < max_units) {
@@ -869,6 +1145,7 @@
   if (!is.environment(cache)) {
     converted <- .claude_index_convert_units(index, indexed, lower, upper, decisions, metadata)
     attr(converted, "tail_lower") <- as.integer(lower)
+    attr(converted, "tail_anchor") <- units[[lower]][[1L]]$uuid
     return(converted)
   }
   positions <- seq.int(lower, upper)
@@ -916,6 +1193,7 @@
   converted <- unlist(lapply(keys, get, envir = cache, inherits = FALSE),
                       recursive = FALSE) %||% list()
   attr(converted, "tail_lower") <- as.integer(lower)
+  attr(converted, "tail_anchor") <- units[[lower]][[1L]]$uuid
   converted
 }
 
@@ -924,6 +1202,15 @@
   structure(list(
     messages = list(), cursor = NULL, has_more = FALSE,
     revision = revision, stale = TRUE
+  ), class = c("shinyAssistantUI_history_page", "list"))
+}
+
+# 0.5.8.9036: an older page that could not be read. The cursor is returned so
+# the page can ask again; `has_more` stays TRUE.
+.history_error_page <- function(cursor, error) {
+  structure(list(
+    messages = list(), cursor = cursor, has_more = TRUE,
+    revision = NULL, stale = FALSE, error = error
   ), class = c("shinyAssistantUI_history_page", "list"))
 }
 
@@ -961,14 +1248,28 @@
   limit <- suppressWarnings(as.integer(limit)[[1L]])
   if (is.na(limit) || limit < 1L) limit <- 50L
   limit <- min(limit, 200L)
-  indexed <- .claude_index_units(index)
-  units <- indexed$units
   decoded <- if (is.null(cursor)) NULL else .decode_history_cursor(cursor)
-  if (!is.null(cursor) && (is.null(decoded) ||
-      !identical(decoded$t, traversal_id) || !identical(decoded$r, index$revision))) {
+  if (!is.null(cursor) && (is.null(decoded) || !identical(decoded$t, traversal_id))) {
     return(.history_stale_page(index$revision))
   }
-  upper <- if (is.null(decoded)) length(units) else min(length(units), decoded$u)
+  anchor <- decoded$a
+  if (!is.null(decoded) && is.null(anchor) && !identical(decoded$r, index$revision)) {
+    # A cursor without an anchor (before 0.5.8.9036) addresses unit positions
+    # of one revision only.
+    return(.history_stale_page(index$revision))
+  }
+  indexed <- .claude_index_units(index, anchor = anchor)
+  units <- indexed$units
+  if (!is.null(anchor)) {
+    # The anchor opens the last unit of its own path; the page is what precedes it.
+    first_ids <- vapply(units, function(unit) unit[[1L]]$uuid %||% "", character(1))
+    if (!length(units) || !identical(first_ids[[length(units)]], anchor)) {
+      return(.history_stale_page(index$revision))
+    }
+    upper <- length(units) - 1L
+  } else {
+    upper <- if (is.null(decoded)) length(units) else min(length(units), decoded$u)
+  }
   if (upper <= 0L) {
     return(structure(list(
       messages = list(), cursor = NULL, has_more = FALSE,
@@ -984,7 +1285,8 @@
   structure(list(
     messages = converted,
     cursor = if (next_upper > 0L) .encode_history_cursor(
-      traversal_id, index$revision, next_upper
+      traversal_id, index$revision, next_upper,
+      anchor = units[[lower]][[1L]]$uuid
     ) else NULL,
     has_more = next_upper > 0L,
     revision = index$revision,
@@ -992,20 +1294,57 @@
   ), class = c("shinyAssistantUI_history_page", "list"))
 }
 
-.claude_history_index_capability <- function() {
-  version <- tryCatch(utils::packageVersion("ClaudeAgentSDK"), error = function(error) NULL)
-  if (is.null(version) || version < "0.2.5" || version >= "0.3.0") {
+# Plan 173's sidecar index locates transcripts through the SDK's private
+# `.find_session_file(session_id, directory)`. The gate checks that signature
+# (the real contract) instead of an upper version bound: an upper bound turned
+# the index off on SDK 0.3.x, whose finder is unchanged, and every reconcile then
+# re-parsed the whole transcript on the Job's main thread. The result is cached
+# per SDK version, so a reconcile does not repeat the reflection.
+.claude_history_index_cache <- new.env(parent = emptyenv())
+
+.claude_history_index_check <- function(version, finder) {
+  if (is.null(version) || version < "0.2.5") {
     return(list(ok = FALSE, reason = "unsupported-sdk-version"))
   }
-  finder <- tryCatch(
-    utils::getFromNamespace(".find_session_file", "ClaudeAgentSDK"),
-    error = function(error) NULL
-  )
-  parameters <- if (is.function(finder)) names(formals(finder)) else character()
-  if (!is.function(finder) || !identical(parameters, c("session_id", "directory"))) {
+  if (!is.function(finder)) {
+    return(list(ok = FALSE, reason = "unsupported-private-path-api"))
+  }
+  parameters <- formals(finder)
+  arg_names <- names(parameters) %||% character()
+  extra <- parameters[-seq_len(min(2L, length(parameters)))]
+  extras_optional <- all(vapply(extra, function(value) {
+    !(is.symbol(value) && identical(as.character(value), ""))
+  }, logical(1)))
+  if (length(arg_names) < 2L || !identical(arg_names[1:2], c("session_id", "directory")) ||
+      !extras_optional) {
     return(list(ok = FALSE, reason = "unsupported-private-path-api"))
   }
   list(ok = TRUE, version = as.character(version), finder = finder)
+}
+
+.claude_history_index_sdk_version <- function() {
+  if (isNamespaceLoaded("ClaudeAgentSDK")) {
+    return(tryCatch(
+      package_version(getNamespaceVersion("ClaudeAgentSDK")),
+      error = function(error) NULL
+    ))
+  }
+  tryCatch(utils::packageVersion("ClaudeAgentSDK"), error = function(error) NULL)
+}
+
+.claude_history_index_capability <- function() {
+  version <- .claude_history_index_sdk_version()
+  key <- if (is.null(version)) "<none>" else as.character(version)
+  cached <- .claude_history_index_cache[[key]]
+  if (is.list(cached)) return(cached)
+  finder <- if (is.null(version)) NULL else tryCatch(
+    utils::getFromNamespace(".find_session_file", "ClaudeAgentSDK"),
+    error = function(error) NULL
+  )
+  result <- .claude_history_index_check(version, finder)
+  # Do not cache "no SDK": it may be installed later in the same process.
+  if (!is.null(version)) .claude_history_index_cache[[key]] <- result
+  result
 }
 
 .fallback_history_page <- function(messages, cursor = NULL, limit = 50L,
@@ -1119,12 +1458,15 @@
     # OPT-012: a bounded tail publishes the loader cursor for the older units
     # (deterministic per revision, so stable reads keep equal fingerprints).
     tail_lower <- attr(snapshot, "tail_lower") %||% 1L
+    tail_anchor <- attr(snapshot, "tail_anchor")
     attr(snapshot, "tail_lower") <- NULL
+    attr(snapshot, "tail_anchor") <- NULL
     if (tail_lower > 1L) {
       attr(snapshot, "history_page") <- list(
         cursor = .encode_history_cursor(
           .history_tail_traversal_id(result$index$revision),
-          result$index$revision, tail_lower - 1L
+          result$index$revision, tail_lower - 1L,
+          anchor = tail_anchor
         ),
         has_more = TRUE
       )

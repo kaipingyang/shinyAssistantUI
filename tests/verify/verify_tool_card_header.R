@@ -1,9 +1,15 @@
 #!/usr/bin/env Rscript
 # Plan 205 — tool card header in the Claude Code CLI style: `Tool(args)` with a
 # line icon and a result summary, no "Used tool:"; consecutive calls of one tool
-# merge into "Tool ×N" that expands; cards needing the user stay visible.
+# merge into "Tool ×N" that expands; only a card awaiting approval stays visible
+# in a closed run (0.5.8.9052; failed cards hide too).
 #   Rscript tests/verify/verify_tool_card_header.R
 #   AUI_SHOTS=/tmp/plan205-shots Rscript tests/verify/verify_tool_card_header.R
+# Locate the source tree under test from this script's own path (see verify_root.R).
+source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
+  file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
+setwd(aui_source_root())
+source("tests/verify/ide_isolation.R")
 source("tests/verify/owned_process_cleanup.R"); register_owned_process_cleanup()
 suppressPackageStartupMessages({ library(chromote); library(callr); library(jsonlite) })
 shots <- Sys.getenv("AUI_SHOTS", "")
@@ -67,9 +73,9 @@ chk("expanding shows every call, ToolSearch included", waitf(paste0(cards_of("We
 shot("02-expanded")
 ev(paste0(trig("WebSearch", "[0]"), ".click()"))
 
-# Bash ok + Bash fail form one run; the failed one stays visible while collapsed.
+# Bash ok + Bash fail form one run; 0.5.8.9052: the failed one hides with the run.
 chk("Bash ok/fail run shows 1 failed", isTRUE(ev(paste0(trig("Bash", ".some(t=>/1 failed/.test(t.innerText))")))))
-chk("the failed Bash stays visible in a collapsed run", isTRUE(ev("(()=>{const t=[...document.querySelectorAll('[data-slot=tool-fallback-trigger]')].find(t=>t.getAttribute('aria-label')?.includes('Bash(false)'));return !!t&&t.getClientRects().length>0})()")))
+chk("the failed Bash hides in a collapsed run", isTRUE(ev("(()=>{const t=[...document.querySelectorAll('[data-slot=tool-fallback-trigger]')].find(t=>t.getAttribute('aria-label')?.includes('Bash(false)'));return !!t&&t.getClientRects().length===0})()")))
 ev("[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][aria-expanded=false]')].forEach(t=>t.click())")
 Sys.sleep(0.5)
 chk("Bash ok summary is exit 0", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.querySelector('[aria-label*=\"Bash(ls -la)\"]'));return r?.querySelector('[data-slot=tool-fallback-summary]')?.innerText==='exit 0'})()")))
@@ -77,7 +83,7 @@ chk("Bash fail summary is a red exit 1", isTRUE(ev("(()=>{const r=[...document.q
 chk("Read shows 3 lines with a file icon", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='Read');return r?.querySelector('[data-slot=tool-fallback-summary]')?.innerText==='3 lines'&&!!r.querySelector('[data-tool-kind=file]')})()")))
 chk("Edit shows +2 −1", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='Edit');return r?.querySelector('[data-slot=tool-fallback-summary]')?.innerText==='+2 −1'})()")))
 chk("MCP tool reads r_session · run_r with a plug icon", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='mcp__r_session__run_r');return r?.querySelector('[data-slot=tool-fallback-name]')?.innerText==='r_session · run_r'&&!!r.querySelector('[data-tool-kind=mcp]')})()")))
-chk("sub-agent Bash calls merge under the agent, indented like their cards", isTRUE(ev("(()=>{const t=[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][data-tool-name=Bash]')].find(t=>t.style.marginInlineStart==='16px');if(!t)return false;const id=t.dataset.toolRunId;const cards=[...document.querySelectorAll('[data-tool-run=\"'+id+'\"] .aui-shiny-tool')];return t.dataset.count==='2'&&cards.length===2&&cards.every(c=>c.dataset.toolDepth==='1')})()")))
+chk("sub-agent Bash calls merge under the agent, indented like their cards", isTRUE(ev("(()=>{const t=[...document.querySelectorAll('[data-slot=aui_tool_run_trigger][data-tool-name=Bash]')].find(t=>t.style.getPropertyValue('--aui-tool-depth')==='1'&&getComputedStyle(t).paddingInlineStart==='16px');if(!t)return false;const id=t.dataset.toolRunId;const cards=[...document.querySelectorAll('[data-tool-run=\"'+id+'\"] .aui-shiny-tool')];return t.dataset.count==='2'&&cards.length===2&&cards.every(c=>c.dataset.toolDepth==='1')})()")))
 chk("WebSearch summary shows result count and domains, no query string", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='WebSearch');const t=r?.querySelector('[data-slot=tool-fallback-summary]')?.textContent;return t==='2 results · example.org, docs.example.com'})()")), ev("[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='WebSearch')?.querySelector('[data-slot=tool-fallback-summary]')?.textContent"))
 chk("the WebSearch run header shows 8 results in total", isTRUE(ev(paste0(trig("WebSearch", "[0]"), "?.querySelector('[data-slot=aui_tool_run_results]')?.textContent==='8 results'"))))
 chk("WebFetch summary shows only the domain", isTRUE(ev("(()=>{const r=[...document.querySelectorAll('.aui-shiny-tool')].find(e=>e.dataset.toolName==='WebFetch');return r?.querySelector('[data-slot=tool-fallback-summary]')?.textContent==='cran.r-project.org'})()")))

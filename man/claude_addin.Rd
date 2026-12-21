@@ -38,8 +38,10 @@ completes. Set \code{FALSE} to defer connecting until the first message.}
 
 \item{models}{Optional character vector of model names/aliases to offer in the Settings
 "Model" selector (e.g. \code{c("sonnet", "opus")}). A "Default" option is always prepended.
-Omit to use the built-in tiers (Default/Haiku/Sonnet/Opus). Switching is a live
-\code{set_model} (no reconnect).}
+Omit to offer the models the Claude CLI reports once it is connected (the built-in
+tiers Default/Haiku/Sonnet/Opus are shown until then, or if the CLI reports none);
+a list given here always wins over the CLI's. Switching is a live \code{set_model}
+(no reconnect).}
 
 \item{options}{Optional \link[ClaudeAgentSDK:ClaudeAgentOptions]{ClaudeAgentSDK::ClaudeAgentOptions} to fully override all defaults.}
 
@@ -66,6 +68,18 @@ so conversations persist across project switches and RStudio restarts.
 
 Registered as the RStudio addin \strong{"Claude Code Chat"}; also callable programmatically.
 }
+\section{Idle Claude Code processes}{
+
+A conversation's Claude Code process is closed after
+\code{getOption("shinyAssistantUI.cli_idle_minutes", 30)} minutes without
+activity (\code{0} turns this off); the next message resumes the conversation.
+It is never closed while a reply runs, an approval waits, or the process
+still has unattended work: background shells and monitors, background
+subagents, or jobs scheduled with \code{CronCreate}, \verb{/loop} or \code{ScheduleWakeup}
+(counted until deleted, until a one-shot job's time, or for
+\code{getOption("shinyAssistantUI.cli_idle_schedule_max_days", 7)} days).
+}
+
 \examples{
 \dontrun{
   # From the RStudio Addins menu: "Claude Code Chat", or:
