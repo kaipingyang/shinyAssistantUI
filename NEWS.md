@@ -1,53 +1,53 @@
 # shinyAssistantUI 0.5.9
 
-面向用户的更新摘要（0.5.8.1 之后的全部开发版）。
+User-facing summary of all development versions since 0.5.8.1.
 
-## Viewer 恢复与连接
+## Viewer restore and connection
 
-- 重新登录 Workbench 后，插件也能自己回到 Viewer：第一次没显示上会隔一段时间再试，Background Jobs 面板里写清每一步。
-- 点 Reconnect 或自动重连刷新后，回到原来的对话和草稿。
-- 页面在后台隐藏时不再被当成离开或“没有响应”。
-- 插件卡住时页面会说明情况并给出处理办法；主会话能发现不再应答的插件 Job。
+- After you log back in to Workbench, the addin returns to the Viewer by itself. If the first attempt does not show, it retries after a while, and the Background Jobs pane logs each step.
+- After Reconnect or an automatic reconnect reloads the page, you return to the same conversation and draft.
+- A page hidden in the background is no longer treated as gone or "not responding".
+- When the addin is stuck, the page explains what happened and how to recover. The main session can detect an addin Job that no longer answers.
 
-## 通知与 Stop
+## Notifications and Stop
 
-- 新增桌面通知（默认开，可在 Settings 关闭）：回复结束、出错或需要审批时提醒；“When to notify” 可选只在其他对话或离开页面时提醒。
-- 有后台子代理在跑时，点 Stop 或按 Esc 会先确认，因为停止会同时结束这些子代理。
-- 审批卡出现后不再跳动，按钮能一次点中。
+- New desktop notifications (on by default, can be turned off in Settings): you get an alert when a reply finishes, fails, or needs approval. "When to notify" can limit alerts to other conversations or to when you are away from the page.
+- While background subagents are running, Stop or Esc asks for confirmation first, because stopping also ends those subagents.
+- Approval cards no longer jump after they appear, so the buttons work on the first click.
 
-## 右侧抽屉：文件与项目
+## Right drawer: files and project
 
-- 在抽屉里预览文件：按类型显示（Markdown、代码、CSV/TSV、HTML、图片），可放大、下载；图片可切换 Fit / 100%。
-- 新增 Project 标签：逐层浏览项目文件、按名称筛选、显示修改时间。
-- 回复末尾列出本轮改动的文件，可直接预览；点文件名仍在 RStudio 打开。
-- 回复里的文件夹路径和图片路径也能点开；项目外的文件夹先在插件里预览，“Show in Files pane” 会把 Files 面板切到前面。
-- 文件列表统一样式：类型方块、文件夹在前、表头排序和右键菜单。
-- Files 标签可以后退（Alt+←），路径行是可点击的面包屑。
-- 侧栏和抽屉可以拖动调宽；每个标签有自己的默认宽度。
-- Markdown 预览正确显示开头的 YAML front matter。
+- Preview files in the drawer, shown by type (Markdown, code, CSV/TSV, HTML, images), with expand and download. Images can switch between Fit and 100%.
+- New Project tab: browse project files one level at a time, filter by name, and see modified times.
+- The end of a reply lists the files changed in that turn, each with a preview. Clicking a file name still opens it in RStudio.
+- Folder and image paths in replies can be opened too. A folder outside the project is previewed in the addin first; "Show in Files pane" brings the Files pane to the front.
+- File lists share one style: type tiles, folders first, column sorting, and a context menu.
+- The Files tab has Back (Alt+Left), and the path line is a clickable breadcrumb.
+- The sidebar and drawer can be resized by dragging. Each tab has its own default width.
+- Markdown preview shows leading YAML front matter correctly.
 
-## 工具卡与消息
+## Tool cards and messages
 
-- Edit 工具卡显示真实文件行号，标题与正文的增删数一致。
-- AskUserQuestion 卡片回答后保持展开，显示选中的答案，不再显示原始结果。
-- ToolSearch 卡片显示加载了哪些工具，重开后不再显示 “Session ended”。
-- Bash 结果显示为命令输出；没有专门视图的工具不再整段显示 JSON；更多工具有了自己的图标和小视图。
-- 后台活动里能看子代理和 shell 的实时日志。
-- 模型选择器显示 Claude CLI 自己的模型列表；上下文用量统一看输入框里的圆环。
-- 长的用户消息默认折叠，字号跟随 Assistant text size 设置。
-- 页面刚打开就发送的第一条消息不再消失。
+- Edit tool cards show real file line numbers, and the added/removed counts in the title match the body.
+- AskUserQuestion cards stay open after you answer, show the chosen answers, and no longer show the raw result.
+- ToolSearch cards show which tools were loaded and no longer show "Session ended" after reopening.
+- Bash results are shown as command output. Tools without a dedicated view no longer dump whole JSON, and more tools have their own icon and small view.
+- Background activity shows live logs for subagents and shells.
+- The model picker shows the Claude CLI's own model list. Context usage is shown in one place, the ring in the composer.
+- Long user messages are collapsed by default, and their font size follows the Assistant text size setting.
+- The first message sent right after the page opens no longer disappears.
 
-## 空闲回收
+## Idle reclaim
 
-- 空闲 30 分钟回收 Claude Code 进程时，不再关掉正在看的对话，也不关还有后台任务、定时任务或计划唤醒的对话；回收和 CLI 自行退出都会写明原因。
-- CLI 自己开始的回复（例如后台任务完成后）不再显示为“意外停止”。
+- When Claude Code processes idle for 30 minutes are reclaimed, the conversation you are viewing is kept, as are conversations with background tasks, scheduled tasks, or planned wakeups. Both reclaims and CLI self-exits log the reason.
+- Replies the CLI starts on its own (for example after a background task finishes) are no longer shown as "stopped unexpectedly".
 
-## 性能
+## Performance
 
-- 打开会话时的预热、git 查询、大会话的删除与历史翻页都不再卡住插件。
-- RStudio 忙时，发送不再等待它的回应。
-- 长回复的流式处理和大会话历史加载更快；`@` 文件索引和会话列表冷启动更快。
-- 新增性能视图（点 Orb 打开），并记录主循环卡顿供排查。
+- Session warm-up on open, git queries, deleting large sessions, and history paging no longer freeze the addin.
+- Sending no longer waits for RStudio to respond when RStudio is busy.
+- Streaming long replies and loading large session histories are faster. The `@` file index and the session list start faster from cold.
+- New performance view (open it from the Orb), and main-loop stalls are recorded for troubleshooting.
 
 # shinyAssistantUI 0.5.8.9059
 
@@ -116,7 +116,6 @@
   - 定时任务：CLI 的消息流里不报告定时任务，所以成功的 `CronCreate` 一直算，直到对应 id 的 `CronDelete`（结果里读不出 id 时，下一次 `CronDelete` 去掉最早的一个）；只固定一个时刻（分、时、日、月）的一次性任务在那个时刻后 30 分钟结束；其余在 `shinyAssistantUI.cli_idle_schedule_max_days` 天后结束（默认 7，即 CLI 自己让循环任务过期的期限）。`ScheduleWakeup` 算到它的延时过后 30 分钟，之后的调用替换前一个，`stop: true` 立即结束。失败的调用不算。连接关闭时一并清空（新的 CLI 没有会话级任务）。
   - 工作结束后照常要再空闲满 `shinyAssistantUI.cli_idle_minutes`（默认 30，0 关闭回收）才关；这个 option 不变。
 - **CLI 自己退出时写明原因**：不是插件关的 CLI 结束后，Job 输出一行 `[CLAUDE] HH:MM The Claude Code process ended by itself (exit code N | signal N[, possibly out of memory]). The next message starts it again and resumes this conversation. ("项目 · 标题")`，生命周期日志加 `cli_exited`（exit_code / signal、project_key / session_key 哈希）；空闲时发现的退出在对话状态行显示同一句（原来是 “Claude Code process exited while waiting for messages.”）。
-- 排查记录（今天的 Job 日志与转录，只看事件形状）：9055 Job（14:06–18:12Z）没有任何 `cli_idle_close`；ERP_TEST 正在用的对话当天没有被回收，9052 Job 里 ERP_TEST 的两次回收（09:03、10:26Z）是另外两个会话。shinyAssistantUI 对话 13:15、14:02、17:39Z 的“进程中途结束”提示都不是 CLI 退出（这些时刻没有冷启动，14:02 早于 14:05 的 Quit）：三次都发生在后台任务通知唤醒的回合（不算 `active_turns`，历史加载时不标 `stillRunning`）里的 AskUserQuestion 之后，推测是历史末条停在工具调用上被误判为中断；同版下面“CLI 自己开始的回复不再显示为‘意外停止’”一条已修。
 - 测试：`tests/testthat/test-cli-idle-unattended.R`（快照计数、CronCreate/CronDelete 与失败调用、无 id 的删除、循环任务过期、一次性任务时刻、ScheduleWakeup 替换与 stop、清空、handler 里有 shell 或 cron 的对话不回收、结束后再空闲才回收、退出说明与 processx 退出码/信号）。门禁 `verify_idle_cli_reclaim.R` 新增：假 CLI 报告一个 15 s 的后台 shell（真实 `sleep` 子进程）时 10 s 后 CLI 与 shell 都还在、shell 结束后再空闲即关闭；CronCreate 后 10 s 仍保留、CronDelete 后关闭；CLI 以退出码 3 自行结束时对话与输出都显示 “ended by itself (exit code 3)”。
 
 - **发送时不再因 RStudio 慢而卡住插件**（新 `R/addin-ide-ipc.R`；`R/addin-context.R`、`R/addin.R`）。Background Job 里每个 rstudioapi 调用（包括 `isAvailable(child_ok = TRUE)`）都是一次到主会话的 IPC 往返：写请求文件，每 0.1 s 查一次回复，最长等 10 s（rstudioapi 0.19.0 `callRemote()`）；主会话忙（Console 在跑代码）时 Job 主线程就停在 `Sys.sleep()` 里。现场 7.08 s 的卡顿约 41% 在这里，而卡顿记录把它算到了 `git_branch` 头上（这些调用没有计时），页面同时显示 “The addin did not answer within 5 s”。
