@@ -1089,9 +1089,9 @@ User-facing summary of all development versions since 0.5.8.1.
 # shinyAssistantUI 0.5.2
 
 - **Project-prefixed file links (Plan 62)**: when the add-in is already rooted at a
-  project such as `ERP`, clicking a Claude prose link like `ERP/report.md` now safely resolves
-  to the project-root file instead of silently trying `ERP/ERP/report.md`. A real nested
-  `ERP/ERP/report.md` still wins when it exists, and fallback candidates cannot escape the
+  project such as `DemoProj`, clicking a Claude prose link like `DemoProj/report.md` now safely resolves
+  to the project-root file instead of silently trying `DemoProj/DemoProj/report.md`. A real nested
+  `DemoProj/DemoProj/report.md` still wins when it exists, and fallback candidates cannot escape the
   current working directory.
 
 - **Write Markdown table layout (Plan 61)**: Markdown tables shown in expanded `Write`
@@ -1150,7 +1150,7 @@ User-facing summary of all development versions since 0.5.8.1.
 
 - **Out-of-process backend (Plan 52 A/B)**: `make_codeagent_remote_handler()` runs codeagent in a
   separate R worker process pinned to a new-curl library, so the MAIN Shiny process never loads
-  codeagent/ellmer/curl (safe inside sessions with a legacy `curl`, e.g. ERP). Streaming + tool
+  codeagent/ellmer/curl (safe inside sessions with a legacy `curl`, e.g. a large project). Streaming + tool
   display + the permission approval card are marshaled over a socket; approve/deny works across the
   process boundary and the worker is torn down on session end. `callr` added to Suggests.
 - **Permission bridge (Plan 51 Phase B)**: `make_codeagent_handler(permission_mode=)` now bridges

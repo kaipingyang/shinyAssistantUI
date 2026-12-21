@@ -48,6 +48,6 @@ cat(sprintf("A: req_approval=%s asks=%d done=%s file=%s | B: req_approval=%s fil
 cat(sprintf("[%s] gated tool raised approval across process boundary (both rounds asked)\n", if(isTRUE(A$req_approval) && isTRUE(B$req_approval))"PASS" else "FAIL"))
 cat(sprintf("[%s] APPROVE -> tool executed (file created)\n", if(isTRUE(A$file))"PASS" else "FAIL"))
 cat(sprintf("[%s] DENY -> tool blocked (file NOT created)\n", if(!isTRUE(B$file))"PASS" else "FAIL"))
-cat(sprintf("[%s] MAIN never loaded curl/ellmer/codeagent (ERP-safe isolation)\n", if(!curl_main && !ell_main && !ca_main)"PASS" else "FAIL"))
+cat(sprintf("[%s] MAIN never loaded curl/ellmer/codeagent (old-curl-safe isolation)\n", if(!curl_main && !ell_main && !ca_main)"PASS" else "FAIL"))
 if(!is.null(A$err)) cat("  A err:", A$err, "\n"); if(!is.null(B$err)) cat("  B err:", B$err, "\n")
 cat("REMOTE_VERIFY_DONE\n")

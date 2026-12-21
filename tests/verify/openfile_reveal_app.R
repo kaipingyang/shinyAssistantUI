@@ -5,7 +5,7 @@ suppressPackageStartupMessages({
 
 fixture_root <- Sys.getenv("AUI_HOST_FIXTURE_ROOT")
 stopifnot(nzchar(fixture_root), dir.exists(fixture_root))
-fixture_project <- normalizePath(file.path(fixture_root, "ERP"))
+fixture_project <- normalizePath(file.path(fixture_root, "DemoProj"))
 live_name <- "\u4ea4\u63a5\u6587\u6863_xpt2sas\u5f02\u6b65\u5316.md"
 history_name <- "\u5386\u53f2_\u4ea4\u63a5.md"
 
@@ -60,7 +60,7 @@ server <- function(input, output, session) {
         }
         on_chunk(paste0(
           "Edited files: `addin.R`. Explicit line: `R/app.R:12`.\n\n",
-          "Unicode handoff: `ERP/", live_name, "`.\n\n",
+          "Unicode handoff: `DemoProj/", live_name, "`.\n\n",
           "```r\nprint(42L)\n```\n\n",
           "```Rscript\nstop(\"SYNTHETIC_HOST_ERROR\")\n```\n\n",
           "```python\nprint(42)\n```\n\n",
@@ -92,13 +92,13 @@ server <- function(input, output, session) {
     workspace_mode = TRUE, working_dir = fixture_project,
     ide_context_provider = function() list(path = "/synthetic/demo.R", rel = "R/demo.R"),
     file_reference_resolver = function(path, ...) {
-      if (startsWith(path, "ERP/")) {
+      if (startsWith(path, "DemoProj/")) {
         shinyAssistantUI:::.addin_resolve_file_path(path, fixture_project)
       } else path
     },
     on_open_file = function(path, line = NULL, thread_id = NULL, project = NULL) {
       resolved <- path
-      if (startsWith(path, "ERP/")) {
+      if (startsWith(path, "DemoProj/")) {
         resolved <- shinyAssistantUI:::.addin_resolve_file_path(path, fixture_project)
       }
       record("chat", "opened", list(
@@ -132,7 +132,7 @@ server <- function(input, output, session) {
             ),
             list(type = "text", text = paste0(
               "Historical ", label, ": `dm.R:19`.\n\n",
-              "Historical handoff: `ERP/", history_name, "`.\n\n",
+              "Historical handoff: `DemoProj/", history_name, "`.\n\n",
               "```r\nprint(\"HISTORY_", label, "\")\n```\n\nHISTORY_", label, "_COMPLETE"
             ))
           )

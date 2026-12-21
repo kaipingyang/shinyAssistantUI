@@ -138,7 +138,7 @@
 - 2026-12-06 0.5.7.9042（Plan 202）：#41 新增。抽屉开关只在整页布局（侧栏或插件按钮存在）时显示，普通嵌入组件不显示，所以门禁把开关检查放在 Background Job 应用部分。后台 shell 输出探查：SDK 的 TaskStarted 不带输出路径，只有结束通知带 `output_file`，运行中的 shell 暂不提供“查看输出”。
 - 2026-12-06 0.5.7.9043：#40 修正。9042 现场白屏（07:49 UTC）：诊断 page_session end unload=none，Workbench 未重载 IDE 只清空了 Viewer，9041 只认 ide_unload，未恢复。改为任何离开都请求恢复，主会话包装 viewer 选项避免抢走别的内容。活动栏摘要分段着色（LOCAL-002）。
 - 2026-12-06 0.5.7.9044（Plan 203）：#42 新增。根因：teardown 主动取消前台回复，且 detach 后前台回调的 owner/generation 失配会回退为 is_cancelled=TRUE、审批拒绝。顺带修复 `.claude_index_tail_messages` 在无工具结果的转录上 `rep("@", integer(0))` 报错（无工具对话的回合后历史同步失败）。
-- 2026-12-06 0.5.7.9045（Plan 204）：#43 新增。来自 ERP 会话的白屏排查：Viewer 指向的 45107、58452 两个端口都不是插件实例（jobs 日志里没有），因此补上端口分配、退出原因与 Viewer 调用记录用于溯源。
+- 2026-12-06 0.5.7.9045（Plan 204）：#43 新增。来自另一个项目会话的白屏排查：Viewer 指向的 45107、58452 两个端口都不是插件实例（jobs 日志里没有），因此补上端口分配、退出原因与 Viewer 调用记录用于溯源。
 - 2026-12-06 0.5.7.9046（Plan 205）：#44 新增。实时路径里每个工具调用是独立消息（外部存储没有合并相邻助手消息），所以合并同类项分两层：消息内用自定义 groupBy（`group-run:<tool>::<parent>`），跨消息用按消息数组缓存的 run 表 + 字符串选择器（只在本条信息变化时重渲染）。实时的 is_error 落在 part.isError 上，此前工具卡没识别；它只用于标题、合并行和关注状态，展开后的结果显示不变（否则拒绝提示会换成红色 pre，ui_polish 对比度检查失败）。已有审批结果的卡片也算关注项，收起时 “✓ Approved” 行仍可见。门禁：verify_tool_card_header 22/22；verify_message_spacing 先断言合并行收起时审批行可见，再展开测间距；verify_ui_polish 改为等待 `[data-slot=tool-fallback-trigger]`，不再依赖可见的 “Used tool” 文字。
 - 2026-12-06 0.5.7.9047（LOCAL-003）：#45 新增。活动栏从分段文字着色改为浅色小块；verify_background_activity 的着色断言改为检查小块背景色、文字色、对比度、圆角高度一致与 420 px 不溢出。
 - 2026-12-06 0.5.7.9048（Plan 207）：#46 新增。历史回调的默认 on_done/on_error 在 run_id 为 NULL 时直接返回，所以 server 历史分支自带按 thread 发送的版本。已知限制：重开前已开始、尚未写进转录的那一条消息不实时出现（转录只写完整消息），由结束时的权威历史补齐。

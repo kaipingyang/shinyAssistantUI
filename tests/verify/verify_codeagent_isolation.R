@@ -1,8 +1,8 @@
 # Plan 52 make-or-break spike: out-of-process codeagent worker.
-# MAIN process (models ERP old-curl session) NEVER loads ellmer/curl. It spawns a
+# MAIN process (models a project session with an old curl) NEVER loads ellmer/curl. It spawns a
 # WORKER R process pinned to the codeagent lib (new curl), which runs a real
 # codeagent turn and marshals streaming deltas + a permission-approval round-trip
-# back over a socket. Proves process isolation is feasible for the ERP addin.
+# back over a socket. Proves process isolation is feasible for the addin in such sessions.
 #
 # PASS = MAIN loadedNamespaces() has NO curl/ellmer, worker streamed, an ask was
 #        marshaled to MAIN + approved, and the tool executed (42 seen).
@@ -93,5 +93,5 @@ cat("=== MAIN loaded curl:", curl_in_main, " ellmer:", ell_in_main, "===\n")
 cat(sprintf("[%s] worker streamed a real codeagent turn (delta/tool events)\n", if("delta" %in% events || "tool_req" %in% events)"PASS" else "FAIL"))
 cat(sprintf("[%s] approval round-trip marshaled to MAIN and back\n", if(asked)"PASS" else "FAIL"))
 cat(sprintf("[%s] tool executed after approval (42)\n", if(got42)"PASS" else "FAIL"))
-cat(sprintf("[%s] MAIN process never loaded curl/ellmer (ERP-safe isolation)\n", if(!curl_in_main && !ell_in_main)"PASS" else "FAIL"))
+cat(sprintf("[%s] MAIN process never loaded curl/ellmer (old-curl-safe isolation)\n", if(!curl_in_main && !ell_in_main)"PASS" else "FAIL"))
 cat("ISOLATION_SPIKE_DONE\n")
