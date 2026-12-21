@@ -59,6 +59,7 @@ verify_current_question.R	run	10
 verify_data_ui.R	run	50	
 verify_delete_archive.R	run	12	
 verify_diagnostics.R	run	26	
+verify_draft_attachments.R	run	30	
 verify_e2e.R	run	35	
 verify_edit_diff_line_numbers.R	run	7	
 verify_edit.R	run	18	

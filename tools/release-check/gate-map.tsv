@@ -70,6 +70,7 @@ R/addin-ide-ipc.R	ALL
 srcjs/index.tsx	ALL
 srcjs/AssistantUI.tsx	ALL
 srcjs/runtime.ts	ALL
+srcjs/composer-drafts.ts	verify_draft_attachments.R verify_attach_dnd_paste.R
 srcjs/bridge.ts	ALL
 srcjs/helpers.ts	ALL
 srcjs/globals.css	ALL
@@ -91,7 +92,7 @@ srcjs/error-boundary.tsx	ALL
 # They change with most UI work; mapping them to ALL would make --changed a full run nearly
 # every time. runtime.ts, bridge.ts and the bundle entry stay ALL.
 srcjs/components/assistant-ui/thread.tsx	verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
-srcjs/components/assistant-ui/composer-input.tsx	verify_slash_submit.R verify_composer_density.R verify_composer_flat.R verify_attach_dnd_paste.R verify_queue.R verify_workspace_at.R verify_inline_hint.R verify_skill_hint.R verify_cancel_edit.R verify_typing_lag_synthetic_history.R verify_desktop_notify.R
+srcjs/components/assistant-ui/composer-input.tsx	verify_slash_submit.R verify_composer_density.R verify_composer_flat.R verify_attach_dnd_paste.R verify_queue.R verify_workspace_at.R verify_inline_hint.R verify_skill_hint.R verify_cancel_edit.R verify_typing_lag_synthetic_history.R verify_desktop_notify.R verify_draft_attachments.R
 srcjs/components/assistant-ui/markdown-text.tsx	verify_markdown.R verify_latex.R verify_front_matter.R verify_write_markdown.R verify_sources_image.R verify_file_reference_confirmation.R verify_theme.R
 #
 # --- R: addin ----------------------------------------------------------------------------

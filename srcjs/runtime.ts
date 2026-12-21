@@ -6,7 +6,7 @@ import { useRef, useCallback, useState, useEffect, useMemo, type SetStateAction 
 import { flushSync } from "react-dom";
 import {
   useExternalStoreRuntime, WebSpeechDictationAdapter, WebSpeechSynthesisAdapter,
-  SimpleTextAttachmentAdapter, CompositeAttachmentAdapter,
+  SimpleTextAttachmentAdapter, CompositeAttachmentAdapter, type CreateAttachment,
 } from "@assistant-ui/react";
 import { ResizingImageAttachmentAdapter } from "./image-attachment-adapter";
 import { FileAttachmentAdapter } from "./file-attachment-adapter";
@@ -117,6 +117,7 @@ import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
 import { agentLogFiles, createTurnFilesStore, turnEditPaths, turnSummaries, type TurnFilesStore } from "./turn-files";
 import { createFileOpenClient } from "./file-open";
 import { initialRestoreTarget, type PageView } from "./viewer-restore";
+import { ComposerDrafts, DRAFT_ATTACHMENT_MAX_BYTES, type DraftAttachment } from "./composer-drafts";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
 import {
   AppMessageRepository,
@@ -921,15 +922,23 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // instance-local draft per thread before that binding moves to another thread.
   // This is deliberately memory-only: restoring a page must never auto-revive or
   // submit stale text from a previous addin instance.
+  // 0.5.9.9000: the draft also keeps the composer's pending attachments
+  // (`composer-drafts.ts`, memory only, bounded).
   type ComposerDraftRuntime = {
     thread: {
       composer: {
-        getState: () => { text: string };
+        getState: () => { text: string; attachments: readonly DraftAttachment[] };
         setText: (text: string) => void;
+        addAttachment: (attachment: File | CreateAttachment) => Promise<void>;
       };
     };
   };
-  const composerDraftsRef = useRef(new Map<string, string>());
+  const composerDraftsRef = useRef(new ComposerDrafts());
+  // The draft attachments being added back to the composer of `threadId`; the
+  // ones not yet added still belong to the draft if the user leaves meanwhile.
+  const draftRestoreRef = useRef<{ seq: number; threadId: string; remaining: DraftAttachment[] }>(
+    { seq: 0, threadId: "", remaining: [] },
+  );
   const runtimeRef = useRef<ComposerDraftRuntime | null>(null);
 
   // 当前 threadId
@@ -951,9 +960,19 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   selectionVisibleRef.current = selectionVisible;
 
   const rememberComposerDraft = useCallback((threadId: string) => {
-    const text = runtimeRef.current?.thread.composer.getState().text ?? "";
-    if (text.length > 0) composerDraftsRef.current.set(threadId, text);
-    else composerDraftsRef.current.delete(threadId);
+    const state = runtimeRef.current?.thread.composer.getState();
+    const restore = draftRestoreRef.current;
+    const attachments = [...(state?.attachments ?? [])];
+    if (restore.threadId === threadId) {
+      // An add still in flight may already be in the composer: match by File or id.
+      const present = (item: DraftAttachment) => attachments.some((a) =>
+        item.file ? a.file === item.file : a.id === item.id);
+      attachments.push(...restore.remaining.filter((item) => !present(item)));
+    }
+    const dropped = composerDraftsRef.current.remember(threadId, state?.text ?? "", attachments);
+    if (dropped > 0) {
+      console.warn(`[shinyAssistantUI] draft keeps attachments up to ${DRAFT_ATTACHMENT_MAX_BYTES / 1048576} MB; ${dropped} not kept`);
+    }
   }, []);
 
   const switchCurrentThread = useCallback((threadId: string, preserveCurrent = true) => {
@@ -3883,7 +3902,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         { text?: string; attachments?: readonly unknown[] } | undefined;
       if ((composer?.text ?? "").trim().length > 0) return false;
       if ((composer?.attachments?.length ?? 0) > 0) return false;
-    } else if ((composerDraftsRef.current.get(threadId) ?? "").trim().length > 0) {
+    } else if (composerDraftsRef.current.hasDraft(threadId)) {
       return false;
     }
     return true;
@@ -4597,6 +4616,32 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     if (!composer) return;
     const draft = composerDraftsRef.current.get(currentThreadId) ?? "";
     if (composer.getState().text !== draft) composer.setText(draft);
+    // Add the kept attachments back in order. Each add is awaited; a switch to
+    // another thread meanwhile stops the loop (the binding would add them there).
+    const seq = draftRestoreRef.current.seq + 1;
+    const kept = composer.getState().attachments.length === 0
+      ? [...composerDraftsRef.current.getAttachments(currentThreadId)] : [];
+    draftRestoreRef.current = { seq, threadId: currentThreadId, remaining: kept };
+    if (kept.length === 0) return;
+    const threadId = currentThreadId;
+    void (async () => {
+      const restore = draftRestoreRef.current;
+      while (restore.remaining.length > 0) {
+        if (draftRestoreRef.current.seq !== seq || currentThreadIdRef.current !== threadId) return;
+        const attachment = restore.remaining[0];
+        try {
+          await composer.addAttachment(attachment.file ?? {
+            id: attachment.id, type: attachment.type, name: attachment.name,
+            contentType: attachment.contentType, content: attachment.content,
+          } as CreateAttachment);
+        } catch (error) {
+          console.warn("[shinyAssistantUI] could not restore a draft attachment", error);
+        }
+        if (draftRestoreRef.current.seq !== seq) return;
+        restore.remaining.shift();
+      }
+      draftRestoreRef.current = { seq, threadId: "", remaining: [] };
+    })();
   }, [currentThreadId]);
 
   return {

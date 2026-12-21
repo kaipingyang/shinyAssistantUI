@@ -1,3 +1,7 @@
+# shinyAssistantUI 0.5.9.9000 (unreleased)
+
+- A conversation's unsent draft now keeps all its pasted or attached files when you switch to another conversation and back, in the order you added them; removing one or sending the draft updates it. Previously only the text was kept and the attachments were dropped on every switch. Attachments are kept in the page's memory only (up to 8 conversations and 64 MB in total; the oldest drafts lose their attachments first, their text stays), so a page reload still keeps only the text.
+
 # shinyAssistantUI 0.5.9
 
 User-facing summary of all development versions since 0.5.8.1.
