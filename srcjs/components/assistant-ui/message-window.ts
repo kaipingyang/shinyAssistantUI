@@ -48,16 +48,65 @@ export const buildMessageLayout = (
   estimate = 120,
   /** One gap for every row, or the gap below each row by index (Plan 172). */
   gap: number | readonly number[] = 24,
+  /**
+   * Rows that take no space at all (`display: none`, e.g. the members of a closed
+   * "Tool ×N" run): neither height nor gap (0.5.9.9000). See selectCollapsedRows.
+   */
+  collapsed?: ReadonlySet<string>,
 ): MessageLayout => {
   const offsets = [0];
   const indexById = new Map<string, number>();
   ids.forEach((id, index) => {
     indexById.set(id, index);
+    if (collapsed?.has(id)) {
+      offsets.push(offsets[index]!);
+      return;
+    }
     const below = typeof gap === "number" ? gap : gap[index] ?? 0;
     offsets.push(offsets[index]! + (heights.get(id) ?? estimate) +
       (index < ids.length - 1 ? below : 0));
   });
   return { ids, offsets, indexById };
+};
+
+/**
+ * Rows the layout treats as taking no space (0.5.9.9000): measured as not rendered,
+ * or not measured yet and predicted hidden (closed run members). A measured visible
+ * height always wins over the prediction (a run the user opened, a member awaiting
+ * approval).
+ */
+export const selectCollapsedRows = (
+  ids: readonly string[],
+  heights: ReadonlyMap<string, number>,
+  measuredHidden: ReadonlySet<string>,
+  predictedHidden: ReadonlySet<string>,
+): Set<string> => {
+  const collapsed = new Set<string>();
+  for (const id of ids) {
+    if (heights.has(id) ? measuredHidden.has(id) : predictedHidden.has(id)) collapsed.add(id);
+  }
+  return collapsed;
+};
+
+type MeasurableRow = { getBoundingClientRect: () => { width: number; height: number } };
+
+/**
+ * Content height of a mounted row (without its gap padding), given the width of the
+ * list it sits in. In a laid-out list (width > 0) a row with an empty box is
+ * `display: none`: collapsed. In a list that is not laid out (hidden Viewer, closed
+ * tab) nothing is known: null, keep the previous value. Before 0.5.9.9000 every
+ * zero-width row was skipped, so hidden rows kept the estimate forever.
+ */
+export const measureRowHeight = (
+  element: MeasurableRow,
+  paddingBottom: number,
+  listWidth: number,
+): { height: number; collapsed: boolean } | null => {
+  if (listWidth <= 0) return null;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return { height: 0, collapsed: true };
+  if (rect.width === 0) return null;
+  return { height: Math.max(0, rect.height - paddingBottom), collapsed: false };
 };
 
 export const findMessageIndex = (layout: MessageLayout, offset: number): number => {

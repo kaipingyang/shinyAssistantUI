@@ -228,6 +228,8 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **AskUserQuestion 卡片（0.5.8.9059，`srcjs/tool-ui/ask-user-question-tool.tsx`、`ask-user-question-result.ts`）**：回答/跳过后与历史里都保持展开（`useToolCard` 的 `openOnSettle`、`completedDefaultOpen`），不并进 “×N” 组；选中项带 ✓，Other 文字单独一行，备注与 preview 显示在问题下；原始 Result 块（实时 JSON、历史文字）不再显示，只在拒绝/出错/记录答案不同时加一行说明（`data-ask-result-note`），认不出的结果格式照旧显示原块。文字结果解析认 CLI 2.1.x 的三种开头。仅前端，R 不变。门禁 `verify_askuser_card.R`。
 - **Edit 行号来自 structuredPatch（0.5.8.9059，`R/tool-view.R` 的 `.claude_edit_patch()`、`srcjs/tool-views/edit-diff.ts`）**：CLI 的 Edit 结果常把 `originalFile` 置 null（`diffStartLine` 推不出），但总带 `structuredPatch`；校验后作为 `annotations.diffHunks` 发给页面（实时结果到达时重发工具卡；历史索引只为 Edit/MultiEdit 保留 hunk），超过 `shinyAssistantUI.edit_patch_max_lines`（4000）不发。标题 “+N −M” 与正文都来自 `editDiffLines()`（旧的 `lineChange()` 已删，不要恢复第二套计数）；没有 hunk 也没有起始行时隐藏行号列，不显示片段内序号。门禁 `verify_edit_line_numbers.R`（假 CLI `fixtures/claude_edit_patch.py`）。
 
+- **折叠工具组与历史上滚（0.5.9.9000，`message-window.ts` 的 `selectCollapsedRows()`/`measureRowHeight()`、`tool-runs.ts` 的 `runMemberSignature()`）**：关着的 “Tool ×N” 组成员行是 `display: none`；原 `measureRows` 把宽 0 的行当“未布局”跳过，成员行永远按 120 px 估算 + 行间距，组旁出现大片空白，锚点按错误偏移恢复，向上滚被拉回（长 agent 回合里几乎每行都是单工具消息）。现在：列表宽 > 0 时 0×0 的行记为折叠（高度与间距都为 0），列表本身宽 0 才跳过；未测量的成员行按关着的组预测为 0（`useRunOpenVersion()` 跟随展开状态），测得的可见高度优先。另：工具结果框 `overscroll-contain` 会让 Chrome 在框上（即使框内无可滚内容）吞掉纵向滚轮，改为 `overscroll-x-contain`。浏览器只保留 240 条消息（`BROWSER_MESSAGE_WINDOW`），超出时前置的旧页被丢弃且 Load older 消失（已知，未改）。门禁 `verify_history_scroll_up.R`（合成转录，`AUI_SCROLL_WHEEL_X=center|edge`）。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

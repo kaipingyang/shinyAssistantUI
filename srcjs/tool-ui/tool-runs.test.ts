@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { computeMessageRuns, messageRunKey } from "./tool-runs";
+import {
+  _clearRunStateForTests, closedRunMembers, computeMessageRuns, messageRunKey, parseRunMembers,
+  runMemberSignature, setRunOpen,
+} from "./tool-runs";
 
 const msg = (id: string, toolName: string, extra: Record<string, unknown> = {}) => ({
   id, role: "assistant",
@@ -81,5 +84,22 @@ describe("results meant to be shown open", () => {
     const closed = { artifact: { defaultOpen: false } };
     const runs = computeMessageRuns([msg("a", "Read", closed), msg("b", "Read", closed)]);
     expect(runs.get("a")).toMatchObject({ role: "head", count: 2 });
+  });
+});
+
+describe("collapsed run members (0.5.9.9000)", () => {
+  it("lists the members of closed runs, cached per messages array", () => {
+    _clearRunStateForTests();
+    const messages = [msg("a", "Bash"), msg("b", "Bash"), msg("c", "Bash"), text("t"), msg("d", "Read")];
+    const signature = runMemberSignature(messages);
+    expect(runMemberSignature(messages)).toBe(signature);
+    const members = parseRunMembers(signature);
+    expect([...members.entries()]).toEqual([["b", "tc-a"], ["c", "tc-a"]]);
+    expect(closedRunMembers(members)).toEqual(new Set(["b", "c"]));
+    setRunOpen("tc-a", true);
+    expect(closedRunMembers(members)).toEqual(new Set());
+    setRunOpen("tc-a", false);
+    expect(closedRunMembers(members)).toEqual(new Set(["b", "c"]));
+    expect(parseRunMembers("")).toEqual(new Map());
   });
 });

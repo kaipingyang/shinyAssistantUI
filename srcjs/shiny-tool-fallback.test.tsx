@@ -146,6 +146,11 @@ describe("ShinyToolFallback result viewport", () => {
     expect(viewport?.className).toContain("max-h-96");
     expect(viewport?.className).toContain("overflow-auto");
     expect(viewport?.textContent).toContain("line 200");
+    // 0.5.9.9000: vertical overscroll containment made every result box a wheel dead
+    // zone in Chrome (even a box with nothing to scroll); only horizontal is contained.
+    expect(viewport?.classList.contains("overscroll-contain")).toBe(false);
+    expect(viewport?.classList.contains("overscroll-y-contain")).toBe(false);
+    expect(viewport?.className).toContain("overscroll-x-contain");
   });
 });
 

@@ -571,10 +571,13 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: 
           {!pending && resultBody === undefined && (
             <div className="aui-shiny-tool-result">
               <p className="text-muted-foreground text-xs font-medium">Result:</p>
+              {/* 0.5.9.9000: horizontal containment only. With `overscroll-contain`, Chrome
+                  stops a vertical wheel at this box even when it has nothing to scroll,
+                  so the conversation would not scroll while the pointer is over a result. */}
               <div
                 data-slot="tool-result-scroll"
                 data-tool-scroll-region="result"
-                className="mt-1 max-h-96 overflow-auto overscroll-contain"
+                className="mt-1 max-h-96 overflow-auto overscroll-x-contain"
               >
                 {fullResultDescriptor ? (
                   <div data-lazy-full-result={fullResultDescriptor.handle}>

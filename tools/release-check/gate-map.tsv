@@ -242,7 +242,7 @@ srcjs/widget-theme.ts	verify_theme.R verify_ui_polish.R verify_styles.R
 srcjs/workspace-threads.ts	verify_claude_workspace.R verify_workspace_at.R verify_history_search.R
 srcjs/components/assistant-ui/working-dir-bar.tsx	verify_working_dir.R verify_working_dir_native.R
 srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R verify_edit_line_numbers.R
-srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
+srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R verify_history_scroll_up.R
 srcjs/components/assistant-ui/tool-group.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-run.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R
 srcjs/tool-views/*	verify_tool_views.R verify_tool_view_annotation.R verify_tool_fields_bubbles.R verify_bash_result.R verify_lazy_tool_args.R verify_task_progress.R verify_edit_line_numbers.R
