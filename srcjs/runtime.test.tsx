@@ -428,6 +428,103 @@ describe("useShinyRuntime — per-thread composer drafts", () => {
     expect(result.current.runtime.thread.composer.getState().text).toBe("draft B");
   });
 
+  // 0.5.9.9000: switching threads rebuilds the composer; attachments used to be lost.
+  const png = (name: string) =>
+    new File([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], name, { type: "image/png" });
+  const attachmentNames = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.thread.composer.getState().attachments.map((a) => a.name);
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+  };
+
+  it("keeps every pasted image of a draft across repeated thread switches", async () => {
+    const { result } = setup();
+    const threadA = currentThreadId(result);
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("look");
+      await result.current.runtime.thread.composer.addAttachment(png("shot1.png"));
+    });
+    await act(async () => result.current.switchToNewThread());
+    const threadB = currentThreadId(result);
+    expect(attachmentNames(result)).toEqual([]);
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(result.current.runtime.thread.composer.getState().text).toBe("look");
+    expect(attachmentNames(result)).toEqual(["shot1.png"]);
+
+    await act(async () => {
+      await result.current.runtime.thread.composer.addAttachment(png("shot2.png"));
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(threadB));
+    await settle();
+    expect(attachmentNames(result)).toEqual([]);
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(attachmentNames(result)).toEqual(["shot1.png", "shot2.png"]);
+
+    await act(async () => result.current.runtime.threads.switchToThread(threadB));
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(attachmentNames(result)).toEqual(["shot1.png", "shot2.png"]);
+    expect(result.current.runtime.thread.composer.getState().text).toBe("look");
+  });
+
+  it("a removed attachment stays removed after switching away and back", async () => {
+    const { result } = setup();
+    const threadA = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.addAttachment(png("one.png"));
+      await result.current.runtime.thread.composer.addAttachment(png("two.png"));
+    });
+    await act(async () => {
+      await result.current.runtime.thread.composer.getAttachmentByIndex(0).remove();
+    });
+    expect(attachmentNames(result)).toEqual(["two.png"]);
+    await act(async () => result.current.switchToNewThread());
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(attachmentNames(result)).toEqual(["two.png"]);
+  });
+
+  it("does not move a draft's attachments into the thread opened while restoring", async () => {
+    const { result } = setup();
+    const threadA = currentThreadId(result);
+    await act(async () => {
+      await result.current.runtime.thread.composer.addAttachment(png("a1.png"));
+      await result.current.runtime.thread.composer.addAttachment(png("a2.png"));
+    });
+    await act(async () => result.current.switchToNewThread());
+    const threadB = currentThreadId(result);
+    await act(async () => {
+      void result.current.runtime.threads.switchToThread(threadA);
+    });
+    await act(async () => result.current.runtime.threads.switchToThread(threadB));
+    await settle();
+    expect(attachmentNames(result)).toEqual([]);
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(attachmentNames(result)).toEqual(["a1.png", "a2.png"]);
+  });
+
+  it("sending a draft with an attachment clears it for later switches", async () => {
+    const { result } = setup();
+    const threadA = currentThreadId(result);
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("with file");
+      await result.current.runtime.thread.composer.addAttachment(
+        new File(["notes"], "notes.txt", { type: "text/plain" }),
+      );
+      await result.current.runtime.thread.composer.send();
+    });
+    await settle();
+    expect(attachmentNames(result)).toEqual([]);
+    await act(async () => result.current.switchToNewThread());
+    await act(async () => result.current.runtime.threads.switchToThread(threadA));
+    await settle();
+    expect(attachmentNames(result)).toEqual([]);
+    expect(result.current.runtime.thread.composer.getState().text).toBe("");
+  });
+
   it("does not restore a submitted draft after switching away and back", async () => {
     const { result } = setup();
     const threadA = currentThreadId(result);

@@ -1,9 +1,13 @@
-# shinyAssistantUI 0.5.9.9000 (unreleased)
+# shinyAssistantUI 0.5.9.9000
 
 ## Conversation history
 
 - Scrolling up through a long conversation with many collapsed tool rows ("Bash ×6") works again. The rows hidden inside a collapsed group kept a reserved height, which left large blank areas next to the groups and made the scroll position jump back while scrolling up. Hidden rows now take no space.
 - The mouse wheel scrolls the conversation again while the pointer is over a tool result box. A result box that had nothing to scroll used to stop the wheel.
+
+## Composer
+
+- A conversation's unsent draft now keeps all its pasted or attached files when you switch to another conversation and back, in the order you added them; removing one or sending the draft updates it. Previously only the text was kept and the attachments were dropped on every switch. Attachments are kept in the page's memory only (up to 8 conversations and 64 MB in total; the oldest drafts lose their attachments first, their text stays), so a page reload still keeps only the text.
 
 # shinyAssistantUI 0.5.9
 
