@@ -37,8 +37,8 @@
   candidate_inside <- is.null(project_norm) || startsWith(candidate, project_prefix)
   if ((is_absolute || candidate_inside) && openable(candidate)) return(candidate)
 
-  # Claude有时在cwd已经是ERP时仍输出ERP/file。direct cwd/ERP/file不存在时，
-  # 仅允许剥掉一个与cwd basename精确相同的首段；真实cwd/ERP/file始终由上面的
+  # Claude有时在cwd已经是ERP时仍输出ERP/file。direct cwd/DemoProj/file不存在时，
+  # 仅允许剥掉一个与cwd basename精确相同的首段；真实cwd/DemoProj/file始终由上面的
   # direct candidate优先。所有相对候选都必须normalize后留在cwd内，避免..或symlink越界。
   if (!is_absolute && !is.null(project_norm)) {
     cwd_prefix <- paste0(basename(sub("/+$", "", project_norm)), "/")

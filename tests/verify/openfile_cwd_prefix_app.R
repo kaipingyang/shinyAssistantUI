@@ -3,7 +3,7 @@ library(shiny)
 library(shinyAssistantUI)
 
 fixture_root <- "/tmp/aui-openfile-cwd-prefix"
-project <- file.path(fixture_root, "ERP")
+project <- file.path(fixture_root, "DemoProj")
 fixture_project <- project
 unlink(fixture_root, recursive = TRUE, force = TRUE)
 dir.create(project, recursive = TRUE)
@@ -12,7 +12,7 @@ history_name <- "\u5386\u53f2_\u4ea4\u63a5.md"
 file.create(file.path(project, live_name), file.path(project, history_name))
 
 handler <- function(message, on_chunk, on_done, ...) {
-  on_chunk(paste0("Live handoff: `ERP/", live_name, "`"))
+  on_chunk(paste0("Live handoff: `DemoProj/", live_name, "`"))
   on_done()
 }
 
@@ -50,7 +50,7 @@ server <- function(input, output, session) {
           status = list(type = "complete", reason = "stop"),
           content = list(list(
             type = "text",
-            text = paste0("Historical handoff: `ERP/", history_name, "`")
+            text = paste0("Historical handoff: `DemoProj/", history_name, "`")
           ))
         )
       ), has_more = FALSE)

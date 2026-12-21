@@ -15,9 +15,9 @@ main <- function() {
   project <- normalizePath(".")
   port <- httpuv::randomPort()
   root <- tempfile("host-callback-fixture-")
-  dir.create(file.path(root, "ERP"), recursive = TRUE, mode = "0700")
+  dir.create(file.path(root, "DemoProj"), recursive = TRUE, mode = "0700")
   root <- normalizePath(root)
-  fixture_project <- file.path(root, "ERP")
+  fixture_project <- file.path(root, "DemoProj")
   live_name <- "\u4ea4\u63a5\u6587\u6863_xpt2sas\u5f02\u6b65\u5316.md"
   history_name <- "\u5386\u53f2_\u4ea4\u63a5.md"
   stopifnot(all(file.create(file.path(fixture_project, c(live_name, history_name)))))
@@ -207,7 +207,7 @@ main <- function() {
   check("explicit file line is preserved", wait_for(probe(
     "p.chat.opened.length===4&&p.chat.opened[3].path==='R/app.R'&&p.chat.opened[3].line===12"
   )))
-  click(paste0("#chat [data-file-ref='ERP/", live_name, "']"))
+  click(paste0("#chat [data-file-ref='DemoProj/", live_name, "']"))
   check("Unicode project prefix resolves without doubling directory", wait_for(probe(sprintf(
     "p.chat.opened.length===5&&p.chat.opened[4].resolved===%s",
     quote_js(file.path(fixture_project, live_name))
@@ -247,7 +247,7 @@ main <- function() {
       "p.chat.opened.at(-1).path==='/synthetic/history-%s/dm.R'&&p.chat.opened.at(-1).line===19&&p.chat.opened.at(-1).thread===p.chat.loads.at(-1).thread",
       tolower(label)
     ))))
-    click(paste0("#chat [data-file-ref='ERP/", history_name, "']"))
+    click(paste0("#chat [data-file-ref='DemoProj/", history_name, "']"))
     check(paste("history", label, "Unicode prefix resolves"), wait_for(probe(sprintf(
       "p.chat.opened.at(-1).resolved===%s", quote_js(file.path(fixture_project, history_name))
     ))))

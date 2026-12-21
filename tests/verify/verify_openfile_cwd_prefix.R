@@ -5,7 +5,7 @@ setwd(aui_source_root())
 source("tests/verify/ide_isolation.R")  # keep R children away from the user's RStudio
 suppressPackageStartupMessages({ library(callr); library(chromote); library(jsonlite) })
 project_root <- normalizePath(".", winslash = "/", mustWork = TRUE)
-fixture_project <- "/tmp/aui-openfile-cwd-prefix/ERP"
+fixture_project <- "/tmp/aui-openfile-cwd-prefix/DemoProj"
 port <- 9644L
 unlink(c("/tmp/aui-prefix.out", "/tmp/aui-prefix.err"))
 failures <- character()
@@ -116,18 +116,18 @@ click_sel(".aui-lexical-input[contenteditable='true']")
 browser$Input$insertText(text = "show handoff")
 press_enter()
 chk("live project-prefixed Unicode file chip rendered", wait_for(
-  "!!document.querySelector('[data-file-ref^=\"ERP/\"]')", 15))
-chk("clicked live project-prefixed file", click_sel("[data-file-ref^='ERP/']"))
+  "!!document.querySelector('[data-file-ref^=\"DemoProj/\"]')", 15))
+chk("clicked live project-prefixed file", click_sel("[data-file-ref^='DemoProj/']"))
 chk("live click resolves to cwd-root absolute path", wait_for(probe_is(live_expected), 8),
     value("document.getElementById('resolved-path-probe')?.innerText"))
-chk("live resolution does not duplicate ERP directory", isTRUE(value(
-  "!document.getElementById('resolved-path-probe')?.innerText.includes('/ERP/ERP/')"
+chk("live resolution does not duplicate DemoProj directory", isTRUE(value(
+  "!document.getElementById('resolved-path-probe')?.innerText.includes('/DemoProj/DemoProj/')"
 )))
 
 chk("clicked history thread", click_thread("CWD prefix history"))
 chk("history project-prefixed Unicode file chip rendered", wait_for(
-  "document.body.innerText.includes('Historical handoff') && !!document.querySelector('[data-file-ref^=\"ERP/\"]')", 8))
-chk("clicked historical project-prefixed file", click_sel("[data-file-ref^='ERP/']"))
+  "document.body.innerText.includes('Historical handoff') && !!document.querySelector('[data-file-ref^=\"DemoProj/\"]')", 8))
+chk("clicked historical project-prefixed file", click_sel("[data-file-ref^='DemoProj/']"))
 chk("history click resolves distinct cwd-root absolute path", wait_for(probe_is(history_expected), 8),
     value("document.getElementById('resolved-path-probe')?.innerText"))
 chk("no browser console errors", length(console_errors) == 0,
