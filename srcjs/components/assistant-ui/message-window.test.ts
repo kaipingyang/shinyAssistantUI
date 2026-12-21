@@ -9,6 +9,8 @@ import {
   planProgressiveFill,
   takeFillChunk,
   messageRenderWeight,
+  measureRowHeight,
+  selectCollapsedRows,
   PROGRESSIVE_PART_WEIGHT_CAP,
 } from "./message-window";
 
@@ -265,5 +267,57 @@ describe("messageRenderWeight", () => {
     expect(messageRenderWeight({ content: [{ type: "text", text: "a".repeat(500_000) }] })).toBe(PROGRESSIVE_PART_WEIGHT_CAP);
     expect(messageRenderWeight({ content: [{ type: "tool-call", args: { a: 1 } }] })).toBe(7);
     expect(messageRenderWeight(undefined)).toBe(0);
+  });
+});
+
+// 0.5.9.9000: the members of a closed "Tool ×N" run are `display: none` rows. They
+// were never measured (width 0 was read as "not laid out yet"), so each kept the
+// 120 px estimate plus its gap: blank space above/below the run and an anchor that
+// pointed at the wrong row, which made the scroll position jump back and forth.
+describe("collapsed rows", () => {
+  it("adds neither height nor gap for a collapsed row", () => {
+    const layout = buildMessageLayout(
+      ["head", "m1", "m2", "text"],
+      new Map([["head", 30], ["text", 40]]),
+      120,
+      [2, 2, 8, 0],
+      new Set(["m1", "m2"]),
+    );
+    expect(layout.offsets).toEqual([0, 32, 32, 32, 72]);
+    // A collapsed run between two rows is not a reading position of its own.
+    expect(findMessageIndex(layout, 32)).toBe(3);
+    expect(captureMessageAnchor(layout, 40)).toEqual({ id: "text", offset: 8 });
+  });
+
+  it("keeps a measured visible height over the prediction", () => {
+    const collapsed = selectCollapsedRows(
+      ["a", "b", "c", "d"],
+      new Map([["a", 50], ["b", 0]]),
+      new Set(["b"]),
+      new Set(["a", "c"]),
+    );
+    // a: predicted hidden but measured visible (its run was opened); b: measured hidden;
+    // c: not measured, predicted hidden; d: not measured, no prediction.
+    expect(collapsed).toEqual(new Set(["b", "c"]));
+  });
+
+  it("does not mount spacers for a long closed run", () => {
+    const ids = ["u", ...Array.from({ length: 9 }, (_, i) => `b${i}`), "t"];
+    const collapsed = new Set(ids.slice(2, 10));
+    const layout = buildMessageLayout(ids, new Map([["u", 40], ["b0", 30], ["t", 60]]), 120, 2, collapsed);
+    expect(layout.offsets[ids.length]).toBe(40 + 2 + 30 + 2 + 60);
+    const items = selectMessageWindow(layout, 0, 400, { overscan: 0, tail: 0, pinnedIds: new Set() });
+    expect(items.filter((item) => item.type === "spacer")).toEqual([]);
+  });
+
+  it("reads a display:none row as collapsed and a hidden list as unknown", () => {
+    const row = (width: number, height: number) => ({
+      getBoundingClientRect: () => ({ width, height }) as DOMRect,
+    });
+    expect(measureRowHeight(row(0, 0), 2, 600)).toEqual({ height: 0, collapsed: true });
+    expect(measureRowHeight(row(600, 52), 2, 600)).toEqual({ height: 50, collapsed: false });
+    // The list itself is not laid out: every row reads 0 x 0, keep the old values.
+    expect(measureRowHeight(row(0, 0), 2, 0)).toBeNull();
+    expect(measureRowHeight(row(0, 30), 2, 600)).toBeNull();
   });
 });

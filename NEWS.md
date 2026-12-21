@@ -1,3 +1,10 @@
+# shinyAssistantUI 0.5.9.9000 (unreleased)
+
+## Conversation history
+
+- Scrolling up through a long conversation with many collapsed tool rows ("Bash ×6") works again. The rows hidden inside a collapsed group kept a reserved height, which left large blank areas next to the groups and made the scroll position jump back while scrolling up. Hidden rows now take no space.
+- The mouse wheel scrolls the conversation again while the pointer is over a tool result box. A result box that had nothing to scroll used to stop the wheel.
+
 # shinyAssistantUI 0.5.9
 
 User-facing summary of all development versions since 0.5.8.1.

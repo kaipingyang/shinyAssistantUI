@@ -37,9 +37,11 @@ import {
   buildMessageLayout,
   captureMessageAnchor,
   findMessageIndex,
+  measureRowHeight,
   messageRenderWeight,
   planProgressiveFill,
   restoreMessageAnchor,
+  selectCollapsedRows,
   selectMessageWindow,
   takeFillChunk,
   type MessageAnchor,
@@ -56,6 +58,12 @@ import {
 } from "@/message-jump";
 import { UserBubbleContext, createUserBubbleStore } from "@/user-bubble";
 import { useShinyConfig } from "@/shiny-config-context";
+import {
+  closedRunMembers,
+  parseRunMembers,
+  runMemberSignature,
+  useRunOpenVersion,
+} from "@/tool-ui/tool-runs";
 
 export const MESSAGE_GAP = COMFORTABLE_MESSAGE_SPACING.turn;
 // Plan 172: hover intent avoids footer flicker while the pointer crosses rows.
@@ -172,7 +180,7 @@ const MessageRow = memo(({
         data-message-id={id}
         data-message-index={index}
         aria-hidden="true"
-        style={{ display: "flow-root", boxSizing: "border-box", paddingBottom: gap, height: placeholderHeight }}
+        style={{ display: "flow-root", boxSizing: "border-box", paddingBottom: Math.min(gap, placeholderHeight), height: placeholderHeight }}
       />
     );
   }
@@ -199,13 +207,17 @@ const MessageRow = memo(({
 MessageRow.displayName = "VirtualizedMessageRow";
 
 const MessageWindow = memo(({
-  ids, kindSignature, running, threadId, children: Message, viewportRef, followingRef,
+  ids, kindSignature, runMembers: runMemberKey, running, threadId, children: Message, viewportRef, followingRef,
   onScrollCorrection = noop, onVisibleMessageChange = noop, spacing = COMFORTABLE_MESSAGE_SPACING,
-}: WindowProps & { ids: readonly string[]; kindSignature: string; running: boolean; threadId: string }) => {
+}: WindowProps & {
+  ids: readonly string[]; kindSignature: string; runMembers: string; running: boolean; threadId: string;
+}) => {
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef(new Map<string, HTMLDivElement>());
   const observerRef = useRef<ResizeObserver | null>(null);
   const heightsRef = useRef(new Map<string, number>());
+  // 0.5.9.9000: measured rows that render no box (closed "Tool ×N" members).
+  const hiddenRef = useRef(new Set<string>());
   const anchorRef = useRef<MessageAnchor | null>(null);
   const listTopRef = useRef(0);
   const [heightRevision, setHeightRevision] = useState(0);
@@ -258,9 +270,21 @@ const MessageWindow = memo(({
     () => withOverlayFooterGaps(messageRowGaps(kinds, spacing), overlayFooters),
     [kinds, spacing, overlayFooters],
   );
+  // Members of a closed run are `display: none`: predicted to take no space before
+  // they are measured, so a long "Bash ×9" does not reserve 8 estimated rows.
+  const runOpenVersion = useRunOpenVersion();
+  const runMembers = useMemo(() => parseRunMembers(runMemberKey), [runMemberKey]);
+  const predictedHidden = useMemo(
+    () => closedRunMembers(runMembers),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runMembers, runOpenVersion],
+  );
   const layout = useMemo(
-    () => buildMessageLayout(ids, heightsRef.current, 120, gaps),
-    [ids, heightRevision, gaps],
+    () => buildMessageLayout(ids, heightsRef.current, 120, gaps, selectCollapsedRows(
+      ids, heightsRef.current, hiddenRef.current, predictedHidden,
+    )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ids, heightRevision, gaps, predictedHidden],
   );
   // An earlier turn's footer opens on hover/focus, never while a run streams.
   const openEnd = useMemo(() => {
@@ -448,14 +472,23 @@ const MessageWindow = memo(({
 
   const measureRows = useCallback(() => {
     let changed = false;
+    // A list that is not laid out (hidden Viewer, closed tab) tells nothing about rows.
+    const listWidth = listRef.current?.getBoundingClientRect().width ?? 0;
+    const hidden = hiddenRef.current;
     for (const [id, element] of rowsRef.current) {
       if (!element.isConnected) continue;
-      const rect = element.getBoundingClientRect();
-      if (rect.width === 0) continue;
-      const height = Math.max(0, rect.height - Number.parseFloat(element.style.paddingBottom || "0"));
+      const measured = measureRowHeight(
+        element, Number.parseFloat(element.style.paddingBottom || "0"), listWidth,
+      );
+      if (!measured) continue;
       const previous = heightsRef.current.get(id);
-      if (previous === undefined || Math.abs(height - previous) > 0.5) {
-        heightsRef.current.set(id, height);
+      if (measured.collapsed !== hidden.has(id)) {
+        if (measured.collapsed) hidden.add(id);
+        else hidden.delete(id);
+        changed = true;
+      }
+      if (previous === undefined || Math.abs(measured.height - previous) > 0.5) {
+        heightsRef.current.set(id, measured.height);
         changed = true;
       }
     }
@@ -520,6 +553,9 @@ const MessageWindow = memo(({
     for (const id of heightsRef.current.keys()) {
       if (!layout.indexById.has(id)) heightsRef.current.delete(id);
     }
+    for (const id of hiddenRef.current) {
+      if (!layout.indexById.has(id)) hiddenRef.current.delete(id);
+    }
     correctScroll();
   }, [layout, correctScroll]);
 
@@ -576,6 +612,7 @@ const MessageWindow = memo(({
           const nextWidth = viewport.clientWidth;
           if (nextWidth > 0 && nextWidth !== width) {
             heightsRef.current.clear();
+            hiddenRef.current.clear();
             width = nextWidth;
           }
           if (measureRows()) return;
@@ -691,6 +728,8 @@ export const VirtualizedMessages = memo((props: WindowProps) => {
   const threadId = useAuiState((s) => s.threads.mainThreadId);
   // A primitive string: streaming tokens do not rerender the window unless a row changes kind.
   const kindSignature = useAuiState((s) => messageRowKindSignature(s.thread.messages));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const runMembers = useAuiState((s) => runMemberSignature(s.thread.messages as any));
   const running = useAuiState((s) => s.thread.isRunning);
   if (ids.length === 0) return null;
   return (
@@ -699,6 +738,7 @@ export const VirtualizedMessages = memo((props: WindowProps) => {
       {...props}
       ids={ids}
       kindSignature={kindSignature}
+      runMembers={runMembers}
       running={running}
       threadId={threadId}
     />

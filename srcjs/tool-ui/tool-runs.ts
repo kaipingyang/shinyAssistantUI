@@ -103,16 +103,52 @@ export function computeMessageRuns(messages: readonly MessageLike[]): Map<string
   return out;
 }
 
-const cache = new WeakMap<object, Map<string, string>>();
+type RunCache = { keys: Map<string, string>; members: string };
+const cache = new WeakMap<object, RunCache>();
+// One computeMessageRuns per messages array, shared by messageRunKey (each row) and
+// runMemberSignature (the message list).
+const runsFor = (messages: readonly MessageLike[]): RunCache => {
+  let entry = cache.get(messages);
+  if (!entry) {
+    const keys = new Map<string, string>();
+    const lines: string[] = [];
+    for (const [k, v] of computeMessageRuns(messages)) {
+      keys.set(k, JSON.stringify(v));
+      if (v.role === "member") lines.push(`${k}\t${v.run}`);
+    }
+    entry = { keys, members: lines.join("\n") };
+    cache.set(messages, entry);
+  }
+  return entry;
+};
 /** Selector helper: a stable string per message (cached per messages array). */
 export function messageRunKey(messages: readonly MessageLike[], id: string): string {
-  let map = cache.get(messages);
-  if (!map) {
-    map = new Map();
-    for (const [k, v] of computeMessageRuns(messages)) map.set(k, JSON.stringify(v));
-    cache.set(messages, map);
+  return runsFor(messages).keys.get(id) ?? "";
+}
+
+// 0.5.9.9000: the message list needs every member row up front, before it mounts,
+// to give the rows of a closed run no space (they are `display: none`). One string
+// per messages array (same cache life as messageRunKey), so the list re-renders
+// only when the membership changes, not on every streamed token.
+/** "id\trun" lines of every run member, in message order. */
+export function runMemberSignature(messages: readonly MessageLike[]): string {
+  return runsFor(messages).members;
+}
+/** Member id → run id, from runMemberSignature. */
+export function parseRunMembers(signature: string): Map<string, string> {
+  const members = new Map<string, string>();
+  if (!signature) return members;
+  for (const line of signature.split("\n")) {
+    const tab = line.indexOf("\t");
+    members.set(line.slice(0, tab), line.slice(tab + 1));
   }
-  return map.get(id) ?? "";
+  return members;
+}
+/** Members whose run is closed (hidden by CSS unless a card needs attention). */
+export function closedRunMembers(members: ReadonlyMap<string, string>): Set<string> {
+  const closed = new Set<string>();
+  for (const [id, run] of members) if (!(openRuns.get(run) ?? false)) closed.add(id);
+  return closed;
 }
 
 export const isInternalTool = (name: string | undefined) => INTERNAL_TOOLS.has(name ?? "");
@@ -121,8 +157,18 @@ export const isInternalTool = (name: string | undefined) => INTERNAL_TOOLS.has(n
 const openRuns = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 export function setRunOpen(run: string, open: boolean) {
+  if ((openRuns.get(run) ?? false) !== open) openVersion += 1;
   openRuns.set(run, open);
   for (const l of listeners) l();
+}
+let openVersion = 0;
+/** Changes whenever any run opens or closes. */
+export function useRunOpenVersion(): number {
+  return useSyncExternalStore(
+    (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+    () => openVersion,
+    () => 0,
+  );
 }
 export function useRunOpen(run: string | undefined): boolean {
   return useSyncExternalStore(
