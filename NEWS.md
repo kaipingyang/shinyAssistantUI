@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.9.9001 (unreleased)
+
+* Long conversations can be read back to their first message. The browser still
+  keeps at most 240 messages of a conversation, but the window now slides: an older
+  page that does not fit evicts whole pages from the newest end instead of being
+  dropped (and "Load older messages" stays). Scrolling back down (or "Load newer
+  messages") re-reads the evicted pages with the cursors that fetched them; the newest
+  page is kept aside and restored without a request. Sending, a live reply or Scroll
+  to bottom first shows the newest messages again; a history replacement while reading
+  older pages only refreshes the kept newest messages (`srcjs/message-window-pages.ts`).
+
 # shinyAssistantUI 0.5.9.9000
 
 ## Conversation history

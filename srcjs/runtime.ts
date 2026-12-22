@@ -124,6 +124,31 @@ import {
   BROWSER_MESSAGE_WINDOW,
   boundBrowserMessages,
 } from "./message-repository";
+import {
+  appendNewerPage,
+  appendsMessages,
+  initPageWindow,
+  nextNewer,
+  prependOlderPage,
+  reattach,
+  replaceLatest,
+  restoreTail,
+  trimHead,
+  windowHead,
+  withHeadCursor,
+  type HistoryCursor,
+  type PageWindow,
+} from "./message-window-pages";
+
+// 0.5.9.9001: marks a messages-map update that moves the history window itself
+// (older/newer page, history replace, jump to latest). Other updates that add
+// messages to a detached thread first restore its newest messages.
+const WINDOW_OP = Symbol("aui-window-op");
+type MessagesMapAction<T> = T | ((previous: T) => T);
+function windowOp<T>(action: (previous: T) => T): MessagesMapAction<T> {
+  (action as unknown as Record<symbol, boolean>)[WINDOW_OP] = true;
+  return action;
+}
 
 const RUN_SCOPED_TRANSIENT_STATUSES = new Set([
   "thinking_tokens",
@@ -519,11 +544,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     : "";
   const diagnosticsSettingsBridgeRef = useRef<DiagnosticsSettingsBridge | null>(null);
 
+  // 0.5.9.9001: whether older/newer pages exist (and their cursors) lives in the
+  // thread's page window (messageWindowsRef), not here.
   type HistoryPageState = {
     reading: boolean;
-    hasMore: boolean;
-    cursor: string | number | null;
     loadingOlder: boolean;
+    loadingNewer?: boolean;
     // OPT-012: the server is building a large transcript index for the
     // pending initial request; the request outlives the normal timeout.
     indexing: boolean;
@@ -538,7 +564,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     olderError?: string;
   };
   const emptyHistoryPage: HistoryPageState = {
-    reading: false, hasMore: false, cursor: null, loadingOlder: false, indexing: false, stalled: false, readFailed: false,
+    reading: false, loadingOlder: false, indexing: false, stalled: false, readFailed: false,
   };
   const [historyPageStates, setHistoryPageStates] = useState<Record<string, HistoryPageState>>({});
   const historyPageStatesRef = useRef<Record<string, HistoryPageState>>({});
@@ -582,6 +608,21 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     requestId: string; runSeq: number; a2uiGeneration: number;
   }>());
   const historyOlderRequestsRef = useRef(new Map<string, string>());
+  // 0.5.9.9001: the cursor each pending older page was asked with (it re-reads the
+  // page after the window evicted it), and the pending newer page per thread.
+  const historyOlderFetchRef = useRef(new Map<string, HistoryCursor>());
+  const historyNewerRequestsRef = useRef(new Map<string, { requestId: string; fetch: HistoryCursor }>());
+  const newerPageTimers = useRef(new Map<string, number>());
+  // Per-thread sliding window over history pages (message-window-pages.ts).
+  const messageWindowsRef = useRef(new Map<string, PageWindow>());
+  // Threads whose shown window is being rewritten (edit, reload): no reattach.
+  const rewritingThreadsRef = useRef(new Set<string>());
+  const endDetachedWindow = useCallback((threadId: string) => {
+    const pageWindow = messageWindowsRef.current.get(threadId);
+    if (!pageWindow?.tail) return;
+    messageWindowsRef.current.set(threadId, { ...pageWindow, newer: [], tail: null });
+    historyNewerRequestsRef.current.delete(threadId);
+  }, []);
   // Plan 193: initial requests whose wait expired. R may only have been busy, so
   // their reply (or indexing status) is still accepted until a newer request.
   const historyLateRequestsRef = useRef(new Map<string, {
@@ -592,7 +633,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const olderPageRetryTimers = useRef(new Map<string, number>());
   // Remove all request correlation before a thread disappears. Any response
   // carrying its old requestId will then be ignored by onLoadThread.
+  const clearNewerRequest = useCallback((threadId: string) => {
+    const timer = newerPageTimers.current.get(threadId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    newerPageTimers.current.delete(threadId);
+    historyNewerRequestsRef.current.delete(threadId);
+  }, []);
   const clearThreadHistoryTracking = useCallback((threadId: string) => {
+    clearNewerRequest(threadId);
+    historyOlderFetchRef.current.delete(threadId);
     const retryTimer = sessionLoadRetryTimers.current.get(threadId);
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     const olderTimer = olderPageRetryTimers.current.get(threadId);
@@ -666,6 +715,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
     historyOlderRequestsRef.current.delete(threadId);
     historyLateRequestsRef.current.delete(threadId);
+    clearNewerRequest(threadId);
     sessionLoadStates.current.set(threadId, "loading");
     const requestId = `history-${Date.now()}-${++historyRequestSeqRef.current}`;
     historyReplaceRequestsRef.current.set(threadId, {
@@ -674,12 +724,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       a2uiGeneration: a2uiGenerationRef.current[threadId] ?? 0,
     });
     updateHistoryPage(threadId, (previous) => ({
-      ...previous, reading: true, hasMore: false, cursor: null, loadingOlder: false,
+      ...previous, reading: true, loadingOlder: false, loadingNewer: false,
       indexing: false, stalled: false, readFailed: false,
     }));
     bridge.current.sendLoadSession(threadId, threadId, requestId, projectForThreadId(threadId));
     armInitialHistoryTimeout(threadId, requestId, HISTORY_REQUEST_TIMEOUT_MS);
-  }, [updateHistoryPage, projectForThreadId, armInitialHistoryTimeout]);
+  }, [updateHistoryPage, projectForThreadId, armInitialHistoryTimeout, clearNewerRequest]);
 
   useEffect(() => () => {
     for (const timer of sessionLoadRetryTimers.current.values()) {
@@ -987,15 +1037,17 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const loadOlderHistory = useCallback((retry = false) => {
     const threadId = currentThreadIdRef.current;
     const page = historyPageStatesRef.current[threadId];
-    if (!page?.hasMore || page.loadingOlder || page.cursor == null) return;
-    if (!retry && (page.olderStalled || page.olderError)) return;
+    const head = windowHead(messageWindowsRef.current.get(threadId));
+    if (!head.hasMore || head.cursor == null || page?.loadingOlder || page?.reading) return;
+    if (!retry && (page?.olderStalled || page?.olderError)) return;
 
     updateHistoryPage(threadId, (previous) => ({
       ...previous, loadingOlder: true, olderStalled: false, olderError: undefined,
     }));
     const requestId = `history-page-${Date.now()}-${++historyRequestSeqRef.current}`;
     historyOlderRequestsRef.current.set(threadId, requestId);
-    bridge.current.sendLoadSessionPage(threadId, threadId, page.cursor, 50, requestId, projectForThreadId(threadId));
+    historyOlderFetchRef.current.set(threadId, head.cursor);
+    bridge.current.sendLoadSessionPage(threadId, threadId, head.cursor, 50, requestId, projectForThreadId(threadId));
     const existingTimer = olderPageRetryTimers.current.get(threadId);
     if (existingTimer !== undefined) window.clearTimeout(existingTimer);
     // 0.5.8.9036 (Plan 193 for older pages): after the wait the button shows
@@ -1089,7 +1141,26 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     action: SetStateAction<Record<string, ThreadMessageLike[]>>,
   ) => {
     setMessagesMapState((previous) => {
-      const proposed = typeof action === "function" ? action(previous) : action;
+      let proposed = typeof action === "function" ? action(previous) : action;
+      // 0.5.9.9001: a thread scrolled away from its newest messages (detached window)
+      // that gains a live message (send, reply, background turn) first gets its newest
+      // messages back, then the update is applied to them.
+      if (typeof action === "function" &&
+          (action as unknown as Record<symbol, boolean>)[WINDOW_OP] !== true) {
+        let attached: Record<string, ThreadMessageLike[]> | null = null;
+        for (const [threadId, candidate] of Object.entries(proposed)) {
+          const pageWindow = messageWindowsRef.current.get(threadId);
+          if (!pageWindow?.tail || candidate === previous[threadId] ||
+              rewritingThreadsRef.current.has(threadId) ||
+              !appendsMessages(previous[threadId] ?? [], candidate)) continue;
+          const latest = reattach(pageWindow);
+          messageWindowsRef.current.set(threadId, latest.window);
+          messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(latest.messages);
+          attached ??= { ...previous };
+          attached[threadId] = latest.messages;
+        }
+        if (attached) proposed = action(attached);
+      }
       let next = proposed;
       for (const [threadId, candidate] of Object.entries(proposed)) {
         const bounded = candidate.length > BROWSER_MESSAGE_WINDOW
@@ -1098,6 +1169,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (bounded !== candidate) {
           if (next === proposed) next = { ...proposed };
           next[threadId] = bounded;
+          // Live growth trimmed the oldest messages: older paging re-reads from there.
+          const pageWindow = messageWindowsRef.current.get(threadId);
+          if (pageWindow) messageWindowsRef.current.set(threadId, trimHead(pageWindow, candidate, bounded));
         }
         let repository = messageRepositoriesRef.current.get(threadId);
         if (!repository) {
@@ -1134,12 +1208,67 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         if (threadId in next) continue;
         messageRepositoriesRef.current.delete(threadId);
         messageWindowTouchesRef.current.delete(threadId);
+        messageWindowsRef.current.delete(threadId);
         deleteMessages(inputId, usesClientPersistence, threadId);
       }
       messagesMapRef.current = next;
       return next;
     });
   }, [inputId, usesClientPersistence]);
+
+  // 0.5.9.9001: scrolling down a window that left the newest messages reads the next
+  // newer page with the cursor that once fetched it; the last step restores the kept
+  // newest messages (no request).
+  const loadNewerHistory = useCallback(() => {
+    const threadId = currentThreadIdRef.current;
+    const pageWindow = messageWindowsRef.current.get(threadId);
+    const next = nextNewer(pageWindow);
+    const page = historyPageStatesRef.current[threadId];
+    if (!pageWindow || next === null || page?.loadingNewer || page?.reading) return;
+    if (next === "tail") {
+      setMessagesMap(windowOp((previous) => {
+        const restored = restoreTail(pageWindow, previous[threadId] ?? []);
+        messageWindowsRef.current.set(threadId, restored.window);
+        messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(restored.messages);
+        return { ...previous, [threadId]: restored.messages };
+      }));
+      return;
+    }
+    const requestId = `history-newer-${Date.now()}-${++historyRequestSeqRef.current}`;
+    clearNewerRequest(threadId);
+    historyNewerRequestsRef.current.set(threadId, { requestId, fetch: next });
+    updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: true }));
+    bridge.current.sendLoadSessionPage(threadId, threadId, next, 50, requestId, projectForThreadId(threadId));
+    // No reply in time: the request is dropped; scrolling down asks again.
+    const timer = window.setTimeout(() => {
+      if (historyNewerRequestsRef.current.get(threadId)?.requestId !== requestId) return;
+      clearNewerRequest(threadId);
+      updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: false }));
+    }, HISTORY_REQUEST_TIMEOUT_MS);
+    newerPageTimers.current.set(threadId, timer);
+  }, [setMessagesMap, clearNewerRequest, updateHistoryPage, projectForThreadId]);
+
+  // Show the newest messages again (Scroll to bottom, search jump while detached).
+  const jumpToLatest = useCallback((threadId: string = currentThreadIdRef.current) => {
+    const pageWindow = messageWindowsRef.current.get(threadId);
+    if (!pageWindow?.tail) return false;
+    clearNewerRequest(threadId);
+    if (historyOlderRequestsRef.current.has(threadId)) historyRequiresRequestIdRef.current.add(threadId);
+    historyOlderRequestsRef.current.delete(threadId);
+    const olderTimer = olderPageRetryTimers.current.get(threadId);
+    if (olderTimer !== undefined) window.clearTimeout(olderTimer);
+    olderPageRetryTimers.current.delete(threadId);
+    updateHistoryPage(threadId, (previous) => ({
+      ...previous, loadingOlder: false, loadingNewer: false, olderStalled: false, olderError: undefined,
+    }));
+    setMessagesMap(windowOp((previous) => {
+      const latest = reattach(pageWindow);
+      messageWindowsRef.current.set(threadId, latest.window);
+      messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(latest.messages);
+      return { ...previous, [threadId]: latest.messages };
+    }));
+    return true;
+  }, [setMessagesMap, clearNewerRequest, updateHistoryPage]);
   // Keep one explicit registry independent of which thread is currently bound
   // by ExternalStoreRuntime. It includes restored/local and archived entries.
   for (const thread of threads) knownThreadIdsRef.current.add(thread.id);
@@ -1514,10 +1643,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     runErrorNoticesRef.current.delete(threadId);
   }, []);
 
-  const invalidateHistoryForProactive = useCallback((
-    threadId: string,
-    page?: { hasMore: boolean; cursor: string | number | null },
-  ) => {
+  const invalidateHistoryForProactive = useCallback((threadId: string) => {
     const initialTimer = sessionLoadRetryTimers.current.get(threadId);
     if (initialTimer !== undefined) window.clearTimeout(initialTimer);
     const olderTimer = olderPageRetryTimers.current.get(threadId);
@@ -1531,14 +1657,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     historyReplaceRequestsRef.current.delete(threadId);
     historyOlderRequestsRef.current.delete(threadId);
     sessionLoadStates.current.set(threadId, "loaded");
-    // OPT-012: a bounded authoritative tail carries the server cursor for the
-    // units before it; a full snapshot (no cursor) ends paging as before.
-    const keepPaging = page?.hasMore === true && page.cursor != null;
-    updateHistoryPage(threadId, () => ({
+    // OPT-012: a bounded authoritative tail carries the server cursor for the units
+    // before it (kept in the page window by commitProactiveReplacement).
+    updateHistoryPage(threadId, (previous) => ({
       reading: false,
-      hasMore: keepPaging,
-      cursor: keepPaging ? page!.cursor : null,
       loadingOlder: false,
+      loadingNewer: previous.loadingNewer,
       indexing: false,
     }));
   }, [updateHistoryPage]);
@@ -1622,23 +1746,28 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     };
     // The cursor addresses the units before the published tail. It stays valid
     // only while the browser window keeps the whole replacement.
-    const projected = buildReplacement(messagesMapRef.current[threadId] ?? []);
     const payloadCursor = typeof payload.cursor === "string" || typeof payload.cursor === "number"
       ? payload.cursor : null;
-    const windowTruncated = projected.length > boundBrowserMessages(projected).length;
-    invalidateHistoryForProactive(threadId, {
-      hasMore: payload.hasMore === true && payloadCursor != null && !windowTruncated,
-      cursor: windowTruncated ? null : payloadCursor,
-    });
+    invalidateHistoryForProactive(threadId);
     desktopNotifierRef.current?.history(threadId, payload.messages as never);
-    setMessagesMap((previous) => {
-      const updated = buildReplacement(previous[threadId] ?? []);
-      messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
+    // 0.5.9.9001: a thread scrolled back into older pages keeps its window; only its
+    // kept newest messages are replaced.
+    const windowBefore = messageWindowsRef.current.get(threadId);
+    setMessagesMap(windowOp((previous) => {
+      const current = previous[threadId] ?? [];
+      const result = replaceLatest(
+        windowBefore, current,
+        buildReplacement(windowBefore?.tail ? windowBefore.tail.messages : current),
+        payloadCursor, payload.hasMore === true,
+      );
+      const updated = result.messages;
+      messageWindowsRef.current.set(threadId, result.window);
+      if (!windowBefore?.tail) messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
       if (usesClientPersistence) {
         saveMessages(inputId, usesClientPersistence, threadId, updated);
       }
       return { ...previous, [threadId]: updated };
-    });
+    }));
   }, [inputId, invalidateHistoryForProactive, normalizeProactiveMessages, snapshotPendingActionAckIds, usesClientPersistence]);
 
   const handleProactiveReplacement = useCallback((payload: ProactiveMessagesPayload) => {
@@ -2524,7 +2653,25 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       let requestedAtRunSeq: number | undefined;
       let requestedAtA2uiGeneration: number | undefined;
 
-      if (isOlderPage) {
+      // 0.5.9.9001: a newer page (scrolling back down) arrives like an older one.
+      const newerPending = historyNewerRequestsRef.current.get(threadId);
+      const isNewerPage = isOlderPage && typeof data.requestId === "string" &&
+        newerPending?.requestId === data.requestId;
+      if (isNewerPage) {
+        clearNewerRequest(threadId);
+        const pageWindow = messageWindowsRef.current.get(threadId);
+        // The window moved meanwhile (jump to latest, history replace): drop the page.
+        if (!pageWindow?.tail || pageWindow.newer[0] !== newerPending!.fetch) {
+          updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: false }));
+          return;
+        }
+        // R could not read it (e.g. the transcript changed): show the newest messages.
+        if (typeof data.error === "string" && data.error) {
+          updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: false }));
+          jumpToLatest(threadId);
+          return;
+        }
+      } else if (isOlderPage) {
         const pendingRequestId = historyOlderRequestsRef.current.get(threadId);
         const legacyAmbiguous = !data.requestId &&
           (pendingRequestId === undefined || historyRequiresRequestIdRef.current.has(threadId));
@@ -2541,8 +2688,6 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             loadingOlder: false,
             olderStalled: false,
             olderError: error,
-            hasMore: data.hasMore === true,
-            cursor: data.hasMore === true ? (data.cursor ?? previous.cursor) : previous.cursor,
           }));
           return;
         }
@@ -2579,9 +2724,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         const firstId = incoming[0]?.id;
         const contiguous = data.hasMore === true && data.cursor != null && firstId != null &&
           (messagesMapRef.current[threadId] ?? []).some((message) => message.id === firstId);
+        if (contiguous) {
+          const shown = messagesMapRef.current[threadId] ?? [];
+          const pageWindow = withHeadCursor(messageWindowsRef.current.get(threadId), shown, data.cursor!);
+          if (pageWindow) messageWindowsRef.current.set(threadId, pageWindow);
+        }
         updateHistoryPage(threadId, (previous) => ({
           ...previous, reading: false, loadingOlder: false, indexing: false,
-          ...(contiguous ? { hasMore: true, cursor: data.cursor ?? null } : {}),
         }));
         return;
       }
@@ -2638,37 +2787,41 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         }
       }
       fileReferenceClient.current.invalidate(threadId);
-      const existingForWindow = messagesMapRef.current[threadId] ?? [];
-      const projectedForWindow = data.prepend === true
-        ? [...incomingForWindow, ...existingForWindow]
-        : incomingForWindow;
-      const browserWindowTruncated = projectedForWindow.length >
-        boundBrowserMessages(projectedForWindow).length;
       const pendingActionAckIds = snapshotPendingActionAckIds(threadId);
+      const dataCursor = typeof data.cursor === "string" || typeof data.cursor === "number"
+        ? data.cursor as HistoryCursor : null;
+      const historyPage = {
+        messages: incomingForWindow,
+        fetch: isNewerPage ? newerPending!.fetch : historyOlderFetchRef.current.get(threadId) ?? null,
+        older: dataCursor,
+        hasMore: data.hasMore === true && dataCursor != null,
+      };
+      if (isOlderPage && !isNewerPage) historyOlderFetchRef.current.delete(threadId);
+      // 0.5.9.9001: the page window decides what stays shown (message-window-pages.ts).
+      const windowBefore = messageWindowsRef.current.get(threadId);
 
-      setMessagesMap((prev) => {
-        const incoming = incomingForWindow;
-        let updated: ThreadMessageLike[];
-        if (data.prepend === true) {
-          const seen = new Set((prev[threadId] ?? []).map((message) => message.id));
-          const older: ThreadMessageLike[] = [];
-          for (const message of incoming) {
-            if (seen.has(message.id)) continue;
-            seen.add(message.id);
-            older.push(message);
-          }
-          updated = [...older, ...(prev[threadId] ?? [])];
+      setMessagesMap(windowOp((prev) => {
+        const current = prev[threadId] ?? [];
+        let result;
+        if (isNewerPage) {
+          result = appendNewerPage(windowBefore!, current, historyPage);
+        } else if (data.prepend === true) {
+          result = prependOlderPage(windowBefore, current, historyPage);
         } else {
-          updated = mergePendingUiMessages(
-            reuseUnchangedMessages(incoming, prev[threadId] ?? []),
-            prev[threadId] ?? [],
+          // An explicit history read (open, refresh) shows the newest messages.
+          const base = windowBefore?.tail ? windowBefore.tail.messages : current;
+          result = initPageWindow(mergePendingUiMessages(
+            reuseUnchangedMessages(incomingForWindow, base),
+            base,
             pendingActionAckIds,
-          );
-          messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
+          ), dataCursor, historyPage.hasMore);
         }
+        const updated = result.messages;
+        messageWindowsRef.current.set(threadId, result.window);
+        messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
         if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);
         return { ...prev, [threadId]: updated };
-      });
+      }));
       if (data.prepend !== true) desktopNotifierRef.current?.history(threadId, incomingForWindow);
       if (hydratedA2ui) {
         syncA2uiMessageParts(threadId);
@@ -2679,14 +2832,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         );
       }
 
-      updateHistoryPage(threadId, () => ({
-        reading: false,
-        stalled: false, readFailed: false,
-        hasMore: data.hasMore === true && !browserWindowTruncated,
-        cursor: browserWindowTruncated ? null : (data.cursor ?? null),
-        loadingOlder: false,
-        indexing: false,
-      }));
+      updateHistoryPage(threadId, (previous) => isNewerPage
+        ? { ...previous, loadingNewer: false }
+        : {
+          reading: false,
+          stalled: false, readFailed: false,
+          loadingOlder: false,
+          loadingNewer: isOlderPage ? previous.loadingNewer : false,
+          indexing: false,
+        });
     });
 
     // :sessions handler 已注册，通知 R 可以补发 sessions（解决 React 18 异步 render 时序问题）
@@ -3695,6 +3849,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // startRun must not escape before React has executed the functional updater and proved
     // that the source and parent still exist in this exact owning thread.
     let editedMessages: ThreadMessageLike[] | null = null;
+    // 0.5.9.9001: an edit in older pages rewrites the conversation from there, so it
+    // applies to the shown window, whose newer pages are then obsolete.
+    rewritingThreadsRef.current.add(threadId);
     flushSync(() => {
       setMessagesMap((previous) => {
         if (!message.sourceId || !(previous[threadId] ?? []).some(
@@ -3709,6 +3866,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         return { ...previous, [threadId]: edit.messages };
       });
     });
+    rewritingThreadsRef.current.delete(threadId);
+    if (editedMessages !== null) endDetachedWindow(threadId);
     if (editedMessages === null) {
       pendingCancelledEditsRef.current.delete(threadId);
       console.warn("[shinyAssistantUI] edit aborted because its parent message is stale");
@@ -3772,6 +3931,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       // The reload adapter is render-bound, but its branch can be replaced before React
       // invokes this callback. Validate source + parent, derive replay data, and truncate
       // against one latest-state snapshot so a stale adapter cannot escape into startRun.
+      rewritingThreadsRef.current.add(threadId);
       flushSync(() => {
         setMessagesMap((previous) => {
           const previousMessages = previous[threadId] ?? [];
@@ -3841,6 +4001,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           return { ...previous, [threadId]: reloadedMessages };
         });
       });
+      rewritingThreadsRef.current.delete(threadId);
+      if (transaction.request) endDetachedWindow(threadId);
 
       const request = transaction.request;
       if (!request) {
@@ -4795,10 +4957,18 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     historyStalled: historyPageStates[currentThreadId]?.stalled ?? false,
     historyReadFailed: historyPageStates[currentThreadId]?.readFailed ?? false,
     retryHistory: () => requestSessionLoad(currentThreadIdRef.current),
-    historyHasMore: historyPageStates[currentThreadId]?.hasMore ?? false,
-    historyCursor: historyPageStates[currentThreadId]?.cursor ?? null,
+    // 0.5.9.9001: paging state comes from the thread's page window (read at render:
+    // every window change is a messages-map update, so this render sees it).
+    historyHasMore: !(historyPageStates[currentThreadId]?.reading ?? false) &&
+      windowHead(messageWindowsRef.current.get(currentThreadId)).hasMore,
+    historyCursor: windowHead(messageWindowsRef.current.get(currentThreadId)).cursor,
     loadingOlder: historyPageStates[currentThreadId]?.loadingOlder ?? false,
     loadOlderHistory,
+    historyHasNewer: !(historyPageStates[currentThreadId]?.reading ?? false) &&
+      nextNewer(messageWindowsRef.current.get(currentThreadId)) !== null,
+    loadingNewer: historyPageStates[currentThreadId]?.loadingNewer ?? false,
+    loadNewerHistory,
+    jumpToLatest: () => jumpToLatest(),
     historyOlderStalled: historyPageStates[currentThreadId]?.olderStalled ?? false,
     historyOlderError: historyPageStates[currentThreadId]?.olderError,
     retryOlderHistory: () => {

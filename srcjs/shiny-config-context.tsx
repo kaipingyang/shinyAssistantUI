@@ -141,6 +141,12 @@ export interface ShinyConfigCtx {
   historyHasMore?: boolean;
   loadingOlder?: boolean;
   loadOlderHistory?: () => void;
+  /** 0.5.9.9001: the window left the newest messages; newer pages can be read again. */
+  historyHasNewer?: boolean;
+  loadingNewer?: boolean;
+  loadNewerHistory?: () => void;
+  /** Show the newest messages again (returns false when already shown). */
+  jumpToLatest?: () => boolean;
   /** 0.5.8.9036: the older page outlived its wait, or R could not read it ("stale", "index-failed", "index-timeout"). */
   historyOlderStalled?: boolean;
   historyOlderError?: string;
