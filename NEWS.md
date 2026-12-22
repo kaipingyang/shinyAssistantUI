@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.9.9002 (unreleased)
+# shinyAssistantUI 0.5.9.9002
 
 * Diagnostics for history snapshots (investigating replies that appear only at the
   end of a turn the CLI started by itself, e.g. after an AskUserQuestion answer).
@@ -12,6 +12,12 @@
   (same value on both sides); no ids or content. No new messages or timers.
 * Tests: an AskUserQuestion answered in a running turn keeps the run live, and a
   CLI-initiated turn keeps publishing previews after the answer.
+* The AskUserForm card (`mcp__ui__AskUserForm`) is open again while it waits, after
+  the form is submitted and when the conversation is reopened, like AskUserQuestion.
+  Since 0.5.8.9052 a closed "Tool ×N" run hides every card in it, and the ToolSearch
+  that loads AskUserForm joined it into such a run. AskUserForm and A2UI surface parts
+  now never join a run (`toolRunKeys()`), and the fallback card opens them by default
+  (`useToolCard(alwaysOpen=)`).
 
 # shinyAssistantUI 0.5.9.9001
 

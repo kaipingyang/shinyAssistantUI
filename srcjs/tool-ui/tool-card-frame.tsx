@@ -130,6 +130,8 @@ type ToolCardOptions = {
   pendingDefaultOpen?: boolean;
   /** 0.5.8.9059: open when the user decides and when the result arrives (AskUserQuestion). */
   openOnSettle?: boolean;
+  /** 0.5.9.9002: open while pending and after the result, live and from history (AskUserForm). */
+  alwaysOpen?: boolean;
 };
 
 // 共享工具卡状态 + 审批决策派发(供外壳与各交互体消费)。
@@ -150,7 +152,9 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   const needsApproval = ann?.requiresApproval === true;
   const editLikeTool = toolName === "Edit" || toolName === "MultiEdit" || toolName === "Write";
   const pendingForcedClosed = options.pendingDefaultOpen === false && pending;
-  const defaultOpen = pendingForcedClosed
+  const defaultOpen = options.alwaysOpen
+    ? true
+    : pendingForcedClosed
     ? false
     : options.completedDefaultOpen === false && !pending
       ? false
