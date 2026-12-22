@@ -6268,7 +6268,10 @@ make_claude_handler <- function(options       = NULL,
   ) {
     cancel_requested <- FALSE
     continuation_kind <- .normalize_claude_continuation_kind(continuation_kind)
+    # 0.5.9.9003: per-stage latency of this send (R/send-timing.R).
+    send_timing <- .new_send_timing()
     emit_run_phase <- function(stage) {
+      send_timing$mark(stage)
       if (is.function(on_run_phase)) on_run_phase(stage)
       invisible(NULL)
     }
@@ -6419,6 +6422,19 @@ make_claude_handler <- function(options       = NULL,
       )
       invisible(TRUE)
     }
+    had_session <- FALSE
+    report_send_timing <- function() {
+      if (send_timing$reported() || !is.function(on_diagnostics)) return(invisible(FALSE))
+      metrics <- send_timing$take(thread_id, reused_client = !isTRUE(cold),
+                                  resumed = isTRUE(cold) && isTRUE(had_session))
+      tryCatch(
+        .call_compatible_callback(on_diagnostics, list(
+          event = "send_timing", metrics = metrics
+        )),
+        error = function(error) NULL
+      )
+      invisible(TRUE)
+    }
     expire_approval <- function(reason) {
       current <- pending_approval
       promise <- pending_decision
@@ -6442,6 +6458,7 @@ make_claude_handler <- function(options       = NULL,
       if (closed) return(invisible(NULL))
       closed <<- TRUE
       on.exit(release_foreground(), add = TRUE)
+      report_send_timing()
       expire_approval(simpleError("Approval expired because its Claude turn ended."))
       if (is.function(cancel_wait)) cancel_wait()
       cancel_wait <<- NULL
@@ -6530,6 +6547,7 @@ make_claude_handler <- function(options       = NULL,
       existing_client <- clients[[thread_id]]
       cold <<- is.null(existing_client) ||
         (is.function(existing_client$is_alive) && !isTRUE(existing_client$is_alive()))
+      if (cold) had_session <<- !is.null(read_session_id(thread_id))
       if (cold) emit_run_phase("cold-connect")
       if (cold && !is.null(on_warming)) {
         on_warming(TRUE, !is.null(read_session_id(thread_id)))
@@ -6834,6 +6852,7 @@ make_claude_handler <- function(options       = NULL,
     }
 
     process_message <- function(msg) {
+      if (send_timing$observe(msg)) report_send_timing()
       route$background_tasks$observe(msg, foreground = TRUE)
       route$unattended$observe(msg)
       route$task_outputs$observe(msg)

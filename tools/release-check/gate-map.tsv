@@ -128,6 +128,7 @@ R/diagnostics.R	verify_diagnostics.R verify_foreground_pump.R verify_handler_per
 R/diagnostics-isolated.R	verify_diagnostics.R verify_performance_observability.R
 R/zz-diagnostics-export.R	verify_diagnostics.R
 R/zz-diagnostics-storage.R	verify_diagnostics.R verify_storage_migration.R
+R/send-timing.R	verify_diagnostics.R verify_foreground_pump.R
 R/dir-list.R	verify_project_tab.R verify_file_preview.R
 R/ellmer_store.R	verify_backend_handlers.R
 R/file-download.R	verify_preview_width_download.R verify_file_preview.R

@@ -1,3 +1,16 @@
+# shinyAssistantUI 0.5.9.9003 (unreleased)
+
+* Diagnostics: one `send_timing` row per Claude send, to see where the wait before
+  a reply goes. Integer ms: `queuedMs` (submit to scheduler slot), `modelSwitchMs`,
+  `coldConnectMs` (CLI start/resume; 0 when the client was reused),
+  `consumerAcquireMs`, `sendingMs` (query write), `firstEventMs` (send to first CLI
+  message), `firstTokenMs` (send to first top-level text/tool delta); flags
+  `tokenSeen`, `reusedClient`, `resumed` (`"true"`/`"false"`); `cliVersion`
+  (major*1e6 + minor*1e3 + patch from the CLI init message, 0 when unknown);
+  `threadKey` (same hash as `history_snapshot`). Written at the first token, or at
+  run end with `tokenSeen = "false"` and `firstTokenMs = 0`. Built from the existing
+  run stages (`R/send-timing.R`); no new timers. No content and no ids.
+
 # shinyAssistantUI 0.5.9.9002
 
 * Diagnostics for history snapshots (investigating replies that appear only at the

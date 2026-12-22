@@ -234,6 +234,8 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **快照诊断（0.5.9.9002）**：复现“回复到回合结束才出现”后，查 `grep '"history_snapshot"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -40`
   （或 `SHINYASSISTANTUI_HOME/diagnostics`）：`origin=backend outcome=sent` 是 Job 发出，同一 `threadKey` 的 `origin=proactive` 行是页面收到后 `applied` 或没显示的原因；只有 sent 没有页面行 = 没送到页面。
 
+- **发送耗时诊断（0.5.9.9003，`R/send-timing.R`）**：查 `grep '"send_timing"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -20`（或 `SHINYASSISTANTUI_HOME/diagnostics`）：每次发送一行，`queuedMs`/`modelSwitchMs`/`coldConnectMs`/`consumerAcquireMs`/`sendingMs`/`firstEventMs`/`firstTokenMs` 看慢在哪一段；`tokenSeen=false` 时 `firstTokenMs` 为 0；`cliVersion` 0 = 未知。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
