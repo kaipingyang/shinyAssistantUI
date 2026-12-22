@@ -244,6 +244,10 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     historyHasMore,
     loadingOlder,
     loadOlderHistory,
+    historyHasNewer = false,
+    loadingNewer = false,
+    loadNewerHistory,
+    jumpToLatest,
     submissionRevision = 0,
     threadMaxWidth,
     composerDensity,
@@ -272,6 +276,11 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   const previousSubmissionRevisionRef = useRef(submissionRevision);
   const pointerActiveRef = useRef(false);
   const upwardWheelRef = useRef(false);
+  // 0.5.9.9001: while the window shows older pages only (newer pages evicted), its
+  // bottom is not the conversation's end: never follow it.
+  const hasNewerRef = useRef(historyHasNewer);
+  hasNewerRef.current = historyHasNewer;
+  if (historyHasNewer) followingRef.current = false;
   // Plan 190: tool cards read the follow intent (approval reveal).
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -330,6 +339,18 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     loadOlderHistory();
   };
 
+  const requestNewer = () => {
+    if (!historyHasNewer || loadingNewer || !loadNewerHistory) return;
+    followingRef.current = false;
+    loadNewerHistory();
+  };
+
+  // Scroll to bottom while older pages are shown: show the newest messages first.
+  const scrollToLatest = () => {
+    jumpToLatest?.();
+    followSubmittedTurn();
+  };
+
   const followSubmittedTurn = useCallback(() => {
     followingRef.current = true;
     upwardWheelRef.current = false;
@@ -357,6 +378,8 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     const switchedThread = activeThreadId !== previousThreadIdRef.current;
     if (switchedThread) {
       previousThreadIdRef.current = activeThreadId;
+      // Opening a conversation shows its newest messages.
+      jumpToLatest?.();
       followingRef.current = true;
       previousMetricsRef.current = null;
       pointerActiveRef.current = false;
@@ -440,9 +463,11 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             upwardWheelRef.current || pointerMovedUp,
           );
           upwardWheelRef.current = false;
+          if (hasNewerRef.current) followingRef.current = false;
           previousMetricsRef.current = current;
           setAwayFromBottom(isAwayFromNativeBottom(current));
           if (current.scrollTop <= 120) requestOlder();
+          if (current.scrollHeight - current.scrollTop - current.clientHeight <= 240) requestNewer();
         }}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-scroll scroll-smooth"
       >
@@ -478,6 +503,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             >
               {ThreadMessage}
             </VirtualizedMessages>
+            <ShinyHistoryNewer onLoadNewer={requestNewer} />
             <ShinyWarmingIndicator />
           </div>
 
@@ -489,7 +515,10 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
                 "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
             )}
           >
-            <ThreadScrollToBottom visible={awayFromBottom} onClick={followSubmittedTurn} />
+            <ThreadScrollToBottom
+              visible={awayFromBottom || historyHasNewer}
+              onClick={historyHasNewer ? scrollToLatest : followSubmittedTurn}
+            />
             <ShinyStatusPanels />
             <ShinyInterruptedTurnNotice />
             <ShinyServiceStatus />
@@ -618,6 +647,26 @@ const ShinyHistoryControls: FC<{ onLoadOlder: () => void }> = ({ onLoadOlder }) 
         className="text-muted-foreground hover:bg-accent rounded-full border px-3 py-1 text-xs disabled:cursor-wait disabled:opacity-60"
       >
         {loadingOlder ? "Loading older messages…" : "Load older messages"}
+      </button>
+    </div>
+  );
+};
+
+// 0.5.9.9001: the window evicted newer pages while scrolling up; they load again
+// when scrolling down (or with this button).
+const ShinyHistoryNewer: FC<{ onLoadNewer: () => void }> = ({ onLoadNewer }) => {
+  const { historyHasNewer, loadingNewer } = useShinyConfig();
+  if (!historyHasNewer) return null;
+  return (
+    <div className="flex justify-center">
+      <button
+        type="button"
+        data-slot="aui_load_newer"
+        disabled={loadingNewer}
+        onClick={onLoadNewer}
+        className="text-muted-foreground hover:bg-accent rounded-full border px-3 py-1 text-xs disabled:cursor-wait disabled:opacity-60"
+      >
+        {loadingNewer ? "Loading newer messages…" : "Load newer messages"}
       </button>
     </div>
   );
