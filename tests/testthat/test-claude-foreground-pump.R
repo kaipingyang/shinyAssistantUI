@@ -545,3 +545,78 @@ test_that("startup summary distinguishes reused clients from dead-client cold re
   ))
   expect_length(clients, 2L)
 })
+
+
+test_that("send_timing: one row per send, cold then reused, token and no-token runs", {
+  skip_if_not_installed("ClaudeAgentSDK")
+  queue <- list()
+  clients <- list()
+  factory <- function(options) {
+    client <- new.env(parent = emptyenv())
+    client$alive <- FALSE
+    client$connect <- function() client$alive <- TRUE
+    client$is_alive <- function() client$alive
+    client$disconnect <- function() client$alive <- FALSE
+    client$send <- function(content) invisible(NULL)
+    client$interrupt <- function() invisible(NULL)
+    client$get_server_info <- function() list()
+    client$poll_messages <- function() {
+      value <- queue
+      queue <<- list()
+      value
+    }
+    clients[[length(clients) + 1L]] <<- client
+    client
+  }
+  local_mocked_bindings(
+    .new_claude_options = function(...) list(...),
+    .new_claude_client = factory,
+    .claude_idle_start_delay_seconds = function() 3600,
+    .package = "shinyAssistantUI"
+  )
+  handler <- make_claude_handler(session_map_path = tempfile(fileext = ".rds"))
+  on.exit(attr(handler, "cleanup")(), add = TRUE)
+  rows <- list()
+  noop <- function(...) invisible(NULL)
+  result_message <- function(index) ClaudeAgentSDK::ResultMessage(
+    subtype = "success", duration_ms = 1, duration_api_ms = 1,
+    is_error = FALSE, num_turns = 1, session_id = "send-timing-session",
+    result = paste("Complete", index), total_cost_usd = 0, usage = list()
+  )
+  run_turn <- function(index, messages) {
+    queue <<- messages
+    observed <- foreground_pump_observe(handler(
+      message = paste("turn", index), thread_id = "send-timing", attachments = list(),
+      on_chunk = noop, on_done = noop, on_error = function(message) stop(message),
+      on_tool_call = noop, on_tool_result = noop, on_thinking = noop,
+      is_cancelled = function() FALSE,
+      wait_for_approval = function(...) stop("Unexpected approval"),
+      on_diagnostics = function(event, metrics) {
+        if (identical(event, "send_timing")) rows[[length(rows) + 1L]] <<- metrics
+      }
+    ))
+    foreground_pump_drain(function() observed$settled == 1L)
+    expect_null(observed$error)
+  }
+
+  run_turn(1L, list(
+    ClaudeAgentSDK::SystemMessage("init", list(claude_code_version = "2.1.355")),
+    ClaudeAgentSDK::AssistantMessage(list(ClaudeAgentSDK::TextBlock("Hi")), model = "m"),
+    result_message(1L)
+  ))
+  run_turn(2L, list(result_message(2L)))
+
+  expect_length(rows, 2L)
+  expect_identical(rows[[1L]]$reusedClient, "false")
+  expect_identical(rows[[1L]]$resumed, "false")
+  expect_identical(rows[[1L]]$tokenSeen, "true")
+  expect_identical(rows[[1L]]$cliVersion, 2001355)
+  expect_identical(rows[[2L]]$reusedClient, "true")
+  expect_identical(rows[[2L]]$tokenSeen, "false")
+  expect_identical(rows[[2L]]$firstTokenMs, 0)
+  expect_identical(rows[[2L]]$coldConnectMs, 0)
+  expect_identical(rows[[2L]]$cliVersion, 0)
+  for (row in rows) {
+    expect_false(is.null(shinyAssistantUI:::.diagnostics_canonical_row("send_timing", row)))
+  }
+})

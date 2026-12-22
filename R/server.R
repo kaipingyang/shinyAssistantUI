@@ -859,6 +859,8 @@ assistantUIServer <- function(id, handler,
   run_scheduler <- NULL
   cancel_warmup <- function(thread_id) invisible(FALSE)
   run_states <- new.env(parent = emptyenv())
+  # 0.5.9.9003: submit time per run id, for the `send_timing` queuedMs.
+  run_submitted_at <- new.env(parent = emptyenv())
   terminal_run_phases <- c("complete", "error", "cancelled")
   send_run_state <- function(thread_id, run_id, phase, queue_position = NULL,
                              stage = NULL) {
@@ -916,7 +918,7 @@ assistantUIServer <- function(id, handler,
   # 旧版：静态回调，所有 thread 共用一个 callbacks slot，切 thread 时旧 handler
   # 的 onDone 会错误清掉新 thread 的 running 状态，旧消息也可能串入新 thread。
   # 新版：每次 ExtendedTask 启动时动态构建，消息携带 threadId，JS 按 threadId 路由。
-  make_callbacks <- function(thread_id, run_id = NULL, project = NULL) {
+  make_callbacks <- function(thread_id, run_id = NULL, project = NULL, queued_ms = 0) {
     # 任务 D：per-run 编辑揭示 tracker——run 结束只揭示最近一次成功编辑的文件。
     edit_reveal <- .new_edit_reveal_tracker()
     settled <- FALSE
@@ -931,6 +933,10 @@ assistantUIServer <- function(id, handler,
       invisible(accepted)
     }
     on_diagnostics <- function(event, metrics = list()) {
+      # 0.5.9.9003: the handler cannot see the scheduler queue; fill it in here.
+      if (identical(event, "send_timing") && "queuedMs" %in% names(metrics)) {
+        metrics$queuedMs <- queued_ms
+      }
       diagnostics_emit(event, metrics, thread_id = thread_id, run_id = run_id)
     }
     # Global observations use the sink identity, not the per-run wrapper identity.
@@ -2126,7 +2132,13 @@ assistantUIServer <- function(id, handler,
     if (exists(thread_id, envir = cancel_fns, inherits = FALSE)) {
       rm(list = thread_id, envir = cancel_fns)
     }
-    cbs <- make_callbacks(thread_id, run_id, project)
+    queued_ms <- 0
+    submitted_at <- if (is.null(run_id)) NULL else get0(run_id, envir = run_submitted_at, inherits = FALSE)
+    if (!is.null(submitted_at)) {
+      rm(list = run_id, envir = run_submitted_at)
+      queued_ms <- .send_timing_ms(submitted_at, proc.time()[["elapsed"]])
+    }
+    cbs <- make_callbacks(thread_id, run_id, project, queued_ms = queued_ms)
     diagnostics_emit(
       "turn_admitted", list(active_turns = length(ls(active_run_ids))),
       thread_id, run_id
@@ -2254,6 +2266,9 @@ assistantUIServer <- function(id, handler,
       forget_run_project(run_id)
       if (exists(run_id, envir = run_states, inherits = FALSE)) {
         rm(list = run_id, envir = run_states)
+      }
+      if (exists(run_id, envir = run_submitted_at, inherits = FALSE)) {
+        rm(list = run_id, envir = run_submitted_at)
       }
       session$sendCustomMessage(
         paste0(input_id, ":done"),
@@ -2601,6 +2616,10 @@ assistantUIServer <- function(id, handler,
         incoming_run_id, as.character(incoming_project[[1L]]),
         envir = run_projects
       )
+    }
+    if (is.character(incoming_run_id) && length(incoming_run_id) == 1L &&
+        !is.na(incoming_run_id) && nzchar(incoming_run_id)) {
+      assign(incoming_run_id, proc.time()[["elapsed"]], envir = run_submitted_at)
     }
     run_scheduler$invoke(
       thread_id,
