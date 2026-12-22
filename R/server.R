@@ -1228,6 +1228,11 @@ assistantUIServer <- function(id, handler,
           payload$hasMore <- TRUE
         }
         session$sendCustomMessage(paste0(input_id, ":proactive-messages"), payload)
+        # 0.5.9.9002: one diagnostics row per snapshot sent (the page records
+        # whether it showed it); thread hash and count only.
+        diagnostics_emit("history_snapshot", .history_snapshot_metrics(
+          "backend", "sent", thread_id, length(messages)
+        ), thread_id)
       },
       on_proactive_task = function(task_id, kind, description = NULL, status = NULL,
                                    tool_name = NULL, summary = NULL, ...) {

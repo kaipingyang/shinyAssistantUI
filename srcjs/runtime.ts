@@ -22,8 +22,10 @@ import { createShinyBridge } from "./bridge";
 import {
   createDiagnosticsMonitor,
   diagnosticsConfigKey,
+  historySnapshotMetrics,
   parseDiagnosticsConfig,
   type DiagnosticsMonitor,
+  type HistorySnapshotOutcome,
 } from "./diagnostics";
 import type {
   ShinyBridge, SessionsPayload, ProactiveMessagesPayload, IdeContextMeta, WorkspaceMentionItem,
@@ -1704,8 +1706,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
   const commitProactiveReplacement = useCallback((payload: ProactiveMessagesPayload) => {
     const threadId = payload.threadId;
-    if (deletedThreadIdsRef.current.has(threadId) ||
-        !knownThreadIdsRef.current.has(threadId)) return;
+    // 0.5.9.9002: one diagnostics row per snapshot: shown, or why not.
+    const noteSnapshot = (outcome: HistorySnapshotOutcome) =>
+      diagnosticsMonitorRef.current?.record("history_snapshot",
+        historySnapshotMetrics("proactive", outcome, threadId, payload.messages.length));
+    if (deletedThreadIdsRef.current.has(threadId)) { noteSnapshot("deleted"); return; }
+    if (!knownThreadIdsRef.current.has(threadId)) { noteSnapshot("unknown_thread"); return; }
 
     fileReferenceClient.current.invalidate(threadId);
     if (threadId !== currentThreadIdRef.current && serverSessionIdsRef.current.has(threadId)) {
@@ -1753,6 +1759,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // 0.5.9.9001: a thread scrolled back into older pages keeps its window; only its
     // kept newest messages are replaced.
     const windowBefore = messageWindowsRef.current.get(threadId);
+    noteSnapshot(threadId !== currentThreadIdRef.current ? "not_current"
+      : windowBefore?.tail ? "window_detached" : "applied");
     setMessagesMap(windowOp((previous) => {
       const current = previous[threadId] ?? [];
       const result = replaceLatest(
@@ -1778,12 +1786,18 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         (payload.afterRunId != null && typeof payload.afterRunId !== "string")) return;
 
     const threadId = payload.threadId;
-    if (deletedThreadIdsRef.current.has(threadId)) return;
+    const noteSnapshot = (outcome: HistorySnapshotOutcome) =>
+      diagnosticsMonitorRef.current?.record("history_snapshot",
+        historySnapshotMetrics("proactive", outcome, threadId, payload.messages.length));
+    if (deletedThreadIdsRef.current.has(threadId)) { noteSnapshot("deleted"); return; }
     if (!knownThreadIdsRef.current.has(threadId)) {
       if (!hasSessionsSnapshotRef.current) {
         const buffered = proactiveBeforeSessionsRef.current.get(threadId) ?? [];
         buffered.push(payload);
         proactiveBeforeSessionsRef.current.set(threadId, buffered);
+        noteSnapshot("queued");
+      } else {
+        noteSnapshot("unknown_thread");
       }
       return;
     }
@@ -1791,16 +1805,20 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     const appliedRevision = proactiveRevisionsRef.current.get(threadId);
     const queuedRevision = proactiveAfterRunRef.current.get(threadId)?.revision;
     const previousRevision = Math.max(appliedRevision ?? -1, queuedRevision ?? -1);
-    if (payload.revision <= previousRevision) return;
+    if (payload.revision <= previousRevision) { noteSnapshot("stale_revision"); return; }
 
     if (activeRunsRef.current.has(threadId)) {
       const activeRunId = activeTaskRunIdsRef.current[threadId];
-      if (!payload.afterRunId || payload.afterRunId !== activeRunId) return;
+      if (!payload.afterRunId || payload.afterRunId !== activeRunId) { noteSnapshot("run_active"); return; }
       proactiveAfterRunRef.current.set(threadId, payload);
+      noteSnapshot("queued");
       return;
     }
 
-    if (payload.afterRunId && settledRunIdsRef.current[threadId] !== payload.afterRunId) return;
+    if (payload.afterRunId && settledRunIdsRef.current[threadId] !== payload.afterRunId) {
+      noteSnapshot("after_run_mismatch");
+      return;
+    }
     proactiveRevisionsRef.current.set(threadId, payload.revision);
     commitProactiveReplacement(payload);
   }, [commitProactiveReplacement]);
@@ -2799,6 +2817,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       if (isOlderPage && !isNewerPage) historyOlderFetchRef.current.delete(threadId);
       // 0.5.9.9001: the page window decides what stays shown (message-window-pages.ts).
       const windowBefore = messageWindowsRef.current.get(threadId);
+      // 0.5.9.9002: an explicit history read always replaces the window (attached).
+      if (!isNewerPage && data.prepend !== true) {
+        diagnosticsMonitorRef.current?.record("history_snapshot", historySnapshotMetrics(
+          "history", threadId !== currentThreadIdRef.current ? "not_current" : "applied",
+          threadId, incomingForWindow.length));
+      }
 
       setMessagesMap(windowOp((prev) => {
         const current = prev[threadId] ?? [];

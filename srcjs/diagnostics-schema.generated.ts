@@ -14,6 +14,7 @@ export const DIAGNOSTICS_EVENT_SPEC = {
     outcome: ["success", "error", "cancelled"], connectionKind: ["cold", "reused"],
     durationUs: "safe-int", connectDurationUs: "safe-int", postConnectDurationUs: "safe-int",
   },
+  history_snapshot: { origin: ["backend", "proactive", "history"], outcome: ["sent", "applied", "queued", "not_current", "window_detached", "stale_revision", "run_active", "after_run_mismatch", "unknown_thread", "deleted"], threadKey: "safe-int", messageCount: "safe-int" },
   history_reconciliation_summary: {
     outcome: ["success", "timeout", "stale", "publish_error"],
     durationUs: "safe-int", attemptCount: "safe-int", readErrorCount: "safe-int",
