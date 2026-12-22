@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.9.9001 (unreleased)
+# shinyAssistantUI 0.5.9.9001
 
 * Long conversations can be read back to their first message. The browser still
   keeps at most 240 messages of a conversation, but the window now slides: an older
