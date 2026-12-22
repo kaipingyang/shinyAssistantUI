@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.9.9002 (unreleased)
+
+* The AskUserForm card (`mcp__ui__AskUserForm`) is open again while it waits, after
+  the form is submitted and when the conversation is reopened, like AskUserQuestion.
+  Since 0.5.8.9052 a closed "Tool ×N" run hides every card in it, and the ToolSearch
+  that loads AskUserForm joined it into such a run. AskUserForm and A2UI surface parts
+  now never join a run (`toolRunKeys()`), and the fallback card opens them by default
+  (`useToolCard(alwaysOpen=)`).
+
 # shinyAssistantUI 0.5.9.9001
 
 * Long conversations can be read back to their first message. The browser still

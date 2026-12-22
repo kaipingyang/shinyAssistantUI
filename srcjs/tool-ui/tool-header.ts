@@ -213,11 +213,14 @@ const parentOf = (p: PartLike): string => {
  * takes the key of the next real tool in the sequence, else the previous one.
  */
 // 0.5.8.9059: AskUserQuestion cards stay open (questions + answers), so they are
-// never merged into a collapsed "×N" run either.
-const ALWAYS_OPEN_TOOLS = new Set(["AskUserQuestion"]);
+// never merged into a collapsed "×N" run either. 0.5.9.9002: the same for the
+// addin's AskUserForm and for A2UI surface parts (the form itself): a ToolSearch
+// that loads AskUserForm used to join it into a closed run, hiding the form.
+export const ALWAYS_OPEN_TOOLS = new Set(["AskUserQuestion", "mcp__ui__AskUserForm"]);
 const showsOpen = (p: PartLike): boolean =>
   ALWAYS_OPEN_TOOLS.has(p.toolName ?? "") ||
-  (p.artifact as { defaultOpen?: unknown } | undefined)?.defaultOpen === true;
+  (p.artifact as { defaultOpen?: unknown } | undefined)?.defaultOpen === true ||
+  (p.artifact as { shinyA2ui?: unknown } | undefined)?.shinyA2ui != null;
 
 export function toolRunKeys(parts: readonly PartLike[]): (string | null)[] {
   const keys: (string | null)[] = parts.map(() => null);

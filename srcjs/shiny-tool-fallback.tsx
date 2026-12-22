@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { Button } from "@/components/ui/button";
 import { useToolCard, ToolCardFrame } from "./tool-ui/tool-card-frame";
+import { ALWAYS_OPEN_TOOLS } from "./tool-ui/tool-header";
 import { useAgentLabel } from "./shiny-config-context";
 
 // CLI permission_suggestion → 人性化的 "Always allow …" 按钮标签。
@@ -41,7 +42,10 @@ function suggestionLabel(sug: PermSuggestion): string {
 }
 
 export const ShinyToolFallback: ToolCallMessagePartComponent = (props) => {
-  const card = useToolCard(props);
+  // 0.5.9.9002: AskUserForm stays open like AskUserQuestion (pending, answered, history).
+  const card = useToolCard(props, ALWAYS_OPEN_TOOLS.has(props.toolName)
+    ? { alwaysOpen: true, openOnSettle: true }
+    : undefined);
   // OPT-019: name the backend's agent (Kiro shows "Deny & tell Kiro…").
   const agentLabel = useAgentLabel();
   const { decide } = card;
