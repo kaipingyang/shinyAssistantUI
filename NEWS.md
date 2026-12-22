@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.9.9003 (unreleased)
+# shinyAssistantUI 0.5.9.9003
 
 * Diagnostics: one `send_timing` row per Claude send, to see where the wait before
   a reply goes. Integer ms: `queuedMs` (submit to scheduler slot), `modelSwitchMs`,
