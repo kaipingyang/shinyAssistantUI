@@ -5888,3 +5888,104 @@ describe("useShinyRuntime — AskUserQuestion in a CLI-initiated turn", () => {
     expect(JSON.stringify(messages(result))).toContain("bash-1");
   });
 });
+
+describe("useShinyRuntime — waiting submissions after a turn ends without :done (0.5.9.9004)", () => {
+  function setupReady() {
+    return setup({
+      run_state_protocol: 1,
+      addons: { copilotService: { version: 1, state: { status: "ready", autoStart: true } } },
+    });
+  }
+  const sentTexts = () => inputs.filter((item) => item.id === "test").map((item) => item.value.text);
+  async function send(result: ReturnType<typeof setup>["result"], text: string) {
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText(text);
+      await result.current.runtime.thread.composer.send();
+    });
+  }
+
+  it("Cancel waiting clears every waiting submission even when called with a click event", async () => {
+    const { result } = setupCopilot("checking");
+    await send(result, "first");
+    await send(result, "second");
+    expect(result.current.pendingServiceSubmissions).toBe(2);
+    await act(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (result.current.cancelPendingSubmissions as any)({ type: "click", target: {} });
+    });
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+    expect(messages(result).filter((message) => message.role === "user")).toHaveLength(0);
+  });
+
+  it("drains waiting sends once the backend reports the run complete but :done never arrives", async () => {
+    vi.useFakeTimers();
+    const { result } = setupReady();
+    await send(result, "first");
+    const outbound = inputs.find((item) => item.id === "test")!.value;
+    const threadId = outbound.threadId as string;
+    const runId = outbound.runId as string;
+    await fireR("run-state", { threadId, runId, phase: "running" });
+    await fireR("run-state", { threadId, runId, phase: "complete" });
+    expect(result.current.runtime.thread.getState().isRunning).toBe(false);
+
+    await send(result, "继续");
+    await send(result, "继续啊");
+    expect(result.current.pendingServiceSubmissions).toBe(2);
+    expect(sentTexts()).toEqual(["first"]);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_001); });
+    // FIFO: the first waiting send starts; the second waits behind that real run.
+    expect(sentTexts()).toEqual(["first", "继续"]);
+    expect(result.current.pendingServiceSubmissions).toBe(1);
+    const second = inputs.filter((item) => item.id === "test")[1].value;
+    await fireR("done", { threadId, runId: second.runId });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(sentTexts()).toEqual(["first", "继续", "继续啊"]);
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+
+    // The late :done of the first run is ignored and does not end the third.
+    await fireR("done", { threadId, runId });
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+  });
+
+  it("keeps sends waiting while a run is really active and when :done follows the terminal state", async () => {
+    vi.useFakeTimers();
+    const { result } = setupReady();
+    await send(result, "first");
+    const outbound = inputs.find((item) => item.id === "test")!.value;
+    const threadId = outbound.threadId as string;
+    const runId = outbound.runId as string;
+    await fireR("run-state", { threadId, runId, phase: "running" });
+    await send(result, "queued while running");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(sentTexts()).toEqual(["first"]);
+    expect(result.current.pendingServiceSubmissions).toBe(1);
+
+    await fireR("run-state", { threadId, runId, phase: "complete" });
+    await fireR("done", { threadId, runId });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(sentTexts()).toEqual(["first", "queued while running"]);
+    // The armed fallback for the finished run must not end the new run.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(result.current.runPhase).not.toBe("complete");
+    expect(sentTexts()).toHaveLength(2);
+  });
+
+  it("waits for the drain after Stop, then releases if the cancelled :done never arrives", async () => {
+    vi.useFakeTimers();
+    const { result } = setupReady();
+    await send(result, "first");
+    const outbound = inputs.find((item) => item.id === "test")!.value;
+    const threadId = outbound.threadId as string;
+    const runId = outbound.runId as string;
+    await fireR("run-state", { threadId, runId, phase: "running" });
+    await act(async () => { await result.current.cancelRun(); });
+    await fireR("run-state", { threadId, runId, phase: "cancelled" });
+    await send(result, "after stop");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(sentTexts()).toEqual(["first"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(sentTexts()).toEqual(["first", "after stop"]);
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+  });
+});

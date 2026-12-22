@@ -236,6 +236,8 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 
 - **发送耗时诊断（0.5.9.9003，`R/send-timing.R`）**：查 `grep '"send_timing"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -20`（或 `SHINYASSISTANTUI_HOME/diagnostics`）：每次发送一行，`queuedMs`/`modelSwitchMs`/`coldConnectMs`/`consumerAcquireMs`/`sendingMs`/`firstEventMs`/`firstTokenMs` 看慢在哪一段；`tokenSeen=false` 时 `firstTokenMs` 为 0；`cliVersion` 0 = 未知。
 
+- **等待中的发送卡住（0.5.9.9004，`srcjs/runtime.ts` 的 `armRunSettleFallback()`）**：后端 run-state 报 complete/error/cancelled 而同一 run 的 `:done`/`:error` 没到页面时，页面在 3 s（Stop 后 15 s，留给 drain）后用本 run 自己的 onDone 结束它（`runSettlersRef`），排队的发送按顺序发出；“Cancel waiting” 按钮改为无参调用（原来把点击事件当 threadId，什么都没删）。测试 `runtime.test.tsx` 的 0.5.9.9004 组。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

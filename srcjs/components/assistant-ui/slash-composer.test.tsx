@@ -414,6 +414,30 @@ describe("copilot-api service state", () => {
     expect(editorIn(widget).getAttribute("contenteditable")).toBe("true");
   });
 
+  it.each(["ready", "starting"] as const)(
+    "Cancel waiting (%s) calls the cancel with no click-event argument",
+    (status) => {
+      const cancelPendingServiceSubmissions = vi.fn();
+      const { getByTestId } = render(
+        <Widget
+          id={`service-cancel-${status}`}
+          context={{
+            serviceState: { status },
+            pendingServiceSubmissions: 2,
+            cancelPendingServiceSubmissions,
+          } as unknown as Partial<ShinyConfigCtx>}
+        />,
+      );
+      const widget = getByTestId(`widget-service-cancel-${status}`);
+      const button = [...widget.querySelectorAll<HTMLButtonElement>("button")]
+        .find((item) => item.textContent === "Cancel waiting");
+      expect(button).toBeDefined();
+      button!.click();
+      expect(cancelPendingServiceSubmissions).toHaveBeenCalledTimes(1);
+      expect(cancelPendingServiceSubmissions.mock.calls[0]).toHaveLength(0);
+    },
+  );
+
   it("places ready status and usage metrics in one compact footer row", () => {
     const { getByTestId } = render(
       <Widget
