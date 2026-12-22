@@ -69,6 +69,25 @@ const hasForbiddenName = (value: unknown): boolean => {
   }
   return false;
 };
+/**
+ * 0.5.9.9002: 32-bit key of a thread id for diagnostics rows, the same value as
+ * R's `.claude_short_key()` (same double arithmetic), so page and Job rows match.
+ */
+export function shortKey(value: string): number {
+  let hash = 2166136261;
+  for (const byte of new TextEncoder().encode(value)) hash = (hash * 16777619 + byte) % 4294967296;
+  return hash;
+}
+
+export type HistorySnapshotOutcome = "applied" | "queued" | "not_current" | "window_detached" |
+  "stale_revision" | "run_active" | "after_run_mismatch" | "unknown_thread" | "deleted";
+/** Metrics of the page's `history_snapshot` row (no ids, no content). */
+export function historySnapshotMetrics(
+  origin: "proactive" | "history", outcome: HistorySnapshotOutcome, threadId: string, messageCount: number,
+) {
+  return { origin, outcome, threadKey: shortKey(threadId), messageCount: Math.max(0, Math.trunc(messageCount)) };
+}
+
 export function sanitizeDiagnosticsEvent(event: unknown, metrics: unknown = {}, ts = nowSeconds()): DiagnosticsEvent | null {
   if (typeof event !== "string" || !(event in DIAGNOSTICS_EVENT_SPEC) || !safeInt(ts) || !isRecord(metrics) || hasForbiddenName(metrics)) return null;
   const spec = DIAGNOSTICS_EVENT_SPEC[event as keyof typeof DIAGNOSTICS_EVENT_SPEC] as Record<string, "safe-int" | readonly string[]>;

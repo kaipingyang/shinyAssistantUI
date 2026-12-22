@@ -149,3 +149,14 @@
   sprintf("[CLAUDE] %s closed the idle Claude Code process for \"%s\" (%s). The next message resumes it.",
           format(at, "%H:%M"), label, parts)
 }
+
+# 0.5.9.9002: metrics of the `history_snapshot` diagnostics row. `thread_key`
+# is the same 32-bit hash the page computes (`shortKey()` in srcjs/diagnostics.ts).
+.history_snapshot_metrics <- function(origin, outcome, thread_id, message_count) {
+  list(
+    origin = origin,
+    outcome = outcome,
+    threadKey = .claude_short_key(thread_id) %||% 0,
+    messageCount = as.numeric(message_count %||% 0)
+  )
+}

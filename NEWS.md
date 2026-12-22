@@ -1,3 +1,18 @@
+# shinyAssistantUI 0.5.9.9002 (unreleased)
+
+* Diagnostics for history snapshots (investigating replies that appear only at the
+  end of a turn the CLI started by itself, e.g. after an AskUserQuestion answer).
+  New diagnostics event `history_snapshot` (`origin`, `outcome`, `threadKey`,
+  `messageCount`): the Job writes one row per proactive snapshot it sends
+  (`origin = "backend"`, `outcome = "sent"`), and the page one row per snapshot it
+  receives, saying whether it was shown (`applied`) or why not (`not_current`,
+  `window_detached`, `queued`, `stale_revision`, `run_active`,
+  `after_run_mismatch`, `unknown_thread`, `deleted`); explicit history reads are
+  `origin = "history"`. `threadKey` is the 32-bit hash used by `cli_idle_close`
+  (same value on both sides); no ids or content. No new messages or timers.
+* Tests: an AskUserQuestion answered in a running turn keeps the run live, and a
+  CLI-initiated turn keeps publishing previews after the answer.
+
 # shinyAssistantUI 0.5.9.9001
 
 * Long conversations can be read back to their first message. The browser still

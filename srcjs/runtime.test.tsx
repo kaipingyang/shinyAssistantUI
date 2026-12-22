@@ -3,6 +3,7 @@ import React from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useShinyRuntime } from "./runtime";
+import { shortKey } from "./diagnostics";
 import {
   A2uiProtocolController,
   classifyCanonicalPart,
@@ -4821,6 +4822,39 @@ describe("useShinyRuntime — diagnostics committed lifecycle", () => {
   );
   const telemetry = () => inputs.filter((item) => item.id === "test_telemetry");
 
+  it("records whether each history snapshot was shown, without ids or content", async () => {
+    const { result } = setup({ diagnostics: diagnostics(), run_state_protocol: 1, persistence: "server" });
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("start");
+      await result.current.runtime.thread.composer.send();
+    });
+    const outbound = inputs.find((item) => item.id === "test")!.value;
+    const threadId = outbound.threadId as string;
+    const runId = outbound.runId as string;
+    const snap = (revision: number, afterRunId: string) => fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision, afterRunId,
+      messages: [{ id: `row-${revision}`, role: "assistant", content: [{ type: "text", text: "secret body" }] }],
+    });
+    await snap(1, runId);                       // the run is still active: queued
+    await fireR("done", { threadId, runId, suggestions: [] });
+    await snap(3, runId);
+    await snap(2, runId);                       // older than the applied one
+    await snap(4, "another-run");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
+    const rows = telemetry().flatMap((item) => (item.value?.rows ?? []) as Array<{ event: string; metrics: Record<string, unknown> }>)
+      .filter((row) => row.event === "history_snapshot");
+    const outcomes = rows.map((row) => row.metrics.outcome);
+    expect(outcomes).toEqual(expect.arrayContaining(["queued", "applied", "stale_revision", "after_run_mismatch"]));
+    expect(rows.every((row) => row.metrics.origin === "proactive" && row.metrics.messageCount === 1)).toBe(true);
+    expect(new Set(rows.map((row) => row.metrics.threadKey)).size).toBe(1);
+    expect(JSON.stringify(rows)).not.toContain(threadId);
+    expect(JSON.stringify(rows)).not.toContain("secret body");
+  });
+
+  it("hashes thread ids like R's .claude_short_key()", () => {
+    expect(shortKey("thread-\u00e91")).toBe(1896620120);
+  });
+
   it("keeps one live collector and a working Orb through StrictMode and config replacement", () => {
     vi.useFakeTimers();
     type Entries = { getEntries(): Array<{ duration: number; startTime: number }> };
@@ -5821,5 +5855,36 @@ describe("useShinyRuntime — Bash result shapes (0.5.8.9034)", () => {
     for (const [id, value] of Object.entries(shapes)) {
       expect(parts.find((p) => p.toolCallId === id)?.result).toEqual(value);
     }
+  });
+});
+describe("useShinyRuntime — AskUserQuestion in a CLI-initiated turn", () => {
+  it("shows the turn's later previews after the question is answered", async () => {
+    const { result } = setup({ run_state_protocol: 1, persistence: "server" });
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText("start");
+      await result.current.runtime.thread.composer.send();
+    });
+    const outbound = inputs.find((item) => item.id === "test")!.value;
+    const threadId = outbound.threadId as string;
+    const runId = outbound.runId as string;
+    await fireR("run-state", { threadId, runId, phase: "running", stage: "streaming" });
+    await fireR("chunk", { threadId, runId, text: "ok" });
+    await fireR("done", { threadId, runId, suggestions: [] });
+    const many = Number(process.env.AUI_PROBE_N ?? 0);
+    const base = Array.from({ length: many }, (_, k) => ({
+      id: `old-${k}`, role: k % 2 ? "assistant" : "user", content: [{ type: "text", text: `m${k}` }],
+    }));
+    const ask = { id: "row-ask", role: "assistant", content: [{ type: "tool-call", toolCallId: "ask-1",
+      toolName: "AskUserQuestion", args: { questions: [] } }], metadata: { custom: { stillRunning: true } } };
+    await fireR("proactive-messages", { version: 1, operation: "replace", threadId, revision: 1,
+      afterRunId: runId, messages: [...base, ask] });
+    await fireR("tool-call", { threadId, toolCallId: "ask-1", toolName: "AskUserQuestion",
+      args: { questions: [] }, annotations: { requiresApproval: true, inputId: "test" } });
+    await act(async () => result.current.sendToolApproval("ask-1", true, { answers: { Pick: "A" } }));
+    const bash = { id: "row-bash", role: "assistant", content: [{ type: "tool-call", toolCallId: "bash-1",
+      toolName: "Bash", args: { command: "true" } }], metadata: { custom: { stillRunning: true } } };
+    await fireR("proactive-messages", { version: 1, operation: "replace", threadId, revision: 2,
+      afterRunId: runId, messages: [...base, ask, bash] });
+    expect(JSON.stringify(messages(result))).toContain("bash-1");
   });
 });

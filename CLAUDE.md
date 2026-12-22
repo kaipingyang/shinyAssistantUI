@@ -231,6 +231,9 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **折叠工具组与历史上滚（0.5.9.9000，`message-window.ts` 的 `selectCollapsedRows()`/`measureRowHeight()`、`tool-runs.ts` 的 `runMemberSignature()`）**：关着的 “Tool ×N” 组成员行是 `display: none`；原 `measureRows` 把宽 0 的行当“未布局”跳过，成员行永远按 120 px 估算 + 行间距，组旁出现大片空白，锚点按错误偏移恢复，向上滚被拉回（长 agent 回合里几乎每行都是单工具消息）。现在：列表宽 > 0 时 0×0 的行记为折叠（高度与间距都为 0），列表本身宽 0 才跳过；未测量的成员行按关着的组预测为 0（`useRunOpenVersion()` 跟随展开状态），测得的可见高度优先。另：工具结果框 `overscroll-contain` 会让 Chrome 在框上（即使框内无可滚内容）吞掉纵向滚轮，改为 `overscroll-x-contain`。浏览器只保留 240 条消息（`BROWSER_MESSAGE_WINDOW`），超出时前置的旧页被丢弃且 Load older 消失（已知，未改）。门禁 `verify_history_scroll_up.R`（合成转录，`AUI_SCROLL_WHEEL_X=center|edge`）。
 - **草稿保留附件（0.5.9.9000，`srcjs/composer-drafts.ts`、`runtime.ts` 的 `rememberComposerDraft`）**：按对话的草稿除文字外还保留输入框的附件对象（pending 存原 File、complete 存 content），只在内存（最多 8 个对话、合计 64 MB，最旧的先丢附件、文字保留），页面重载仍只恢复文字。切回对话时按顺序逐个 `addAttachment()`，途中再切走则停止，未加回的仍算草稿。`hasDraft()` 让带附件的空文字草稿也不被当成空白对话丢掉。门禁 `verify_draft_attachments.R`。
 
+- **快照诊断（0.5.9.9002）**：复现“回复到回合结束才出现”后，查 `grep '"history_snapshot"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -40`
+  （或 `SHINYASSISTANTUI_HOME/diagnostics`）：`origin=backend outcome=sent` 是 Job 发出，同一 `threadKey` 的 `origin=proactive` 行是页面收到后 `applied` 或没显示的原因；只有 sent 没有页面行 = 没送到页面。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后
