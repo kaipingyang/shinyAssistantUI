@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.9.9004
+
+* Waiting sends no longer stay stuck after a turn that ended without its final
+  message (for example when the CLI went away). When the backend reports the run
+  finished but its `done`/`error` message never reaches the page, the page ends the
+  run itself after 3 s (15 s after Stop, to leave time for the drain) and sends the
+  waiting messages in order. "Cancel waiting" now clears the waiting sends: the
+  button passed its click event, which was read as a conversation id and matched
+  nothing.
+
 # shinyAssistantUI 0.5.9.9003
 
 * Diagnostics: one `send_timing` row per Claude send, to see where the wait before

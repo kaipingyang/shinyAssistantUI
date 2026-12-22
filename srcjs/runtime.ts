@@ -302,6 +302,11 @@ type CompactActionProgress = {
 
 const COMPACT_CLIENT_TIMEOUT_MS = 185_000;
 const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
+// After the backend reports a run terminal (run-state), its :done/:error follows
+// in the same flush. Settle locally only if it is missing after this grace; a
+// cancelled run gets longer because the backend drains up to 10 s after Stop.
+const RUN_SETTLE_GRACE_MS = 3_000;
+const RUN_SETTLE_CANCELLED_GRACE_MS = 15_000;
 // Initial history request timeout, and the extended wait once the server
 // reports a background index build (server cap: history_index_max_wait, 600 s).
 const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
@@ -1603,12 +1608,35 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const pendingCancelledEditsRef = useRef(new Map<string, AppendMessage>());
   const retryPendingCancelledEditRef = useRef<(threadId: string) => void>(() => {});
   const deferredSubmissionInFlightRef = useRef(new Map<string, { id: string; runId?: string }>());
+  // Per thread: the active run's own terminal, used when the backend reports the
+  // run terminal (run-state) but its :done/:error never reaches this page.
+  const runSettlersRef = useRef<Record<string, { runId: string; settle: (cancelled: boolean) => void }>>({});
+  const runSettleTimersRef = useRef(new Map<string, number>());
+  const armRunSettleFallback = (threadId: string, runId: string, cancelled: boolean) => {
+    const timers = runSettleTimersRef.current;
+    const previous = timers.get(threadId);
+    if (previous !== undefined) window.clearTimeout(previous);
+    const timer = window.setTimeout(() => {
+      if (timers.get(threadId) === timer) timers.delete(threadId);
+      const settler = runSettlersRef.current[threadId];
+      if (!settler || settler.runId !== runId) return;
+      if (activeTaskRunIdsRef.current[threadId] !== runId || !activeRunsRef.current.has(threadId)) return;
+      settler.settle(cancelled);
+    }, cancelled ? RUN_SETTLE_CANCELLED_GRACE_MS : RUN_SETTLE_GRACE_MS);
+    timers.set(threadId, timer);
+  };
+  useEffect(() => () => {
+    for (const timer of runSettleTimersRef.current.values()) window.clearTimeout(timer);
+    runSettleTimersRef.current.clear();
+  }, []);
   const deferredSubmissionSeq = useRef(0);
   const messageIdSeq = useRef(0);
   const [pendingServiceSubmissions, setPendingSubmissions] = useState(0);
   const drainPendingSubmissionsRef = useRef<() => void>(() => {});
   const advancePendingSubmissionsRef = useRef<(threadId: string, runId: string, flushMessages: boolean) => void>(() => {});
-  const cancelPendingSubmissions = useCallback((threadId?: string) => {
+  const cancelPendingSubmissions = useCallback((threadIdArg?: string) => {
+    // A non-string (e.g. a click event passed by an onClick handler) means all.
+    const threadId = typeof threadIdArg === "string" && threadIdArg ? threadIdArg : undefined;
     const removed = threadId
       ? pendingSubmissionsRef.current.filter((item) => item.threadId === threadId)
       : pendingSubmissionsRef.current;
@@ -2297,6 +2325,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     bridge.current.onRunState((d) => {
       if (!d.threadId || !d.runId || deletedThreadIdsRef.current.has(d.threadId)) return;
       if (activeTaskRunIdsRef.current[d.threadId] !== d.runId) return;
+      if (d.phase === "complete" || d.phase === "error" || d.phase === "cancelled") {
+        armRunSettleFallback(d.threadId, d.runId, d.phase === "cancelled");
+      }
       const previousPhase = runPhaseMapRef.current[d.threadId];
       const previousStage = runStageMapRef.current[d.threadId];
       if (previousPhase === "complete" || previousPhase === "error" || previousPhase === "cancelled") return;
@@ -3006,7 +3037,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       desktopNotifierRef.current?.runStarted(threadId, runId);
       const isLatestRun = () => runSeqRef.current[threadId] === mySeq;
 
-      bridge.current.setRunCallbacks(threadId, {
+      const runCallbacks: RunCallbacks = {
         onThinking: (thinkingText) => {
           // Reasoning part stored INLINE in the same assistant message as text
           if (!streamingIdsRef.current[threadId]) {
@@ -3396,7 +3427,15 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
           }
           queueMicrotask(() => retryPendingCancelledEditRef.current(threadId));
         },
-      });
+      };
+      bridge.current.setRunCallbacks(threadId, runCallbacks);
+      // 0.5.9.9004: the backend's terminal run-state is authoritative. If its
+      // matching :done/:error never arrives, this settles the run locally so the
+      // thread does not stay blocked with sends waiting behind it.
+      runSettlersRef.current[threadId] = {
+        runId,
+        settle: (cancelled) => runCallbacks.onDone(undefined, runId, cancelled),
+      };
 
       sendFn(runId);
       return true;
@@ -4286,6 +4325,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     activeRunsRef.current.delete(threadId);
     delete activeTaskRunIdsRef.current[threadId];
     delete runSeqRef.current[threadId];
+    delete runSettlersRef.current[threadId];
     delete streamingIdsRef.current[threadId];
     manualTitleIds.current.delete(threadId);
     bridge.current.setRunCallbacks(threadId, null);

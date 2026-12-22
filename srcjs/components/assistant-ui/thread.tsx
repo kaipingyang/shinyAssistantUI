@@ -951,7 +951,7 @@ export const ShinyServiceStatus: FC = () => {
       {(pendingServiceSubmissions ?? 0) > 0 && cancelPendingServiceSubmissions ? (
         <button
           type="button"
-          onClick={cancelPendingServiceSubmissions}
+          onClick={() => cancelPendingServiceSubmissions()}
           className="rounded px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10"
         >
           Cancel waiting
@@ -985,7 +985,7 @@ const ShinyServiceReadyLine: FC = () => {
       {(pendingServiceSubmissions ?? 0) > 0 && cancelPendingServiceSubmissions ? (
         <button
           type="button"
-          onClick={cancelPendingServiceSubmissions}
+          onClick={() => cancelPendingServiceSubmissions()}
           className="ms-auto rounded px-1.5 py-0.5 text-destructive hover:bg-destructive/10"
         >
           Cancel waiting
