@@ -2,7 +2,9 @@
 // 缩进 + 决策记忆。ShinyToolFallback(默认审批体)和各 per-tool 交互组件(如 AskUserQuestion)
 // 都复用它,交互体经 `approvalBody` 插槽注入 —— 这是官方"per-message inline tool render
 // override"模式的落地(替代已 deprecated 的 makeAssistantToolUI/useAssistantToolUI 注册表)。
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
+import { useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject, type UIEvent } from "react";
+import { ApprovalDockRoleContext } from "@/approval-dock-context";
+import { dockableTool } from "@/approval-dock";
 import { PreviewFileButton, useFilePreview, usePreviewableFile } from "@/components/assistant-ui/file-preview-ui";
 import { fileChangesFromParts, toolFilePath } from "@/file-preview";
 import { useThreadViewport, type ToolCallMessagePartProps } from "@assistant-ui/react";
@@ -180,18 +182,38 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     threadId,
     toolCallId,
   );
-  const [decision, setDecision] = useState<null | "approved" | "denied">(
+  const [decisionState, setDecision] = useState<null | "approved" | "denied">(
     () =>
       _decisionRegistry.get(registryKey) ??
       (ann?.approvalResult as "approved" | "denied" | undefined) ??
       null,
   );
+  // 0.5.9.9008: the dock's copy of a card may decide; the list's copy follows.
+  const decision = decisionState ??
+    _decisionRegistry.get(registryKey) ??
+    (ann?.approvalResult as "approved" | "denied" | undefined) ??
+    null;
   const [decisionOpts, setDecisionOpts] = useState<ToolDecideOpts | undefined>(
     () => _decisionOptsRegistry.get(registryKey),
   );
-  const [open, setOpenState] = useState(() => _openRegistry.get(registryKey) ?? defaultOpen);
+  // 0.5.9.9008: while the dock shows a request, the list keeps the card closed with
+  // a one-line row, so answering it does not change the list's height. The dock's
+  // copy neither reads nor writes the remembered open state.
+  const dockRole = useContext(ApprovalDockRoleContext);
+  const dockable = needsApproval && dockableTool(toolName);
+  const docked = dockRole === "list" && dockable && pending && decision === null;
+  const [open, setOpenState] = useState(() => {
+    if (dockRole === "dock") return defaultOpen;
+    const remembered = _openRegistry.get(registryKey);
+    if (remembered !== undefined) return remembered;
+    if (docked) {
+      _openRegistry.set(registryKey, false);
+      return false;
+    }
+    return defaultOpen;
+  });
   const setOpen = (next: boolean) => {
-    _openRegistry.set(registryKey, next);
+    if (dockRole !== "dock") _openRegistry.set(registryKey, next);
     setOpenState(next);
   };
   const awaitingDecision = pending && needsApproval && decision === null;
@@ -200,7 +222,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
   useEffect(() => {
     if (awaitingDecision) {
       settlementClosed.current = false;
-      if (options.pendingDefaultOpen !== false) setOpen(true);
+      if (options.pendingDefaultOpen !== false && !(dockRole === "list" && dockable)) setOpen(true);
     } else if (options.collapseOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
       settlementClosed.current = true;
       setOpen(false);
@@ -261,7 +283,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
 
   return {
     toolName, toolCallId, args, displayArgs, decisionOpts, argsText, result, status, timing, ann, registryKey,
-    pending, needsApproval, decision, decide, depth, open, setOpen,
+    pending, needsApproval, decision, decide, depth, open, setOpen, docked, dockRole,
     displayTitle, header, resultType, resultLang, isError, failed, isServerTool, filePath, ToolIcon, iconName,
   };
 }
@@ -465,7 +487,7 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision, hi
   // 审批卡只在用户原本跟随底部时主动 reveal；如果用户正在上方阅读历史，
   // 不再用无条件 scrollIntoView 把视口劫持回来。审批完成后再次滚到底，
   // 让后续 tool/text stream 重新进入 assistant-ui 的 auto-follow 状态。
-  const showApproval = pending && needsApproval && decision === null;
+  const showApproval = pending && needsApproval && decision === null && !card.docked;
   // ExternalStore marks earlier assistant messages complete when a newer tool
   // message is appended. A tool without a result is still running; preserve
   // requires-action/incomplete, but never present a pending sibling as done.
@@ -478,6 +500,8 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision, hi
   const previousShowApprovalRef = useRef(false);
   const approvalWasFollowingRef = useRef(false);
   useLayoutEffect(() => {
+    // 0.5.9.9008: the dock sits in the footer; it never scrolls the thread.
+    if (card.dockRole === "dock") return;
     const justOpened = showApproval && !previousShowApprovalRef.current;
     const justSettled = !showApproval && previousShowApprovalRef.current && decision !== null;
     previousShowApprovalRef.current = showApproval;
@@ -655,7 +679,15 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision, hi
         </ToolFallback.Content>
       </ToolFallback.Root>
       {/* 审批 / 交互体放在折叠内容【外面】：待处理时始终可见,即使卡被折叠也能操作。 */}
-      {pending && needsApproval && decision === null && (
+      {card.docked && (
+        <div
+          data-approval-docked
+          className="aui-shiny-approval-docked text-muted-foreground mt-1 text-xs"
+        >
+          Waiting for approval below
+        </div>
+      )}
+      {showApproval && (
         <div ref={approvalRef} className="aui-shiny-approval mt-1 flex flex-col gap-2">
           {Boolean(ann?.title || ann?.description || ann?.displayName) && (
             <div className="aui-approval-meta flex flex-col gap-0.5">

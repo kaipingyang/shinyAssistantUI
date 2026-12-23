@@ -1,3 +1,24 @@
+# shinyAssistantUI 0.5.9.9008
+
+* Approval dock: waiting permission requests are answered in a box above the
+  composer, one at a time, headed "1 / 3 · <agent>" (the background agent's
+  description, or "Main conversation"). Approve, Deny and the "Always allow"
+  options work as on the card. The message list keeps a one-line "Waiting for
+  approval below" row in place of each waiting card and shows the decision there
+  afterwards, so answering no longer changes the list's height. The count
+  includes requests the CLI already sent that wait behind the shown one (new
+  message `<id>:approval-queue`, resent when a page opens the thread). With the
+  Kiro backend the count comes from the cards on the page. Questions and forms
+  (AskUserQuestion, AskUserForm) stay in the list as before.
+
+* Background sub-agent approval cards no longer flicker while background agents
+  run. The sub-agent's call is not part of the history snapshots the page
+  receives after every main-conversation message, so an answered card used to
+  vanish on the next snapshot and an unanswered one moved to the end. The page
+  now keeps these cards in place until a snapshot contains them or their agent
+  ends (at most 64 per conversation), the card sits under its Agent call, and
+  messages a snapshot repeats unchanged are not redrawn.
+
 # shinyAssistantUI 0.5.9.9007
 
 * claude-kiro (the shipped installer copy, synced from the team's original) now

@@ -44,6 +44,13 @@
       ],
       "note": "Ack of Quit addin {requestId, ok}; R stops the app right after (Plan 192)."
     },
+    "approval-queue": {
+      "direction": "r_to_js",
+      "js": [
+        "bridge.ts"
+      ],
+      "note": "Permission requests waiting behind the shown approval card {threadId, entries: [{requestId, toolCallId?, toolName?, agentId?, agentLabel?}]}; empty entries = none wait; resent when a page attaches (0.5.9.9008)."
+    },
     "artifact": {
       "direction": "r_to_js",
       "js": [

@@ -69,15 +69,58 @@ export function countPendingApprovals(messages: readonly ThreadMessageLike[], wi
   return count;
 }
 
+// 0.5.9.9008: a background sub-agent's approval card (R marks it
+// `backgroundApproval`). Its call lives in the sub-agent's sidechain transcript,
+// which history snapshots never include, so the page keeps the card itself.
+function isBackgroundApproval(part: MessagePartLike): part is ToolCallPartLike {
+  if (part.type !== "tool-call" || typeof part.toolCallId !== "string" || !part.toolCallId) return false;
+  const artifact = part.artifact as Record<string, unknown> | null | undefined;
+  return !!artifact && typeof artifact === "object" &&
+    artifact.requiresApproval === true && artifact.backgroundApproval === true;
+}
+
+/** Answered background approval cards kept per thread across snapshots (newest first). */
+export const MAX_KEPT_BACKGROUND_APPROVALS = 64;
+
+export type PendingMergeOptions = {
+  /** Agent tool call ids whose background task ended: their answered cards may go. */
+  endedAgentCalls?: ReadonlySet<string>;
+};
+
 export function mergePendingApprovals(
   incoming: ThreadMessageLike[],
   current: ThreadMessageLike[],
+  options: PendingMergeOptions = {},
 ): ThreadMessageLike[] {
+  let inIncoming: Set<string> | null = null;
+  const incomingIds = () => {
+    if (inIncoming) return inIncoming;
+    inIncoming = new Set<string>();
+    for (const message of incoming) {
+      if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+      for (const part of message.content) {
+        if (part.type === "tool-call" && typeof part.toolCallId === "string") inIncoming.add(part.toolCallId);
+      }
+    }
+    return inIncoming;
+  };
+  // Unanswered cards always stay; answered background cards stay until the
+  // snapshot has them, their agent ended, or the newest-first cap is reached.
   const pending = new Map<string, ToolCallPartLike>();
-  for (const message of current) {
+  let background = 0;
+  for (let i = current.length - 1; i >= 0; i--) {
+    const message = current[i];
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (isPendingApproval(part)) pending.set(part.toolCallId, part);
+      if (isPendingApproval(part)) {
+        pending.set(part.toolCallId, part);
+      } else if (isBackgroundApproval(part) && !incomingIds().has(part.toolCallId)) {
+        const parent = (part.artifact as Record<string, unknown>).parentToolCallId;
+        if (typeof parent === "string" && options.endedAgentCalls?.has(parent)) continue;
+        if (background >= MAX_KEPT_BACKGROUND_APPROVALS) continue;
+        background++;
+        pending.set(part.toolCallId, part);
+      }
     }
   }
   if (!pending.size) return incoming;
@@ -94,25 +137,49 @@ export function mergePendingApprovals(
     });
     return changed ? { ...message, content } : message;
   });
+  if (!pending.size) return merged;
+  // Kept cards the snapshot lacks go back where they were: after the nearest
+  // earlier message the result still has (0.5.9.9008; they used to move to the
+  // end on every snapshot, so the list jumped). No such message: at the end.
+  const position = new Map<string, number>();
+  merged.forEach((message, index) => { if (typeof message.id === "string") position.set(message.id, index); });
+  const after = new Map<number, ThreadMessageLike[]>();
+  let anchor = -1;
   for (const message of current) {
+    if (typeof message.id === "string" && position.has(message.id)) {
+      anchor = position.get(message.id)!;
+    }
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
     const content = message.content.filter((part): part is ToolCallPartLike =>
       part.type === "tool-call" && typeof part.toolCallId === "string" && pending.has(part.toolCallId));
     if (!content.length) continue;
     for (const part of content) pending.delete(part.toolCallId);
-    const index = message.id
-      ? merged.findIndex((item) => item.id === message.id && item.role === "assistant")
-      : -1;
-    if (index >= 0) {
+    const index = message.id ? position.get(message.id) ?? -1 : -1;
+    if (index >= 0 && merged[index].role === "assistant") {
       const target = merged[index];
       const previous = typeof target.content === "string"
         ? [{ type: "text" as const, text: target.content }] : target.content;
       merged[index] = { ...target, role: "assistant", content: [...previous, ...content] };
-    } else {
-      merged.push({ ...message, id: message.id ?? `tool-${content[0].toolCallId}`, content });
+      continue;
     }
+    // The same object when nothing changed: the row does not re-render.
+    const kept: ThreadMessageLike = content.length === message.content.length && message.id
+      ? message
+      : { ...message, id: message.id ?? `tool-${content[0].toolCallId}`, content };
+    const slot = anchor >= 0 ? anchor : merged.length;
+    const group = after.get(slot);
+    if (group) group.push(kept); else after.set(slot, [kept]);
   }
-  return merged;
+  if (!after.size) return merged;
+  const result: ThreadMessageLike[] = [];
+  for (let i = 0; i < merged.length; i++) {
+    result.push(merged[i]);
+    const group = after.get(i);
+    if (group) result.push(...group);
+  }
+  const tail = after.get(merged.length);
+  if (tail) result.push(...tail);
+  return result;
 }
 
 // OPT-021 (Plan 184): an authoritative history replacement often repeats messages the
@@ -146,8 +213,9 @@ export function mergePendingUiMessages(
   incoming: ThreadMessageLike[],
   current: ThreadMessageLike[],
   pendingActionAckIds: ReadonlySet<string>,
+  options: PendingMergeOptions = {},
 ): ThreadMessageLike[] {
-  const merged = mergePendingApprovals(incoming, current);
+  const merged = mergePendingApprovals(incoming, current, options);
   if (!pendingActionAckIds.size) return merged;
   const seen = new Set(merged.map((message) => message.id));
   const acknowledgements = current.filter((message) => {

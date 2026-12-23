@@ -165,6 +165,9 @@ srcjs/addin-version-addon.ts	verify_boot_and_version.R
 srcjs/components/assistant-ui/addin-version-line.tsx	verify_boot_and_version.R
 srcjs/boot-screen.ts	verify_boot_and_version.R verify_viewer_restore.R
 srcjs/approval-registry.ts	verify_approval.R verify_approval_dedup.R verify_tool_approval.R verify_bg_subagent_approval.R
+srcjs/approval-dock.ts	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
+srcjs/approval-dock-context.ts	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
+srcjs/components/assistant-ui/approval-dock.tsx	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
 srcjs/artifact-panel.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/components/assistant-ui/artifacts-tab.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/ask-question-card.tsx	verify_askquestion.R verify_askquestion_extended.R verify_ask_form.R

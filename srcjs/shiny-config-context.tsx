@@ -1,4 +1,5 @@
 import type { DesktopNotifier } from "./desktop-notify";
+import type { ApprovalQueueEntry } from "./approval-dock";
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { TaskOutputClient } from "./task-output";
@@ -172,6 +173,8 @@ export interface ShinyConfigCtx {
   checklist?: ChecklistSnapshot & { threadId: string };
   dismissChecklist?: (threadId: string, revision: string) => void;
   rateLimit?: { status?: string; resetsAt?: string; utilization?: number; type?: string } | null;
+  /** 0.5.9.9008: permission requests waiting behind the shown approval card (current thread). */
+  approvalQueue?: ApprovalQueueEntry[];
   statusText?: string | null;
   serviceState?: CopilotServiceState;
   /** Addin only: claude-kiro launcher update notice. */

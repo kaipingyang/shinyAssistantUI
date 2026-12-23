@@ -183,7 +183,9 @@ describe("closing a tool run while a later tool runs", () => {
     for (const command of ["make one", "make two", "sleep 20"]) expect(shown(cardFor(root, command)), command).toBe(false);
   });
 
-  it("hides approved cards of a closed run and keeps one that waits for approval", () => {
+  // 0.5.9.9008: a waiting approval is answered in the dock above the composer; its
+  // row in the closed run stays hidden before and after the answer (stable height).
+  it("hides approved cards of a closed run and shows the waiting one in the dock", () => {
     const decided = { result: "ok", isError: false, artifact: { inputId: "chat", requiresApproval: true, approvalResult: "approved" } };
     const messages = [user, bash("a", "make one", decided), bash("b", "make two", decided),
       bash("c", "rm x", { result: undefined, isError: false, status: { type: "requires-action" },
@@ -193,7 +195,15 @@ describe("closing a tool run while a later tool runs", () => {
     expect(trigger(root).getAttribute("aria-label")).toBe("Bash ×3");
     expect(trigger(root).getAttribute("aria-expanded")).toBe("false");
     expect(shown(cardFor(root, "make one")) || shown(cardFor(root, "make two"))).toBe(false);
-    expect(shown(cardFor(root, "rm x"))).toBe(true);
+    const listCard = [...root.querySelectorAll<HTMLElement>("[data-slot=aui_message-group] .aui-shiny-tool")]
+      .find((c) => c.querySelector("[data-slot=tool-fallback-trigger]")?.getAttribute("aria-label")?.includes("Bash(rm x)"))!;
+    expect(listCard.querySelector("[data-approval-docked]")).not.toBeNull();
+    expect(shown(listCard)).toBe(false);
+    const dock = root.querySelector<HTMLElement>("[data-slot=aui_approval_dock]")!;
+    expect(dock.querySelector("[data-approval-count]")?.textContent).toBe("1 / 1");
+    expect(dock.querySelector("[data-approval-agent]")?.textContent).toBe("Main conversation");
+    expect(shown(dock)).toBe(true);
+    expect([...dock.querySelectorAll("button")].some((b) => /Approve/.test(b.textContent ?? ""))).toBe(true);
   });
 
   it("hides failed cards of a closed run inside one message", () => {

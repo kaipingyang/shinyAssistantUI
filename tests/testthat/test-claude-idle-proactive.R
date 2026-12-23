@@ -1548,6 +1548,11 @@ test_that("make_claude_handler routes owned background approval and reconciles d
   }
   expect_length(cards, 1L)
   expect_identical(cards[[1L]]$tool_call_id, "task-tool")
+  # 0.5.9.9008: the page keeps this card across snapshots and docks it by agent.
+  expect_true(isTRUE(cards[[1L]]$annotations$backgroundApproval))
+  expect_identical(cards[[1L]]$annotations$agentId, "agent-owned")
+  expect_identical(cards[[1L]]$annotations$parentToolCallId, "task-tool")
+  expect_identical(cards[[1L]]$annotations$agentLabel, "Owned child task")
   expect_true(is.function(approval_resolve))
   expect_length(denials, 0L)
 

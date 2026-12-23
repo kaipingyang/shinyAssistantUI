@@ -3,7 +3,7 @@ import type { ThreadMessageLike } from "@assistant-ui/core";
 import {
   countPendingApprovals,
   storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
-  mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted,
+  mergePendingApprovals, mergePendingUiMessages, markToolApprovalSubmitted, MAX_KEPT_BACKGROUND_APPROVALS,
   extractAttachments, expandSlashCommands, safeUrl, parseFileRef, parseDirRef, isPreviewImagePath,
   preprocessStreamingMarkdown, detectSlashTrigger, applyEdit,
   computeToolDepth, themeToCssVars, formatMessageTime, detectMentionTrigger,
@@ -237,6 +237,55 @@ describe("pending approval history merge", () => {
     expect(mergePendingApprovals([], [{
       ...live, content: [{ ...part, result: "Actual result" }],
     }])).toEqual([]);
+  });
+});
+
+describe("background approval cards across snapshots (0.5.9.9008)", () => {
+  const card = (id: string, extra: Record<string, unknown> = {}, result?: unknown) => ({
+    id: `tool-${id}`, role: "assistant" as const,
+    content: [{
+      type: "tool-call" as const, toolCallId: id, toolName: "Bash", args: {}, argsText: "{}",
+      artifact: { requiresApproval: true, backgroundApproval: true, parentToolCallId: "agent-1", ...extra },
+      ...(result === undefined ? {} : { result }),
+    }],
+  }) as ThreadMessageLike;
+  const text = (id: string) => ({ id, role: "assistant" as const, content: [{ type: "text" as const, text: id }] }) as ThreadMessageLike;
+
+  it("keeps answered and finished background cards the snapshot lacks, in place", () => {
+    const answered = card("a", { approvalResult: "approved" });
+    const finished = card("b", {}, "done");
+    const current = [text("m1"), answered, text("m2"), finished, card("c")];
+    const merged = mergePendingApprovals([text("m1"), text("m2"), text("m3")], current);
+    expect(merged.map((m) => m.id)).toEqual(["m1", "tool-a", "m2", "tool-b", "tool-c", "m3"]);
+    // Unchanged kept rows are the same objects (no re-render).
+    expect(merged[1]).toBe(answered);
+    expect(merged[3]).toBe(finished);
+  });
+
+  it("drops them when the snapshot has the call or the agent ended", () => {
+    const current = [text("m1"), card("a", { approvalResult: "approved" })];
+    const historical = { ...card("a", {}, "ok"), id: "uuid-a" } as ThreadMessageLike;
+    expect(mergePendingApprovals([text("m1"), historical], current).map((m) => m.id))
+      .toEqual(["m1", "uuid-a"]);
+    expect(mergePendingApprovals([text("m1")], current, { endedAgentCalls: new Set(["agent-1"]) })
+      .map((m) => m.id)).toEqual(["m1"]);
+    // An unanswered card stays even when its agent is reported ended.
+    expect(mergePendingApprovals([text("m1")], [text("m1"), card("p")], { endedAgentCalls: new Set(["agent-1"]) })
+      .map((m) => m.id)).toEqual(["m1", "tool-p"]);
+  });
+
+  it("keeps at most the newest answered cards", () => {
+    const current = Array.from({ length: MAX_KEPT_BACKGROUND_APPROVALS + 5 }, (_, i) =>
+      card(`x${i}`, { approvalResult: "denied" }));
+    const merged = mergePendingApprovals([], current);
+    expect(merged).toHaveLength(MAX_KEPT_BACKGROUND_APPROVALS);
+    expect(merged[merged.length - 1].id).toBe(`tool-x${MAX_KEPT_BACKGROUND_APPROVALS + 4}`);
+  });
+
+  it("never keeps an answered foreground card", () => {
+    const foreground = { ...card("f", { approvalResult: "approved" }) } as ThreadMessageLike;
+    (foreground.content as { artifact: Record<string, unknown> }[])[0].artifact.backgroundApproval = undefined;
+    expect(mergePendingApprovals([text("m1")], [text("m1"), foreground])).toEqual([text("m1")]);
   });
 });
 
