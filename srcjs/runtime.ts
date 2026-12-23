@@ -122,6 +122,7 @@ import { initialRestoreTarget, type PageView } from "./viewer-restore";
 import { ComposerDrafts, DRAFT_ATTACHMENT_MAX_BYTES, type DraftAttachment } from "./composer-drafts";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
 import { parseApprovalQueue, type ApprovalQueueEntry } from "./approval-dock";
+import { composerTextWithQueued, createMessageQueueStore, type MessageQueueStore } from "./message-queue";
 import {
   AppMessageRepository,
   BROWSER_MESSAGE_WINDOW,
@@ -1491,12 +1492,6 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     }
   }, []);
   const manualTitleIds  = useRef<Set<string>>(new Set()); // 用户手动重命名过的线程
-  type QueuedMessage = {
-    text: string;
-    sendText: string;
-    project?: string;
-    continuationKind?: AutoContinueKind;
-  };
   useEffect(() => {
     const controller = a2uiControllerRef.current!;
     bridge.current.onA2ui((raw) => {
@@ -1600,7 +1595,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       );
     }
   }, [inputId, usesClientPersistence, syncA2uiMessageParts]);
-  const messageQueueRef = useRef<Map<string, QueuedMessage[]>>(new Map()); // 每线程排队消息
+  // 每线程排队消息(0.5.9.9011: 外部 store,输入框上方的列表订阅当前线程;改动不触发本 hook 重渲染)
+  const messageQueueRef = useRef<MessageQueueStore>(null!);
+  if (!messageQueueRef.current) messageQueueRef.current = createMessageQueueStore();
   const autoContinueRunIdsRef = useRef(new Set<string>());
   type PendingSubmission = {
     id: string;
@@ -3359,14 +3356,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);
             return { ...prev, [threadId]: updated };
           });
-          const queued = messageQueueRef.current.get(threadId) ?? [];
-          queued.unshift({
+          messageQueueRef.current.unshift(threadId, {
             text: data.prompt,
             sendText: data.prompt,
             project: projectForThreadId(threadId),
             continuationKind: data.kind,
           });
-          messageQueueRef.current.set(threadId, queued);
         },
         onDone: (doneSuggestions, incomingRunId, cancelled = false) => {
           if (incomingRunId && incomingRunId !== runId) return;
@@ -3589,15 +3584,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       deferredSubmissionInFlightRef.current.delete(threadId);
     }
     const queued = messageQueueRef.current.get(threadId);
-    const nextIsRecovery = flushMessages && Boolean(queued?.[0]?.continuationKind);
+    const nextIsRecovery = flushMessages && Boolean(queued[0]?.continuationKind);
     if (nextIsRecovery) {
-      const nextMessage = queued!.shift()!;
+      const nextMessage = messageQueueRef.current.shift(threadId)!;
       setTimeout(() => {
         const hasInFlight = deferredSubmissionInFlightRef.current.has(threadId);
         if (activeRunsRef.current.has(threadId) || hasInFlight) {
-          const latest = messageQueueRef.current.get(threadId) ?? [];
-          latest.unshift(nextMessage);
-          messageQueueRef.current.set(threadId, latest);
+          messageQueueRef.current.unshift(threadId, nextMessage);
           return;
         }
         deliverTextRef.current?.(
@@ -3616,15 +3609,13 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       queueMicrotask(() => drainPendingSubmissionsRef.current());
     }
     if (pendingSubmissionsRef.current.some((item) => item.threadId === threadId)) return;
-    if (!flushMessages || !queued || queued.length === 0) return;
-    const nextMessage = queued.shift()!;
+    if (!flushMessages || queued.length === 0) return;
+    const nextMessage = messageQueueRef.current.shift(threadId)!;
     setTimeout(() => {
       const serviceBusy = deferredSubmissionInFlightRef.current.has(threadId) ||
         pendingSubmissionsRef.current.some((item) => item.threadId === threadId);
       if (activeRunsRef.current.has(threadId) || serviceBusy) {
-        const latest = messageQueueRef.current.get(threadId) ?? [];
-        latest.unshift(nextMessage);
-        messageQueueRef.current.set(threadId, latest);
+        messageQueueRef.current.unshift(threadId, nextMessage);
         return;
       }
       deliverTextRef.current?.(
@@ -3772,10 +3763,9 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     const hasPending = pendingSubmissionsRef.current.some((item) => item.threadId === threadId);
     const recovery = continuationKind !== undefined;
     if (activeRunsRef.current.has(threadId) || hasInFlight || (!recovery && hasPending)) {
-      const queued = messageQueueRef.current.get(threadId) ?? [];
       const item = { text, sendText, project, continuationKind };
-      if (recovery) queued.unshift(item); else queued.push(item);
-      messageQueueRef.current.set(threadId, queued);
+      if (recovery) messageQueueRef.current.unshift(threadId, item);
+      else messageQueueRef.current.push(threadId, item);
       return;
     }
     const slashAction = matchSlashAction(text, actionItems);
@@ -3851,14 +3841,31 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const enqueueMessage = useCallback((text: string) => {
     if (!text.trim()) return;
     const tid = currentThreadIdRef.current;
-    const q = messageQueueRef.current.get(tid) ?? [];
-    q.push({
+    messageQueueRef.current.push(tid, {
       text,
       sendText: expandSlashCommands(text, commands),
       project: projectForThreadId(tid),
     });
-    messageQueueRef.current.set(tid, q);
   }, [commands, projectForThreadId]);
+
+  // 0.5.9.9011: the queued list above the composer (current thread only).
+  const removeQueuedMessage = useCallback((id: string) => {
+    messageQueueRef.current.remove(currentThreadIdRef.current, id);
+  }, []);
+  const clearQueuedMessages = useCallback(() => {
+    messageQueueRef.current.delete(currentThreadIdRef.current);
+  }, []);
+  // Edit takes the message out of the queue and puts its text in the composer,
+  // after any text already there. Recovery continuations are not edited.
+  const editQueuedMessage = useCallback((id: string) => {
+    const tid = currentThreadIdRef.current;
+    const item = messageQueueRef.current.get(tid).find((entry) => entry.id === id);
+    const composer = runtimeRef.current?.thread.composer;
+    if (!item || item.continuationKind !== undefined || !composer) return;
+    messageQueueRef.current.remove(tid, id);
+    const current = (composer.getState() as { text?: string }).text ?? "";
+    composer.setText(composerTextWithQueued(current, item.text));
+  }, []);
 
   // ── invokeAction:客户端动作(如 /model /clear),不发给 AI ────────────────────
   // 在对话里记录一条"用户操作"气泡 + 一条系统确认(ack)气泡,并把 action id 发给 R
@@ -4208,7 +4215,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         actionThreadIdsRef.current.has(threadId) ||
         manualTitleIds.current.has(threadId)) return false;
     if ((messagesMapRef.current[threadId]?.length ?? 0) > 0) return false;
-    if ((messageQueueRef.current.get(threadId)?.length ?? 0) > 0) return false;
+    if (messageQueueRef.current.size(threadId) > 0) return false;
     if (pendingSubmissionsRef.current.some((item) => item.threadId === threadId)) return false;
     if (threadId === currentThreadIdRef.current) {
       const composer = runtimeRef.current?.thread.composer.getState() as
@@ -4967,6 +4974,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     dispatchA2uiAction,
     submissionRevision, sendToolApproval, switchToNewThread, newThreadInProject,
     renameThread, openFile, enqueueMessage,
+    messageQueue: messageQueueRef.current, removeQueuedMessage, editQueuedMessage, clearQueuedMessages,
     fileOpeningEnabled, fileReferences, fileRevealEnabled, revealFile,
     // 0.5.8.9046: R also confirms inline folder candidates.
     dirReferencesEnabled: !!fileReferences && config?.dir_reference === true,

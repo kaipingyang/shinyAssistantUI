@@ -168,6 +168,8 @@ srcjs/approval-registry.ts	verify_approval.R verify_approval_dedup.R verify_tool
 srcjs/approval-dock.ts	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
 srcjs/approval-dock-context.ts	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
 srcjs/components/assistant-ui/approval-dock.tsx	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
+srcjs/message-queue.ts	verify_queue.R verify_cli_initiated_turns.R
+srcjs/components/assistant-ui/queued-messages.tsx	verify_queue.R verify_approval_dock.R
 srcjs/artifact-panel.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/components/assistant-ui/artifacts-tab.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/ask-question-card.tsx	verify_askquestion.R verify_askquestion_extended.R verify_ask_form.R

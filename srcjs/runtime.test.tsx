@@ -6141,3 +6141,91 @@ describe("useShinyRuntime — waiting submissions after a turn ends without :don
     expect(result.current.pendingServiceSubmissions).toBe(0);
   });
 });
+
+describe("queued messages list (0.5.9.9011)", () => {
+  const outbound = () => inputs.filter((item) => item.id === "test");
+  const startRun = async (result: ReturnType<typeof setup>["result"], text: string) => {
+    await act(async () => {
+      await result.current.runtime.thread.composer.setText(text);
+      await result.current.runtime.thread.composer.send();
+    });
+    return outbound().find((item) => item.value.text === text)!.value.runId as string;
+  };
+  const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+  it("lists queued messages per thread and sends only what is left", async () => {
+    const { result } = setup();
+    const tid = currentThreadId(result);
+    const runId = await startRun(result, "first");
+    await act(async () => {
+      result.current.enqueueMessage("drop me");
+      result.current.enqueueMessage("keep me");
+    });
+    const store = result.current.messageQueue;
+    expect(store.get(tid).map((item) => item.text)).toEqual(["drop me", "keep me"]);
+    await act(async () => result.current.removeQueuedMessage(store.get(tid)[0].id));
+    expect(store.get(tid).map((item) => item.text)).toEqual(["keep me"]);
+    await fireR("done", { threadId: tid, runId });
+    await wait(60);
+    expect(outbound().map((item) => item.value.text)).toEqual(["first", "keep me"]);
+    expect(store.get(tid)).toHaveLength(0);
+  });
+
+  it("edit moves the text back into the composer and appends to existing text", async () => {
+    const { result } = setup();
+    const tid = currentThreadId(result);
+    const runId = await startRun(result, "first");
+    await act(async () => {
+      result.current.enqueueMessage("queued A");
+      result.current.enqueueMessage("queued B");
+    });
+    const store = result.current.messageQueue;
+    await act(async () => result.current.editQueuedMessage(store.get(tid)[0].id));
+    expect(result.current.runtime.thread.composer.getState().text).toBe("queued A");
+    await act(async () => result.current.editQueuedMessage(store.get(tid)[0].id));
+    expect(result.current.runtime.thread.composer.getState().text).toBe("queued A\nqueued B");
+    expect(store.get(tid)).toHaveLength(0);
+    await fireR("done", { threadId: tid, runId });
+    await wait(60);
+    expect(outbound().map((item) => item.value.text)).toEqual(["first"]);
+  });
+
+  it("Cancel all clears only the current thread's queue", async () => {
+    const { result } = setup();
+    const threadA = currentThreadId(result);
+    await startRun(result, "A run");
+    await act(async () => {
+      result.current.enqueueMessage("A1");
+      result.current.enqueueMessage("A2");
+    });
+    await act(async () => result.current.switchToNewThread());
+    const threadB = currentThreadId(result);
+    await startRun(result, "B run");
+    await act(async () => result.current.enqueueMessage("B1"));
+    const store = result.current.messageQueue;
+    expect(store.get(threadB).map((item) => item.text)).toEqual(["B1"]);
+    await act(async () => result.current.clearQueuedMessages());
+    expect(store.get(threadB)).toHaveLength(0);
+    expect(store.get(threadA).map((item) => item.text)).toEqual(["A1", "A2"]);
+  });
+
+  it("a recovery continuation can be deleted but not edited", async () => {
+    const { result } = setup();
+    const tid = currentThreadId(result);
+    const runId = await startRun(result, "first");
+    await fireR("auto-continue", {
+      threadId: tid, runId, kind: "generic", prompt: "continue please", notice: "Recovering",
+    });
+    const store = result.current.messageQueue;
+    const item = store.get(tid)[0];
+    expect(item.continuationKind).toBe("generic");
+    await act(async () => result.current.editQueuedMessage(item.id));
+    expect(store.get(tid)).toHaveLength(1);
+    expect(result.current.runtime.thread.composer.getState().text).toBe("");
+    await act(async () => result.current.removeQueuedMessage(item.id));
+    expect(store.get(tid)).toHaveLength(0);
+    await fireR("done", { threadId: tid, runId });
+    await wait(60);
+    expect(outbound().map((item) => item.value.text)).toEqual(["first"]);
+  });
+});

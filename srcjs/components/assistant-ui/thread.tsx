@@ -31,6 +31,7 @@ import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/componen
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
 import { ApprovalDock } from "./approval-dock";
+import { QueuedMessages } from "./queued-messages";
 import { ApprovalDockRoleContext } from "@/approval-dock-context";
 import { toolRunKeys } from "@/tool-ui/tool-header";
 import { ToolRun, ToolRunHeader } from "./tool-run";
@@ -536,6 +537,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}
             <ThreadFollowupSuggestions />
             <ApprovalDock Fallback={DockToolFallback} />
+            <QueuedMessages />
             <div data-slot="aui_composer-stack" className="relative flex flex-col gap-1">
               <Composer />
               <ShinyBackgroundActivity />
