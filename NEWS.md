@@ -1,3 +1,11 @@
+# shinyAssistantUI 0.5.9.9005
+
+* A submitted or cancelled AskUserForm card now shows only its header row; the form
+  summary below it shows the answers or the cancelled state. The card no longer
+  repeats the raw arguments (title, fields) or the raw JSON result. Failed or
+  refused calls, forms that could not be shown, and results in an unknown shape
+  still show the arguments and the raw result.
+
 # shinyAssistantUI 0.5.9.9004
 
 * Waiting sends no longer stay stuck after a turn that ended without its final

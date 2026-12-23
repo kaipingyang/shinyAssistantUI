@@ -270,13 +270,15 @@ export type ToolCard = ReturnType<typeof useToolCard>;
 
 // 工具卡外壳:头部(图标/server badge/文件路径)+ 折叠 chrome(参数 + 结果)+ 审批区
 // (pending && needsApproval && 未决策 时显示 meta + 传入的 approvalBody)+ 决策指示。
-export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: {
+export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision, hideArgs }: {
   card: ToolCard;
   approvalBody?: ReactNode;
   /** 0.5.8.9059: replaces the Result block once the call has a result (null = none). */
   resultBody?: ReactNode;
   /** 0.5.8.9059: the card body shows the decision itself (AskUserQuestion). */
   hideDecision?: boolean;
+  /** 0.5.9.9005: the card shows no argument block (a settled AskUserForm). */
+  hideArgs?: boolean;
 }) {
   const { onOpenFile, lazyToolResults, lazyFullText } = useShinyConfig();
   const { opening, failed, open: openFile } = useOpeningFile(onOpenFile);
@@ -550,7 +552,7 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: 
         <ToolFallback.Trigger toolName={displayTitle} status={triggerStatus} timing={timing} header={header}
           file={headerFile} actions={fileActions} />
         <ToolFallback.Content>
-          {lazyArgsDescriptor && argsPending && (
+          {!hideArgs && lazyArgsDescriptor && argsPending && (
             <p
               data-lazy-args={lazyArgs.error ? "error" : "loading"}
               role={lazyArgs.error ? "alert" : undefined}
@@ -561,7 +563,7 @@ export function ToolCardFrame({ card, approvalBody, resultBody, hideDecision }: 
                 : `Loading full arguments (${Math.round(lazyArgsDescriptor.originalBytes / 1024)} KB)…`}
             </p>
           )}
-          {!(argsPending && argsView.kind === "diff") && (
+          {!hideArgs && !(argsPending && argsView.kind === "diff") && (
             <ToolArgsView
               key={fullArgs ? "full-args" : "args"}
               view={argsView}

@@ -7,6 +7,7 @@ import { ShinyToolFallback } from "@/shiny-tool-fallback";
 import { _clearToolCardStateForTests } from "./tool-card-frame";
 import { toolRunKeys } from "./tool-header";
 import { computeMessageRuns } from "./tool-runs";
+import { askUserFormSettled } from "./ask-user-form-result";
 
 const FORM = "mcp__ui__AskUserForm";
 
@@ -59,5 +60,61 @@ describe("AskUserForm card", () => {
     });
     const runs = computeMessageRuns([msg("t1", "ToolSearch"), msg("f1", FORM), msg("f2", FORM)] as never);
     expect(runs.size).toBe(0);
+  });
+});
+
+// 0.5.9.9005: a settled form shows only the header; the A2UI summary below it shows
+// the answers (or the cancelled state). Args and the raw Result block stay for
+// results we cannot read, errors and refusals.
+describe("AskUserForm settled card", () => {
+  const wrap = (body: unknown) => [{ type: "text", text: JSON.stringify(body) }];
+  const argsShown = (c: HTMLElement) => c.querySelector('[data-slot="tool-fallback-content"] [data-slot="tool-fallback-args"]') !== null;
+  const rawShown = (c: HTMLElement) => c.querySelector(".aui-shiny-tool-result") !== null;
+
+  it("recognises submitted and cancelled results only", () => {
+    expect(askUserFormSettled(wrap({ submitted: true, values: { name: "A" } }))).toBe(true);
+    expect(askUserFormSettled('{"submitted":true,"values":{}}')).toBe(true);
+    expect(askUserFormSettled({ submitted: true, values: {} })).toBe(true);
+    expect(askUserFormSettled(wrap({ submitted: false, values: {}, reason: "user" }))).toBe(true);
+    expect(askUserFormSettled(wrap({ submitted: false, values: {}, reason: "timeout" }))).toBe(true);
+    expect(askUserFormSettled(wrap({ submitted: false, values: {}, reason: "unavailable" }))).toBe(false);
+    expect(askUserFormSettled(wrap({ submitted: true }))).toBe(false);
+    expect(askUserFormSettled("[AskUserForm] Invalid form.")).toBe(false);
+    expect(askUserFormSettled(undefined)).toBe(false);
+    expect(askUserFormSettled([{ type: "text", text: "{" }])).toBe(false);
+  });
+
+  it("hides args and the raw result once submitted, keeps the header", () => {
+    const view = render(<ShinyToolFallback {...props("s1", wrap({ submitted: true, values: { name: "A" } }))} />);
+    expect(view.container.querySelector('[data-slot="tool-fallback-trigger"]')).not.toBeNull();
+    expect(expanded(view.container)).toBe("true");
+    expect(argsShown(view.container)).toBe(false);
+    expect(rawShown(view.container)).toBe(false);
+    expect(view.container.textContent).not.toContain("submitted");
+  });
+
+  it("hides them for a cancelled form too", () => {
+    const view = render(<ShinyToolFallback {...props("s2", wrap({ submitted: false, values: {}, reason: "user" }))} />);
+    expect(argsShown(view.container)).toBe(false);
+    expect(rawShown(view.container)).toBe(false);
+  });
+
+  it("keeps args and raw result while pending, for unknown results, errors and refusals", () => {
+    const pending = render(<ShinyToolFallback {...props("p1")} />);
+    expect(argsShown(pending.container)).toBe(true);
+    cleanup();
+    const unknown = render(<ShinyToolFallback {...props("u1", "[AskUserForm] Invalid form.")} />);
+    expect(argsShown(unknown.container)).toBe(true);
+    expect(rawShown(unknown.container)).toBe(true);
+    cleanup();
+    const unavailable = render(<ShinyToolFallback {...props("u2", wrap({ submitted: false, values: {}, reason: "unavailable" }))} />);
+    expect(rawShown(unavailable.container)).toBe(true);
+    cleanup();
+    const failed = render(<ShinyToolFallback {...props("e1", wrap({ submitted: true, values: {} }), { isError: true })} />);
+    expect(argsShown(failed.container)).toBe(true);
+    expect(rawShown(failed.container)).toBe(true);
+    cleanup();
+    const denied = render(<ShinyToolFallback {...props("d1", wrap({ submitted: true, values: {} }), { approvalResult: "denied" })} />);
+    expect(rawShown(denied.container)).toBe(true);
   });
 });
