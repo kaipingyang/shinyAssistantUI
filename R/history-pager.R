@@ -614,9 +614,28 @@
   invisible(path)
 }
 
+# 0.5.9.9015: sidecars are written uncompressed (`.write_history_sidecar()`),
+# so the bytes are read in one `readBin()` and decoded with `unserialize()`.
+# `readRDS()` on a file connection reads in small pieces; on a network file
+# system with a cold cache that took 1.6-1.9 s for a 14 MB sidecar on the main
+# loop, the single read about a quarter of that. Anything that is not an
+# uncompressed serialization (an older compressed file) still uses `readRDS()`.
+.read_history_sidecar_bytes <- function(sidecar) {
+  size <- file.size(sidecar)
+  if (is.na(size) || size < 2) return(readRDS(sidecar))
+  connection <- file(sidecar, open = "rb")
+  on.exit(close(connection), add = TRUE)
+  bytes <- readBin(connection, what = "raw", n = size)
+  if (length(bytes) != size || bytes[[1L]] != as.raw(0x58L) || bytes[[2L]] != as.raw(0x0aL)) {
+    return(readRDS(sidecar))
+  }
+  unserialize(bytes)
+}
+
 .read_history_sidecar <- function(sidecar) {
   if (!file.exists(sidecar)) return(NULL)
-  tryCatch(.aui_timed("read_history_sidecar", readRDS(sidecar)), error = function(error) NULL)
+  tryCatch(.aui_timed("read_history_sidecar", .read_history_sidecar_bytes(sidecar)),
+           error = function(error) NULL)
 }
 
 # Returns the index for the current transcript: the cached sidecar when it is
@@ -781,14 +800,25 @@
 # worker that fails or cannot start is retried with backoff (state "pending",
 # `retry_at`), never replaced by a synchronous full build. Only a process with
 # neither callr nor processx (or `background = FALSE`) builds synchronously.
+#
+# 0.5.9.9015: `defer_during_connect = TRUE` (history loaders) answers
+# list(state = "pending", deferred = TRUE) instead of reading a large sidecar
+# or parsing a large append on the main loop while a Claude CLI connection is
+# initializing (`.aui_cold_connect_active()`); the loaders already poll a
+# pending request every 0.25 s. Served from memory (valid index, small append)
+# is never deferred.
 .request_claude_history_index <- function(
     path, cache_root = .claude_history_cache_root(), sdk_version = NULL,
-    background = TRUE, cached = NULL) {
+    background = TRUE, cached = NULL, defer_during_connect = FALSE) {
   token <- .aui_stall_enter("history_index_request")
   on.exit(.aui_stall_leave(token), add = TRUE)
   sdk_version <- as.character(sdk_version %||% utils::packageVersion("ClaudeAgentSDK"))
   source <- .claude_history_source(path)
   sidecar <- .claude_history_sidecar_path(source$path, cache_root)
+  if (isTRUE(defer_during_connect) && isTRUE(.aui_cold_connect_active()) &&
+      isTRUE(.history_index_would_block(source, sidecar, cached))) {
+    return(list(state = "pending", sidecar = sidecar, deferred = TRUE))
+  }
   job <- get0(sidecar, envir = .history_index_jobs, inherits = FALSE)
   if (!is.null(job)) {
     alive <- tryCatch(job$process$is_alive(), error = function(error) FALSE)
@@ -843,6 +873,36 @@
   list(state = "ready", index = index)
 }
 
+
+# Bytes above which reading a sidecar or parsing appended lines counts as
+# blocking while a CLI connection initializes
+# (`shinyAssistantUI.history_defer_bytes`, default 1 MiB).
+.history_index_defer_bytes <- function() {
+  value <- suppressWarnings(as.numeric(getOption(
+    "shinyAssistantUI.history_defer_bytes", 1024^2
+  ))[[1L]])
+  if (!is.finite(value) || value < 0) value <- 1024^2
+  value
+}
+
+# Would serving `source` read a large sidecar or parse a large append on this
+# thread? Only file sizes and the caller's in-memory index are looked at.
+.history_index_would_block <- function(source, sidecar, cached = NULL) {
+  limit <- .history_index_defer_bytes()
+  memory <- if (is.list(cached) && identical(cached$source$path, source$path)) {
+    .history_index_upgrade(cached)
+  } else NULL
+  if (isTRUE(.history_index_valid(memory, source))) return(FALSE)
+  if (isTRUE(.history_index_extendable(memory, source))) {
+    return(source$complete_end - as.numeric(memory$source$complete_end) > limit)
+  }
+  size <- suppressWarnings(file.size(sidecar))
+  if (is.finite(size) && size > limit) return(TRUE)
+  # No usable sidecar: the whole transcript would be parsed here unless it is
+  # large enough for the background worker (which only starts a process).
+  !is.finite(size) && source$complete_end > limit &&
+    source$complete_end <= .history_index_background_bytes()
+}
 
 # Linear-time chain selection over integer parent indices. Same rules as the
 # original list walk: every terminal record walks up to its nearest user or

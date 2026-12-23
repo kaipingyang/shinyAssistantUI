@@ -265,6 +265,8 @@ export interface ShinyBridge {
   onA2uiActionResult: (handler: (result: A2uiActionResult) => void) => void;
   sendReady: () => void;
   sendWarmup: (threadId: string, project?: string) => void;
+  /** 0.5.9.9015: connect a history conversation's CLI ahead of the first Send. */
+  sendPrewarm: (threadId: string, project?: string) => void;
   requestIdeContext: (requestId: string, threadId: string, project?: string) => void;
   searchWorkspace: (requestId: string, threadId: string, query: string, kinds?: Array<"file" | "folder">, limit?: number, project?: string) => void;
   requestToolResultChunk: (request: LazyToolResultRequest) => void;
@@ -719,6 +721,14 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     sendWarmup(threadId, project) {
       Shiny.setInputValue(
         `${inputId}_warmup`,
+        { threadId, ...(project && { project }), ts: Date.now() },
+        { priority: "event" }
+      );
+    },
+
+    sendPrewarm(threadId, project) {
+      Shiny.setInputValue(
+        `${inputId}_prewarm`,
         { threadId, ...(project && { project }), ts: Date.now() },
         { priority: "event" }
       );

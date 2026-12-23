@@ -92,7 +92,7 @@ srcjs/error-boundary.tsx	ALL
 # --- central UI files: the gates for their own features (the core set covers the basics). ---
 # They change with most UI work; mapping them to ALL would make --changed a full run nearly
 # every time. runtime.ts, bridge.ts and the bundle entry stay ALL.
-srcjs/components/assistant-ui/thread.tsx	verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
+srcjs/components/assistant-ui/thread.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
 srcjs/components/assistant-ui/composer-input.tsx	verify_slash_submit.R verify_composer_density.R verify_composer_flat.R verify_attach_dnd_paste.R verify_queue.R verify_workspace_at.R verify_inline_hint.R verify_skill_hint.R verify_cancel_edit.R verify_typing_lag_synthetic_history.R verify_desktop_notify.R verify_draft_attachments.R
 srcjs/components/assistant-ui/markdown-text.tsx	verify_markdown.R verify_latex.R verify_front_matter.R verify_write_markdown.R verify_sources_image.R verify_file_reference_confirmation.R verify_theme.R
 #
@@ -129,7 +129,7 @@ R/diagnostics.R	verify_diagnostics.R verify_foreground_pump.R verify_handler_per
 R/diagnostics-isolated.R	verify_diagnostics.R verify_performance_observability.R
 R/zz-diagnostics-export.R	verify_diagnostics.R
 R/zz-diagnostics-storage.R	verify_diagnostics.R verify_storage_migration.R
-R/send-timing.R	verify_diagnostics.R verify_foreground_pump.R
+R/send-timing.R	verify_diagnostics.R verify_foreground_pump.R verify_cli_cold_connect.R
 R/dir-list.R	verify_project_tab.R verify_file_preview.R
 R/document-preview.R	verify_document_preview.R verify_file_preview.R
 R/ellmer_store.R	verify_backend_handlers.R
@@ -139,7 +139,7 @@ R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_re
 R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
 R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
 R/handler-kiro.R	verify_backend_stream_latency.R verify_kiro_addin.R verify_inspector_mcp_kiro.R
-R/history-pager.R	verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R
+R/history-pager.R	verify_cli_cold_connect.R verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R
 R/kiro-api-key.R	verify_kiro_onboarding.R verify_claude_kiro_notice.R
 R/kiro-cli-version.R	verify_kiro_cli_version.R verify_kiro_onboarding.R
 R/kiro-mcp-status.R	verify_inspector_mcp_kiro.R
@@ -153,6 +153,7 @@ R/session-aliases.R	verify_no_duplicate_threads.R verify_session_load.R verify_d
 R/session-list-cache.R	verify_no_duplicate_threads.R verify_session_load.R verify_history_search.R verify_large_history_sync.R
 R/skills.R	verify_skill_hint.R verify_slash_context_history.R verify_commands_reload.R
 R/stall-recorder.R	verify_main_loop_nonblocking.R verify_whitescreen_watch.R
+R/cold-connect-guard.R	verify_cli_cold_connect.R verify_main_loop_nonblocking.R
 R/task-logs.R	verify_bg_task_logs.R verify_background_activity.R verify_inspector_activity_output.R verify_task_progress.R
 R/theme.R	verify_styles.R verify_theme.R verify_theming_tabs.R
 R/tool-view.R	verify_tool_view_annotation.R verify_tool_views.R verify_edit_line_numbers.R
@@ -171,6 +172,7 @@ srcjs/approval-dock.ts	verify_approval_dock.R verify_approval.R verify_tool_appr
 srcjs/approval-dock-context.ts	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
 srcjs/components/assistant-ui/approval-dock.tsx	verify_approval_dock.R verify_approval.R verify_tool_approval.R verify_bg_subagent_approval.R
 srcjs/message-queue.ts	verify_queue.R verify_cli_initiated_turns.R
+srcjs/composer-prewarm.ts	verify_cli_cold_connect.R
 srcjs/components/assistant-ui/queued-messages.tsx	verify_queue.R verify_approval_dock.R
 srcjs/artifact-panel.tsx	verify_artifacts.R verify_inspector_artifacts.R
 srcjs/components/assistant-ui/artifacts-tab.tsx	verify_artifacts.R verify_inspector_artifacts.R

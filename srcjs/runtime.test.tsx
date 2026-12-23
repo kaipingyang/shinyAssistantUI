@@ -6229,3 +6229,35 @@ describe("queued messages list (0.5.9.9011)", () => {
     expect(outbound().map((item) => item.value.text)).toEqual(["first"]);
   });
 });
+
+describe("0.5.9.9015 composer prewarm", () => {
+  it("sends one prewarm for a loaded history conversation, not on opening", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "prewarm-history";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Prewarm history" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const prewarms = () => inputs.filter((item) => item.id === "test_prewarm");
+    // Still loading: not eligible yet.
+    await act(async () => result.current.prewarmComposer());
+    expect(prewarms()).toHaveLength(0);
+    const requests = inputs.filter((item) => item.value?.type === "load_session");
+    await fireR("load-thread", {
+      threadId, requestId: requests[requests.length - 1].value.requestId,
+      messages: [{ id: "old", role: "assistant", content: [{ type: "text", text: "Old" }] }],
+    });
+    expect(prewarms()).toHaveLength(0);
+    await act(async () => {
+      result.current.prewarmComposer();
+      result.current.prewarmComposer();
+      result.current.prewarmComposer();
+    });
+    expect(prewarms()).toHaveLength(1);
+    expect(prewarms()[0].value.threadId).toBe(threadId);
+  });
+
+  it("does not prewarm a new blank conversation", async () => {
+    const { result } = setup({ persistence: "server" });
+    await act(async () => result.current.prewarmComposer());
+    expect(inputs.filter((item) => item.id === "test_prewarm")).toHaveLength(0);
+  });
+});

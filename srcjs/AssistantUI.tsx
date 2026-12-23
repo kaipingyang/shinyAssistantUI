@@ -309,6 +309,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     selectionVisible: rt.selectionVisible,
     setSelectionVisible: rt.setSelectionVisible,
     refreshIdeContext: rt.refreshIdeContext,
+    prewarmComposer: rt.prewarmComposer,
     workspaceMentions: rt.workspaceMentions,
     searchWorkspace: rt.searchWorkspace,
     lazyToolResults: rt.lazyToolResults,
