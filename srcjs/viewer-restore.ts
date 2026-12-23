@@ -46,6 +46,71 @@ export function watchIdeUnload({ self, parent, report }: WatchDeps): () => void 
   };
 }
 
+// ── 0.5.9.9010: unload beacon ──────────────────────────────────────────────────
+// When the Viewer frame is torn down after the WebSocket already dropped, the
+// `<id>_page_unload` input above cannot arrive, and the Job may never see the
+// session end (2026-12-23: frame cleared 11 ms after the page went hidden). On
+// pagehide the page also posts {token, reason} with navigator.sendBeacon to a URL
+// of its own Shiny session; the Job then ends that session for the restore.
+
+export type PageBeacon = { url: string; token: string };
+export type BeaconReason = "page_hide" | "ide_unload";
+
+/** The beacon endpoint from the viewerRestore addon, or null. */
+export function parseViewerRestoreBeacon(config: Record<string, unknown> | undefined): PageBeacon | null {
+  if (!parseViewerRestoreAddon(config)) return null;
+  const addon = (config?.addons as Record<string, unknown>).viewerRestore as { beacon?: unknown };
+  const beacon = addon?.beacon as Record<string, unknown> | undefined;
+  if (!beacon || typeof beacon !== "object") return null;
+  const { url, token } = beacon;
+  // Relative, session-scoped Shiny URL only (never another origin).
+  if (typeof url !== "string" || !/^session\/[0-9a-f]+\/dataobj\/[A-Za-z0-9_]+(\?[A-Za-z0-9_=&%.-]*)?$/.test(url)) return null;
+  if (typeof token !== "string" || !/^[0-9a-f]{8,128}$/.test(token)) return null;
+  return { url, token };
+}
+
+export type BeaconDeps = {
+  self: Window;
+  parent: Window;
+  beacon: PageBeacon;
+  send: (url: string, body: string) => void;
+};
+
+/**
+ * Post the beacon once: on this page's pagehide ("page_hide") or the IDE parent's
+ * ("ide_unload", which fires first). A pagehide into the back/forward cache
+ * (`persisted`) is skipped: that page may come back. Returns a cleanup; never throws.
+ */
+export function watchPageBeacon({ self, parent, beacon, send }: BeaconDeps): () => void {
+  let sent = false;
+  const fire = (reason: BeaconReason) => (event: Event) => {
+    if (sent || (event as PageTransitionEvent).persisted) return;
+    sent = true;
+    try { send(beacon.url, JSON.stringify({ token: beacon.token, reason })); } catch { /* page is going away */ }
+  };
+  const onSelf = fire("page_hide");
+  const onParent = fire("ide_unload");
+  let parentHooked = false;
+  try { self.addEventListener("pagehide", onSelf); } catch { return () => {}; }
+  if (parent && parent !== self) {
+    try { parent.addEventListener("pagehide", onParent); parentHooked = true; } catch { /* cross-origin parent */ }
+  }
+  return () => {
+    try { self.removeEventListener("pagehide", onSelf); } catch { /* page gone */ }
+    if (parentHooked) try { parent.removeEventListener("pagehide", onParent); } catch { /* parent gone */ }
+  };
+}
+
+/** navigator.sendBeacon, else a keepalive fetch. */
+export function sendPageBeacon(url: string, body: string): void {
+  const nav = typeof navigator === "undefined" ? undefined : navigator;
+  if (nav && typeof nav.sendBeacon === "function" && nav.sendBeacon(url, body)) return;
+  if (typeof fetch === "function") {
+    void fetch(url, { method: "POST", body, keepalive: true, credentials: "same-origin",
+                      headers: { "Content-Type": "text/plain" } }).catch(() => undefined);
+  }
+}
+
 export type PageState = { visibility: "visible" | "hidden" | "unknown"; lastActivityAgoMs: number };
 
 export type PageStateDeps = {
@@ -97,6 +162,15 @@ export function watchPageState({ doc, target, report, now = () => Date.now(), th
 
 export function useViewerRestore(inputId: string, config: Record<string, unknown> | undefined): void {
   const enabled = useMemo(() => parseViewerRestoreAddon(config), [config]);
+  const beacon = useMemo(() => parseViewerRestoreBeacon(config), [config]);
+  const beaconUrl = beacon?.url;
+  const beaconToken = beacon?.token;
+  useEffect(() => {
+    if (!beaconUrl || !beaconToken || typeof window === "undefined") return undefined;
+    let parent: Window;
+    try { parent = window.parent; } catch { parent = window; }
+    return watchPageBeacon({ self: window, parent, beacon: { url: beaconUrl, token: beaconToken }, send: sendPageBeacon });
+  }, [beaconUrl, beaconToken]);
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return undefined;
     let parent: Window;

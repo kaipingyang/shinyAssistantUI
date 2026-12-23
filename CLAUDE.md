@@ -182,7 +182,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   跨源时退回本地状态。门禁 `verify_viewer_zoom_sync.R`；真实 RStudio 用例 `case_viewer_zoom_sync.R`（实测尺寸见 NEWS 9037）。
 
 - **隐藏页面不算离开（0.5.8.9045，`R/addin-viewer-restore.R`、`srcjs/network-watch.ts`、`srcjs/viewer-restore.ts`）**：浏览器限流隐藏标签页/Viewer 的计时器（Chrome 最慢 1 分钟一次），
-  心跳变稀。`.new_viewer_restore()` 的 `note_state` 记最后一次 `page_state`；为 hidden 的会话按 max(2 个心跳, 10 分钟) 判静默，`page_state` 报告也算一次心跳；
+  心跳变稀。`.new_viewer_restore()` 的 `note_state` 记最后一次 `page_state`；为 hidden 的会话按 max(2 个心跳, 10 分钟) 判静默（0.5.9.9010 起 max(3 个心跳, 180 s)，见下方“卸载信标”），`page_state` 报告也算一次心跳；
   不发心跳的幽灵会话仍在 10 分钟后识别。页面隐藏时不启动 5 s 无 pong 计时器，隐藏期间到期的忽略，重新可见时立即补一次心跳；横幅文案 “The addin did not answer within 5 s.”。
   被判 silent 的页面再来心跳时 Job 停止重显并记 `viewer_restore_stop reason=page_alive`（原来 `ask()` 静默返回，重试链停在 try 2，之后不会再开新一轮）。
   Reconnect/自动重连刷新前把对话、项目、草稿写进 sessionStorage `aui-reload-view:v1:<key>`（2 分钟有效、按插件区分），新页面挂载时读一次；
@@ -251,6 +251,16 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 
 - **Kiro 后端清掉继承的 ANTHROPIC_*（0.5.9.9007，`.claude_kiro_backend()`）**：R 会话里的 `ANTHROPIC_API_KEY`（如来自 `~/.Renviron`）会让 Claude Code 同时发 `x-api-key` 与 Bearer，kiro.rs 一律 401；SDK 只能追加不能删除继承变量，claude CLI 对重名取最后一个、空值与未设置发出的头相同（本地假服务器实测），所以 overlay 未设的 ANTHROPIC_* 都追加为 ""。非 Kiro 后端不变。
 - **AskUserForm 卡片显示问答（0.5.9.9006，替代 9005 只留标题行；`srcjs/tool-ui/ask-user-form-result.ts`、`ask-user-form-answers.tsx`）**：结果为 `submitted: true` 或用户/Stop/超时取消时，卡片正文按 `args.fields` + `result.values` 逐项显示问答（选项带 ✓、checkbox Yes/No、文本原样、空为 “—”；取消为一行 “Cancelled”），实时与历史一致；`thread.tsx` 的 `AskFormSummaryGate` 在同一对话里有标题与字段名一致的已结束 `mcp__ui__AskUserForm` 卡时隐藏 A2UI 只读摘要（`ask-form-*` 且根节点含 `status`、无 `actions`；Kiro 卡名不同，摘要照旧）；出错、被拒、`unavailable`、认不出的结果照旧显示参数与原始 Result。测试 `ask-user-form-answers.test.tsx`、`ask-user-form-open.test.tsx`。
+
+- **卸载信标与幽灵会话计数（0.5.9.9010，`R/addin-viewer-restore.R`、`srcjs/viewer-restore.ts`）**：现场（2026-12-23）页面先报 hidden，11 ms 后 Viewer 框架被拆，
+  WebSocket 已断（1006）、Workbench 代理保留上游连接 → Job 收不到会话结束，`<id>_page_unload` 也发不出，按 hidden 10 分钟才恢复。现在页面在自身或 IDE 父页
+  `pagehide`（`persisted` 跳过）时 `navigator.sendBeacon` POST `{token, reason}` 到本会话的 `session$registerDataObj` 地址（会话级、只在 Job 的应用里、随会话消失、
+  任何 HTTP 方法都进 filter；`addResourcePath` 不收 POST，app 级 httpHandler 要改 `shinyApp()` 包装，所以选它）。token 每进程随机（`.new_viewer_restore(beacon_token=)`，
+  addon `viewerRestore.beacon = list(url, token)`，不写日志）；filter `.viewer_restore_beacon_filter()` 只认 POST、≤ 1 KB、token 一致，否则 405/413/403，有效则按
+  `session_ended(..., via = "beacon")` 结束该会话一次（生命周期日志 `page_end reason=beacon_page_hide|beacon_ide_unload`），之后同 id 的 Shiny 结束被忽略。
+  hidden 判静默改为 max(3 个心跳, `shinyAssistantUI.hidden_silent_secs` 默认 180 s)；超时会话移出 `state$sessions` 进 `state$gone`（≤ 32，记 `page_end reason=silent`），
+  `open_sessions` 随之下降；gone/信标结束的会话再来心跳或 page_state 会回到 open（仍触发 `page_alive` 停止）。静默检查改为在“第一个”会话将超时时触发（仍只有一个待定计时器）。
+  `session_ended(id=)` 给了未知 id 不再退回第一个会话。门禁 `verify_viewer_restore.R` 3b 场景经 `tests/verify/fixtures/hold_close_proxy.py`（吞掉 WebSocket 关闭的 TCP 代理）。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

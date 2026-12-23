@@ -8,6 +8,11 @@
 # previous page showed; a page the IDE restored by itself starts as before.
 # 0.5.8.9002: while the page stays away the Job keeps asking (15/30/60 s, then every
 # 60 s; 4 s here) and says each try in its output; the page coming back stops it.
+# 0.5.9.9010: a hidden page whose frame is torn down after its WebSocket dropped,
+# with the Job never seeing the session end (played by
+# tests/verify/fixtures/hold_close_proxy.py, which swallows the WebSocket close), is
+# restored within seconds through the page's unload beacon instead of after the
+# hidden-page limit.
 #
 # The IDE is played by a same-origin parent page (served by the Job app) that holds
 # the addin page in an iframe, like the RStudio Viewer pane. The app runs the way
@@ -212,6 +217,38 @@ chk("an emptied Viewer without an IDE reload is restored too", reopens() > befor
     sprintf("reopens=%d -> %d", before, reopens()))
 chk("the Job output says how to close it for good",
     grepl("Use Quit addin to close it for good", app_out(), fixed = TRUE))
+
+# 3b. 0.5.9.9010: the page goes hidden, its WebSocket drops, then the Viewer frame is
+#     torn down; the Job never sees the session end. The unload beacon ends it.
+proxy_port <- httpuv::randomPort()
+freeze <- file.path(work, "freeze-ws")
+proxy <- processx::process$new("python3", c("-I", file.path(aui_source_root(), "tests/verify/fixtures/hold_close_proxy.py"),
+                                            proxy_port, port, freeze), cleanup = TRUE)
+on.exit(try(proxy$kill(), silent = TRUE), add = TRUE)
+Sys.sleep(1)
+invisible(b$Page$navigate(sprintf("http://127.0.0.1:%d/gate/ide.html?restore=1", proxy_port))); Sys.sleep(1)
+chk("IDE page opens for the beacon check (through the proxy)", waitf(frame_mounted, 40))
+Sys.sleep(1.5)
+in_frame(paste0("Object.defineProperty(d,'visibilityState',{configurable:true,get:()=>'hidden'});",
+                "d.dispatchEvent(new Event('visibilitychange'));return true"))
+Sys.sleep(1.5)
+before <- reopens()
+life_lines <- function() if (file.exists(file.path(work, "job.log"))) readLines(file.path(work, "job.log"), warn = FALSE) else character()
+life_before <- length(life_lines())
+file.create(freeze)                                   # the app stops hearing this WebSocket
+cut_at <- Sys.time()
+ev(paste0("(()=>{const f=document.getElementById('viewer');",
+          "try{f.contentWindow.Shiny.shinyapp.$socket.close()}catch(e){}",
+          "f.src='about:blank';return true})()"))
+restored <- wait_until(function() reopens() > before, 8)
+took <- as.numeric(difftime(Sys.time(), cut_at, units = "secs"))
+chk("a hidden page torn down after its WebSocket dropped is restored within ~6 s (beacon)",
+    restored && took <= 7, sprintf("reopens=%d -> %d after %.1f s", before, reopens(), took))
+new_life <- utils::tail(life_lines(), -life_before)
+chk("the lifecycle log ends that page by its beacon and the open count drops to 0",
+    any(grepl("event=page_end .*open_sessions=0.*reason=beacon_page_hide|event=page_end .*reason=beacon_page_hide.*open_sessions=0", new_life)) &&
+      any(grepl("event=page_left .*reason=last_page", new_life)),
+    paste(grep("page_end|page_left", new_life, value = TRUE), collapse = " | "))
 
 # 4. Quit addin, then the IDE reloads without the Viewer: never reopened.
 chk("IDE page opens for the Quit check", open_ide())
