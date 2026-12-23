@@ -42,6 +42,8 @@ import { inferHome, popHistory, pushHistory, breadcrumbCrumbs, displayPath, type
 import { DEFAULT_LIST_SORT, formatListDate, fullTime, nextListSort, sortListEntries, type ListSort, type ListSortKey } from "@/file-list";
 import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
+import { DocumentPreview, type ConvertedView, type LoadDocument } from "./document-preview-ui";
+import type { DocumentViewResult, PdfjsConfig } from "@/document-preview";
 import { imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size } from "@/image-fit";
 
 export type { FilePreviewView } from "@/file-preview";
@@ -89,6 +91,7 @@ type PreviewClientLike = {
   request: (scope: FilePreviewScope, path: string) => Promise<FilePreviewResult>;
   requestPage?: (scope: FilePreviewScope, path: string, cursor: number) => Promise<CsvPageResult>;
   requestList?: (scope: FilePreviewScope, path: string) => Promise<DirListResult>;
+  requestDocument?: (scope: FilePreviewScope, path: string, documentId: string, view: ConvertedView, page?: number) => Promise<DocumentViewResult>;
 };
 export type LoadCsvPage = (path: string, cursor: number) => Promise<CsvPageResult>;
 
@@ -183,6 +186,12 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     if (!client?.requestPage || !target) return Promise.resolve({ ok: false, error: "unavailable" });
     return client.requestPage(target, path, cursor);
   }, [client]);
+  // 0.5.9.9014: one converted view of a document (RTF / DOCX / DOC / PDF).
+  const loadDocument = useCallback<LoadDocument>((path, documentId, view, page) => {
+    const target = scopeRef.current;
+    if (!client?.requestDocument || !target) return Promise.resolve({ ok: false, error: "unavailable" });
+    return client.requestDocument(target, path, documentId, view, page);
+  }, [client]);
   // 0.5.8.9050: one level of a folder; Recent keeps it as "<path>/".
   const listDir = useCallback((path: string, keepScroll: boolean) => {
     const key = path.endsWith("/") ? path : `${path}/`;
@@ -252,7 +261,7 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     link.remove();
     return true;
   }, [client]);
-  return { state, open, openDir, setView, reset, loadCsvPage, download, nav };
+  return { state, open, openDir, setView, reset, loadCsvPage, loadDocument, download, nav };
 }
 
 // ── small parts ─────────────────────────────────────────────────────────────
@@ -1368,7 +1377,9 @@ export const DownloadFileButton: FC<{ url: string; path: string }> = ({ url, pat
   </a>
 );
 
-const VIEW_LABEL: Record<FilePreviewView, string> = { rendered: "Rendered", source: "Source", changes: "Changes" };
+const VIEW_LABEL: Record<FilePreviewView, string> = {
+  rendered: "Rendered", source: "Source", changes: "Changes", pdf: "PDF", pages: "Pages", html: "HTML",
+};
 const iconButton = "text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 shrink-0 items-center justify-center rounded-md";
 
 /** 0.5.8.9057: back to the previous folder or file of the Files tab (Alt+Left in the drawer). */
@@ -1555,12 +1566,15 @@ export const FilesTab: FC<{
   canExpand?: boolean;
   /** 0.5.8.9032: later rows of a CSV/TSV grid. */
   loadCsvPage?: LoadCsvPage;
+  /** 0.5.9.9014: converted document views, and where PDF.js is served (R config). */
+  loadDocument?: LoadDocument;
+  pdfjs?: PdfjsConfig;
   /** 0.5.8.9050: a file / folder clicked in a folder listing. */
   openFile?: (path: string) => void;
   openDir?: (path: string) => void;
   /** 0.5.8.9057: Back / Refresh, and where the listing reports its scroll and sort. */
   nav?: FilesTabNav;
-}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, openFile, openDir, nav }) => {
+}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, loadDocument, pdfjs, openFile, openDir, nav }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -1630,6 +1644,7 @@ export const FilesTab: FC<{
   const views = previewViews(result, !!current.change);
   const view = resolvePreviewView(current.view, views);
   const htmlContent = ok?.kind === "text" && ok.render === "html" && !ok.large ? ok.content ?? "" : null;
+  const docView = ok?.kind === "document" && ok.document && (view === "pdf" || view === "pages" || view === "html") ? view : null;
   let content: ReactNode = null;
   if (result === "loading" || result === undefined) {
     content = <p className="text-muted-foreground flex items-center gap-2 p-3 text-sm"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />Reading…</p>;
@@ -1645,12 +1660,21 @@ export const FilesTab: FC<{
     content = <CsvGrid key={result.resolvedPath} path={current.path} table={result.table} bytes={result.bytes} loadPage={loadCsvPage} />;
   } else if (view === "rendered" && htmlContent !== null) {
     content = null;
-  } else if (result.kind === "text") {
-    content = <SourceView current={current} result={result} />;
+  } else if (docView && result.document) {
+    content = <DocumentPreview key={result.document.id} path={current.path} document={result.document} view={docView}
+      load={loadDocument} pdfjs={pdfjs} setView={setView}
+      renderHtml={(html) => <HtmlFrame path={current.path} content={html} hidden={false} />} />;
+  } else if (result.kind === "text" || (result.kind === "document" && result.content !== undefined)) {
+    content = (
+      <>
+        {result.note && <p data-slot="aui_files_note" className="text-muted-foreground px-3 pb-1.5 text-xs">{result.note}</p>}
+        <SourceView current={current} result={result} />
+      </>
+    );
   } else {
     content = (
       <div className="text-muted-foreground flex flex-col gap-2 p-3 text-sm">
-        <p>{result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed."}</p>
+        <p>{result.note ?? (result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed.")}</p>
         <OpenInRStudio path={current.path} />
       </div>
     );
@@ -1706,8 +1730,8 @@ export const FilesTab: FC<{
             keyed by path, so another file releases it and resets "Allow scripts". */}
         {htmlContent !== null && <HtmlFrame key={fullPath} path={current.path} content={htmlContent} hidden={!showHtml} />}
         {/* 0.5.8.9032: the CSV grid scrolls itself (windowed rows, filter above). */}
-        {!showHtml && isCsv && content}
-        {!showHtml && !isCsv && (
+        {!showHtml && (isCsv || docView) && content}
+        {!showHtml && !isCsv && !docView && (
           <div data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5">{content}</div>
         )}
       </div>

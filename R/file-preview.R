@@ -202,7 +202,7 @@
                                max_csv_rows = 100L,
                                max_csv_batch_bytes = 1024L * 1024L,
                                max_count_bytes = 32L * 1024L * 1024L,
-                               cursor = NULL) {
+                               cursor = NULL, documents = FALSE) {
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
       nchar(path, type = "bytes") > 4096L || grepl("[\r\n\001-\037]", path)) {
     return(.file_preview_fail("invalid_path"))
@@ -229,6 +229,10 @@
   size <- file.info(real, extra_cols = FALSE)$size
   base <- list(ok = TRUE, path = path, resolvedPath = real, bytes = as.numeric(size))
   ext <- tolower(tools::file_ext(real))
+  # 0.5.9.9014: RTF / DOCX / DOC / PDF offer converted views (R/document-preview.R).
+  if (isTRUE(documents) && is.null(cursor) && ext %in% .document_formats) {
+    return(.document_preview_read(base, real, size, ext, max_bytes, max_lines))
+  }
   if (ext %in% names(.file_preview_image_types)) {
     if (!is.finite(size) || size > max_image_bytes) return(c(base, list(kind = "too_large")))
     raw <- readBin(real, "raw", n = size)

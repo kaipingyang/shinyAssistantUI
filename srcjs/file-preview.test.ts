@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  changedLineNumbers, createFilePreviewClient, fileChangesFromParts, fileTile, lineDiff, toolFilePath,
-  turnFileChanges,
+  changedLineNumbers, createFilePreviewClient, fileChangesFromParts, fileTile, lineDiff, previewViews, toolFilePath,
+  turnFileChanges, DOCUMENT_TIMEOUT_MS,
 } from "./file-preview";
 
 const edit = (file_path: string, old_string: string, new_string: string, result = "The file has been updated.") =>
@@ -105,5 +105,37 @@ describe("createFilePreviewClient", () => {
     const result = client.request({ threadId: "t" }, "x.png");
     client.accept({ requestId: sent[0].requestId, ok: true, resolvedPath: "/p/x.png", kind: "image", dataUri: "javascript:alert(1)" });
     await expect(result).resolves.toMatchObject({ ok: true, dataUri: undefined });
+  });
+});
+
+describe("document preview (0.5.9.9014)", () => {
+  const KEY = "b".repeat(32);
+  it("reads document info and offers its views (Source only with content)", async () => {
+    const sent: Array<{ requestId: string }> = [];
+    const client = createFilePreviewClient((r) => sent.push(r));
+    const rtf = client.request({ threadId: "t" }, "t.rtf");
+    client.accept({ requestId: sent[0].requestId, ok: true, resolvedPath: "/p/t.rtf", kind: "document", content: "{\\rtf1}",
+      document: { id: KEY, format: "rtf", views: ["pdf", "pages", "html", "source"] } });
+    const result = await rtf;
+    expect(result).toMatchObject({ ok: true, kind: "document", document: { id: KEY, format: "rtf" } });
+    expect(previewViews(result, false)).toEqual(["pdf", "pages", "html", "source"]);
+    expect(previewViews({ ...result, content: undefined } as typeof result, true)).toEqual(["pdf", "pages", "html", "changes"]);
+    const note = client.request({ threadId: "t" }, "u.rtf");
+    client.accept({ requestId: sent[1].requestId, ok: true, resolvedPath: "/p/u.rtf", kind: "text", content: "x", note: "LibreOffice is not installed" });
+    await expect(note).resolves.toMatchObject({ kind: "text", note: "LibreOffice is not installed" });
+  });
+  it("asks for a converted view with op document and waits longer than a read", async () => {
+    vi.useFakeTimers();
+    const sent: Array<Record<string, unknown>> = [];
+    const client = createFilePreviewClient((r) => sent.push(r as Record<string, unknown>), 100);
+    const view = client.requestDocument({ threadId: "t", project: "/p" }, "t.rtf", KEY, "pages", 2);
+    expect(sent[0]).toMatchObject({ op: "document", documentId: KEY, view: "pages", page: 2, path: "t.rtf", project: "/p" });
+    vi.advanceTimersByTime(150);
+    client.accept({ requestId: sent[0].requestId, ok: false, error: "timeout" });
+    await expect(view).resolves.toEqual({ ok: false, error: "timeout" });
+    const late = client.requestDocument({ threadId: "t" }, "t.rtf", KEY, "pdf");
+    vi.advanceTimersByTime(DOCUMENT_TIMEOUT_MS + 1);
+    await expect(late).resolves.toEqual({ ok: false, error: "timeout" });
+    vi.useRealTimers();
   });
 });

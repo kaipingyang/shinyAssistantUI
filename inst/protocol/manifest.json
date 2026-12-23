@@ -175,7 +175,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows, nextCursor} for CSV/TSV (first 100 rows); a page request gets kind page + table {rows, shown, cursor, nextCursor, tooLong}; or error code (invalid_cursor, parse_failed, paging_unsupported). 0.5.8.9050: a list request gets kind dir + resolvedPath, entries [{name, dir, size, mtime (ms), sensitive}] (one level, sorted by name, at most 500, dot entries left out), total, truncated; or error (sensitive, not_found, not_a_folder, not_readable, outside_project, unavailable)."
+      "note": "Reply to <id>_file_preview, matched by requestId; ok + kind (text/image/binary/too_large) + content/lines/truncated, optional render (html/markdown/csv), large (over the 2 MB render limit), table {columns, rows, shown, totalRows, nextCursor} for CSV/TSV (first 100 rows); a page request gets kind page + table {rows, shown, cursor, nextCursor, tooLong}; or error code (invalid_cursor, parse_failed, paging_unsupported). 0.5.8.9050: a list request gets kind dir + resolvedPath, entries [{name, dir, size, mtime (ms), sensitive}] (one level, sorted by name, at most 500, dot entries left out), total, truncated; or error (sensitive, not_found, not_a_folder, not_readable, outside_project, unavailable). 0.5.9.9014: a document (.rtf/.docx/.doc/.pdf, config document_preview protocol 1) reads as kind document + document {id (per-session grant), format, views (pdf/pages/html/source)} (RTF also content), or kind text/binary + note when LibreOffice is missing or the file is over 50 MB; a document request is answered when converted: kind document-view + view, url (session data object: token, key, file document.pdf or page-N.png) or content (sanitized HTML), page, pages, expectedPages (RTF); or error (timeout, convert_failed, no_libreoffice, no_pdftools, busy, superseded, html_too_large, not_found, unavailable)."
     },
     "file-references": {
       "direction": "r_to_js",
@@ -583,7 +583,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Files tab read request {version, requestId, threadId, path, project}, or a CSV/TSV page {op: page, cursor (byte offset from nextCursor)}; only when config file_preview_protocol is 1 (file_preview_reader set). 0.5.8.9050: {op: list, path} lists one level of a folder (eye on a folder reference outside the project); only when config dir_list_protocol is 1 (folder references on and file_preview_reader set)."
+      "note": "Files tab read request {version, requestId, threadId, path, project}, or a CSV/TSV page {op: page, cursor (byte offset from nextCursor)}; only when config file_preview_protocol is 1 (file_preview_reader set). 0.5.8.9050: {op: list, path} lists one level of a folder (eye on a folder reference outside the project); only when config dir_list_protocol is 1 (folder references on and file_preview_reader set). 0.5.9.9014: {op: document, documentId, view (pdf/pages/html), page} asks for one converted view of a document the preview confirmed; only when config document_preview.protocol is 1 (document_preview = TRUE)."
     },
     "files_pane_follow": {
       "direction": "js_to_r",

@@ -47,7 +47,9 @@
 }
 
 .aui_worker_run <- function(fn, args = list(), on_done, timeout = 300,
-                            start = .aui_worker_start) {
+                            start = .aui_worker_start, tree = FALSE) {
+  # 0.5.9.9014: `tree = TRUE` also ends the child's own children (LibreOffice).
+  kill <- function(process) if (isTRUE(tree)) process$kill_tree() else process$kill()
   finished <- FALSE
   process <- NULL
   finish <- function(value) {
@@ -58,7 +60,7 @@
   }
   cancel <- function() {
     finished <<- TRUE
-    if (!is.null(process)) tryCatch(process$kill(), error = function(error) NULL)
+    if (!is.null(process)) tryCatch(kill(process), error = function(error) NULL)
     invisible(NULL)
   }
   timeout <- suppressWarnings(as.numeric(timeout)[[1L]])
@@ -88,7 +90,7 @@
     }
     left <- deadline - as.numeric(Sys.time())
     if (left <= 0) {
-      tryCatch(process$kill(), error = function(error) NULL)
+      tryCatch(kill(process), error = function(error) NULL)
       return(finish(list(ok = FALSE, error = "timed out", timeout = TRUE)))
     }
     .aui_worker_wait(process, left, collect)

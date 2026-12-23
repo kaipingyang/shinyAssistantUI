@@ -66,7 +66,9 @@
   storage_events  = list(old = NA_character_, new = "logs/storage-events.log", new_only = TRUE),
   kiro_settings   = list(old = NA_character_, new = "kiro/settings.json", new_only = TRUE),
   # OPT-022: daily `kiro-cli update --check` result and the "Later" version.
-  kiro_cli_update = list(old = NA_character_, new = "kiro/cli-update.json", new_only = TRUE)
+  kiro_cli_update = list(old = NA_character_, new = "kiro/cli-update.json", new_only = TRUE),
+  # 0.5.9.9014: converted documents for the Files tab (PDF, page PNGs, HTML).
+  document_cache  = list(old = NA_character_, new = "cache/documents", new_only = TRUE)
 )
 
 # ── context / resolver ────────────────────────────────────────────────────────

@@ -1002,3 +1002,31 @@
   inset-inline-start: 0; width: auto !important;
 }
 .aui-root [data-slot="aui_inspector"][data-files-expanded="true"] > [data-slot="aui_inspector_resizer"] { display: none; }
+
+/* 0.5.9.9014: PDF view of the document preview. The text layer rules follow PDF.js's
+   own viewer CSS (pdf_viewer.css): transparent, absolutely placed spans over the canvas
+   so text can be selected and found; matches are <mark> pieces inside those spans. */
+.aui-root .aui-pdf-page { background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); }
+.aui-root .aui-pdf-page .textLayer {
+  position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-align: initial;
+  letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none;
+  transform-origin: 0 0; caret-color: CanvasText; z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.aui-root .aui-pdf-page .textLayer :is(span, br) {
+  color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text;
+}
+.aui-root .aui-pdf-page .textLayer > :not(.markedContent),
+.aui-root .aui-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.aui-root .aui-pdf-page .textLayer .markedContent { display: contents; }
+.aui-root .aui-pdf-page .textLayer ::selection { background: rgb(0 0 255 / 0.25); color: transparent; }
+.aui-root .aui-pdf-page .textLayer br::selection { background: transparent; }
+.aui-root .aui-pdf-page .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+.aui-root .aui-pdf-page .textLayer mark.aui-pdf-hl { position: static; color: transparent; background: rgb(250 204 21 / 0.45); border-radius: 2px; margin: -1px; padding: 1px; }
+.aui-root .aui-pdf-page .textLayer mark.aui-pdf-hl-current { background: rgb(234 88 12 / 0.5); }

@@ -75,7 +75,8 @@ assistantUIServer(
   file_preview_reader = NULL,
   project_tree_reader = NULL,
   turn_files_checker = NULL,
-  on_reveal_file = NULL
+  on_reveal_file = NULL,
+  document_preview = FALSE
 )
 }
 \arguments{
@@ -525,6 +526,12 @@ preview offers it for images, which an editor cannot open). The Claude addin
 navigates RStudio's Files pane to the file's folder. It also receives inline
 folder references outside the project (the addin shows that folder). Return
 \code{FALSE} to report failure.}
+
+\item{document_preview}{Logical. When \code{TRUE} (and \code{file_preview_reader} returns
+\code{kind = "document"} replies, as \code{.file_preview_read(documents = TRUE)} does),
+the Files tab shows RTF, DOCX, DOC and PDF files: a PDF view in the page
+(PDF.js), page images (pdftools), and HTML (LibreOffice). Conversions run in
+a child R process when a view is opened and are cached. Default \code{FALSE}.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,
