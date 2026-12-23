@@ -6,7 +6,8 @@ import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { Button } from "@/components/ui/button";
 import { useToolCard, ToolCardFrame } from "./tool-ui/tool-card-frame";
 import { ALWAYS_OPEN_TOOLS } from "./tool-ui/tool-header";
-import { askUserFormSettled } from "./tool-ui/ask-user-form-result";
+import { ASK_USER_FORM_TOOL, parseAskUserFormResult } from "./tool-ui/ask-user-form-result";
+import { AskUserFormAnswers } from "./tool-ui/ask-user-form-answers";
 import { useAgentLabel } from "./shiny-config-context";
 
 // CLI permission_suggestion → 人性化的 "Always allow …" 按钮标签。
@@ -157,16 +158,17 @@ export const ShinyToolFallback: ToolCallMessagePartComponent = (props) => {
     </div>
   );
 
-  // 0.5.9.9005: a submitted or cancelled AskUserForm shows only its header; the A2UI
-  // summary below the card shows the answers. Errors, refusals and results we cannot
-  // read keep the arguments and the raw Result block.
-  const settledForm = props.toolName === "mcp__ui__AskUserForm" && !card.pending &&
-    !card.failed && card.decision !== "denied" && askUserFormSettled(card.result);
+  // 0.5.9.9006: a submitted or cancelled AskUserForm shows its questions and answers
+  // (or one "Cancelled" line) in place of the arguments and raw Result, live and from
+  // history. Errors, refusals and results we cannot read keep the ordinary blocks.
+  const formOutcome = props.toolName === ASK_USER_FORM_TOOL && !card.pending &&
+    !card.failed && card.decision !== "denied" ? parseAskUserFormResult(card.result) : null;
+  const settledForm = formOutcome !== null;
   return (
     <ToolCardFrame
       card={card}
       approvalBody={approvalBody}
-      resultBody={settledForm ? null : undefined}
+      resultBody={formOutcome ? <AskUserFormAnswers args={card.displayArgs} outcome={formOutcome} /> : undefined}
       hideArgs={settledForm}
     />
   );

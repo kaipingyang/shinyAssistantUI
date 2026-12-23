@@ -63,8 +63,8 @@ describe("AskUserForm card", () => {
   });
 });
 
-// 0.5.9.9005: a settled form shows only the header; the A2UI summary below it shows
-// the answers (or the cancelled state). Args and the raw Result block stay for
+// 0.5.9.9005/9006: a settled form shows its answers (or the cancelled state) in place
+// of the args and raw Result (see ask-user-form-answers.test.tsx). Args and the raw Result block stay for
 // results we cannot read, errors and refusals.
 describe("AskUserForm settled card", () => {
   const wrap = (body: unknown) => [{ type: "text", text: JSON.stringify(body) }];

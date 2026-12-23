@@ -237,7 +237,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **发送耗时诊断（0.5.9.9003，`R/send-timing.R`）**：查 `grep '"send_timing"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -20`（或 `SHINYASSISTANTUI_HOME/diagnostics`）：每次发送一行，`queuedMs`/`modelSwitchMs`/`coldConnectMs`/`consumerAcquireMs`/`sendingMs`/`firstEventMs`/`firstTokenMs` 看慢在哪一段；`tokenSeen=false` 时 `firstTokenMs` 为 0；`cliVersion` 0 = 未知。
 
 - **等待中的发送卡住（0.5.9.9004，`srcjs/runtime.ts` 的 `armRunSettleFallback()`）**：后端 run-state 报 complete/error/cancelled 而同一 run 的 `:done`/`:error` 没到页面时，页面在 3 s（Stop 后 15 s，留给 drain）后用本 run 自己的 onDone 结束它（`runSettlersRef`），排队的发送按顺序发出；“Cancel waiting” 按钮改为无参调用（原来把点击事件当 threadId，什么都没删）。测试 `runtime.test.tsx` 的 0.5.9.9004 组。
-- **AskUserForm 卡片隐藏原始块（0.5.9.9005，`srcjs/tool-ui/ask-user-form-result.ts`）**：结果能解析为 `submitted: true` 或用户/Stop/超时取消时，`ShinyToolFallback` 给 `ToolCardFrame` 传 `hideArgs` 与 `resultBody=null`，只留标题行，答案由下方 A2UI 摘要显示；出错、被拒、`reason: "unavailable"` 或认不出的结果照旧显示参数与原始 Result。测试 `ask-user-form-open.test.tsx`。
+- **AskUserForm 卡片显示问答（0.5.9.9006，替代 9005 只留标题行；`srcjs/tool-ui/ask-user-form-result.ts`、`ask-user-form-answers.tsx`）**：结果为 `submitted: true` 或用户/Stop/超时取消时，卡片正文按 `args.fields` + `result.values` 逐项显示问答（选项带 ✓、checkbox Yes/No、文本原样、空为 “—”；取消为一行 “Cancelled”），实时与历史一致；`thread.tsx` 的 `AskFormSummaryGate` 在同一对话里有标题与字段名一致的已结束 `mcp__ui__AskUserForm` 卡时隐藏 A2UI 只读摘要（`ask-form-*` 且根节点含 `status`、无 `actions`；Kiro 卡名不同，摘要照旧）；出错、被拒、`unavailable`、认不出的结果照旧显示参数与原始 Result。测试 `ask-user-form-answers.test.tsx`、`ask-user-form-open.test.tsx`。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

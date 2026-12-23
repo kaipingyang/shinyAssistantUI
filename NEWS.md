@@ -1,3 +1,12 @@
+# shinyAssistantUI 0.5.9.9006
+
+* A submitted AskUserForm card now lists each field with its answer (chosen
+  options with a check mark, Yes/No for checkboxes, text as typed, "—" when
+  empty), live and when the conversation is reopened from history. A cancelled
+  form shows one "Cancelled" line. The separate read-only form summary is hidden
+  when the card already shows the same form. Failed or refused calls, forms that
+  could not be shown, and unknown results still show the raw arguments and result.
+
 # shinyAssistantUI 0.5.9.9005
 
 * A submitted or cancelled AskUserForm card now shows only its header row; the form

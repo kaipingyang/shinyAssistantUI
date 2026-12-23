@@ -35,6 +35,7 @@ import { ToolRun, ToolRunHeader } from "./tool-run";
 import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/tool-runs";
 import { renderDataPart } from "@/generative/data-ui";
 import { A2uiRuntimeView } from "@/a2ui/render";
+import { askFormSummaryInfo, askFormSummaryShownByCard, type AskFormSummaryInfo } from "@/tool-ui/ask-user-form-result";
 import { useFooterHeightVar } from "@/footer-height-var";
 import { turnSummaryFor } from "@/turn-files";
 import { TurnFilesCard, TurnRefsContext, useTurnFiles } from "./file-preview-ui";
@@ -1507,7 +1508,7 @@ const AssistantMessage: FC = () => {
       );
     }
     const marker = canonical.a2ui;
-    return (
+    const surface = (
       <div
         data-slot="aui_a2ui_surface"
         data-surface-id={marker.surfaceId}
@@ -1524,6 +1525,10 @@ const AssistantMessage: FC = () => {
         />
       </div>
     );
+    // 0.5.9.9006: an AskUserForm card that shows the answers itself hides the
+    // read-only summary surface of the same form (the pending form stays).
+    const summary = askFormSummaryInfo(marker.surfaceId, marker.snapshot);
+    return summary ? <AskFormSummaryGate info={summary}>{surface}</AskFormSummaryGate> : surface;
   };
 
   return (
@@ -1897,3 +1902,10 @@ const BranchPicker: FC<BranchPickerPrimitive.Root.Props> = ({
     </BranchPickerPrimitive.Root>
   );
 };
+
+// 0.5.9.9006: renders the AskUserForm summary only when no settled card in the
+// thread already shows that form's answers.
+function AskFormSummaryGate({ info, children }: { info: AskFormSummaryInfo; children: ReactNode }) {
+  const shown = useAuiState((s) => askFormSummaryShownByCard(info, s.thread.messages as readonly unknown[]));
+  return shown ? null : <>{children}</>;
+}
