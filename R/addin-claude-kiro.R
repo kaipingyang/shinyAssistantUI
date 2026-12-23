@@ -77,7 +77,7 @@
 .claude_kiro_launch_installer <- function(on_ready, on_error,
                                           copy_dir = .claude_kiro_copy_dir(),
                                           port = .claude_random_port(),
-                                          timeout = 60,
+                                          timeout = 120,
                                           libpath = .libPaths(),
                                           public_url = .claude_kiro_public_url) {
   if (!nzchar(copy_dir) || !file.exists(file.path(copy_dir, "app.R"))) {
