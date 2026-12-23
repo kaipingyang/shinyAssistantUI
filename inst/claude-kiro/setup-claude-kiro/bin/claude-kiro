@@ -487,6 +487,23 @@ live_sessions() {
   echo "$n"
 }
 
+# 0 when the running proxy was started with the current $KIRO_API_KEY.
+# kiro.rs reads the key once at start-up, so after a new key goes into
+# ~/.bashrc the old proxy keeps failing with 403 until it is restarted.
+proxy_has_key() {
+  local pid
+  pid=$(proxy_pid) || return 1
+  python3 -I - "$pid" <<'PY'
+import os, sys
+try:
+    env = open("/proc/%s/environ" % sys.argv[1], "rb").read().split(b"\0")
+except OSError:
+    sys.exit(0)   # cannot tell: keep the proxy
+want = b"KIRO_API_KEY=" + os.environ.get("KIRO_API_KEY", "").encode()
+sys.exit(0 if want in env else 1)
+PY
+}
+
 exec 9> "$run/lock"
 flock 9
 # --stop-proxy: forget the --ensure-proxy request; stop now only if no
@@ -499,6 +516,7 @@ if [[ $service == stop ]]; then
     echo "PROXY|stopped"
   else
     echo "PROXY|in-use|$n"
+    echo "$prog: the proxy stays up while $n claude-kiro session(s) use it; after changing the Kiro API key, \`$prog --probe <model>\` restarts it with the new key" >&2
   fi
   exit 0
 fi
@@ -511,6 +529,16 @@ if ! proxy_pid >/dev/null || ! proxy_up; then
   fi
   stop_proxy
   start_proxy ${service:+detach}
+elif ! proxy_has_key; then
+  echo "$prog: the Kiro API key changed since the proxy started; restarting it" >&2
+  # Detached when it must outlive this run: kept by --ensure-proxy, or in use
+  # by other claude-kiro sessions.
+  stop_proxy
+  if [[ -n $service || -e $run/keep || $(live_sessions) -gt 0 ]]; then
+    start_proxy detach
+  else
+    start_proxy
+  fi
 fi
 # --ensure-proxy: the "keep" file stops the last claude-kiro session from
 # stopping the proxy when it exits; --stop-proxy removes it.

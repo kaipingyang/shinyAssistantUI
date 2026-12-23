@@ -42,7 +42,14 @@
 # The claude-kiro overlay (~/.local/opt/kiro-rs/claude-settings.json) holds the
 # proxy address, its client token and the models. The Kiro key itself stays in
 # the proxy; KIRO_API_KEY is cleared so Claude Code's tools cannot read it.
-.claude_kiro_backend <- function(overlay) {
+# ANTHROPIC_* values inherited by the R session (e.g. ANTHROPIC_API_KEY from
+# ~/.Renviron) are cleared too, as the claude-kiro launcher unsets them: with
+# ANTHROPIC_API_KEY set Claude Code sends x-api-key next to the overlay's
+# bearer token and kiro.rs answers 401. The SDK cannot remove an inherited
+# variable, only append a later value, and the claude CLI takes the last
+# value of a repeated name; an empty value sends the same headers as an unset
+# one (checked against a local server with claude 2.1.x).
+.claude_kiro_backend <- function(overlay, inherited = names(Sys.getenv())) {
   if (!is.character(overlay) || length(overlay) != 1L || !file.exists(overlay)) {
     stop("The claude-kiro overlay was not found: ", overlay %||% "", call. = FALSE)
   }
@@ -50,7 +57,10 @@
   if (!is.list(env) || !is.character(env$ANTHROPIC_BASE_URL)) {
     stop("The claude-kiro overlay has no ANTHROPIC_BASE_URL: ", overlay, call. = FALSE)
   }
-  list(settings_env = lapply(env, as.character), env = list(KIRO_API_KEY = ""))
+  settings_env <- lapply(env, as.character)
+  clear <- setdiff(grep("^ANTHROPIC_", inherited, value = TRUE), names(settings_env))
+  clear_env <- stats::setNames(as.list(rep("", length(clear))), clear)
+  list(settings_env = settings_env, env = c(clear_env, list(KIRO_API_KEY = "")))
 }
 
 .kiro_monotonic_now <- function() as.numeric(proc.time()[["elapsed"]])
