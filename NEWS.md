@@ -1,3 +1,31 @@
+# shinyAssistantUI 0.5.9.9010
+
+* Viewer restore: the addin page now also reports that it is going away with a
+  small `navigator.sendBeacon` POST on `pagehide` (its own, or the IDE page's).
+  When the Viewer frame was torn down after the page's WebSocket had already
+  dropped, the Job did not see the session end (the proxy kept the server side
+  of the socket open) and the page's unload report could not arrive, so a page
+  that had just gone hidden stayed blank for the 10 min hidden-page limit. The
+  beacon goes to a URL of the page's own Shiny session
+  (`session$registerDataObj`, served only by the Job's app) and carries a
+  random per-process token from the `viewerRestore` addon config
+  (`beacon = list(url, token)`, never logged). The Job accepts only a POST of at
+  most 1 KB with that token, ends that page session once (lifecycle log
+  `page_end reason=beacon_page_hide` / `beacon_ide_unload`) and, when it was
+  the last open page, shows the addin again after the usual 4 s. A page that is
+  heard from again after its beacon counts as open again. Pagehides into the
+  back/forward cache send nothing.
+* A hidden page now counts as gone after max(3 heartbeats, 180 s) without a
+  heartbeat or page-state report (was max(2 heartbeats, 10 min)); option
+  `shinyAssistantUI.hidden_silent_secs` sets the 180 s. A page taken for silent
+  that pings again still stops the asks (`viewer_restore_stop reason=page_alive`).
+* Pages that fall silent (ghost sessions whose Shiny session never ends) now
+  leave the open-page count when they pass their limit, logged as
+  `page_end reason=silent`; before, `open_sessions` kept growing (1 to 6 in one
+  Job) until the Job ended. The silent check now fires when the first page
+  would fall silent rather than the last, still as one pending timer. A late
+  Shiny end of such a page is ignored instead of ending another page.
+
 # shinyAssistantUI 0.5.9.9009
 
 * A turn the Claude CLI starts by itself (a `<task-notification>` after a

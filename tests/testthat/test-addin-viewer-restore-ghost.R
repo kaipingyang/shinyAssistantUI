@@ -3,41 +3,7 @@
 # count above zero, so the restore never started. With the heartbeat on, only
 # sessions with a recent page_ping (within 2 heartbeat periods) count as open.
 
-ghost_harness <- function(heartbeat = 15) {
-  make <- getFromNamespace(".new_viewer_restore", "shinyAssistantUI")
-  h <- new.env(parent = emptyenv())
-  h$clock <- 1000
-  h$reopened <- 0L
-  h$log <- list()
-  h$timers <- list()
-  h$restore <- make(
-    reopen = function() h$reopened <- h$reopened + 1L,
-    notify = function(text) NULL,
-    schedule = function(callback, delay) {
-      id <- length(h$timers) + 1L
-      h$timers[[id]] <- list(callback = callback, at = h$clock + delay, cancelled = FALSE)
-      function() h$timers[[id]]$cancelled <- TRUE
-    },
-    grace = 4, now = function() h$clock, heartbeat_secs = heartbeat,
-    log_event = function(event, ...) h$log[[length(h$log) + 1L]] <- c(list(event = event), list(...))
-  )
-  # Advance the clock, firing due timers in order.
-  h$advance <- function(secs) {
-    target <- h$clock + secs
-    repeat {
-      live <- which(vapply(h$timers, function(t) !t$cancelled && is.function(t$callback) && t$at <= target, logical(1)))
-      if (!length(live)) break
-      id <- live[[which.min(vapply(h$timers[live], `[[`, numeric(1), "at"))]]
-      timer <- h$timers[[id]]
-      h$timers[[id]]$callback <- NULL
-      h$clock <- max(h$clock, timer$at)
-      timer$callback()
-    }
-    h$clock <- target
-  }
-  h$events <- function() vapply(h$log, `[[`, "", "event")
-  h
-}
+# ghost_harness(): tests/testthat/helper-viewer-restore.R
 
 test_that("the last page with a heartbeat leaving restores despite a silent ghost", {
   h <- ghost_harness()
@@ -52,7 +18,8 @@ test_that("the last page with a heartbeat leaving restores despite a silent ghos
   expect_true("page_left" %in% h$events())
   h$advance(4)
   expect_identical(h$reopened, 1L)
-  expect_identical(h$restore$snapshot()$open_sessions, 1L)
+  # 0.5.9.9010: the silent ghost left the open count.
+  expect_identical(h$restore$snapshot()$open_sessions, 0L)
 })
 
 test_that("a page still pinging keeps the restore from starting", {
@@ -115,20 +82,21 @@ test_that("the reason says which: last page left, or every page fell silent", {
   h$advance(25); h$restore$session_ended(NULL, id = "live")
   left <- Filter(function(e) identical(e$event, "page_left"), h$log)
   expect_identical(left[[1]]$reason, "last_page")
-  expect_identical(left[[1]]$open_sessions, 1L)
+  expect_identical(left[[1]]$open_sessions, 0L)       # 0.5.9.9010: the ghost was pruned
 })
 
 # 0.5.8.9045: a hidden page (another browser tab, a hidden Viewer) gets its timers
 # throttled by the browser, down to one heartbeat a minute. Its last page_state
-# said hidden, so it counts as open for max(2 heartbeats, 10 min) since it was
-# last heard from; a page that sends nothing for that long is still a ghost.
+# said hidden, so it counts as open for max(3 heartbeats, 180 s) since it was
+# last heard from (0.5.9.9010; was max(2 heartbeats, 10 min)); a page that sends
+# nothing for that long is still a ghost.
 test_that("a hidden page with a throttled heartbeat is not taken for silent", {
   h <- ghost_harness()
   h$restore$session_started(id = "p")
   h$restore$note_ping("p")
   h$restore$note_state("p", "hidden")
   for (i in 1:5) { h$advance(60); h$restore$note_ping("p") }   # one ping a minute
-  h$advance(5 * 60)                                             # then 5 min without one
+  h$advance(150)                                                # then 2.5 min without one
   expect_false("page_left" %in% h$events())
   expect_identical(h$reopened, 0L)
   expect_identical(h$restore$snapshot()$live_sessions, 1L)
@@ -136,11 +104,11 @@ test_that("a hidden page with a throttled heartbeat is not taken for silent", {
   expect_length(pending, 1L)                                    # still one check, not a loop
 })
 
-test_that("a hidden page that sends nothing for 10 minutes is still found", {
+test_that("a hidden page that sends nothing for 3 minutes is still found", {
   h <- ghost_harness()
   h$restore$session_started(id = "p")
   h$restore$note_state("p", "hidden")
-  h$advance(599)
+  h$advance(179)
   expect_identical(h$reopened, 0L)
   h$advance(2 + 4)                                              # past 10 min, then the grace
   left <- Filter(function(e) identical(e$event, "page_left"), h$log)
@@ -161,7 +129,7 @@ test_that("a page that is visible again goes back to the short limit", {
   expect_identical(h$reopened, 1L)
 })
 
-test_that("a hidden ghost does not hold the restore after the live page leaves for 10 min", {
+test_that("a hidden ghost does not hold the restore after the live page leaves for 3 min", {
   h <- ghost_harness()
   h$restore$session_started(id = "ghost")
   h$restore$note_state("ghost", "hidden")
@@ -169,7 +137,7 @@ test_that("a hidden ghost does not hold the restore after the live page leaves f
   h$advance(10); h$restore$note_ping("live")
   h$restore$session_ended(NULL, id = "live")
   expect_false("page_left" %in% h$events())                     # the hidden page may still be there
-  h$advance(601 + 4)
+  h$advance(181 + 4)
   expect_true("page_left" %in% h$events())
   expect_identical(h$reopened, 1L)
 })

@@ -286,7 +286,9 @@
                                 retry_max = .viewer_restore_retry_max_secs(),
                                 skipped = function() NULL,
                                 log_event = function(event, ...) NULL,
-                                heartbeat_secs = 0) {
+                                heartbeat_secs = 0,
+                                hidden_silent_secs = .viewer_restore_hidden_silent_secs(),
+                                beacon_token = .diagnostics_hex_token(n = 16L)) {
   state <- new.env(parent = emptyenv())
   state$open <- 0L
   # 0.5.8.9039: open sessions by id: list(started, seen) (seen = start or last
@@ -300,9 +302,16 @@
                      is.finite(heartbeat_secs) && heartbeat_secs > 0) 2 * heartbeat_secs else 0
   # 0.5.8.9045: a page whose last page_state said hidden (another browser tab, a
   # hidden Viewer) has its timers throttled by the browser, down to one heartbeat a
-  # minute, so it counts as open for max(2 heartbeats, 10 min) since it was last
-  # heard from. A ghost that sends nothing is still found, only later.
-  hidden_secs <- if (silent_secs > 0) max(silent_secs, 600) else 0
+  # minute, so it counts as open for longer since it was last heard from. A ghost
+  # that sends nothing is still found, only later. 0.5.9.9010: max(3 heartbeats,
+  # `hidden_silent_secs`, default 180 s; was max(2 heartbeats, 10 min)): a Viewer
+  # torn down right after it went hidden stayed blank for 10 min (2026-12-23).
+  hidden_secs <- if (silent_secs > 0) max(silent_secs, 3 * heartbeat_secs, hidden_silent_secs) else 0
+  # 0.5.9.9010: sessions taken as gone (silent, or ended by the page's unload
+  # beacon) whose Shiny session has not ended. They no longer count as open; one
+  # that is heard from again comes back. Kept for the newest `gone_max` only.
+  state$gone <- list()
+  gone_max <- 32L
   state$cancel <- NULL
   state$disabled <- FALSE
   # Plan 211: the conversation the pages last showed, and when the restore asked
@@ -350,9 +359,44 @@
     t <- now()
     sum(vapply(state$sessions, function(x) t - x$seen <= limit_of(x), logical(1)))
   }
+  remember_gone <- function(id, entry) {
+    state$gone[[id]] <- entry
+    if (length(state$gone) > gone_max) state$gone <- utils::tail(state$gone, gone_max)
+    invisible(NULL)
+  }
+  # 0.5.9.9010: sessions past their silent limit leave the open count (the Job log
+  # showed open_sessions climbing 1 -> 6 with ghosts); logged as page_end silent.
+  prune_silent <- function() {
+    if (silent_secs <= 0 || !length(state$sessions)) return(invisible(NULL))
+    t <- now()
+    for (id in names(state$sessions)) {
+      x <- state$sessions[[id]]
+      if (t - x$seen <= limit_of(x)) next
+      state$sessions[[id]] <- NULL
+      state$open <- length(state$sessions)
+      remember_gone(id, x)
+      record("end", (t - x$started) * 1000, "none", visibility = if (isTRUE(x$hidden)) "hidden" else "visible")
+      log_ev("page_end", open_sessions = state$open, reason = "silent",
+             duration_ms = max(0, round((t - x$started) * 1000)))
+    }
+    invisible(NULL)
+  }
+  # A gone session heard from again (it was only throttled) counts as open again.
+  known <- function(id) {
+    if (!is.character(id) || length(id) != 1L || is.na(id)) return(FALSE)
+    if (!is.null(state$sessions[[id]])) return(TRUE)
+    entry <- state$gone[[id]]
+    if (is.null(entry)) return(FALSE)
+    state$gone[[id]] <- NULL
+    state$sessions[[id]] <- entry
+    state$open <- length(state$sessions)
+    log_ev("page_start", open_sessions = state$open, reason = "heard_again")
+    TRUE
+  }
   # One pending check at a time, re-armed by each start, ping or page_state (not a
-  # repeating timer): it fires when the last page still counted would fall silent
-  # (2 heartbeat periods, or the longer limit of a hidden page).
+  # repeating timer): it fires when the first page still counted would fall silent
+  # (2 heartbeat periods, or the longer limit of a hidden page), drops the pages
+  # that did, and restores when none is left.
   arm_silent_check <- function() {
     if (silent_secs <= 0) return(invisible(NULL))
     cancel <- state$silent_cancel
@@ -360,10 +404,13 @@
     if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
     if (!length(state$sessions)) return(invisible(NULL))
     t <- now()
-    due <- max(vapply(state$sessions, function(x) x$seen + limit_of(x) - t, numeric(1)), 0)
+    # 0.5.9.9010: when the first session would fall silent (was the last), so a
+    # ghost leaves the open count while another page keeps pinging.
+    due <- max(min(vapply(state$sessions, function(x) x$seen + limit_of(x) - t, numeric(1))), 0)
     state$silent_cancel <- schedule(function() {
       state$silent_cancel <- NULL
       if (state$disabled || is.list(state$run) || !length(state$sessions)) return(invisible(NULL))
+      prune_silent()
       if (live_count() == 0L) depart("silent") else arm_silent_check()
       invisible(NULL)
     }, due + 1)
@@ -411,16 +458,16 @@
   }
 
   note_ping <- function(id) {
-    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
+    if (!known(id)) return(invisible(NULL))
     heard_from(id)
   }
 
   # 0.5.8.9045: the page's visibility (from `<id>_page_state`). A report also
   # shows the page is there.
   note_state <- function(id, visibility) {
-    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]])) return(invisible(NULL))
     if (!is.character(visibility) || length(visibility) != 1L || is.na(visibility) ||
         !visibility %in% c("visible", "hidden")) return(invisible(NULL))
+    if (!known(id)) return(invisible(NULL))
     state$sessions[[id]]$hidden <- identical(visibility, "hidden")
     heard_from(id)
   }
@@ -434,21 +481,32 @@
     invisible(NULL)
   }
 
-  session_ended <- function(reason = NULL, page_state = NULL, network = NULL, id = NULL) {
+  # `via` "beacon": the page's unload beacon (0.5.9.9010) ended the session before
+  # Shiny did; the later Shiny end of the same id is then ignored.
+  session_ended <- function(reason = NULL, page_state = NULL, network = NULL, id = NULL, via = NULL) {
+    if (is.character(id) && length(id) == 1L && !is.na(id) && is.null(state$sessions[[id]])) {
+      state$gone[[id]] <- NULL     # already counted as gone (silent or beacon)
+      return(invisible(NULL))
+    }
     if (!length(state$sessions)) return(invisible(NULL))  # unmatched end: nothing was open
-    if (!is.character(id) || length(id) != 1L || is.null(state$sessions[[id]]))
-      id <- names(state$sessions)[[1L]]
-    started <- state$sessions[[id]]$started
+    if (!is.character(id) || length(id) != 1L || is.na(id)) id <- names(state$sessions)[[1L]]
+    entry <- state$sessions[[id]]
+    started <- entry$started
     state$sessions[[id]] <- NULL
     state$open <- length(state$sessions)
+    beacon <- identical(via, "beacon")
+    if (beacon) remember_gone(id, entry)
     ide_unload <- identical(reason, "ide_unload")
     visibility <- if (is.list(page_state)) page_state$visibility %||% "unknown" else "unknown"
     idle_ms <- if (is.list(page_state) && is.numeric(page_state$last_activity_at))
       (now() - page_state$last_activity_at) * 1000 else 0
     record("end", (now() - started) * 1000, if (ide_unload) "ide_unload" else "none",
            visibility = visibility, idle_ms = idle_ms, network = network)
-    log_ev("page_end", open_sessions = state$open, reason = if (ide_unload) "ide_unload" else "none",
+    end_reason <- if (ide_unload) "ide_unload" else "none"
+    if (beacon) end_reason <- paste0("beacon_", if (ide_unload) "ide_unload" else "page_hide")
+    log_ev("page_end", open_sessions = state$open, reason = end_reason,
            duration_ms = max(0, round((now() - started) * 1000)))
+    prune_silent()
     if (live_count() > 0L || state$disabled) return(invisible(NULL))
     depart("last_page")
   }
@@ -546,6 +604,9 @@
     note_state = note_state,
     note_view = note_view,
     restore_pending = restore_pending,
+    # 0.5.9.9010: the per-process secret the page's unload beacon carries (NULL:
+    # no beacon). Never logged.
+    beacon_token = function() beacon_token,
     disable = disable,
     snapshot = function() list(open_sessions = state$open, live_sessions = live_count(),
                                pending = is.function(state$cancel),
@@ -560,9 +621,50 @@
   else reopen()
 }
 
+# 0.5.9.9010: the page's unload beacon. When the Viewer frame is torn down after
+# the WebSocket already dropped, `<id>_page_unload` cannot arrive and the Workbench
+# proxy may keep the server side of the socket open, so the Job never sees the
+# session end (2026-12-23). On pagehide the page posts {token, reason} with
+# navigator.sendBeacon to a URL of its own Shiny session (session$registerDataObj:
+# session-scoped, served by the Job's app only, gone with the session, any HTTP
+# method). Only a POST of at most `max_bytes` carrying this process's token counts;
+# it ends that session once, exactly like the page's own unload report.
+.viewer_restore_beacon_max_bytes <- 1024L
+
+.viewer_restore_beacon_filter <- function(token, on_beacon, max_bytes = .viewer_restore_beacon_max_bytes) {
+  answer <- function(status) shiny::httpResponse(status, "text/plain", "",
+                                                 headers = list(`Cache-Control` = "no-store"))
+  function(data, req) {
+    if (!identical(req$REQUEST_METHOD, "POST")) return(answer(405L))
+    size <- suppressWarnings(as.numeric(req$CONTENT_LENGTH %||% NA))
+    if (length(size) == 1L && is.finite(size) && size > max_bytes) return(answer(413L))
+    input <- req$rook.input
+    body <- if (!is.null(input)) tryCatch(input$read(max_bytes + 1L), error = function(e) raw()) else raw()
+    if (!is.raw(body) || length(body) > max_bytes) return(answer(413L))
+    msg <- tryCatch(jsonlite::parse_json(rawToChar(body)), error = function(e) NULL)
+    sent <- if (is.list(msg)) msg$token else NULL
+    if (!is.character(token) || length(token) != 1L || !nzchar(token) ||
+        !is.character(sent) || length(sent) != 1L || !.viewer_restore_same_secret(sent, token))
+      return(answer(403L))
+    reason <- if (identical(msg$reason, "ide_unload")) "ide_unload" else "page_hide"
+    tryCatch(on_beacon(reason), error = function(e) NULL)
+    answer(204L)
+  }
+}
+
+# Compares every character, so the time taken does not tell how much matched.
+.viewer_restore_same_secret <- function(a, b) {
+  if (is.na(a) || is.na(b) || nchar(a, "bytes") != nchar(b, "bytes")) return(FALSE)
+  x <- as.integer(charToRaw(a)); y <- as.integer(charToRaw(b))
+  sum(bitwXor(x, y)) == 0L
+}
+
 # Per Shiny session: count the page and read why it went away.
+# `register(name, filter)` returns the URL of a session-scoped HTTP endpoint (the
+# beacon); NULL or an error leaves the page without one.
 .bind_viewer_restore <- function(restore, session, input_id, now = function() as.numeric(Sys.time()),
-                                 network = NULL) {
+                                 network = NULL,
+                                 register = function(name, filter) session$registerDataObj(name, NULL, filter)) {
   input_name <- paste0(as.character(input_id)[[1L]], "_page_unload")
   # Plan 204: `<id>_page_state` = list(visibility, lastActivityAgoMs), sent by the
   # page when its visibility changes and (throttled) after user activity.
@@ -595,19 +697,43 @@
     invisible(NULL)
   }, ignoreNULL = TRUE, ignoreInit = FALSE)
   target <- .call_compatible_callback(restore$session_started, list(id = sid))
+  # One beacon per session; the Shiny end that may follow is ignored by the
+  # restorer unless the page was heard from again in between.
+  beacon_seen <- FALSE
+  end_session <- function(reason, via = NULL) {
+    if (!is.null(via)) {
+      if (beacon_seen) return(invisible(NULL))
+      beacon_seen <<- TRUE
+    }
+    # Plan 212: the page's last network report, read when the page goes away.
+    net <- if (is.function(network)) tryCatch(network(), error = function(e) NULL) else NULL
+    args <- names(formals(restore$session_ended))
+    if (!is.null(via) && "via" %in% args) {
+      restore$session_ended(reason, page_state$value, net, id = sid, via = via)
+    } else if ("id" %in% args) {
+      restore$session_ended(reason, page_state$value, net, id = sid)
+    } else restore$session_ended(reason, page_state$value, net)
+    invisible(NULL)
+  }
   session$onSessionEnded(function() {
     msg <- tryCatch(shiny::isolate(session$input[[input_name]]), error = function(e) NULL)
     reason <- if (is.list(msg) && is.character(msg$reason) && length(msg$reason) == 1L)
       msg$reason else NULL
-    # Plan 212: the page's last network report, read when the page goes away.
-    net <- if (is.function(network)) tryCatch(network(), error = function(e) NULL) else NULL
-    if ("id" %in% names(formals(restore$session_ended))) {
-      restore$session_ended(reason, page_state$value, net, id = sid)
-    } else restore$session_ended(reason, page_state$value, net)
+    end_session(reason)
   })
+  out <- list(version = 1L)
   # `now` (epoch seconds) lets the page compare the target's `at` with its own clock.
-  if (is.list(target) && is.character(target$threadId)) list(version = 1L, restore = target, now = now())
-  else list(version = 1L)
+  if (is.list(target) && is.character(target$threadId)) out <- c(out, list(restore = target, now = now()))
+  token <- if (is.function(restore$beacon_token)) tryCatch(restore$beacon_token(), error = function(e) NULL)
+  if (is.character(token) && length(token) == 1L && !is.na(token) && nzchar(token) && is.function(register)) {
+    filter <- .viewer_restore_beacon_filter(token, function(reason) {
+      end_session(if (identical(reason, "ide_unload")) "ide_unload" else NULL, via = "beacon")
+    })
+    url <- tryCatch(register("aui_page_beacon", filter), error = function(e) NULL)
+    if (is.character(url) && length(url) == 1L && !is.na(url) && nzchar(url))
+      out$beacon <- list(url = url, token = token)
+  }
+  out
 }
 
 # Plan 211: what a page may report about the conversation it shows. Unknown fields
@@ -636,6 +762,13 @@
 .viewer_restore_grace_secs <- function() {
   grace <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.viewer_restore_grace_secs", 4))[1L])
   if (length(grace) != 1L || is.na(grace) || !is.finite(grace) || grace < 0) 4 else grace
+}
+
+# 0.5.9.9010: how long a hidden page may stay silent before it counts as gone (the
+# restorer uses at least 3 heartbeats). Default 180 s; was 10 min.
+.viewer_restore_hidden_silent_secs <- function() {
+  value <- suppressWarnings(as.numeric(getOption("shinyAssistantUI.hidden_silent_secs", 180))[1L])
+  if (length(value) != 1L || is.na(value) || !is.finite(value) || value <= 0) 180 else value
 }
 
 # 0.5.8.9002: how long the Job keeps asking (from the first ask); 0 = no limit.
