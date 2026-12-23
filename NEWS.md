@@ -1,3 +1,22 @@
+# shinyAssistantUI 0.5.9.9007
+
+* claude-kiro (the shipped installer copy, synced from the team's original) now
+  restarts the kiro.rs proxy when the Kiro API key changed since it started.
+  kiro.rs reads the key only at start-up, so after a new key went into
+  `~/.bashrc` the old proxy kept answering 403 and was reused, because it still
+  answered `/v1/models`. The launcher compares the key in the proxy's start-up
+  environment with the current one; a proxy kept by `--ensure-proxy` or used by
+  other sessions is restarted detached. `--stop-proxy` that answers
+  `PROXY|in-use|N` now also says on stderr that `claude-kiro --probe <model>`
+  restarts the proxy with the new key.
+
+* With the Kiro backend, `ANTHROPIC_*` variables inherited by the R session (for
+  example `ANTHROPIC_API_KEY` from `~/.Renviron`) no longer reach the `claude`
+  process; only the claude-kiro overlay's values apply, as with the terminal
+  launcher. Before, Claude Code sent `x-api-key` next to the overlay's bearer
+  token and kiro.rs rejected every request with 401. The other backends are
+  unchanged.
+
 # shinyAssistantUI 0.5.9.9006
 
 * A submitted AskUserForm card now lists each field with its answer (chosen

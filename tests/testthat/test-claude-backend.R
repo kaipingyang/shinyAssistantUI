@@ -40,6 +40,35 @@ test_that("the Kiro backend comes from the claude-kiro overlay and hides the Kir
   expect_error(.claude_kiro_backend(tempfile()), "overlay")
 })
 
+test_that("the Kiro backend clears inherited ANTHROPIC_* values the overlay does not set", {
+  f <- tempfile(fileext = ".json")
+  jsonlite::write_json(list(env = list(ANTHROPIC_BASE_URL = "http://127.0.0.1:18990",
+                                       ANTHROPIC_AUTH_TOKEN = "sk-x")),
+                       f, auto_unbox = TRUE)
+  b <- .claude_kiro_backend(f, inherited = c("PATH", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
+                                             "ANTHROPIC_CUSTOM_HEADERS", "MY_ANTHROPIC_X"))
+  expect_identical(b$env, list(ANTHROPIC_API_KEY = "", ANTHROPIC_CUSTOM_HEADERS = "", KIRO_API_KEY = ""))
+  expect_identical(b$settings_env$ANTHROPIC_BASE_URL, "http://127.0.0.1:18990")
+
+  # The cleared values come after the caller's and the inherited ones, so they win.
+  env <- .claude_connection_env(list(ANTHROPIC_API_KEY = "dummy", A = "1"), b)
+  expect_identical(env$ANTHROPIC_API_KEY, "")
+  expect_identical(env$A, "1")
+  expect_identical(names(env)[duplicated(names(env))], character())
+
+  # Read from the R session by default.
+  withr::local_envvar(ANTHROPIC_API_KEY = "dummy-key")
+  expect_identical(.claude_kiro_backend(f)$env$ANTHROPIC_API_KEY, "")
+  withr::local_envvar(ANTHROPIC_API_KEY = NA)
+  expect_false("ANTHROPIC_API_KEY" %in% names(.claude_kiro_backend(f)$env))
+})
+
+test_that("the default backend adds no environment", {
+  expect_null(.claude_connection_env(NULL, NULL))
+  expect_identical(.claude_connection_env(list(ANTHROPIC_API_KEY = "dummy"), NULL),
+                   list(ANTHROPIC_API_KEY = "dummy"))
+})
+
 fake_proc <- function(lines, err = character(), exit = 0L, polls = 2L) {
   n <- 0L
   list(

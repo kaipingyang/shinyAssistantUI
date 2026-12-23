@@ -237,6 +237,10 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **发送耗时诊断（0.5.9.9003，`R/send-timing.R`）**：查 `grep '"send_timing"' ~/.shinyassistantui/diagnostics/diag-v1-*.jsonl | tail -20`（或 `SHINYASSISTANTUI_HOME/diagnostics`）：每次发送一行，`queuedMs`/`modelSwitchMs`/`coldConnectMs`/`consumerAcquireMs`/`sendingMs`/`firstEventMs`/`firstTokenMs` 看慢在哪一段；`tokenSeen=false` 时 `firstTokenMs` 为 0；`cliVersion` 0 = 未知。
 
 - **等待中的发送卡住（0.5.9.9004，`srcjs/runtime.ts` 的 `armRunSettleFallback()`）**：后端 run-state 报 complete/error/cancelled 而同一 run 的 `:done`/`:error` 没到页面时，页面在 3 s（Stop 后 15 s，留给 drain）后用本 run 自己的 onDone 结束它（`runSettlersRef`），排队的发送按顺序发出；“Cancel waiting” 按钮改为无参调用（原来把点击事件当 threadId，什么都没删）。测试 `runtime.test.tsx` 的 0.5.9.9004 组。
+
+- **换 Kiro key 后重启代理（0.5.9.9007，claude-kiro `proxy_has_key()`）**：kiro.rs 只在启动时读 `KIRO_API_KEY`，复用检查原来只看 `/v1/models`，换 key 后旧代理 403 仍被复用；现在比对代理 `/proc/<pid>/environ` 里的 key 与当前 key，不同就重启（keep / 有其他会话时 detach），`--stop-proxy` 回 in-use 时 stderr 提示用 `--probe <model>` 重启。门禁 `test-claude-kiro-launcher.R`（假 kiro-rs、临时 HOME、假 key）。
+
+- **Kiro 后端清掉继承的 ANTHROPIC_*（0.5.9.9007，`.claude_kiro_backend()`）**：R 会话里的 `ANTHROPIC_API_KEY`（如来自 `~/.Renviron`）会让 Claude Code 同时发 `x-api-key` 与 Bearer，kiro.rs 一律 401；SDK 只能追加不能删除继承变量，claude CLI 对重名取最后一个、空值与未设置发出的头相同（本地假服务器实测），所以 overlay 未设的 ANTHROPIC_* 都追加为 ""。非 Kiro 后端不变。
 - **AskUserForm 卡片显示问答（0.5.9.9006，替代 9005 只留标题行；`srcjs/tool-ui/ask-user-form-result.ts`、`ask-user-form-answers.tsx`）**：结果为 `submitted: true` 或用户/Stop/超时取消时，卡片正文按 `args.fields` + `result.values` 逐项显示问答（选项带 ✓、checkbox Yes/No、文本原样、空为 “—”；取消为一行 “Cancelled”），实时与历史一致；`thread.tsx` 的 `AskFormSummaryGate` 在同一对话里有标题与字段名一致的已结束 `mcp__ui__AskUserForm` 卡时隐藏 A2UI 只读摘要（`ask-form-*` 且根节点含 `status`、无 `actions`；Kiro 卡名不同，摘要照旧）；出错、被拒、`unavailable`、认不出的结果照旧显示参数与原始 Result。测试 `ask-user-form-answers.test.tsx`、`ask-user-form-open.test.tsx`。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
