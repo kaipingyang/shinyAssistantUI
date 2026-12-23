@@ -79,7 +79,8 @@
                                           port = .claude_random_port(),
                                           timeout = 120,
                                           libpath = .libPaths(),
-                                          public_url = .claude_kiro_public_url) {
+                                          public_url = .claude_kiro_public_url,
+                                          r_bg = callr::r_bg) {
   if (!nzchar(copy_dir) || !file.exists(file.path(copy_dir, "app.R"))) {
     on_error("The claude-kiro installer is not included in this shinyAssistantUI build.")
     return(NULL)
@@ -90,12 +91,15 @@
     on_error(paste0("The installer needs these R packages: ", paste(missing, collapse = ", ")))
     return(NULL)
   }
-  proc <- callr::r_bg(
+  # The app finds lib/ and bin/ from CLAUDE_KIRO_SETUP_DIR first (no folder
+  # scan); the rest of the environment is callr's default.
+  proc <- r_bg(
     function(dir, port) {
       shiny::runApp(dir, port = port, host = "127.0.0.1", launch.browser = FALSE)
     },
     args = list(dir = copy_dir, port = as.integer(port)),
-    libpath = libpath, supervise = TRUE, stdout = NULL, stderr = NULL
+    libpath = libpath, supervise = TRUE, stdout = NULL, stderr = NULL,
+    env = c(callr::rcmd_safe_env(), CLAUDE_KIRO_SETUP_DIR = copy_dir)
   )
   deadline <- Sys.time() + timeout
   poll <- function() {

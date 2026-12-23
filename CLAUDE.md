@@ -263,6 +263,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   `open_sessions` 随之下降；gone/信标结束的会话再来心跳或 page_state 会回到 open（仍触发 `page_alive` 停止）。静默检查改为在“第一个”会话将超时时触发（仍只有一个待定计时器）。
   `session_ended(id=)` 给了未知 id 不再退回第一个会话。门禁 `verify_viewer_restore.R` 3b 场景经 `tests/verify/fixtures/hold_close_proxy.py`（吞掉 WebSocket 关闭的 TCP 代理）。
 - **claude-kiro 安装器启动慢（0.5.9.9012）**：`app.R` 的 `.resolve_setup_dir()` 原来先 `Sys.glob("~/*/*/*/setup-claude-kiro")`（大的网络 Home 上 30 s 以上）再查工作目录，安装器约 1 分钟才监听，插件 60 s 超时报 “did not start”。现在按 this.path / ofile / `--file=` / 工作目录链 → 编辑器路径 → Home 搜索的顺序，命中即返回（编辑器的 `rstudioapi::isAvailable` 也延后）；`.claude_kiro_launch_installer(timeout=)` 默认 120 s。纯 Rscript 启动 48 s → 10 s。测试 `test-claude-kiro-copy.R` 从副本 app.R 取出该函数、替换 `Sys.glob` 检查不搜 Home。
+- **安装器目录按固定规则（0.5.9.9013）**：`lib/`、`bin/` 总在 `app.R` 旁边。`.claude_kiro_launch_installer()` 经 `env = c(callr::rcmd_safe_env(), CLAUDE_KIRO_SETUP_DIR = copy_dir)` 传目录（`r_bg=` 测试接缝）；`.resolve_setup_dir()` 顺序：环境变量 → app.R 自己的目录（this.path / ofile / `--file=` / getwd 本身）→ 编辑器路径 → 兜底扫描（getwd 的上级、Home glob）。纯 Rscript 启动约 4–6 s。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
