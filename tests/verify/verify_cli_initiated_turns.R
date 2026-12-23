@@ -11,6 +11,10 @@
 # and reopening the thread; the turn's end replaces it; the CLI is never
 # interrupted; a sub-agent notification turn that asks an AskUserQuestion shows
 # the card without the notice and the answer reaches the CLI; 0 page exceptions.
+# 0.5.9.9009: the CLI-initiated turn shows as running with Stop (also after a
+# reload), the last message has no Refresh (regenerate) button meanwhile, a
+# message queued during it (Queue button) reaches the CLI only after the turn ends,
+# running ends at the turn's Result, and Stop interrupts the CLI.
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -23,8 +27,8 @@ shots <- Sys.getenv("AUI_SHOTS", "")
 if (nzchar(shots)) dir.create(shots, recursive = TRUE, showWarnings = FALSE)
 project <- normalizePath(".")
 root <- tempfile("cli-turns-"); dir.create(root, mode = "0700")
-sessions <- setNames(paste0(c("11111111", "22222222"), "-1111-4111-8111-111111111111"),
-                     c("Alpha", "Beta"))
+sessions <- setNames(paste0(c("11111111", "22222222", "33333333"), "-1111-4111-8111-111111111111"),
+                     c("Alpha", "Beta", "Gamma"))
 port <- httpuv::randomPort()
 stderr <- file.path(root, "app.err")
 app <- callr::r_bg(function(project, root, port, sessions) {
@@ -129,14 +133,28 @@ no_banner_for <- function(secs) {
   !seen
 }
 running <- "!!document.querySelector('.aui-composer-cancel:not([disabled])')"
+refresh <- "[...document.querySelectorAll('.aui-assistant-action-bar-root')].some(r=>r.textContent.includes('Refresh'))"
+not_for <- function(js, secs) {
+  t <- Sys.time() + secs
+  while (Sys.time() < t) { if (isTRUE(ev(js))) return(FALSE); Sys.sleep(0.25) }
+  TRUE
+}
+peer_at <- function(kind, title, command = NULL) {
+  hits <- Filter(function(e) identical(e$kind, kind) && identical(e$session, sessions[[title]]) &&
+                   (is.null(command) || identical(e$command, command)), peer())
+  if (length(hits)) hits[[1L]]$at else NA_real_
+}
 
 chk("page opens", open_page())
 chk("Alpha history opens", select("Alpha"))
 send("START_MONITOR")
 chk("the sent turn finishes", waitf(has("MONITOR_STARTED"), 30) &&
       waitf(sprintf("!(%s)", running), 15))
+chk("an idle last reply offers Refresh", waitf(refresh, 5))
 chk("the CLI starts a turn by itself", waitf_r(function() peer_has("cli_turn_started", "Alpha"), 15))
 chk("its tool call appears on the page", waitf(has("CLI_TURN_TOOL"), 10))
+chk("the CLI-initiated turn shows as running with Stop", waitf(running, 10))
+chk("no Refresh on the last message while it runs", not_for(refresh, 2))
 shot("01-cli-turn-tool")
 chk("no interrupted-turn notice while its tool runs", no_banner_for(4))
 chk("page reloads during the CLI-initiated turn", reload_and_wait())
@@ -144,9 +162,26 @@ chk("Alpha reopens", select("Alpha"))
 chk("the reopened history shows the tool call", waitf(has("CLI_TURN_TOOL"), 15))
 shot("02-reopened-during-cli-turn")
 chk("no interrupted-turn notice after reopening", no_banner_for(3))
+chk("after the reload it still shows as running with Stop", waitf(running, 10))
+chk("no Refresh on the last message after the reload", not_for(refresh, 1))
+# While a reply runs, Enter does not send; the composer's Queue button queues
+# the message (as during a turn the user sent).
+ev("document.querySelector('[contenteditable=true]').focus(); true"); Sys.sleep(0.2)
+b$Input$insertText(text = "QUEUED_MSG"); Sys.sleep(0.3)
+queued_clicked <- isTRUE(ev("(()=>{const q=document.querySelector('.aui-composer-queue-btn');if(!q)return false;q.click();return true})()"))
+Sys.sleep(2)
+chk("a message queued during the turn waits", queued_clicked &&
+      !isTRUE(ev(has("QUEUED_MSG"))) &&
+      !peer_has("cli_turn_completed", "Alpha") && is.na(peer_at("user", "Alpha", "QUEUED_MSG")))
 chk("the CLI-initiated turn's end is shown", waitf(has("CLI_TURN_DONE"), 30))
 chk("still no interrupted-turn notice at the end", no_banner_for(2))
 shot("03-cli-turn-done")
+chk("the queued message reaches the CLI after the turn ends", waitf_r(function() {
+  done_at <- peer_at("cli_turn_completed", "Alpha"); sent_at <- peer_at("user", "Alpha", "QUEUED_MSG")
+  !is.na(done_at) && !is.na(sent_at) && sent_at > done_at
+}, 15))
+chk("its reply is shown and running ends", waitf(has("QUEUED_REPLY"), 20) &&
+      waitf(sprintf("!(%s)", running), 15))
 chk("the CLI was never interrupted",
     !peer_has("interrupt", "Alpha") && peer_has("cli_turn_completed", "Alpha"))
 
@@ -158,6 +193,7 @@ chk("the sent turn finishes (sub-agent started)", waitf(has("SUBAGENT_STARTED"),
       waitf(sprintf("!(%s)", running), 15))
 chk("the notification starts a turn that asks", waitf_r(function() peer_has("question_asked", "Beta"), 15))
 chk("the question card appears", waitf("!!document.querySelector('[data-slot=\"ask-user-question\"] [data-ask-option=OptA]')", 15))
+chk("the question turn shows as running", waitf(running, 10))
 shot("04-question-pending")
 chk("no interrupted-turn notice while the question waits", no_banner_for(4))
 jclick <- function(sel) ev(sprintf("(()=>{const e=document.querySelector(%s);if(!e)return false;e.click();return true})()",
@@ -168,8 +204,23 @@ chk("the answer reaches the CLI", waitf_r(function() any(vapply(peer(), function
   identical(e$kind, "question_decided") && identical(e$session, sessions[["Beta"]]) && isTRUE(e$allowed), logical(1))), 15))
 chk("the question turn's end is shown", waitf(has("QUESTION_TURN_DONE"), 30))
 chk("no interrupted-turn notice after the question turn", no_banner_for(2))
+chk("running ends at the question turn's Result", waitf(sprintf("!(%s)", running), 15))
 shot("05-question-done")
 chk("the CLI was never interrupted (Beta)", !peer_has("interrupt", "Beta"))
+
+# 3) Stop during a CLI-initiated turn interrupts the CLI.
+chk("Gamma history opens", select("Gamma"))
+send("START_MONITOR")
+chk("the sent turn finishes (Gamma)", waitf(has("MONITOR_STARTED"), 30) &&
+      waitf(sprintf("!(%s)", running), 15))
+chk("the CLI starts a turn by itself (Gamma)", waitf_r(function() peer_has("cli_turn_started", "Gamma"), 15))
+chk("it shows as running with Stop (Gamma)", waitf(running, 10))
+jclick(".aui-composer-cancel")
+chk("Stop interrupts the CLI", waitf_r(function() peer_has("interrupt", "Gamma"), 10))
+chk("running ends after Stop", waitf(sprintf("!(%s)", running), 15) && not_for(running, 2))
+shot("06-cli-turn-stopped")
+chk("the stopped turn never finished", !peer_has("cli_turn_completed", "Gamma") &&
+      !isTRUE(ev(has("CLI_TURN_DONE"))))
 
 chk("0 page exceptions", length(errs) == 0L, paste(head(errs, 3), collapse = ","))
 if (length(fail)) {

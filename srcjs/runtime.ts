@@ -309,6 +309,13 @@ const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
 // in the same flush. Settle locally only if it is missing after this grace; a
 // cancelled run gets longer because the backend drains up to 10 s after Stop.
 const RUN_SETTLE_GRACE_MS = 3_000;
+// 0.5.9.9009: R marks the last message of a snapshot taken while a turn still
+// runs (`custom.stillRunning`).
+const lastMessageStillRunning = (messages: readonly unknown[]): boolean => {
+  const last = messages[messages.length - 1] as
+    { metadata?: { custom?: { stillRunning?: unknown } } } | undefined;
+  return last?.metadata?.custom?.stillRunning === true;
+};
 const RUN_SETTLE_CANCELLED_GRACE_MS = 15_000;
 // Initial history request timeout, and the extended wait once the server
 // reports a background index build (server cap: history_index_max_wait, 600 s).
@@ -1621,6 +1628,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   // run terminal (run-state) but its :done/:error never reaches this page.
   const runSettlersRef = useRef<Record<string, { runId: string; settle: (cancelled: boolean) => void }>>({});
   const runSettleTimersRef = useRef(new Map<string, number>());
+  // 0.5.9.9009: a turn the CLI started by itself, shown as a page run without a
+  // send. Keyed by thread: the page run id and the settled run id it displaced
+  // (snapshots of the thread name the last user run, which must stay settled).
+  const cliTurnRunsRef = useRef(new Map<string, { runId: string; previousSettled?: string }>());
+  const settleCliTurnRef = useRef<(threadId: string) => void>(() => {});
   const armRunSettleFallback = (threadId: string, runId: string, cancelled: boolean) => {
     const timers = runSettleTimersRef.current;
     const previous = timers.get(threadId);
@@ -1852,6 +1864,14 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
 
     if (activeRunsRef.current.has(threadId)) {
       const activeRunId = activeTaskRunIdsRef.current[threadId];
+      // 0.5.9.9009: the CLI's own turn has no streaming; its snapshots are the
+      // reply. Apply them, and end the turn at the first one not still running.
+      if (activeRunId && cliTurnRunsRef.current.get(threadId)?.runId === activeRunId) {
+        proactiveRevisionsRef.current.set(threadId, payload.revision);
+        commitProactiveReplacement(payload);
+        if (!lastMessageStillRunning(payload.messages)) settleCliTurnRef.current(threadId);
+        return;
+      }
       if (!payload.afterRunId || payload.afterRunId !== activeRunId) { noteSnapshot("run_active"); return; }
       proactiveAfterRunRef.current.set(threadId, payload);
       noteSnapshot("queued");
@@ -2348,11 +2368,31 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
         return { ...previous, [parsed.threadId]: parsed.entries };
       });
     });
+    // 0.5.9.9009: `source: "cli"` is a turn the CLI started by itself; R sends
+    // running FALSE when it ends (Result, failure, the CLI closing).
+    settleCliTurnRef.current = (tid: string) => {
+      const turn = cliTurnRunsRef.current.get(tid);
+      if (!turn) return;
+      const settler = runSettlersRef.current[tid];
+      if (activeTaskRunIdsRef.current[tid] !== turn.runId || !activeRunsRef.current.has(tid) ||
+          settler?.runId !== turn.runId) {
+        cliTurnRunsRef.current.delete(tid);
+        return;
+      }
+      settler.settle(cancelledRunIdsRef.current[tid] === turn.runId);
+    };
     bridge.current.onBackgroundRun((d) => {
       const tid = d.threadId;
-      if (!tid || !d.running || deletedThreadIdsRef.current.has(tid)) return;
+      if (!tid || deletedThreadIdsRef.current.has(tid)) return;
+      const cli = d.source === "cli";
+      if (!d.running) {
+        if (cli) settleCliTurnRef.current(tid);
+        return;
+      }
       if (activeRunsRef.current.has(tid)) return;
+      const previousSettled = settledRunIdsRef.current[tid];
       if (!startRun(tid, () => undefined)) return;
+      if (cli) cliTurnRunsRef.current.set(tid, { runId: activeTaskRunIdsRef.current[tid], previousSettled });
       if (usesRunStateProtocol) setThreadRunPhase(tid, "running", "streaming");
       diagnosticsMonitorRef.current?.record("run_state", { phase: "running" });
     });
@@ -3362,6 +3402,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             activeRunsRef.current.delete(threadId);
             if (cancelled) delete settledRunIdsRef.current[threadId];
             else settledRunIdsRef.current[threadId] = runId;
+            const cliTurn = cliTurnRunsRef.current.get(threadId);
+            if (cliTurn?.runId === runId) {
+              cliTurnRunsRef.current.delete(threadId);
+              if (cliTurn.previousSettled) settledRunIdsRef.current[threadId] = cliTurn.previousSettled;
+              else delete settledRunIdsRef.current[threadId];
+            }
             runErrorNoticesRef.current.delete(threadId);
             delete activeTaskRunIdsRef.current[threadId];
             clearLatestTaskActivity(threadId);
@@ -3440,6 +3486,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
               settledRunIdsRef.current[threadId] = runId;
               runErrorNoticesRef.current.set(threadId, { runId, message: errorNotice });
             }
+            if (cliTurnRunsRef.current.get(threadId)?.runId === runId) cliTurnRunsRef.current.delete(threadId);
             delete activeTaskRunIdsRef.current[threadId];
             clearLatestTaskActivity(threadId);
             setThreadRunning(threadId, false);
@@ -4139,6 +4186,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // Do NOT clear callbacks here — R will still send on_tool_result / on_done
     // during drain mode after interrupt. Let onDone clear them naturally.
     bridge.current.sendCancel(threadId, runId);
+    // 0.5.9.9009: the CLI's own turn has no backend run-state; settle it locally
+    // if its end signal never arrives after Stop.
+    if (runId && cliTurnRunsRef.current.get(threadId)?.runId === runId) {
+      armRunSettleFallback(threadId, runId, true);
+    }
   }, [currentThreadId]);
 
   // ── new thread creation ──────────────────────────────────────────────────

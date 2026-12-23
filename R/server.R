@@ -1270,6 +1270,13 @@ assistantUIServer <- function(id, handler,
           list(threadId = thread_id, entries = unname(as.list(entries %||% list())))
         )
       },
+      # 0.5.9.9009: a turn the CLI started by itself runs (TRUE) or ended (FALSE).
+      on_background_run = function(running = FALSE) {
+        session$sendCustomMessage(
+          paste0(input_id, ":background-run"),
+          list(threadId = thread_id, running = isTRUE(running), source = "cli")
+        )
+      },
       # #1 成本/用量:ResultMessage 的 total_cost_usd / tokens / turns / duration。
       # 0.5.8.9021: optional input / cache-read / cache-write split of `tokens`
       # (inputTokens, cacheReadTokens, cacheWriteTokens; omitted when unknown).
@@ -2195,6 +2202,7 @@ assistantUIServer <- function(id, handler,
       on_run_phase      = cbs$on_run_phase,
       on_diagnostics    = cbs$on_diagnostics,
       on_approval_queue = cbs$on_approval_queue,
+      on_background_run = cbs$on_background_run,
       on_state          = cbs$on_state,
       on_commands       = cbs$on_commands,
       on_suggestions    = cbs$on_suggestions,
@@ -2558,6 +2566,13 @@ assistantUIServer <- function(id, handler,
             isTRUE(tryCatch(handler_thread_running(msg$threadId), error = function(e) FALSE))) {
           session$sendCustomMessage(paste0(input_id, ":background-run"),
                                     list(threadId = msg$threadId, running = TRUE))
+        } else if (!is_older_history && is.function(handler_thread_background_turn) &&
+                   isTRUE(tryCatch(handler_thread_background_turn(msg$threadId),
+                                   error = function(e) FALSE))) {
+          # 0.5.9.9009: the CLI is working on a turn it started by itself; the
+          # handler sends its end (on_background_run) to this page.
+          session$sendCustomMessage(paste0(input_id, ":background-run"),
+                                    list(threadId = msg$threadId, running = TRUE, source = "cli"))
         }
         # History browsing is transcript-only. The saved session mapping remains
         # available, and the first explicit send lazily resumes through get_client().

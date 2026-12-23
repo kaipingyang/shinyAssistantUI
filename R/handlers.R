@@ -4795,7 +4795,8 @@ make_claude_handler <- function(options       = NULL,
     on_tool_result = "on_tool_result",
     wait_for_approval = "wait_for_approval",
     on_diagnostics = "on_diagnostics",
-    on_approval_queue = "on_approval_queue"
+    on_approval_queue = "on_approval_queue",
+    on_background_run = "on_background_run"
   )
 
   # Plan 203: a kept turn's callbacks after its page left. Streaming goes
@@ -4991,7 +4992,13 @@ make_claude_handler <- function(options       = NULL,
   cancel_kept_turn <- function(thread_id) {
     thread_id <- as.character(thread_id %||% "")[[1L]]
     kept <- kept_turns[[thread_id]]
-    if (is.null(kept)) return(FALSE)
+    if (is.null(kept)) {
+      # 0.5.9.9009: Stop on a turn the CLI started by itself interrupts the CLI
+      # (the same interrupt as the /interrupt action).
+      if (!thread_background_turn(thread_id)) return(FALSE)
+      record <- consumer_records[[thread_id]]
+      return(isTRUE(tryCatch(record$coordinator$interrupt_idle(), error = function(e) FALSE)))
+    }
     kept$cancel_requested <- TRUE
     cancel <- foreground_cancels[[thread_id]]
     if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
@@ -5012,6 +5019,19 @@ make_claude_handler <- function(options       = NULL,
     if (is.na(thread_id) || !nzchar(thread_id)) return(FALSE)
     record <- consumer_records[[thread_id]]
     is.environment(record) && isTRUE(record$idle_turn_open) && !isTRUE(record$closing)
+  }
+  # 0.5.9.9009: tell the page showing the thread that a CLI-initiated turn runs
+  # (TRUE at its first message) or ended (FALSE once its last snapshot is out,
+  # on failure, or when the CLI closes). Sent once per change.
+  signal_idle_run <- function(thread_id, record, running) {
+    running <- isTRUE(running)
+    if (!is.environment(record) || identical(isTRUE(record$idle_run_signaled), running)) {
+      return(invisible(FALSE))
+    }
+    record$idle_run_signaled <- running
+    callback <- persistent_routes[[thread_id]]$on_background_run
+    if (is.function(callback)) tryCatch(callback(running), error = function(error) NULL)
+    invisible(TRUE)
   }
 
   ui_owner_snapshot <- function(thread_id) {
@@ -5265,6 +5285,8 @@ make_claude_handler <- function(options       = NULL,
   retire_consumer <- function(thread_id, record, reason = NULL) {
     if (isTRUE(record$retired)) return(invisible(FALSE))
     record$retired <- TRUE
+    record$idle_turn_open <- FALSE
+    signal_idle_run(thread_id, record, FALSE)
     if (!isTRUE(record$closing)) note_cli_exit(thread_id, record)
     if (identical(clients[[thread_id]], record$client)) clients[[thread_id]] <<- NULL
     commands_discovered[[thread_id]] <<- NULL
@@ -5336,6 +5358,7 @@ make_claude_handler <- function(options       = NULL,
     # A turn the CLI started by itself (e.g. a Monitor or background task
     # notification) is open: from its first event until its Result or failure.
     record$idle_turn_open <- FALSE
+    record$idle_run_signaled <- FALSE
     record$idle_finalizer <- NULL
     record$reconciler <- reconciler
     record$coordinator <- NULL
@@ -5581,6 +5604,15 @@ make_claude_handler <- function(options       = NULL,
       list(cancel = expire, is_pending = is_pending)
     }
 
+    # 0.5.9.9009: the CLI turn ends for the page when its idle owner is released
+    # (after the final snapshot), so a send queued on the page goes after it.
+    idle_run_completion <- function(record, on_complete) {
+      force(on_complete)
+      function(...) {
+        signal_idle_run(thread_id, record, FALSE)
+        on_complete(...)
+      }
+    }
     record$coordinator <- .new_claude_consumer_coordinator(
       poll_messages = raw_poll,
       on_queue_change = function(waiting) {
@@ -5596,6 +5628,7 @@ make_claude_handler <- function(options       = NULL,
       on_idle_event = function(message) {
         if (.claude_idle_opener(message)) {
           record$idle_turn_open <- TRUE
+          signal_idle_run(thread_id, record, TRUE)
           if (!isTRUE(record$idle_must_advance)) {
             record$idle_preview_published <- FALSE
             record$idle_last_message_id <- NULL
@@ -5612,6 +5645,7 @@ make_claude_handler <- function(options       = NULL,
       },
       on_idle_result = function(message, on_complete) {
         record$idle_turn_open <- FALSE
+        on_complete <- idle_run_completion(record, on_complete)
         route_for(thread_id)$background_tasks$observe(message)
         if (isTRUE(message$is_error)) {
           error_text <- .claude_result_error_message(message)
@@ -5699,6 +5733,7 @@ make_claude_handler <- function(options       = NULL,
       },
       on_idle_failure = function(reason, on_complete, terminal_result = NULL, retired = FALSE) {
         record$idle_turn_open <- FALSE
+        on_complete <- idle_run_completion(record, on_complete)
         if (isTRUE(record$closing)) {
           on_complete()
           return(invisible(NULL))
@@ -5872,6 +5907,7 @@ make_claude_handler <- function(options       = NULL,
         if (!is.null(record)) {
           record$closing <- TRUE
           record$async_close <- isTRUE(async)
+          signal_idle_run(thread_id, record, FALSE)
           record$coordinator$retire(simpleError("Claude connection was closed."))
           record$coordinator$invalidate()
           record$reconciler$invalidate()
@@ -6383,7 +6419,7 @@ make_claude_handler <- function(options       = NULL,
     on_proactive_messages = NULL, on_proactive_task = NULL,
     on_proactive_rate_limit = NULL, on_proactive_status = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
-    on_diagnostics = NULL, on_approval_queue = NULL,
+    on_diagnostics = NULL, on_approval_queue = NULL, on_background_run = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
     continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
@@ -6445,7 +6481,8 @@ make_claude_handler <- function(options       = NULL,
       on_commands = on_commands, on_warming = on_warming,
       on_run_phase = on_run_phase,
       on_diagnostics = on_diagnostics,
-      on_approval_queue = on_approval_queue
+      on_approval_queue = on_approval_queue,
+      on_background_run = on_background_run
     )
     if (!attach_ui_owner(thread_id, ui_owner, ui_callbacks, run_id = run_id)) {
       original_on_error("This conversation is controlled by another browser session")
@@ -7790,7 +7827,7 @@ make_claude_handler <- function(options       = NULL,
     on_proactive_messages = NULL, on_proactive_task = NULL,
     on_proactive_rate_limit = NULL, on_proactive_status = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
-    on_diagnostics = NULL, on_approval_queue = NULL,
+    on_diagnostics = NULL, on_approval_queue = NULL, on_background_run = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
     continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
@@ -7808,6 +7845,7 @@ make_claude_handler <- function(options       = NULL,
       on_proactive_rate_limit = on_proactive_rate_limit, on_proactive_status = on_proactive_status,
       on_commands = on_commands, on_warming = on_warming, on_run_phase = on_run_phase,
       on_diagnostics = on_diagnostics, on_approval_queue = on_approval_queue,
+      on_background_run = on_background_run,
       ide_context = ide_context, project = project,
       run_id = run_id,       continuation_kind = continuation_kind, ui_owner = ui_owner,
       resume_interrupted = resume_interrupted,

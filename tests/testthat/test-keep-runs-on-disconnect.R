@@ -322,7 +322,7 @@ test_that("opening the history of a kept thread announces the background reply (
   })
 })
 
-test_that("history opened during a CLI-initiated turn is not marked interrupted", {
+test_that("history opened during a CLI-initiated turn is not marked interrupted and shows it running", {
   handler <- function(...) NULL
   attr(handler, "attach_ui_owner") <- function(...) TRUE
   attr(handler, "thread_running") <- function(thread_id) FALSE
@@ -348,7 +348,19 @@ test_that("history opened during a CLI-initiated turn is not marked interrupted"
                                           threadId = thread_id, requestId = request_id))
       session$flushReact(); later::run_now(0.02)
       types <- vapply(sent, `[[`, "", "type")
-      expect_false("chat_input:background-run" %in% types)
+      run_frames <- which(types == "chat_input:background-run")
+      if (identical(thread_id, "cli-t")) {
+        # 0.5.9.9009: the page shows the CLI's own turn as running (with Stop),
+        # after the history it reads.
+        expect_length(run_frames, 1L)
+        expect_lt(which(types == "chat_input:load-thread")[1L], run_frames[[1L]])
+        frame <- sent[[run_frames[[1L]]]]$message
+        expect_identical(frame$threadId, "cli-t")
+        expect_true(isTRUE(frame$running))
+        expect_identical(frame$source, "cli")
+      } else {
+        expect_length(run_frames, 0L)
+      }
       msgs <- sent[[which(types == "chat_input:load-thread")[1L]]]$message$messages
       msgs[[length(msgs)]]$metadata$custom
     }
@@ -358,5 +370,50 @@ test_that("history opened during a CLI-initiated turn is not marked interrupted"
     custom <- load_thread("other-t", "r2")
     expect_null(custom$stillRunning)
     expect_identical(custom$endedAt, "2026-12-16T18:16:10Z")
+  })
+})
+
+
+test_that("the handler's CLI-turn signal reaches the page as background-run", {
+  captured <- NULL
+  handler <- function(message, thread_id, on_background_run = NULL, on_done, ...) {
+    captured <<- on_background_run
+    on_done()
+    invisible(NULL)
+  }
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = handler)
+  }, {
+    sent <- list()
+    session$sendCustomMessage <- function(type, message) {
+      sent[[length(sent) + 1L]] <<- list(type = type, message = message)
+    }
+    session$flushReact()
+    session$setInputs(chat_input = list(text = "hi", threadId = "t1", runId = "run-1", ts = 1))
+    session$flushReact(); later::run_now(0.05)
+    expect_true(is.function(captured))
+    sent <- list()
+    captured(TRUE); captured(FALSE)
+    frames <- Filter(function(x) identical(x$type, "chat_input:background-run"), sent)
+    expect_length(frames, 2L)
+    expect_identical(frames[[1L]]$message, list(threadId = "t1", running = TRUE, source = "cli"))
+    expect_identical(frames[[2L]]$message, list(threadId = "t1", running = FALSE, source = "cli"))
+  })
+})
+
+test_that("Stop with no foreground run reaches the handler for a CLI turn", {
+  stopped <- character(0)
+  handler <- function(...) NULL
+  attr(handler, "cancel_kept_turn") <- function(thread_id) {
+    stopped <<- c(stopped, thread_id)
+    TRUE
+  }
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = handler)
+  }, {
+    session$flushReact()
+    session$setInputs(chat_input_cancel = list(threadId = "cli-t", runId = "run-page-1", ts = 1))
+    session$flushReact()
+    expect_identical(stopped, "cli-t")
   })
 })

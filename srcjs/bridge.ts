@@ -291,7 +291,7 @@ export interface ShinyBridge {
   onWarming: (handler: (data: { threadId?: string; active?: boolean; resuming?: boolean }) => void) => void;
   onRunState: (handler: (data: RunStatePayload) => void) => void;
   /** Plan 207: a reply kept running in the background for this thread (its page left). */
-  onBackgroundRun: (handler: (data: { threadId?: string; running?: boolean }) => void) => void;
+  onBackgroundRun: (handler: (data: { threadId?: string; running?: boolean; source?: string }) => void) => void;
   /** 0.5.9.9008: permission requests waiting behind the shown approval card. */
   onApprovalQueue: (handler: (data: unknown) => void) => void;
   onServerCommands: (handler: (data: { threadId?: string; commands?: unknown[]; outputStyles?: unknown[] }) => void) => void;
