@@ -1,5 +1,6 @@
 import type { DesktopNotifier } from "./desktop-notify";
 import type { ApprovalQueueEntry } from "./approval-dock";
+import type { MessageQueueStore } from "./message-queue";
 import type { AddinVersionInfo } from "./addin-version-addon";
 import { createContext, useContext } from "react";
 import type { TaskOutputClient } from "./task-output";
@@ -91,6 +92,11 @@ export interface ShinyConfigCtx {
   /** Create a blank thread atomically bound to one Workspace project. */
   newThreadInProject?: (project: string) => void;
   onEnqueue: (text: string) => void;
+  /** 0.5.9.9011: per-thread queue shown above the composer (QueuedMessages). */
+  messageQueue?: MessageQueueStore;
+  removeQueuedMessage?: (id: string) => void;
+  editQueuedMessage?: (id: string) => void;
+  clearQueuedMessages?: () => void;
   onRename: (threadId: string, title: string) => void;
   onInvokeAction: (item: ShinyActionItem) => void;
   onOpenFile?: (path: string, line?: number) => void | Promise<boolean>;

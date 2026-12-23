@@ -1,3 +1,21 @@
+# shinyAssistantUI 0.5.9.9011
+
+* Queued messages are now listed above the composer, below the approval dock
+  (the request to answer now, then what is sent next, then the input box).
+  Each row shows the first two lines of the message (full text on hover), with
+  a pencil to edit and a cross to remove it; "Cancel all" appears from two
+  items. Edit takes the message out of the queue and puts its text back in the
+  composer (after a new line when the composer already has text). A recovery
+  continuation sent by the backend shows as "Continue…" and can only be
+  removed. Only the current conversation's queue is shown; every conversation
+  keeps its own. The queue is a small external store (`srcjs/message-queue.ts`)
+  that the list reads with `useSyncExternalStore`, so typing does not touch it
+  and queue changes re-render only the list; no timers or polling.
+* Submissions waiting for the service ("N submissions waiting" / "Cancel
+  waiting") are not in this list: they are already shown as user messages in
+  the conversation and reserved with the backend. Queued messages of a thread
+  are still sent only after that thread's waiting submissions.
+
 # shinyAssistantUI 0.5.9.9010
 
 * Viewer restore: the addin page now also reports that it is going away with a
