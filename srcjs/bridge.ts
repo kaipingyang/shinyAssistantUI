@@ -292,6 +292,8 @@ export interface ShinyBridge {
   onRunState: (handler: (data: RunStatePayload) => void) => void;
   /** Plan 207: a reply kept running in the background for this thread (its page left). */
   onBackgroundRun: (handler: (data: { threadId?: string; running?: boolean }) => void) => void;
+  /** 0.5.9.9008: permission requests waiting behind the shown approval card. */
+  onApprovalQueue: (handler: (data: unknown) => void) => void;
   onServerCommands: (handler: (data: { threadId?: string; commands?: unknown[]; outputStyles?: unknown[] }) => void) => void;
   onSuggestions: (handler: (data: { threadId?: string; suggestions?: unknown[] }) => void) => void;
   onCommands: (handler: (data: { commands?: unknown[] }) => void) => void;
@@ -798,6 +800,9 @@ export function createShinyBridge(inputId: string): ShinyBridge {
     },
     onBackgroundRun(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:background-run`, (data) => handler(data as never));
+    },
+    onApprovalQueue(handler) {
+      Shiny.addCustomMessageHandler(`${inputId}:approval-queue`, (data) => handler(data));
     },
     onRateLimit(handler) {
       Shiny.addCustomMessageHandler(`${inputId}:rate-limit`, (data) => handler(data as never));

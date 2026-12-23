@@ -336,6 +336,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     checklist: rt.checklist,
     dismissChecklist: rt.dismissChecklist,
     rateLimit: rt.rateLimit,
+    approvalQueue: rt.approvalQueue,
     statusText: rt.statusText,
     serviceState: rt.serviceState,
     claudeKiro: rt.claudeKiro,

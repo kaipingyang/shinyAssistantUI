@@ -121,6 +121,7 @@ import { createFileOpenClient } from "./file-open";
 import { initialRestoreTarget, type PageView } from "./viewer-restore";
 import { ComposerDrafts, DRAFT_ATTACHMENT_MAX_BYTES, type DraftAttachment } from "./composer-drafts";
 import { useNetworkWatch, type RecordFn } from "./network-watch";
+import { parseApprovalQueue, type ApprovalQueueEntry } from "./approval-dock";
 import {
   AppMessageRepository,
   BROWSER_MESSAGE_WINDOW,
@@ -141,6 +142,8 @@ import {
   type HistoryCursor,
   type PageWindow,
 } from "./message-window-pages";
+
+const EMPTY_APPROVAL_QUEUE: ApprovalQueueEntry[] = [];
 
 // 0.5.9.9001: marks a messages-map update that moves the history window itself
 // (older/newer page, history replace, jump to latest). Other updates that add
@@ -1382,6 +1385,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const [rateLimitMap, setRateLimitMap] = useState<Record<string, RateLimitState | null>>({});
   const [statusTextMap, setStatusTextMap] = useState<Record<string, string | null>>({});
   const rateLimit = rateLimitMap[currentThreadId] ?? null;
+  // 0.5.9.9008: permission requests R reports waiting behind the shown approval card.
+  const [approvalQueueMap, setApprovalQueueMap] = useState<Record<string, ApprovalQueueEntry[]>>({});
+  const approvalQueue = approvalQueueMap[currentThreadId] ?? EMPTY_APPROVAL_QUEUE;
+  // Agent tool call ids whose background task ended, by thread: their answered
+  // background approval cards may leave on the next snapshot (bounded set).
+  const endedAgentCallsRef = useRef(new Map<string, Set<string>>());
   const statusText = statusTextMap[currentThreadId] ?? null;
   const [warmingThreads, setWarmingThreads] = useState<Set<string>>(new Set());      // 每线程冷启动中
   const [warmingResumingThreads, setWarmingResumingThreads] = useState<Set<string>>(new Set()); // 冷启动中且为"恢复历史"（非全新）
@@ -1751,10 +1760,16 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // A same-batch terminal ACK can clear the registry before React runs this updater.
     const pendingActionAckIds = snapshotPendingActionAckIds(threadId);
     const buildReplacement = (previousThread: ThreadMessageLike[]) => {
+      // 0.5.9.9008: unchanged messages keep their objects (rows do not re-render),
+      // and answered background approval cards stay until their agent ends.
       const incoming = mergePendingUiMessages(
-        normalizeProactiveMessages(payload.messages, payload.revision),
+        reuseUnchangedMessages(
+          normalizeProactiveMessages(payload.messages, payload.revision),
+          previousThread,
+        ),
         previousThread,
         pendingActionAckIds,
+        { endedAgentCalls: endedAgentCallsRef.current.get(threadId) },
       );
       const incomingIds = new Set(
         incoming.map((message) => message.id)
@@ -2190,6 +2205,12 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // ── #2 子agent/Task 进度 ──────────────────────────────────────────────────
     bridge.current.onTask((d) => {
       const tid = d.threadId ?? currentThreadIdRef.current;
+      if (isTaskTerminalStatus(d.status) && typeof d.toolUseId === "string" && d.toolUseId) {
+        let ended = endedAgentCallsRef.current.get(tid);
+        if (!ended) endedAgentCallsRef.current.set(tid, ended = new Set());
+        ended.add(d.toolUseId);
+        if (ended.size > 256) ended.delete(ended.values().next().value as string);
+      }
       if (isTaskTerminalStatus(d.status)) {
         for (const [requestId, target] of actionAckRefs.current) {
           if (target.threadId !== tid || target.actionId !== `stoptask:${d.taskId}`) continue;
@@ -2313,6 +2334,20 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // left. Show it as running (Stop works through the usual cancel) and take its
     // live events: a run without a send. Its end (":done" by thread) settles it,
     // and the finished history replaces what streamed in.
+    bridge.current.onApprovalQueue((data) => {
+      const parsed = parseApprovalQueue(data);
+      if (!parsed || deletedThreadIdsRef.current.has(parsed.threadId)) return;
+      setApprovalQueueMap((previous) => {
+        const before = previous[parsed.threadId];
+        if (!parsed.entries.length) {
+          if (!before) return previous;
+          const next = { ...previous };
+          delete next[parsed.threadId];
+          return next;
+        }
+        return { ...previous, [parsed.threadId]: parsed.entries };
+      });
+    });
     bridge.current.onBackgroundRun((d) => {
       const tid = d.threadId;
       if (!tid || !d.running || deletedThreadIdsRef.current.has(tid)) return;
@@ -2869,6 +2904,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
             reuseUnchangedMessages(incomingForWindow, base),
             base,
             pendingActionAckIds,
+            { endedAgentCalls: endedAgentCallsRef.current.get(threadId) },
           ), dataCursor, historyPage.hasMore);
         }
         const updated = result.messages;
@@ -4361,6 +4397,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     setUsageHistoryMap((previous) => omitThread(previous));
     setAgentStateMap((previous) => omitThread(previous));
     setRateLimitMap((previous) => omitThread(previous));
+    setApprovalQueueMap((previous) => omitThread(previous));
+    endedAgentCallsRef.current.delete(threadId);
     setStatusTextMap((previous) => omitThread(previous));
     setServerCommandsByThread((previous) => omitThread(previous));
     setDismissedChecklistRevisions((previous) => omitThread(previous));
@@ -5059,6 +5097,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     checklist,
     dismissChecklist,
     rateLimit,                                                           // #3
+    approvalQueue,                                                       // 0.5.9.9008
     statusText,                                                          // #4
     serverCommands: serverCommandsByThread[currentThreadId] ?? [],       // #5
     commands,                                                            // 本地 skills(可 :commands 热更新)

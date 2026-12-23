@@ -2077,6 +2077,48 @@ make_ellmer_session_loader <- function(store) {
   if (visible) paste0("h-", id) else NULL
 }
 
+# 0.5.9.9008: which agent a permission request comes from, for the approval
+# dock and the card's place under its Agent call. `agent_id` is the background
+# task id; its Agent tool call id is the card's parent. Unknown fields are left out.
+.claude_approval_agent_annotations <- function(message, tracker = NULL) {
+  scalar <- function(value) {
+    if (is.null(value) || !length(value) || is.list(value)) return(NULL)
+    value <- value[[1L]]
+    if (is.na(value) || !nzchar(as.character(value))) NULL else as.character(value)
+  }
+  agent_id <- scalar(message$agent_id)
+  if (is.null(agent_id)) return(list())
+  info <- if (is.list(tracker) && is.function(tracker$agent_info)) {
+    tryCatch(tracker$agent_info(agent_id), error = function(error) NULL)
+  }
+  Filter(Negate(is.null), list(
+    agentId = agent_id,
+    parentToolCallId = scalar(info$tool_use_id),
+    agentLabel = scalar(info$label)
+  ))
+}
+
+# 0.5.9.9008: the page's approval dock counts the permission requests that wait
+# behind the one shown. Only names and ids: never the tool input.
+.claude_approval_queue_entries <- function(messages, tracker = NULL) {
+  lapply(messages, function(message) {
+    agent <- .claude_approval_agent_annotations(message, tracker)
+    Filter(Negate(is.null), list(
+      requestId = as.character(message$request_id %||% "")[[1L]],
+      toolCallId = .claude_scalar_chr(message$tool_use_id),
+      toolName = .claude_scalar_chr(message$tool_name) %||% .claude_scalar_chr(message$display_name),
+      agentId = agent$agentId,
+      agentLabel = agent$agentLabel
+    ))
+  })
+}
+
+.claude_scalar_chr <- function(value) {
+  if (is.null(value) || !length(value) || is.list(value)) return(NULL)
+  value <- value[[1L]]
+  if (is.na(value) || !nzchar(as.character(value))) NULL else as.character(value)
+}
+
 .new_claude_background_task_ownership <- function() {
   tasks <- new.env(parent = emptyenv())
   calls <- new.env(parent = emptyenv())
@@ -2197,15 +2239,30 @@ make_ellmer_session_loader <- function(store) {
       if (exists(task_id, finished_tasks, inherits = FALSE)) return(invisible(FALSE))
       previous <- get0(task_id, tasks, inherits = FALSE)
       tool_id <- scalar(message$tool_use_id) %||% previous$tool_use_id
+      data <- if (is.list(message$data)) message$data else list()
       assign(task_id, list(
         task_id = task_id,
         tool_use_id = tool_id,
         authorized = isTRUE(previous$authorized) || isTRUE(foreground) ||
-          known_call(tool_id, include_closed = TRUE)
+          known_call(tool_id, include_closed = TRUE),
+        # 0.5.9.9008: the approval dock names the agent that asks.
+        description = scalar(message$description) %||% previous$description,
+        subagent_type = scalar(message$subagent_type %||% data$subagent_type) %||%
+          previous$subagent_type
       ), envir = tasks)
       return(invisible(TRUE))
     }
     invisible(FALSE)
+  }
+  # 0.5.9.9008: the running agent behind a permission request (agent_id = task
+  # id): its Agent tool call id and label. NULL when unknown or already ended.
+  agent_info <- function(agent_id) {
+    agent_id <- scalar(agent_id)
+    if (is.null(agent_id)) return(NULL)
+    record <- get0(agent_id, tasks, inherits = FALSE)
+    if (!is.list(record)) return(NULL)
+    list(tool_use_id = record$tool_use_id,
+         label = record$description %||% record$subagent_type)
   }
   owns <- function(message) {
     if (!inherits(message, "PermissionRequestMessage")) return(FALSE)
@@ -2227,6 +2284,7 @@ make_ellmer_session_loader <- function(store) {
   list(
     observe = observe,
     owns = owns,
+    agent_info = agent_info,
     active_ids = function() ls(tasks, all.names = TRUE),
     clear = function() {
       ids <- ls(tasks, all.names = TRUE)
@@ -2392,10 +2450,29 @@ make_ellmer_session_loader <- function(store) {
     is_alive = NULL,
     retire = NULL,
     on_idle_wait = NULL,
-    on_idle_released = NULL) {
+    on_idle_released = NULL,
+    on_queue_change = NULL) {
   owner <- NULL
   waiters <- list()
   buffered <- list()
+  # 0.5.9.9008: request ids of the permission requests waiting in `buffered`
+  # (read from the CLI but not shown yet), last value reported.
+  queue_signature <- ""
+  notify_queue <- function() {
+    if (!is.function(on_queue_change)) return(invisible(FALSE))
+    waiting <- if (length(buffered)) {
+      Filter(function(message) inherits(message, "PermissionRequestMessage"), buffered)
+    } else list()
+    signature <- paste(vapply(waiting, function(message) {
+      as.character(message$request_id %||% "")[[1L]]
+    }, character(1)), collapse = "\034")
+    if (identical(signature, queue_signature)) return(invisible(FALSE))
+    queue_signature <<- signature
+    tryCatch(on_queue_change(waiting), error = function(error) {
+      message("[CLAUDE] approval queue update failed: ", conditionMessage(error))
+    })
+    invisible(TRUE)
+  }
   generation <- 0L
   idle_enabled <- FALSE
   idle_opened_at <- NULL
@@ -2529,6 +2606,7 @@ make_ellmer_session_loader <- function(store) {
     cancel_permission(reason, terminal = TRUE)
     cancel_scheduled_idle()
     buffered <<- list()
+    notify_queue()
     if (is.function(retire)) {
       tryCatch(retire(reason), error = function(error) {
         message("[CLAUDE] connection retirement failed: ", conditionMessage(error))
@@ -2583,6 +2661,7 @@ make_ellmer_session_loader <- function(store) {
       }
     }
     buffered <<- pending[keep]
+    notify_queue()
     if (!terminal && !alive()) {
       stop("Claude connection closed while waiting for approval.", call. = FALSE)
     }
@@ -2635,6 +2714,7 @@ make_ellmer_session_loader <- function(store) {
   }
   poll_idle <- function(token) {
     if (!identical(token, generation) || !idle_enabled || retired) return(invisible(NULL))
+    on.exit(notify_queue(), add = TRUE)
     if (!is.null(owner) && !identical(owner, "idle")) {
       return(invisible(NULL))
     }
@@ -2878,6 +2958,8 @@ make_ellmer_session_loader <- function(store) {
       if (length(buffered)) {
         message <- buffered[[1L]]
         buffered <<- buffered[-1L]
+        # Only a shown request changes the queue (cheap on the streaming path).
+        if (inherits(message, "PermissionRequestMessage")) notify_queue()
         return(message)
       }
       foreground_polls <<- foreground_polls + 1L
@@ -2885,6 +2967,7 @@ make_ellmer_session_loader <- function(store) {
       observe_batch(batch)
       if (!length(batch)) return(NULL)
       if (length(batch) > 1L) buffered <<- batch[-1L]
+      if (inherits(batch[[1L]], "PermissionRequestMessage")) notify_queue()
       batch[[1L]]
     },
     poll_control = poll_control,
@@ -2922,6 +3005,7 @@ make_ellmer_session_loader <- function(store) {
         notify_waiter_error(waiter, simpleError("Claude consumer was invalidated."))
       }
       buffered <<- list()
+      notify_queue()
       invisible(NULL)
     },
     is_busy = function() !is.null(owner),
@@ -4323,6 +4407,28 @@ make_claude_handler <- function(options       = NULL,
   # Approval cards the foreground published, by thread and tool id, so a new
   # page can show a pending approval again after the original page is gone.
   approval_cards <- list()
+  # 0.5.9.9008: permission requests the CLI already sent that wait behind the
+  # one shown, by thread (lightweight entries; see .claude_approval_queue_entries).
+  approval_queues <- list()
+  publish_approval_queue <- function(thread_id, entries) {
+    thread_id <- as.character(thread_id %||% "")[[1L]]
+    if (!nzchar(thread_id)) return(invisible(FALSE))
+    if (!length(entries) && is.null(approval_queues[[thread_id]])) return(invisible(FALSE))
+    approval_queues[[thread_id]] <<- if (length(entries)) entries else NULL
+    route <- persistent_routes[[thread_id]]
+    if (is.function(route$on_approval_queue)) {
+      tryCatch(route$on_approval_queue(entries), error = function(error) NULL)
+    }
+    invisible(TRUE)
+  }
+  replay_approval_queue <- function(thread_id) {
+    entries <- approval_queues[[thread_id]]
+    route <- persistent_routes[[thread_id]]
+    if (length(entries) && is.function(route$on_approval_queue)) {
+      tryCatch(route$on_approval_queue(entries), error = function(error) NULL)
+    }
+    invisible(NULL)
+  }
   compact_in_progress <- list()
   reset_clients_pending <- FALSE
   consumer_records <- list()
@@ -4688,7 +4794,8 @@ make_claude_handler <- function(options       = NULL,
     on_tool_call = "on_tool_call",
     on_tool_result = "on_tool_result",
     wait_for_approval = "wait_for_approval",
-    on_diagnostics = "on_diagnostics"
+    on_diagnostics = "on_diagnostics",
+    on_approval_queue = "on_approval_queue"
   )
 
   # Plan 203: a kept turn's callbacks after its page left. Streaming goes
@@ -4742,7 +4849,8 @@ make_claude_handler <- function(options       = NULL,
   kept_forward_names <- c(
     "on_chunk", "on_thinking", "on_tool_call_start", "on_tool_call_delta",
     "on_tool_call", "on_tool_result", "on_task", "on_status", "on_usage",
-    "on_rate_limit", "on_run_phase", "on_auto_continue", "on_done", "on_error"
+    "on_rate_limit", "on_run_phase", "on_auto_continue", "on_done", "on_error",
+    "on_approval_queue"
   )
   kept_dispatch <- function(thread_id, callback_name, args) {
     kept <- kept_turns[[thread_id]]
@@ -4840,6 +4948,8 @@ make_claude_handler <- function(options       = NULL,
     # a full transcript payload captured for an older browser owner.
     route$pending_messages <- NULL
     if (!is.null(kept_turns[[thread_id]])) kept_deliver(thread_id)
+    # 0.5.9.9008: a page that (re)opens the thread gets the waiting approvals.
+    replay_approval_queue(thread_id)
     TRUE
   }
 
@@ -5365,13 +5475,16 @@ make_claude_handler <- function(options       = NULL,
           tool_call_id = tool_id,
           tool_name = message$tool_name,
           args = tool_input,
-          annotations = list(
+          annotations = c(list(
             requiresApproval = TRUE,
             suggestions = message$suggestions %||% list(),
             title = message$title,
             displayName = message$display_name,
-            description = message$description
-          )
+            description = message$description,
+            # 0.5.9.9008: kept by the page across history snapshots (the
+            # sub-agent's call lives in a sidechain transcript they never include).
+            backgroundApproval = TRUE
+          ), .claude_approval_agent_annotations(message, permission_route$background_tasks))
         )
         TRUE
       }, error = function(error) {
@@ -5470,6 +5583,14 @@ make_claude_handler <- function(options       = NULL,
 
     record$coordinator <- .new_claude_consumer_coordinator(
       poll_messages = raw_poll,
+      on_queue_change = function(waiting) {
+        if (length(waiting) && !identical(consumer_records[[thread_id]], record)) {
+          return(invisible(NULL))
+        }
+        publish_approval_queue(thread_id, .claude_approval_queue_entries(
+          waiting, route_for(thread_id)$background_tasks
+        ))
+      },
       schedule = function(callback, delay) later::later(callback, delay = delay),
       now = Sys.time,
       on_idle_event = function(message) {
@@ -6244,6 +6365,7 @@ make_claude_handler <- function(options       = NULL,
     active_turn_owners <<- list()
     kept_turns <<- list()
     approval_cards <<- list()
+    approval_queues <<- list()
     foreground_cancels <<- list()
     invisible(NULL)
   }
@@ -6261,7 +6383,7 @@ make_claude_handler <- function(options       = NULL,
     on_proactive_messages = NULL, on_proactive_task = NULL,
     on_proactive_rate_limit = NULL, on_proactive_status = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
-    on_diagnostics = NULL,
+    on_diagnostics = NULL, on_approval_queue = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
     continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
@@ -6322,7 +6444,8 @@ make_claude_handler <- function(options       = NULL,
       on_proactive_status = on_proactive_status,
       on_commands = on_commands, on_warming = on_warming,
       on_run_phase = on_run_phase,
-      on_diagnostics = on_diagnostics
+      on_diagnostics = on_diagnostics,
+      on_approval_queue = on_approval_queue
     )
     if (!attach_ui_owner(thread_id, ui_owner, ui_callbacks, run_id = run_id)) {
       original_on_error("This conversation is controlled by another browser session")
@@ -7132,6 +7255,10 @@ make_claude_handler <- function(options       = NULL,
           displayName = msg$display_name,
           description = msg$description
         )
+        approval_annotations <- c(
+          approval_annotations,
+          .claude_approval_agent_annotations(msg, route$background_tasks)
+        )
         tuid_key <- as.character(tuid %||% "")
         prior_edit <- NULL
         if (nzchar(tuid_key)) prior_edit <- pending_edit_calls[[tuid_key]]
@@ -7663,7 +7790,7 @@ make_claude_handler <- function(options       = NULL,
     on_proactive_messages = NULL, on_proactive_task = NULL,
     on_proactive_rate_limit = NULL, on_proactive_status = NULL,
     on_commands = NULL, on_warming = NULL, on_run_phase = NULL,
-    on_diagnostics = NULL,
+    on_diagnostics = NULL, on_approval_queue = NULL,
     ide_context = NULL, project = NULL, run_id = NULL,
     continuation_kind = NULL, resume_interrupted = FALSE,
     ui_owner = NULL, register_cancel = NULL
@@ -7680,7 +7807,8 @@ make_claude_handler <- function(options       = NULL,
       on_proactive_messages = on_proactive_messages, on_proactive_task = on_proactive_task,
       on_proactive_rate_limit = on_proactive_rate_limit, on_proactive_status = on_proactive_status,
       on_commands = on_commands, on_warming = on_warming, on_run_phase = on_run_phase,
-      on_diagnostics = on_diagnostics, ide_context = ide_context, project = project,
+      on_diagnostics = on_diagnostics, on_approval_queue = on_approval_queue,
+      ide_context = ide_context, project = project,
       run_id = run_id,       continuation_kind = continuation_kind, ui_owner = ui_owner,
       resume_interrupted = resume_interrupted,
       register_cancel = register_cancel

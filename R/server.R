@@ -1262,6 +1262,14 @@ assistantUIServer <- function(id, handler,
           list(status = status, text = text, threadId = thread_id)
         )
       },
+      # 0.5.9.9008: permission requests waiting behind the shown approval card
+      # (lightweight entries: requestId, toolCallId, toolName, agentId, agentLabel).
+      on_approval_queue = function(entries = list()) {
+        session$sendCustomMessage(
+          paste0(input_id, ":approval-queue"),
+          list(threadId = thread_id, entries = unname(as.list(entries %||% list())))
+        )
+      },
       # #1 成本/用量:ResultMessage 的 total_cost_usd / tokens / turns / duration。
       # 0.5.8.9021: optional input / cache-read / cache-write split of `tokens`
       # (inputTokens, cacheReadTokens, cacheWriteTokens; omitted when unknown).
@@ -2186,6 +2194,7 @@ assistantUIServer <- function(id, handler,
       on_warming        = cbs$on_warming,
       on_run_phase      = cbs$on_run_phase,
       on_diagnostics    = cbs$on_diagnostics,
+      on_approval_queue = cbs$on_approval_queue,
       on_state          = cbs$on_state,
       on_commands       = cbs$on_commands,
       on_suggestions    = cbs$on_suggestions,

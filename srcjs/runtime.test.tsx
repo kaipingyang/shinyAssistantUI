@@ -117,6 +117,45 @@ describe("long-task error recovery", () => {
     expect(result.current.runtime.threads.getState().threadIds).not.toContain(threadId);
   });
 
+  it("keeps answered background approvals in place across snapshots and tracks the queue (0.5.9.9008)", async () => {
+    const { result } = setup({ persistence: "server" });
+    const threadId = "bg-dock";
+    await fireR("sessions", { sessions: [{ id: threadId, title: "Background dock" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const requests = inputs.filter((item) => item.value?.type === "load_session");
+    const history = [
+      { id: "h1", role: "assistant", content: [{ type: "text", text: "Launched agents" }] },
+    ];
+    await fireR("load-thread", {
+      threadId, requestId: requests[requests.length - 1].value.requestId, messages: history,
+    });
+    await fireR("tool-call", {
+      threadId, toolCallId: "bg-1", toolName: "Bash", args: {}, argsText: "{}",
+      annotations: { requiresApproval: true, backgroundApproval: true, inputId: "test",
+        agentId: "agent-1", parentToolCallId: "agent-call-1", agentLabel: "Review" },
+    });
+    await fireR("approval-queue", { threadId, entries: [{ requestId: "r2", toolCallId: "bg-2", toolName: "Bash" }] });
+    expect(result.current.approvalQueue).toEqual([
+      { requestId: "r2", toolCallId: "bg-2", toolName: "Bash", agentId: undefined, agentLabel: undefined },
+    ]);
+    await act(async () => result.current.sendToolApproval("bg-1", true));
+    // A snapshot without the sidechain call keeps the answered card where it was.
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 1, afterRunId: null,
+      messages: [...history, { id: "h2", role: "assistant", content: [{ type: "text", text: "Tick" }] }],
+    });
+    expect(messages(result).map((message) => message.id)).toEqual(["h1", "tool-bg-1", "h2"]);
+    expect(JSON.stringify(messages(result))).toContain('"approvalResult":"approved"');
+    // The agent ended: its answered card leaves with the next snapshot.
+    await fireR("task", { threadId, taskId: "agent-1", kind: "notification", status: "completed", toolUseId: "agent-call-1" });
+    await fireR("proactive-messages", {
+      version: 1, operation: "replace", threadId, revision: 2, afterRunId: null, messages: history,
+    });
+    expect(messages(result).map((message) => message.id)).toEqual(["h1"]);
+    await fireR("approval-queue", { threadId, entries: [] });
+    expect(result.current.approvalQueue).toEqual([]);
+  });
+
   it("applies matching authoritative history after an error and retains the error notice", async () => {
     const { result } = setup({ persistence: "server" });
     await act(async () => {

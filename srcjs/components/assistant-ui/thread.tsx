@@ -30,6 +30,8 @@ import { VirtualizedMessages, scrollViewportInstant, useMessageFooterOverlay, us
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { renderToolPart } from "@/tool-ui/registry";
+import { ApprovalDock } from "./approval-dock";
+import { ApprovalDockRoleContext } from "@/approval-dock-context";
 import { toolRunKeys } from "@/tool-ui/tool-header";
 import { ToolRun, ToolRunHeader } from "./tool-run";
 import { messageRunKey, setRunOpen, useRunOpen, type RunInfo } from "@/tool-ui/tool-runs";
@@ -233,14 +235,18 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS }) => {
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ThreadRoot isEmpty={isEmpty} />
+      {/* 0.5.9.9008: waiting approvals are answered in the dock above the composer. */}
+      <ApprovalDockRoleContext.Provider value="list">
+        <ThreadRoot isEmpty={isEmpty} />
+      </ApprovalDockRoleContext.Provider>
     </ThreadComponentsContext.Provider>
   );
 };
 
 const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   const aui = useAui();
-  const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
+  const { Welcome = ThreadWelcome, ToolFallback: DockToolFallback = ToolFallback } =
+    useContext(ThreadComponentsContext);
   const {
     historyHasMore,
     loadingOlder,
@@ -529,6 +535,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <RunROutputReviewPanel />
             {/* Plan 48B: 动态 follow-up 建议 chip(自带 !isEmpty && !isRunning && 有建议 门禁)*/}
             <ThreadFollowupSuggestions />
+            <ApprovalDock Fallback={DockToolFallback} />
             <div data-slot="aui_composer-stack" className="relative flex flex-col gap-1">
               <Composer />
               <ShinyBackgroundActivity />
