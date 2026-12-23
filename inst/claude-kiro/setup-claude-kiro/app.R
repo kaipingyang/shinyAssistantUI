@@ -23,42 +23,62 @@ ico <- function(sym, class = NULL, style = NULL) {
 # PATH RESOLUTION — find setup.sh / steps.sh
 # ============================================================================
 # R has no single "where is this file" call that works for every way of
-# running it, so several are tried, in order: the this.path package when it
+# running it, so several are tried, cheapest first, and the first folder that
+# holds lib/steps.sh and bin/claude-kiro wins: the this.path package when it
 # happens to be installed (it covers most cases; never required); this file's
-# own folder when source()'d; `Rscript app.R` (--file=); the file open in the
-# editor when the code is sent from RStudio / VS Code (Ctrl+Enter); the
-# working directory and its parents (Run App / runApp() switch into the app's
-# folder); an unzipped copy up to three folders deep in the home directory
-# (newest first); last, the team's shared copy on our Workbench. So an
-# unzipped copy works wherever it was put, with or without the team folder.
+# own folder when source()'d; `Rscript app.R` (--file=); the working directory
+# and its parents (Run App / runApp() switch into the app's folder); the file
+# open in the editor when the code is sent from RStudio / VS Code (Ctrl+Enter);
+# last, an unzipped copy up to three folders deep in the home directory (newest
+# first). The home search can take tens of seconds on a large network home, so
+# it runs only when nothing else matched. An unzipped copy works wherever it
+# was put.
 .resolve_setup_dir <- function() {
-  candidates <- character(0)
-  add_file <- function(f) {
+  is_setup <- function(d) {
+    length(d) == 1 && !is.na(d) && nzchar(d) &&
+      file.exists(file.path(d, "lib", "steps.sh")) &&
+      file.exists(file.path(d, "bin", "claude-kiro"))
+  }
+  first_setup <- function(dirs) {
+    for (d in unique(dirs)) if (is_setup(d)) return(normalizePath(d, mustWork = FALSE))
+    NULL
+  }
+  file_dir <- function(f) {
     if (length(f) == 1 && !is.na(f) && nzchar(f))
-      candidates <<- c(candidates, dirname(normalizePath(f, mustWork = FALSE)))
+      dirname(normalizePath(f, mustWork = FALSE))
+    else character(0)
   }
-  if (requireNamespace("this.path", quietly = TRUE))
-    add_file(tryCatch(this.path::this.path(), error = function(e) NULL))
-  add_file(tryCatch(sys.frame(1)$ofile, error = function(e) NULL))
-  add_file(sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)[1]))
-  add_file(tryCatch(
-    if (requireNamespace("rstudioapi", quietly = TRUE) && rstudioapi::isAvailable())
-      rstudioapi::getSourceEditorContext()$path,
-    error = function(e) NULL))
-  d <- getwd()
-  for (i in 1:6) {
-    candidates <- c(candidates, d, file.path(d, "setup-claude-kiro"))
-    d <- dirname(d)
-    if (d == dirname(d)) break
+  wd_chain <- function() {
+    out <- character(0)
+    d <- getwd()
+    for (i in 1:6) {
+      out <- c(out, d, file.path(d, "setup-claude-kiro"))
+      d <- dirname(d)
+      if (d == dirname(d)) break
+    }
+    out
   }
-  home <- Sys.glob(path.expand(c("~/setup-claude-kiro", "~/*/setup-claude-kiro",
-                                 "~/*/*/setup-claude-kiro", "~/*/*/*/setup-claude-kiro")))
-  if (length(home))
-    candidates <- c(candidates, home[order(file.mtime(home), decreasing = TRUE)])
-  for (c in unique(candidates)) {
-    if (file.exists(file.path(c, "lib", "steps.sh")) &&
-        file.exists(file.path(c, "bin", "claude-kiro")))
-      return(normalizePath(c, mustWork = FALSE))
+  editor_dir <- function() {
+    file_dir(tryCatch(
+      if (requireNamespace("rstudioapi", quietly = TRUE) && rstudioapi::isAvailable())
+        rstudioapi::getSourceEditorContext()$path,
+      error = function(e) NULL))
+  }
+  home_dirs <- function() {
+    home <- Sys.glob(path.expand(c("~/setup-claude-kiro", "~/*/setup-claude-kiro",
+                                   "~/*/*/setup-claude-kiro", "~/*/*/*/setup-claude-kiro")))
+    home[order(file.mtime(home), decreasing = TRUE)]
+  }
+  cheap <- c(
+    if (requireNamespace("this.path", quietly = TRUE))
+      file_dir(tryCatch(this.path::this.path(), error = function(e) NULL)),
+    file_dir(tryCatch(sys.frame(1)$ofile, error = function(e) NULL)),
+    file_dir(sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)[1])),
+    wd_chain()
+  )
+  for (step in list(function() cheap, editor_dir, home_dirs)) {
+    found <- first_setup(step())
+    if (!is.null(found)) return(found)
   }
   NULL
 }

@@ -1,3 +1,17 @@
+# shinyAssistantUI 0.5.9.9012
+
+* The claude-kiro installer opens again from the addin. Its folder lookup
+  searched the whole home directory for unzipped copies before checking the
+  working directory, which took over 30 s on a large network home, so the app
+  needed about a minute to start and the addin gave up after 60 seconds with
+  "The installer app did not start within 60 seconds." The installer now tries
+  the cheap places first (this file, `Rscript --file=`, the working directory
+  and its parents, then the editor's file) and searches the home directory
+  only when none of them holds the installer. In a plain R session the shipped
+  app now starts in about 10 s instead of 48 s. The addin also waits up to
+  120 seconds (was 60) for the installer to answer. The shipped copy is synced
+  from the team original.
+
 # shinyAssistantUI 0.5.9.9011
 
 * Queued messages are now listed above the composer, below the approval dock

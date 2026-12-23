@@ -1,11 +1,11 @@
 {
   "source": "Rspace/setup-claude-kiro",
-  "commit": "fe7c95160e4bf706080b5c3aa971f0583e050087",
+  "commit": "af3abb84597e3c04778c19f7ea3f42d16cc18c4f",
   "dirty": false,
   "files": {
     "MANUAL_zh.md": "69e1a3ff87ca0b7ac63a0d8004f1296e277d9ec211e6f330cb86655aab80d455",
     "README.md": "b698134e3695f5fc2dfdb30ef5e4df6af099983f9a6284548c7fd13e55355181",
-    "app.R": "dea3a2fa7522cd71f96dbb38163c2e3dcff18c5ece477511d3c748ea3d2e3609",
+    "app.R": "d6cede22f783d5abafbf2c423f3594e8a5052c8c1e64ab31f350933ded5f9cce",
     "bin/claude-kiro": "c7e93629160db6fc4ae62eb6b90c42b71c216a4f1755ba5026907fbb0e51b6c1",
     "lib/steps.sh": "4b0147971d836e12bc25a8ce5c52147c931fb91853534789f0615ae9f6f6763e",
     "setup.sh": "f42740deb5618badcf353dcf1874b64bd1feb0fc90447ff150b407d6e8b4008b"

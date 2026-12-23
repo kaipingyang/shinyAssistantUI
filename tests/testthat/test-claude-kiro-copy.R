@@ -61,3 +61,56 @@ test_that("the claude-kiro copy is up to date with the team folder", {
     )
   )
 })
+
+# The installer's folder lookup, taken from the shipped app.R and run with
+# Sys.glob / rstudioapi replaced, so it never searches the real home directory.
+claude_kiro_resolver <- function(glob, editor = function() FALSE) {
+  exprs <- parse(file.path(claude_kiro_copy_dir(), "app.R"), keep.source = FALSE)
+  is_def <- vapply(exprs, function(e) {
+    is.call(e) && identical(e[[1]], as.name("<-")) &&
+      identical(e[[2]], as.name(".resolve_setup_dir"))
+  }, logical(1))
+  stopifnot(sum(is_def) == 1L)
+  env <- new.env(parent = globalenv())
+  env$Sys.glob <- glob
+  env$requireNamespace <- function(package, ...) {
+    if (identical(package, "this.path")) return(FALSE)
+    if (identical(package, "rstudioapi")) return(isTRUE(editor()))
+    base::requireNamespace(package, ...)
+  }
+  eval(exprs[[which(is_def)]], env)
+  env$.resolve_setup_dir
+}
+
+test_that("the installer finds its folder from the working directory without the home search", {
+  dir <- claude_kiro_copy_dir()
+  globbed <- FALSE
+  editor_asked <- FALSE
+  resolve <- claude_kiro_resolver(
+    glob = function(...) { globbed <<- TRUE; stop("home search must not run") },
+    editor = function() { editor_asked <<- TRUE; FALSE }
+  )
+  withr::local_dir(dir)
+  expect_identical(resolve(), normalizePath(dir, mustWork = FALSE))
+  expect_false(globbed)
+  expect_false(editor_asked)
+})
+
+test_that("the installer still falls back to the newest copy in the home directory", {
+  root <- withr::local_tempdir()
+  make_copy <- function(name, mtime) {
+    d <- file.path(root, name, "setup-claude-kiro")
+    dir.create(file.path(d, "lib"), recursive = TRUE)
+    dir.create(file.path(d, "bin"))
+    file.create(file.path(d, "lib", "steps.sh"), file.path(d, "bin", "claude-kiro"))
+    Sys.setFileTime(d, mtime)
+    normalizePath(d)
+  }
+  old <- make_copy("old", Sys.time() - 3600)
+  new <- make_copy("new", Sys.time())
+  globbed <- 0L
+  resolve <- claude_kiro_resolver(glob = function(...) { globbed <<- globbed + 1L; c(old, new) })
+  withr::local_dir(withr::local_tempdir())
+  expect_identical(resolve(), new)
+  expect_identical(globbed, 1L)
+})
