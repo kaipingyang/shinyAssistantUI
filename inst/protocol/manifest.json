@@ -70,7 +70,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note": "Plan 207: after load-thread, the thread's reply is still running in the background (kept after its page left); the page shows it running with Stop and takes its live events."
+      "note": "Plan 207: after load-thread, the thread's reply is still running in the background (kept after its page left); the page shows it running with Stop and takes its live events. 0.5.9.9009: source \"cli\" is a turn the CLI started by itself (running TRUE at its first message, FALSE when it ends or the CLI closes); also sent after load-thread while such a turn runs."
     },
     "chunk": {
       "direction": "r_to_js",

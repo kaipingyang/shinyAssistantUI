@@ -5666,6 +5666,119 @@ describe("Plan 207: a reply kept running in the background", () => {
   });
 });
 
+describe("0.5.9.9009: a turn the CLI starts by itself", () => {
+  const history = [
+    { id: "u1", role: "user", content: [{ type: "text", text: "Start an agent" }] },
+    { id: "a1", role: "assistant", content: [{ type: "text", text: "Agent started." }] },
+  ];
+  const open = async (result: ReturnType<typeof setup>["result"], threadId: string) => {
+    await fireR("sessions", { sessions: [{ id: threadId, title: "CLI turn" }] });
+    await act(async () => result.current.runtime.threads.switchToThread(threadId));
+    const request = inputs.filter((item) => item.value?.type === "load_session").at(-1)!.value;
+    await fireR("load-thread", { threadId, requestId: request.requestId, messages: history });
+  };
+  const running = (result: ReturnType<typeof setup>["result"]) =>
+    result.current.runtime.thread.getState().isRunning;
+  const sends = () => inputs.filter((item) => item.id === "test" && item.value?.text);
+  const snapshot = (threadId: string, revision: number, still: boolean, extra = "Working on it") => ({
+    version: 1, operation: "replace", threadId, revision, afterRunId: null,
+    messages: [...history, {
+      id: `a-${revision}`, role: "assistant", content: [{ type: "text", text: extra }],
+      ...(still && { metadata: { custom: { stillRunning: true } } }),
+    }],
+  });
+
+  it("runs from the start signal to the end signal and applies its snapshots meanwhile", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-1");
+    await fireR("background-run", { threadId: "cli-1", running: true, source: "cli" });
+    expect(running(result)).toBe(true);
+    expect(sends()).toHaveLength(0);
+    // Snapshots of the CLI turn are not held back by its own run.
+    await fireR("proactive-messages", snapshot("cli-1", 1, true, "Agent finished; summarising"));
+    expect(JSON.stringify(messages(result))).toContain("Agent finished; summarising");
+    expect(running(result)).toBe(true);
+    await fireR("background-run", { threadId: "cli-1", running: false, source: "cli" });
+    expect(running(result)).toBe(false);
+  });
+
+  it("ends when a snapshot of the thread is no longer marked still running", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-2");
+    await fireR("background-run", { threadId: "cli-2", running: true, source: "cli" });
+    await fireR("proactive-messages", snapshot("cli-2", 1, false, "Final summary"));
+    expect(JSON.stringify(messages(result))).toContain("Final summary");
+    expect(running(result)).toBe(false);
+  });
+
+  it("queues a message sent during the turn and sends it after the turn ends", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-3");
+    await fireR("background-run", { threadId: "cli-3", running: true, source: "cli" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Next question");
+      await result.current.runtime.thread.composer.send();
+    });
+    expect(sends()).toHaveLength(0);
+    expect(result.current.pendingServiceSubmissions).toBe(1);
+    await fireR("proactive-messages", snapshot("cli-3", 1, true));
+    expect(JSON.stringify(messages(result))).toContain("Next question");
+    await fireR("background-run", { threadId: "cli-3", running: false, source: "cli" });
+    expect(sends().map((item) => item.value.text)).toEqual(["Next question"]);
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+    expect(running(result)).toBe(true);   // the user's own run now
+  });
+
+  it("the Queue button's message is sent after the turn ends", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-q");
+    await fireR("background-run", { threadId: "cli-q", running: true, source: "cli" });
+    await act(async () => result.current.enqueueMessage("Queued question"));
+    await fireR("proactive-messages", snapshot("cli-q", 1, false, "Final"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+    expect(sends().map((item) => item.value.text)).toEqual(["Queued question"]);
+  });
+
+  it("Cancel waiting drops the queued message", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-4");
+    await fireR("background-run", { threadId: "cli-4", running: true, source: "cli" });
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Never mind");
+      await result.current.runtime.thread.composer.send();
+    });
+    expect(result.current.pendingServiceSubmissions).toBe(1);
+    await act(async () => result.current.cancelPendingSubmissions());
+    expect(result.current.pendingServiceSubmissions).toBe(0);
+    await fireR("background-run", { threadId: "cli-4", running: false, source: "cli" });
+    expect(sends()).toHaveLength(0);
+  });
+
+  it("Stop asks R to stop the thread and ends at the end signal", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-5");
+    await fireR("background-run", { threadId: "cli-5", running: true, source: "cli" });
+    await act(async () => { await result.current.cancelRun(); });
+    expect(inputs.filter((item) => item.id === "test_cancel").at(-1)?.value)
+      .toMatchObject({ threadId: "cli-5" });
+    await fireR("background-run", { threadId: "cli-5", running: false, source: "cli" });
+    expect(running(result)).toBe(false);
+  });
+
+  it("an end signal never ends the user's own run", async () => {
+    const { result } = setup({ persistence: "server" });
+    await open(result, "cli-6");
+    await act(async () => {
+      result.current.runtime.thread.composer.setText("Own question");
+      await result.current.runtime.thread.composer.send();
+    });
+    expect(running(result)).toBe(true);
+    await fireR("background-run", { threadId: "cli-6", running: true, source: "cli" });
+    await fireR("background-run", { threadId: "cli-6", running: false, source: "cli" });
+    expect(running(result)).toBe(true);
+  });
+});
+
 describe("Plan 208: a new chat and its catalog session stay one thread", () => {
   const loadRequests = () => inputs.filter((item) => item.value?.type === "load_session").length;
   const threadState = (result: ReturnType<typeof setup>["result"]) =>

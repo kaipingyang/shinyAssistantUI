@@ -10,6 +10,10 @@ It never executes tools or contacts a provider. Prompt:
                  after AUI_CLI_DELAY seconds the sub-agent's completion
                  notification starts a NEW turn that asks an AskUserQuestion
                  and waits (at most AUI_CLI_HOLD seconds) for the answer.
+  QUEUED_MSG     a plain text turn (QUEUED_REPLY); the gate sends it while the
+                 CLI-initiated turn runs, so it must arrive after that turn.
+An interrupt during the CLI-initiated turn ends it with an error Result, as the
+real CLI does.
 Message shapes mirror the real CLI transcript (types only): the notification
 is a user row in the transcript, the turn streams events, assistant rows and a
 Result, and no user send precedes it.
@@ -46,6 +50,7 @@ TRANSCRIPT.mkdir(parents=True, exist_ok=True)
 TRANSCRIPT = TRANSCRIPT / f"{SESSION}.jsonl"
 LOCK = threading.RLock()
 STOP = threading.Event()
+INTERRUPTED = threading.Event()
 PARENT = None
 QUESTION = None
 ANSWERED = threading.Event()
@@ -131,6 +136,11 @@ def cli_initiated_turn():
                 "input": {"command": "echo CLI_TURN_TOOL", "description": "CLI_TURN_TOOL"}}])
     if STOP.wait(HOLD):
         observe("cli_turn_interrupted")
+        if INTERRUPTED.is_set():
+            emit({"type": "result", "subtype": "error_during_execution", "session_id": SESSION,
+                  "is_error": True, "num_turns": 1, "duration_ms": 1, "duration_api_ms": 1,
+                  "total_cost_usd": 0, "usage": {"input_tokens": 1, "output_tokens": 1},
+                  "stop_reason": None, "result": "", "errors": []})
         return
     tool_result(tool_id, "CLI_TURN_TOOL_OUTPUT")
     text_turn("CLI_TURN_DONE")
@@ -205,10 +215,14 @@ def user(request):
     content = request["message"]["content"]
     if isinstance(content, list):
         content = "".join(part.get("text", "") for part in content)
-    if content not in ("START_MONITOR", "START_QUESTION"):
+    if content not in ("START_MONITOR", "START_QUESTION", "QUEUED_MSG"):
         raise ValueError("Unexpected synthetic prompt")
     persist("user", content)
     observe("user", command=content)
+    if content == "QUEUED_MSG":
+        text_turn("QUEUED_REPLY")
+        result("QUEUED_REPLY")
+        return
     target = start_monitor if content == "START_MONITOR" else start_subagent
     threading.Thread(target=target, daemon=True).start()
 
@@ -222,6 +236,7 @@ def control(request):
         response = {"totalTokens": 1, "rawMaxTokens": 200000}
     elif subtype == "interrupt":
         observe("interrupt")
+        INTERRUPTED.set()
         STOP.set()
     else:
         # Other controls are answered with an empty success (an unknown control

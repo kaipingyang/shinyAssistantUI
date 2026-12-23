@@ -1,3 +1,26 @@
+# shinyAssistantUI 0.5.9.9009
+
+* A turn the Claude CLI starts by itself (a `<task-notification>` after a
+  background agent or Monitor, a scheduled wakeup) now shows as running, like a
+  turn you sent: the generating state and Stop appear, and the last reply no
+  longer offers Refresh (regenerate) while it runs. Stop interrupts the CLI for
+  that conversation, as `/interrupt` does; the Stop confirmation for running
+  background agents still applies. The R side sends `<id>:background-run` with
+  `source: "cli"` when the turn opens and again with `running: false` once its
+  final snapshot is out, when it fails, or when the CLI closes (idle reclaim,
+  retire, Quit). A page that opens the conversation during the turn gets the
+  running notice after the history. If the end notice is lost, the first
+  snapshot of the conversation that is no longer marked still running ends it;
+  after Stop the page also ends it on its own after 15 s.
+* During such a turn the composer behaves as during a turn you sent: Enter does
+  not send, and the Queue button queues the message, which is sent when the
+  turn ends (sends that wait for the service keep "Cancel waiting"). Before, a
+  message started a new run at once, and the CLI turn's later snapshots were
+  held back until that run ended. Snapshots of the CLI turn are applied while
+  it runs.
+* Between turns, background agents that are still working do not show the
+  conversation as running; the background activity bar covers them.
+
 # shinyAssistantUI 0.5.9.9008
 
 * Approval dock: waiting permission requests are answered in a box above the

@@ -1894,6 +1894,7 @@ test_that("a CLI-initiated turn is published as still running until its Result",
   expect_true(is.function(background_turn))
 
   proactive <- list()
+  run_signals <- logical(0)
   done <- FALSE
   queue <- list(list(plan91_sdk_message(
     "ResultMessage", session_id = "session-cli", is_error = FALSE,
@@ -1901,6 +1902,7 @@ test_that("a CLI-initiated turn is published as still running until its Result",
   )))
   handler(
     message = "start a monitor", thread_id = "thread-cli", run_id = "run-1",
+    on_background_run = function(running) run_signals <<- c(run_signals, isTRUE(running)),
     project = "/project/cli", attachments = list(),
     on_chunk = function(...) invisible(NULL),
     on_done = function(...) done <<- TRUE,
@@ -1923,6 +1925,8 @@ test_that("a CLI-initiated turn is published as still running until its Result",
   }
   expect_true(done)
   expect_false(isTRUE(background_turn("thread-cli")))
+  # The page's own turn is not a CLI turn: no running signal.
+  expect_length(run_signals, 0L)
 
   # A Monitor event wakes the CLI: it starts a turn by itself (no send) and
   # its transcript stops at a tool call while the tool runs.
@@ -1945,6 +1949,8 @@ test_that("a CLI-initiated turn is published as still running until its Result",
   tail_custom <- last[[length(last)]]$metadata$custom
   expect_true(isTRUE(tail_custom$stillRunning))
   expect_null(tail_custom$endedAt)
+  # 0.5.9.9009: the page is told once that the CLI turn runs.
+  expect_identical(run_signals, TRUE)
 
   # The turn ends: the final snapshot is plain history again.
   transcript <- c(transcript, list(text_row("a2", "done")))
@@ -1960,6 +1966,56 @@ test_that("a CLI-initiated turn is published as still running until its Result",
   last <- proactive[[length(proactive)]]
   expect_identical(last[[length(last)]]$id, "h-a2")
   expect_null(last[[length(last)]]$metadata$custom$stillRunning)
+  # ...and once that it ended (after the final snapshot).
+  for (i in seq_len(200L)) {
+    if (length(run_signals) >= 2L) break
+    later::run_now(0.01)
+  }
+  expect_identical(run_signals, c(TRUE, FALSE))
 
+  # Another CLI turn: Stop from the page interrupts the CLI for that thread.
+  interrupts <- 0L
+  client$interrupt <- function(...) {
+    interrupts <<- interrupts + 1L
+    queue <<- list(list(plan91_sdk_message(
+      "ResultMessage", session_id = "session-cli", is_error = TRUE,
+      subtype = "error_during_execution"
+    )))
+    invisible(NULL)
+  }
+  queue <- list(list(
+    plan91_sdk_message("UserMessage", session_id = "session-cli",
+                       content = "<task-notification>again</task-notification>")
+  ))
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (isTRUE(background_turn("thread-cli"))) break
+  }
+  expect_true(isTRUE(background_turn("thread-cli")))
+  expect_identical(run_signals, c(TRUE, FALSE, TRUE))
+  expect_true(isTRUE(attr(handler, "cancel_kept_turn")("thread-cli")))
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (length(run_signals) >= 4L) break
+  }
+  expect_identical(interrupts, 1L)
+  expect_false(isTRUE(background_turn("thread-cli")))
+  expect_identical(run_signals, c(TRUE, FALSE, TRUE, FALSE))
+  # Nothing runs any more: Stop is a no-op.
+  expect_false(isTRUE(attr(handler, "cancel_kept_turn")("thread-cli")))
+
+  # A third CLI turn whose CLI is closed (retire / idle reclaim / teardown):
+  # the page is still told the turn ended.
+  queue <- list(list(
+    plan91_sdk_message("UserMessage", session_id = "session-cli",
+                       content = "<task-notification>third</task-notification>")
+  ))
+  for (i in seq_len(500L)) {
+    later::run_now(0.01)
+    if (isTRUE(background_turn("thread-cli"))) break
+  }
+  expect_identical(run_signals, c(TRUE, FALSE, TRUE, FALSE, TRUE))
   attr(handler, "cleanup")()
+  for (i in seq_len(50L)) later::run_now(0.01)
+  expect_identical(run_signals, c(TRUE, FALSE, TRUE, FALSE, TRUE, FALSE))
 })
