@@ -135,6 +135,8 @@ export interface ShinyConfigCtx {
   selectionVisible: boolean;
   setSelectionVisible: (visible: boolean) => void;
   refreshIdeContext: () => void;
+  /** 0.5.9.9015: composer click/keystroke; prewarms a loaded history conversation once. */
+  prewarmComposer?: () => void;
   workspaceMentions: WorkspaceMentionState;
   searchWorkspace: (query: string) => void;
   readingHistory?: boolean;

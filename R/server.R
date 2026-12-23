@@ -2733,6 +2733,20 @@ assistantUIServer <- function(id, handler,
       tid <- if (is.list(msg)) msg$threadId else NULL
       schedule_warmup(tid, if (is.list(msg)) msg$project else NULL, delay = 0.1)
     }, once = TRUE, ignoreNULL = TRUE, ignoreInit = TRUE)
+    # 0.5.9.9015: the page sends `<id>_prewarm` the first time the user clicks
+    # or types in the composer of a loaded history conversation (once per
+    # conversation per page). The CLI then connects and resumes in the
+    # background, so the first Send reuses it. Same queue and guards as the
+    # initial warmup (lower priority than any run, memory guard, idempotent per
+    # thread); idle reclaim closes it like any other client.
+    shiny::observeEvent(session$input[[paste0(input_id, "_prewarm")]], {
+      msg <- session$input[[paste0(input_id, "_prewarm")]]
+      tid <- if (is.list(msg)) msg$threadId else NULL
+      if (!is.character(tid) || length(tid) != 1L || is.na(tid) || !nzchar(tid)) return()
+      if (is.function(handler_thread_running) &&
+          isTRUE(tryCatch(handler_thread_running(tid), error = function(e) FALSE))) return()
+      schedule_warmup(tid, if (is.list(msg)) msg$project else NULL)
+    }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
   shiny::observeEvent(session$input[[paste0(input_id, "_tool_result_chunk")]], {

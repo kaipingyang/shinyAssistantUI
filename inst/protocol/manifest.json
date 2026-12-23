@@ -662,6 +662,13 @@
       ],
       "note": ""
     },
+    "prewarm": {
+      "direction": "js_to_r",
+      "js": [
+        "bridge.ts"
+      ],
+      "note":"First composer click or keystroke in a loaded history conversation (once per conversation per page): connect and resume its CLI in the background through the warmup queue."
+    },
     "project_tree": {
       "direction": "js_to_r",
       "js": [

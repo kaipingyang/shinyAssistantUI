@@ -4392,6 +4392,9 @@ make_claude_handler <- function(options       = NULL,
   # "warmup" attribute). Any other get_client() call for that thread marks it
   # joined, so cancelling the warmup never closes a CLI that a send now uses.
   warmup_inflight <- list()
+  # 0.5.9.9015: the client a finished warmup connected, per thread; the next
+  # send reports `prewarmed` in its send_timing row when it uses that client.
+  warmed_clients <- list()
   connection_generations <- list()
   # /reload-skills 已确认的 SID 若重连失败，后续 turn 只能继续恢复该
   # SID；不得落入通用历史会话的 fresh fallback。
@@ -5227,7 +5230,8 @@ make_claude_handler <- function(options       = NULL,
     )))
   }
 
-  connect_new_client <- function(thread_id, client_options, async = FALSE) {
+  connect_new_client <- function(thread_id, client_options, async = FALSE,
+                                 defer_history = FALSE) {
     client <- .new_claude_client(client_options)
     result <- .connect_registered_claude_client(
       client,
@@ -5250,6 +5254,7 @@ make_claude_handler <- function(options       = NULL,
         pending_connections[[thread_id]] <<- NULL
       }
     }
+    if (isTRUE(defer_history)) result <- defer_history_while(result)
     pending$promise <- promises::then(
       result,
       function(client) { clear(); client },
@@ -5289,6 +5294,7 @@ make_claude_handler <- function(options       = NULL,
     signal_idle_run(thread_id, record, FALSE)
     if (!isTRUE(record$closing)) note_cli_exit(thread_id, record)
     if (identical(clients[[thread_id]], record$client)) clients[[thread_id]] <<- NULL
+    if (identical(warmed_clients[[thread_id]], record$client)) warmed_clients[[thread_id]] <<- NULL
     commands_discovered[[thread_id]] <<- NULL
     route <- route_for(thread_id)
     task_ids <- route$background_tasks$active_ids()
@@ -5821,8 +5827,21 @@ make_claude_handler <- function(options       = NULL,
     record
   }
 
+  # 0.5.9.9015: while a send waits for a cold connect, history loaders defer
+  # large index reads (`.aui_cold_connect_active()`). Warmups do not: nobody
+  # waits on them, and deferring would hold back a page the user opened.
+  defer_history_while <- function(promise) {
+    token <- .aui_cold_connect_begin()
+    # The handlers that finish the connect (coordinator, the waiting send) run
+    # in the next ticks; keep deferring for them.
+    end <- function() later::later(function() .aui_cold_connect_end(token), 0.25)
+    promises::then(promise, function(value) { end(); value },
+                   function(error) { end(); stop(error) })
+  }
+
   get_client <- function(thread_id, project = NULL, async = FALSE,
                          is_cancelled = function() FALSE, warmup_record = NULL) {
+    foreground <- is.null(warmup_record)
     inflight <- warmup_inflight[[thread_id]]
     if (!is.null(inflight) && !identical(inflight, warmup_record)) inflight$joined <- TRUE
     generation <- connection_generations[[thread_id]] %||% 0L
@@ -5844,7 +5863,10 @@ make_claude_handler <- function(options       = NULL,
     }
     pending <- pending_connections[[thread_id]]
     if (!is.null(pending)) {
-      if (isTRUE(async)) return(promises::then(pending$promise, connected))
+      if (isTRUE(async)) {
+        waiting <- if (foreground) defer_history_while(pending$promise) else pending$promise
+        return(promises::then(waiting, connected))
+      }
       stop("Claude connection is still initializing.", call. = FALSE)
     }
     if (!is.null(clients[[thread_id]])) {
@@ -5870,11 +5892,13 @@ make_claude_handler <- function(options       = NULL,
       strict_sid = strict_sid,
       connect_resume = function(sid) {
         connect_new_client(
-          thread_id, make_opts(thread_id, sid, project), async = async
+          thread_id, make_opts(thread_id, sid, project), async = async,
+          defer_history = foreground
         )
       },
       connect_fresh = function() {
-        connect_new_client(thread_id, make_opts(thread_id, project = project), async = async)
+        connect_new_client(thread_id, make_opts(thread_id, project = project), async = async,
+                           defer_history = foreground)
       },
       on_normal_resume_failure = function(e) {
         message("[CLAUDE] resume failed, starting fresh: ", conditionMessage(e))
@@ -5915,6 +5939,7 @@ make_claude_handler <- function(options       = NULL,
           route_for(thread_id)$unattended$clear()
         }
         if (identical(clients[[thread_id]], client)) clients[[thread_id]] <<- NULL
+        warmed_clients[[thread_id]] <<- NULL
         if (identical(consumer_records[[thread_id]], record)) {
           consumer_records[[thread_id]] <<- NULL
         }
@@ -6551,6 +6576,7 @@ make_claude_handler <- function(options       = NULL,
     closed <- FALSE
     handed_off <- FALSE
     cold <- FALSE
+    prewarmed <- FALSE
     pending_approval <- NULL
     pending_decision <- NULL
     halted <- FALSE
@@ -6586,7 +6612,8 @@ make_claude_handler <- function(options       = NULL,
     report_send_timing <- function() {
       if (send_timing$reported() || !is.function(on_diagnostics)) return(invisible(FALSE))
       metrics <- send_timing$take(thread_id, reused_client = !isTRUE(cold),
-                                  resumed = isTRUE(cold) && isTRUE(had_session))
+                                  resumed = isTRUE(cold) && isTRUE(had_session),
+                                  prewarmed = prewarmed)
       tryCatch(
         .call_compatible_callback(on_diagnostics, list(
           event = "send_timing", metrics = metrics
@@ -6707,6 +6734,10 @@ make_claude_handler <- function(options       = NULL,
       existing_client <- clients[[thread_id]]
       cold <<- is.null(existing_client) ||
         (is.function(existing_client$is_alive) && !isTRUE(existing_client$is_alive()))
+      warmed <- warmed_clients[[thread_id]]
+      prewarmed <<- !is.null(warmup_inflight[[thread_id]]) ||
+        (!cold && !is.null(warmed) && identical(warmed, existing_client))
+      warmed_clients[[thread_id]] <<- NULL
       if (cold) had_session <<- !is.null(read_session_id(thread_id))
       if (cold) emit_run_phase("cold-connect")
       if (cold && !is.null(on_warming)) {
@@ -8060,6 +8091,7 @@ make_claude_handler <- function(options       = NULL,
     record$joined <- FALSE
     record$cancelled <- FALSE
     finish <- function(client) {
+      if (!is.null(client)) warmed_clients[[thread_id]] <<- client
       # 0.5.8.9019: a prewarmed client is connected, so the picker can show the
       # CLI's models before the first message.
       if (!is.null(on_commands) && !isTRUE(commands_discovered[[thread_id]])) {
@@ -8235,7 +8267,8 @@ list_claude_sessions <- function(directory = here::here(), limit = 100L,
     requested <- tryCatch(
       .request_claude_history_index(
         path, cache_root = .claude_history_cache_root(),
-        sdk_version = capability$version, background = TRUE
+        sdk_version = capability$version, background = TRUE,
+        defer_during_connect = TRUE
       ),
       error = function(error) NULL
     )
@@ -8314,7 +8347,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
   }
   request_index <- function(path, ...) {
     .call_compatible_callback(.request_claude_history_index,
-                              list(path, ..., cached = last_index))
+                              list(path, ..., cached = last_index,
+                                   defer_during_connect = TRUE))
   }
   finish_page <- function(page, session_key, traversal_id, send_thread) {
     if (!isTRUE(page$has_more)) release_traversal(session_key, traversal_id)
@@ -8597,8 +8631,19 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
     # `history_index_wait` seconds, then every second) unless a newer initial
     # request for the same session superseded it. After `history_index_max_wait`
     # the request ends with "history-index-timeout" (the browser allows a retry).
-    wait_for_index <- function(transcript_path, sdk_version) {
-      report_status("history-indexing", "Indexing large conversation history\u2026")
+    # 0.5.9.9015: a request deferred while a CLI connection initializes
+    # (`deferred`) keeps "Loading history…" ("history-reading"); a worker build
+    # that starts later switches to the indexing placeholder.
+    wait_for_index <- function(transcript_path, sdk_version, deferred = FALSE) {
+      shown <- if (isTRUE(deferred)) "history-reading" else "history-indexing"
+      show_status <- function(status) {
+        if (identical(status, "history-reading")) {
+          report_status(status, "Reading a large conversation history\u2026")
+        } else {
+          report_status(status, "Indexing large conversation history\u2026")
+        }
+      }
+      show_status(shown)
       started <- Sys.time()
       wait_budget <- suppressWarnings(as.numeric(
         getOption("shinyAssistantUI.history_index_wait", 12)
@@ -8619,6 +8664,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
           error = function(error) NULL
         )
         if (identical(requested$state, "pending")) {
+          if (!isTRUE(requested$deferred) && !identical(shown, "history-indexing")) {
+            shown <<- "history-indexing"
+            show_status(shown)
+          }
           if (waited < max_wait) {
             .history_index_schedule(poll, if (waited < wait_budget) 0.25 else 1)
           } else {
@@ -8663,7 +8712,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
         )
         if (identical(requested$state, "ready")) return(serve_indexed(requested$index))
         if (identical(requested$state, "pending")) {
-          return(wait_for_index(transcript_path, capability$version))
+          return(wait_for_index(transcript_path, capability$version,
+                                deferred = isTRUE(requested$deferred)))
         }
       }
     }

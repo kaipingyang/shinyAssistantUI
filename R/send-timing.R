@@ -3,7 +3,9 @@
 # emits (`emit_run_phase()`), plus the first CLI message and the first
 # assistant text/tool delta; no timers. The schema only has non-negative
 # integers and enums, so "missing" is 0 plus an enum flag (`tokenSeen`,
-# `cliVersion` = 0 when the init message carried no version).
+# `cliVersion` = 0 when the init message carried no version). 0.5.9.9015:
+# `prewarmed` = the send used a client a warmup connected (or joined one still
+# connecting).
 
 .send_timing_stages <- c("model-switch", "cold-connect", "consumer-acquire",
                          "sending", "awaiting-model")
@@ -101,7 +103,7 @@
     }
     .send_timing_ms(from, to)
   }
-  metrics <- function(thread_id, reused_client, resumed) {
+  metrics <- function(thread_id, reused_client, resumed, prewarmed = FALSE) {
     at <- now()
     sent <- marks[["sending"]]
     list(
@@ -115,15 +117,16 @@
       tokenSeen = if (is.null(first_token)) "false" else "true",
       reusedClient = if (isTRUE(reused_client)) "true" else "false",
       resumed = if (isTRUE(resumed)) "true" else "false",
+      prewarmed = if (isTRUE(prewarmed)) "true" else "false",
       cliVersion = .send_timing_version_code(cli_version),
       threadKey = .claude_short_key(thread_id) %||% 0
     )
   }
   # Returns the metrics once; NULL after the row was taken.
-  take <- function(thread_id, reused_client, resumed) {
+  take <- function(thread_id, reused_client, resumed, prewarmed = FALSE) {
     if (reported) return(NULL)
     reported <<- TRUE
-    metrics(thread_id, reused_client, resumed)
+    metrics(thread_id, reused_client, resumed, prewarmed)
   }
   list(mark = mark, observe = observe, take = take,
        reported = function() reported)

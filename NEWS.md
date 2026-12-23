@@ -1,3 +1,32 @@
+# shinyAssistantUI 0.5.9.9015
+
+* The first click or keystroke in the composer of a loaded history conversation
+  connects and resumes its Claude CLI in the background (input
+  `<id>_prewarm`, once per conversation per page; needs `prewarm = TRUE`, which
+  the addin uses). Opening a conversation still starts nothing. The warmup uses
+  the existing queue and guards: it waits for running replies, respects the
+  memory guard and CPU admission, is skipped for a conversation that is running
+  or already ran on this page, and idle reclaim closes it like any other CLI.
+  Kiro has no such warmup and is unaffected. The first Send then reuses the
+  connected CLI; in the local gate the reply came in 0.9 s instead of 2.3 s with
+  a CLI that takes 1.5 s to initialize.
+* `send_timing` rows have a new `prewarmed` flag (the send used a client a
+  warmup connected, or joined one still connecting).
+* History sidecars are read in one `readBin()` and decoded with
+  `unserialize()` instead of `readRDS()` on a file connection (older
+  compressed sidecars still use `readRDS()`). On the network file system with a
+  cold cache a 7 MB sidecar took 0.46 s; a 14 MB one took 1.6-1.9 s through
+  `readRDS()` before. The result is identical.
+* While a send waits for a cold CLI connection, history loaders (first page,
+  older pages, the tail cursor) defer reading a sidecar or parsing an append
+  above 1 MiB (`shinyAssistantUI.history_defer_bytes`), so the CLI's
+  initialize reply is not left unread behind a long read on the main loop. The
+  page keeps "Loading history…" and is read once the connection is up, at most
+  `shinyAssistantUI.history_defer_connect_secs` (5 s, 0 turns it off) after the
+  connection started. Warmups and turn-end reconciles never defer, and an index
+  already in memory is served at once.
+* Gate `verify_cli_cold_connect.R`.
+
 # shinyAssistantUI 0.5.9.9014
 
 * The Files tab previews documents: RTF, DOCX, DOC and PDF (the eye on a tool

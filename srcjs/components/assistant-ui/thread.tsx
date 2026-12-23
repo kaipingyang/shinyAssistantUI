@@ -808,7 +808,7 @@ const IdeContextIndicator: FC = () => {
 };
 
 const Composer: FC = () => {
-  const { refreshIdeContext, composerDensity, blockingAction, backgroundActivity } = useShinyConfig();
+  const { refreshIdeContext, prewarmComposer, composerDensity, blockingAction, backgroundActivity } = useShinyConfig();
   const aui = useAui();
   const cancel = useCallback(() => aui.composer.cancel(), [aui]);
   return (
@@ -818,6 +818,9 @@ const Composer: FC = () => {
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
+          // 0.5.9.9015: a click or keystroke (not autofocus) prewarms a history conversation.
+          onPointerDownCapture={prewarmComposer}
+          onKeyDownCapture={prewarmComposer}
           data-density={composerDensity ?? "comfortable"}
           data-blocked={blockingAction ? "true" : "false"}
           className="border-border/60 data-[dragging=true]:border-ring focus-within:border-border dark:border-muted-foreground/15 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[density=compact]:gap-1 data-[density=compact]:[&_.aui-composer-input]:py-0 data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"

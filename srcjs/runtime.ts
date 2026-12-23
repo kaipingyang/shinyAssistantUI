@@ -124,6 +124,7 @@ import { ComposerDrafts, DRAFT_ATTACHMENT_MAX_BYTES, type DraftAttachment } from
 import { useNetworkWatch, type RecordFn } from "./network-watch";
 import { parseApprovalQueue, type ApprovalQueueEntry } from "./approval-dock";
 import { composerTextWithQueued, createMessageQueueStore, type MessageQueueStore } from "./message-queue";
+import { createComposerPrewarm, type ComposerPrewarm } from "./composer-prewarm";
 import {
   AppMessageRepository,
   BROWSER_MESSAGE_WINDOW,
@@ -1096,6 +1097,24 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     requestIdeContextFor(currentThreadIdRef.current);
   }, [requestIdeContextFor]);
 
+  // 0.5.9.9015: prewarm on the first composer click/keystroke of a loaded
+  // history conversation (not on opening it). Not for conversations that ran
+  // on this page (their CLI is already connected or was reclaimed on purpose).
+  const composerPrewarmRef = useRef<ComposerPrewarm>(null!);
+  if (!composerPrewarmRef.current) {
+    composerPrewarmRef.current = createComposerPrewarm({
+      isEligible: (threadId) => serverSessionIdsRef.current.has(threadId) &&
+        sessionLoadStates.current.get(threadId) === "loaded" &&
+        !activeRunsRef.current.has(threadId) &&
+        !warmingThreadsRef.current.has(threadId) &&
+        !(runSeqRef.current[threadId] > 0),
+      send: (threadId) => bridge.current.sendPrewarm(threadId, projectForThreadId(threadId)),
+    });
+  }
+  const prewarmComposer = useCallback(() => {
+    composerPrewarmRef.current.trigger(currentThreadIdRef.current);
+  }, []);
+
   const setSelectionVisible = useCallback((visible: boolean) => {
     selectionVisibleRef.current = visible;
     setSelectionVisibleState(visible);
@@ -1403,6 +1422,8 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
   const statusText = statusTextMap[currentThreadId] ?? null;
   const [warmingThreads, setWarmingThreads] = useState<Set<string>>(new Set());      // 每线程冷启动中
   const [warmingResumingThreads, setWarmingResumingThreads] = useState<Set<string>>(new Set()); // 冷启动中且为"恢复历史"（非全新）
+  // 0.5.9.9015: same set for the composer prewarm check (read on keydown, no render).
+  const warmingThreadsRef = useRef<Set<string>>(new Set());
   const [serverCommandsByThread, setServerCommandsByThread] = useState<Record<string, Array<{ name: string; description?: string }>>>({});
   const streamingIdsRef = useRef<Record<string, string | null>>({});
   const a2uiControllerRef = useRef<A2uiProtocolController | null>(null);
@@ -2418,6 +2439,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
     bridge.current.onWarming((d) => {
       const tid = d.threadId ?? currentThreadIdRef.current;
+      if (d.active) warmingThreadsRef.current.add(tid); else warmingThreadsRef.current.delete(tid);
       setWarmingThreads((prev) => {
         const next = new Set(prev);
         if (d.active) next.add(tid); else next.delete(tid);
@@ -5000,6 +5022,7 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     selectionVisible,
     setSelectionVisible,
     refreshIdeContext,
+    prewarmComposer,
     workspaceMentions,
     searchWorkspace,
     // 工作目录选择器（addin）
