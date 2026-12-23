@@ -1,3 +1,37 @@
+# shinyAssistantUI 0.5.9.9014
+
+* The Files tab previews documents: RTF, DOCX, DOC and PDF (the eye on a tool
+  card, "Preview" under a reply, and the Project tab; clicking a file name
+  still opens it in RStudio). A document opens on **PDF**, drawn in the page by
+  PDF.js 6.5.438 with a text layer (text can be selected), find in document
+  with a match count and next / previous, page navigation, and Fit width /
+  100 %. **Pages** shows one PNG per page (pdftools, used when PDF.js cannot
+  load), **HTML** is LibreOffice's HTML, sanitized in R and shown in the
+  sandboxed iframe, and **Source** is the RTF text. A PDF offers PDF and Pages
+  only and is not converted.
+* Conversions run with LibreOffice (`soffice --headless`, a private profile,
+  `--infilter="Rich Text Format"` for RTF) in a child R process, only when a
+  view is opened, one at a time per addin, with a 90 s limit; a newer request
+  from the same page replaces its older one. Results are cached in
+  `~/.shinyassistantui/cache/documents` by path, size, modification time and
+  converter (at most 500 MB and 200 documents, least recently used first). The
+  page gets the PDF and PNG files through a link that only this Shiny session
+  serves, only for its own conversions, and only GET / HEAD with the right
+  token. Files over 50 MB show Source only. Without LibreOffice, RTF shows its
+  source with a one-line note; without pdftools there is no Pages view.
+* RTF is prepared on a temporary copy (the file is never changed): raw UTF-8
+  text, which LibreOffice reads as cp1252 ("Â±"), becomes `\uN?` escapes, and
+  the team's RTF-to-PDF fix is applied (`\page` blocks become `\pagebb`; the
+  bottom margin gives back room the header takes when every `\margt`,
+  `\headery` and `\margb` value is the same and `\headery >= \margt`). When
+  LibreOffice produces more pages than the RTF asks for, the preview says
+  "Content overflows the page: LibreOffice produced N pages, the RTF expects M."
+* PDF.js is not part of the page bundle: its module and worker are served from
+  the package (`www/pdfjs`, with its licence) and loaded the first time a
+  document is shown, with scripting, eval and annotations off. The page bundle
+  grows by 17 KB (5.6 KB gzip). New `assistantUIServer(document_preview = )`
+  argument; pdftools is a new suggested package.
+
 # shinyAssistantUI 0.5.9.9013
 
 * The claude-kiro installer finds its folder by a fixed rule: `lib/` and

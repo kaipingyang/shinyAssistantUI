@@ -230,6 +230,11 @@
 #'   credentials), the reply also carries `downloadUrl`: a link, valid only in
 #'   this Shiny session, that streams the file from disk (the Files tab's
 #'   Download button).
+#' @param document_preview Logical. When `TRUE` (and `file_preview_reader` returns
+#'   `kind = "document"` replies, as `.file_preview_read(documents = TRUE)` does),
+#'   the Files tab shows RTF, DOCX, DOC and PDF files: a PDF view in the page
+#'   (PDF.js), page images (pdftools), and HTML (LibreOffice). Conversions run in
+#'   a child R process when a view is opened and are cached. Default `FALSE`.
 #' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
 #'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
 #'   inspector's Project tab. `op = "list"` returns one directory level of the
@@ -464,7 +469,8 @@ assistantUIServer <- function(id, handler,
                               file_preview_reader = NULL,
                               project_tree_reader = NULL,
                               turn_files_checker = NULL,
-                              on_reveal_file = NULL) {
+                              on_reveal_file = NULL,
+                              document_preview = FALSE) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -491,6 +497,7 @@ assistantUIServer <- function(id, handler,
   if (!is.null(file_preview_reader) && !is.function(file_preview_reader)) {
     stop("`file_preview_reader` must be a function or NULL.", call. = FALSE)
   }
+  document_preview <- isTRUE(document_preview)
   force(project_tree_reader)
   if (!is.null(project_tree_reader) && !is.function(project_tree_reader)) {
     stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
@@ -797,6 +804,12 @@ assistantUIServer <- function(id, handler,
   # (op = "list" on the file-preview channel, `.dir_list_read()`).
   dir_listing <- isTRUE(config$dir_reference) && is.function(file_preview_reader)
   if (dir_listing) config$dir_list_protocol <- 1L
+  # 0.5.9.9014: RTF / DOCX / DOC / PDF views in the Files tab (op = "document").
+  documents_on <- document_preview && is.function(file_preview_reader)
+  if (documents_on) {
+    pdfjs <- .document_pdfjs_config()
+    config$document_preview <- c(list(protocol = 1L), if (!is.null(pdfjs)) list(pdfjs = pdfjs))
+  }
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
   config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
   # 0.5.8.9042: the page waits for `<id>:delete-session-result` before removing
@@ -1788,6 +1801,8 @@ assistantUIServer <- function(id, handler,
   if (is.function(file_preview_reader)) {
     # 0.5.8.9035: a confirmed preview also gets a session-only download link.
     file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
+    documents <- if (documents_on) .document_binding(session, paste0(input_id, "-file-document")) else NULL
+    if (!is.null(documents)) session$onSessionEnded(function() documents$close())
     preview_string <- function(value) {
       is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
         nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
@@ -1813,6 +1828,27 @@ assistantUIServer <- function(id, handler,
         ))
         return()
       }
+      # 0.5.9.9014: `op = "document"` asks for one converted view of a document the
+      # preview confirmed (`documentId` from that reply); answered when ready.
+      if (identical(msg$op, "document")) {
+        reply <- function(result) {
+          if (session_finalized) return(invisible(NULL))
+          session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+            list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+            result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+          ))
+          invisible(NULL)
+        }
+        page_no <- suppressWarnings(as.integer(msg$page %||% 1L))
+        if (is.null(documents) || !is.character(msg$view) || length(msg$view) != 1L ||
+            !msg$view %in% c("pdf", "pages", "html") || length(page_no) != 1L || is.na(page_no) ||
+            page_no < 1L || page_no > 99999L) {
+          return(reply(list(ok = FALSE, error = "unavailable")))
+        }
+        tryCatch(documents$convert(msg$documentId, msg$view, page_no, reply),
+                 error = function(e) reply(list(ok = FALSE, error = "convert_failed", detail = conditionMessage(e))))
+        return()
+      }
       # 0.5.8.9032: `op = "page"` asks for the CSV/TSV rows after byte offset `cursor`.
       page <- identical(msg$op, "page")
       if ((!is.null(msg$op) && !page) ||
@@ -1835,6 +1871,15 @@ assistantUIServer <- function(id, handler,
       result$downloadUrl <- NULL
       if (!page && !is.null(file_download) && isTRUE(result$ok) && is.character(result$resolvedPath)) {
         result$downloadUrl <- tryCatch(file_download$link(result$resolvedPath), error = function(e) NULL)
+      }
+      if (identical(result$kind, "document")) {
+        id <- if (!is.null(documents) && is.character(result$resolvedPath))
+          tryCatch(documents$grant(result$resolvedPath), error = function(e) NULL)
+        if (is.null(id)) {
+          # Documents off here: plain source (RTF) or nothing.
+          result$kind <- if (is.character(result$content)) "text" else "binary"
+          result$document <- NULL
+        } else result$document$id <- id
       }
       session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
         list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),

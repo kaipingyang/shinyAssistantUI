@@ -3,13 +3,16 @@
 // client that talks to R (`<id>_file_preview` → `<id>:file-preview`).
 import { turnSegments, type Turn } from "./turn-segments";
 import type { CsvPageResult } from "./csv-preview";
+import { parseDocumentInfo, parseDocumentView, type DocumentInfo, type DocumentViewResult } from "./document-preview";
 
 export type FilePreviewScope = { threadId: string; project?: string };
 export type FilePreviewRequest = FilePreviewScope & {
   version: 1; requestId: string; path: string;
   /** 0.5.8.9032: "page" asks for the CSV/TSV rows that start at byte offset `cursor`.
    *  0.5.8.9050: "list" asks for one level of a folder (R `.dir_list_read()`). */
-  op?: "page" | "list"; cursor?: number;
+  op?: "page" | "list" | "document"; cursor?: number;
+  /** 0.5.9.9014: `op: "document"` asks for one converted view of a confirmed document. */
+  documentId?: string; view?: "pdf" | "pages" | "html"; page?: number;
 };
 /** 0.5.8.9050: one entry of a folder listing (stat only; `sensitive` files are never previewed). */
 export type DirListEntry = { name: string; dir: boolean; size?: number; mtime?: number; sensitive?: true };
@@ -17,7 +20,7 @@ export type DirListResult =
   | { ok: true; path: string; resolvedPath: string; entries: DirListEntry[]; total: number; truncated: boolean }
   | { ok: false; path: string; error: string; detail?: string };
 export const DIR_LIST_MAX = 500;
-export type FilePreviewKind = "text" | "image" | "binary" | "too_large";
+export type FilePreviewKind = "text" | "image" | "binary" | "too_large" | "document";
 /** 0.5.8.9030: how a text file can be rendered (R decides from the extension and size). */
 export type FilePreviewRender = "html" | "markdown" | "csv";
 /**
@@ -30,7 +33,9 @@ export type FilePreviewResult =
       lines?: number; totalLines?: number; truncated?: boolean; dataUri?: string; bytes?: number;
       render?: FilePreviewRender; large?: boolean; table?: FilePreviewTable;
       /** 0.5.8.9035: session-only link from R (`session$registerDataObj`) that streams the file. */
-      downloadUrl?: string }
+      downloadUrl?: string;
+      /** 0.5.9.9014: RTF / DOCX / DOC / PDF (`kind: "document"`), and a one-line note from R. */
+      document?: DocumentInfo; note?: string }
   | { ok: false; path: string; error: string; detail?: string };
 
 export type DiffLine = { kind: "ctx" | "add" | "del"; text: string };
@@ -300,7 +305,7 @@ export function changedLineNumbers(content: string, written: readonly string[]):
 
 // ── 0.5.8.9030: views by file type ──────────────────────────────────────────
 /** The Files tab's views; "changes" only exists for a file this turn wrote. */
-export type FilePreviewView = "rendered" | "source" | "changes";
+export type FilePreviewView = "rendered" | "source" | "changes" | "pdf" | "pages" | "html";
 const RENDER_KINDS = new Set<FilePreviewRender>(["html", "markdown", "csv"]);
 
 const stringList = (value: unknown): string[] | null => {
@@ -366,6 +371,10 @@ export function previewViews(result: FilePreviewResult | "loading" | undefined, 
   const views: FilePreviewView[] = [];
   const ok = result && result !== "loading" && result.ok ? result : null;
   if (ok?.kind === "image" && ok.dataUri) views.push("rendered");
+  // 0.5.9.9014: a document offers the views R listed (PDF first).
+  if (ok?.kind === "document" && ok.document) {
+    for (const view of ok.document.views) if (view !== "source" || ok.content !== undefined) views.push(view);
+  }
   if (ok?.kind === "text") {
     if (ok.render && !ok.large) views.push("rendered");
     views.push("source");
@@ -463,6 +472,8 @@ export function parseDirList(path: string, data: Record<string, unknown>): DirLi
 
 // ── request client ──────────────────────────────────────────────────────────
 let clientSequence = 0;
+/** One document view may wait for a queued conversion (each up to 90 s in R). */
+export const DOCUMENT_TIMEOUT_MS = 240_000;
 export type FilePreviewClient = ReturnType<typeof createFilePreviewClient>;
 
 export function createFilePreviewClient(send: (request: FilePreviewRequest) => void, timeoutMs = 15_000) {
@@ -470,9 +481,9 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
   let sequence = 0;
   // Each entry settles its own promise from the reply data (null = failed with `error`).
   const pending = new Map<string, { finish: (data: Record<string, unknown> | null, error?: string) => void; timer: ReturnType<typeof setTimeout> }>();
-  const ask = (request: Omit<FilePreviewRequest, "version" | "requestId">, finish: (data: Record<string, unknown> | null, error?: string) => void) => {
+  const ask = (request: Omit<FilePreviewRequest, "version" | "requestId">, finish: (data: Record<string, unknown> | null, error?: string) => void, waitMs = timeoutMs) => {
     const requestId = `file-preview-${clientId}-${++sequence}`;
-    const timer = setTimeout(() => { pending.delete(requestId); finish(null, "timeout"); }, timeoutMs);
+    const timer = setTimeout(() => { pending.delete(requestId); finish(null, "timeout"); }, waitMs);
     pending.set(requestId, { finish, timer });
     try {
       send({ version: 1, requestId, ...request });
@@ -500,6 +511,8 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
             large: data.large === true ? true : undefined,
             table: parseTable(data.table),
             downloadUrl: parseDownloadUrl(data.downloadUrl),
+            ...(data.kind === "document" ? { document: parseDocumentInfo(data.document) ?? undefined } : {}),
+            ...(typeof data.note === "string" ? { note: data.note } : {}),
           });
         } else {
           resolve({ ok: false, path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });
@@ -517,6 +530,12 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
       return new Promise((resolve) => ask({ ...scoped(scope), path, op: "list" }, (data, error) => {
         resolve(data ? parseDirList(path, data) : { ok: false, path, error: error ?? "list_failed" });
       }));
+    },
+    /** 0.5.9.9014: a converted view; R answers when the conversion is done (queue + 90 s). */
+    requestDocument(scope: FilePreviewScope, path: string, documentId: string, view: "pdf" | "pages" | "html", page?: number): Promise<DocumentViewResult> {
+      return new Promise((resolve) => ask({ ...scoped(scope), path, op: "document", documentId, view, ...(page ? { page } : {}) }, (data, error) => {
+        resolve(data ? parseDocumentView(data) : { ok: false, error: error ?? "convert_failed" });
+      }, DOCUMENT_TIMEOUT_MS));
     },
     accept(data: unknown) {
       if (!record(data) || typeof data.requestId !== "string") return;

@@ -40,6 +40,7 @@ vitest.config.ts	-
 inst/www/shinyAssistantUI.js	-
 inst/www/style.css	-
 inst/www/bundle-stats.html	-
+inst/www/pdfjs/*	verify_document_preview.R
 #
 # --- everything: build, package metadata, core runtime ----------------------------------
 DESCRIPTION	ALL
@@ -130,9 +131,10 @@ R/zz-diagnostics-export.R	verify_diagnostics.R
 R/zz-diagnostics-storage.R	verify_diagnostics.R verify_storage_migration.R
 R/send-timing.R	verify_diagnostics.R verify_foreground_pump.R
 R/dir-list.R	verify_project_tab.R verify_file_preview.R
+R/document-preview.R	verify_document_preview.R verify_file_preview.R
 R/ellmer_store.R	verify_backend_handlers.R
 R/file-download.R	verify_preview_width_download.R verify_file_preview.R
-R/file-preview.R	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_front_matter.R verify_tool_card_fixes.R
+R/file-preview.R	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_front_matter.R verify_tool_card_fixes.R
 R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_reveal.R verify_project_tab.R
 R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
 R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
@@ -202,7 +204,9 @@ srcjs/file-list.ts	verify_project_tab.R verify_file_list_perf.R
 srcjs/file-menu.ts	verify_project_tab.R
 srcjs/components/assistant-ui/file-context-menu.tsx	verify_project_tab.R
 srcjs/file-open.ts	verify_openfile_reveal.R verify_openfile_cwd_prefix.R verify_file_reference_confirmation.R
-srcjs/file-preview.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
+srcjs/document-preview.ts	verify_document_preview.R
+srcjs/components/assistant-ui/document-preview-ui.tsx	verify_document_preview.R verify_file_preview.R
+srcjs/file-preview.ts	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
 srcjs/components/assistant-ui/file-preview-ui.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
 srcjs/components/assistant-ui/front-matter-block.tsx	verify_front_matter.R
 srcjs/markdown-front-matter.ts	verify_front_matter.R

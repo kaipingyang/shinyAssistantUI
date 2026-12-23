@@ -265,6 +265,17 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
 - **claude-kiro 安装器启动慢（0.5.9.9012）**：`app.R` 的 `.resolve_setup_dir()` 原来先 `Sys.glob("~/*/*/*/setup-claude-kiro")`（大的网络 Home 上 30 s 以上）再查工作目录，安装器约 1 分钟才监听，插件 60 s 超时报 “did not start”。现在按 this.path / ofile / `--file=` / 工作目录链 → 编辑器路径 → Home 搜索的顺序，命中即返回（编辑器的 `rstudioapi::isAvailable` 也延后）；`.claude_kiro_launch_installer(timeout=)` 默认 120 s。纯 Rscript 启动 48 s → 10 s。测试 `test-claude-kiro-copy.R` 从副本 app.R 取出该函数、替换 `Sys.glob` 检查不搜 Home。
 - **安装器目录按固定规则（0.5.9.9013）**：`lib/`、`bin/` 总在 `app.R` 旁边。`.claude_kiro_launch_installer()` 经 `env = c(callr::rcmd_safe_env(), CLAUDE_KIRO_SETUP_DIR = copy_dir)` 传目录（`r_bg=` 测试接缝）；`.resolve_setup_dir()` 顺序：环境变量 → app.R 自己的目录（this.path / ofile / `--file=` / getwd 本身）→ 编辑器路径 → 兜底扫描（getwd 的上级、Home glob）。纯 Rscript 启动约 4–6 s。
 
+- **文档预览（0.5.9.9014，Plan 215，`R/document-preview.R`、`srcjs/document-preview.ts`、`components/assistant-ui/document-preview-ui.tsx`）**：Files 标签预览 .rtf/.docx/.doc/.pdf。
+  `.file_preview_read(documents = TRUE)`（插件传）回 `kind = "document"` + `document {format, views}`（RTF 另带 content 供 Source），server 给 `document$id`（会话级授权，`.new_document_grants()`）；
+  页面 `op = "document"`（documentId、view pdf/pages/html、page）→ 转换完成才回复（`kind = "document-view"`、url 或 content、pages、expectedPages）。需 `assistantUIServer(document_preview = TRUE)`，config `document_preview = {protocol, pdfjs}`。
+  转换全部在 callr 子进程（`.aui_worker_run(tree = TRUE)`，退出唤醒，不轮询）：RTF 临时副本先 UTF-8 → `\uN?`（有 `\bin` 或不是合法 UTF-8 不动）再套团队修正（`\pagebb`、`\margb`），
+  `soffice --headless -env:UserInstallation=<tempdir 私有 profile>`，RTF 必须 `--infilter="Rich Text Format"`；PNG 用 `pdftools::pdf_convert`（每次一页），HTML 用 `html:HTML (StarWriter):EmbedImages` 后 `.document_sanitize_html()`。
+  `.document_converter()` 每进程一个：同时一个任务、队列 ≤ 4、相同任务共享、同一页面的新请求取代旧的（运行中的若无人等就取消）。缓存 storage key `document_cache`（`cache/documents/<key>/`，key = 路径+大小+mtime+转换器），≤ 500 MB / 200 份 LRU（子进程里淘汰）；> 50 MB 只给 Source。
+  主循环只 stat 和读 meta.json（`.aui_timed`）。字节经会话 data object（`.new_document_store()`：每进程随机 token、只认本会话授权的 key、文件名只许 `document.pdf`/`page-N.png`、GET/HEAD）。
+  PDF.js 6.5.438 放在 `inst/www/pdfjs/`（vite 构建时从 node_modules 复制，含 LICENSE），resource path `aui-pdfjs-<版本>`，首次打开文档时动态 import，不进 IIFE；升级时同时改 package.json 与 `.document_pdfjs_version`。
+  v6 的 PDFDocumentProxy 没有 `destroy()`：释放用 loading task 的 `destroy()`（曾让卸载抛错进错误边界）。只画可见页 ±1；查找按页读 text content 并缓存，高亮是 text layer span 里的 `<mark>`；文字层 CSS 在 globals.css（`.aui-pdf-page`）。
+  RTF 页数提示：PDF 页数 > `\page`+`\pagebb`+1 时横幅。门禁 `verify_document_preview.R`（本机即可，要 LibreOffice；装临时库）。
+
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
 ## ⚡ 最新状态（截至 2026-07-21）—— 先读这节，历史小节数字可能滞后

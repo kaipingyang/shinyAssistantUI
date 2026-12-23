@@ -86,6 +86,15 @@ export default defineConfig({
             copyFileSync(`${katexSrc}/fonts/${f}`, `inst/www/katex/fonts/${f}`);
           }
         }
+
+        // 0.5.9.9014: PDF.js for the document preview, served from its own resource path
+        // (R `.document_pdfjs_config()`) and imported only when a document is first shown;
+        // never part of this bundle. The version is pinned in package.json and in R.
+        const pdfjsSrc = "node_modules/pdfjs-dist";
+        mkdirSync("inst/www/pdfjs", { recursive: true });
+        for (const f of ["build/pdf.min.mjs", "build/pdf.worker.min.mjs", "LICENSE"]) {
+          copyFileSync(`${pdfjsSrc}/${f}`, `inst/www/pdfjs/${f.split("/").pop()}`);
+        }
       },
     },
     // 构建期产出 bundle 构成报告（treemap，含 gzip/brotli 尺寸）。仅 build 期，

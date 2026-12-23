@@ -1083,8 +1083,10 @@
         } else workspace_index_peek
         .file_preview_read(path, target, resolve = function(path, project) {
           .addin_resolve_file_path(path, project, peek)
-        }, cursor = cursor)
+        }, cursor = cursor, documents = TRUE)
       },
+      # 0.5.9.9014: RTF / DOCX / DOC / PDF views in the Files tab.
+      document_preview = TRUE,
       # 0.5.8.9011: the inspector's Project tab lists the conversation's project
       # folder one level at a time; its filter reuses the `@` mention index.
       project_tree_reader = function(op, path = "", cursor = NULL, show_hidden = FALSE,

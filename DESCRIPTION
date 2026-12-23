@@ -1,6 +1,6 @@
 Package: shinyAssistantUI
 Title: AI Assistant Chat UI for Shiny
-Version: 0.5.9.9013
+Version: 0.5.9.9014
 Authors@R: person("Kaiping", "Yang", role = c("aut", "cre"),
                   email = "1260146556@qq.com")
 Description: Wraps the '@assistant-ui/react' JavaScript library in a native
@@ -49,7 +49,8 @@ Suggests:
     withr,
     S7,
     knitr,
-    rmarkdown
+    rmarkdown,
+    pdftools
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 Config/roxygen2/version: 8.1.2

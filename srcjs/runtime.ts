@@ -114,6 +114,7 @@ import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-to
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
 import { createFilePreviewClient, type FilePreviewClient } from "./file-preview";
+import { parsePdfjsConfig } from "./document-preview";
 import { createProjectTreeClient, type ProjectTreeClient } from "./project-tree";
 import { createTaskOutputClient, type TaskOutputClient } from "./task-output";
 import { agentLogFiles, createTurnFilesStore, turnEditPaths, turnSummaries, type TurnFilesStore } from "./turn-files";
@@ -4982,6 +4983,10 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     // 0.5.8.9050: the eye on a folder reference lists the folder in the Files tab.
     dirListEnabled: config?.file_preview_protocol === 1 && config?.dir_list_protocol === 1,
     filePreviewClient: filePreviewClient.current,
+    // 0.5.9.9014: RTF / DOCX / DOC / PDF views; PDF.js module and worker served by R.
+    documentPdfjs: config?.file_preview_protocol === 1
+      && (config?.document_preview as { protocol?: unknown } | undefined)?.protocol === 1
+      ? parsePdfjsConfig((config?.document_preview as { pdfjs?: unknown }).pdfjs) : undefined,
     projectTreeEnabled: config?.project_tree_protocol === 1 && config?.file_preview_protocol === 1,
     projectTreeClient: projectTreeClient.current,
     filePreviewScope: { threadId: currentThreadId, project: projectForThreadId(currentThreadId) || workingDir || undefined },
