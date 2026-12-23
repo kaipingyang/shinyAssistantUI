@@ -306,3 +306,30 @@ test_that("a running installer is reused after the addin page reloads and is not
   })
   expect_identical(second$calls$launch, 0L)
 })
+
+test_that("the installer launch passes its folder in CLAUDE_KIRO_SETUP_DIR", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("shiny")
+  skip_if_not_installed("bslib")
+  skip_if_not_installed("processx")
+  skip_if_not_installed("later")
+  copy_dir <- withr::local_tempdir()
+  file.create(file.path(copy_dir, "app.R"))
+  seen <- NULL
+  fake_r_bg <- function(func, args, ..., env) {
+    seen <<- list(args = args, env = env)
+    list(is_alive = function() FALSE, kill = function() NULL)
+  }
+  errors <- character(0)
+  handle <- .claude_kiro_launch_installer(
+    on_ready = function(url) NULL,
+    on_error = function(msg) errors <<- c(errors, msg),
+    copy_dir = copy_dir, port = 1L, r_bg = fake_r_bg
+  )
+  expect_false(is.null(handle))
+  expect_identical(seen$args$dir, copy_dir)
+  expect_identical(unname(seen$env[["CLAUDE_KIRO_SETUP_DIR"]]), copy_dir)
+  safe <- callr::rcmd_safe_env()
+  expect_identical(seen$env[names(safe)], safe)
+  expect_length(errors, 0L)
+})

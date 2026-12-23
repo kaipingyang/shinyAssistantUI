@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.9.9013
+
+* The claude-kiro installer finds its folder by a fixed rule: `lib/` and
+  `bin/` always sit next to `app.R`. The addin now passes the shipped folder
+  in the `CLAUDE_KIRO_SETUP_DIR` environment variable, and the installer
+  checks it first, then its own folder (this.path, `source()`, `--file=`, the
+  working directory), then the editor's file. Scanning the working directory's
+  parents and the home directory is only the last resort. In a plain R session
+  the shipped app answers in about 4-6 s, which is mostly loading shiny and
+  bslib. The shipped copy is synced from the team folder.
+
 # shinyAssistantUI 0.5.9.9012
 
 * The claude-kiro installer opens again from the addin. Its folder lookup

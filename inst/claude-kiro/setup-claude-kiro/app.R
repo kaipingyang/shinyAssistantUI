@@ -22,17 +22,17 @@ ico <- function(sym, class = NULL, style = NULL) {
 # ============================================================================
 # PATH RESOLUTION — find setup.sh / steps.sh
 # ============================================================================
-# R has no single "where is this file" call that works for every way of
-# running it, so several are tried, cheapest first, and the first folder that
-# holds lib/steps.sh and bin/claude-kiro wins: the this.path package when it
-# happens to be installed (it covers most cases; never required); this file's
-# own folder when source()'d; `Rscript app.R` (--file=); the working directory
-# and its parents (Run App / runApp() switch into the app's folder); the file
-# open in the editor when the code is sent from RStudio / VS Code (Ctrl+Enter);
-# last, an unzipped copy up to three folders deep in the home directory (newest
-# first). The home search can take tens of seconds on a large network home, so
-# it runs only when nothing else matched. An unzipped copy works wherever it
-# was put.
+# Fixed rule: lib/ and bin/ always sit next to this app.R. The folder is taken
+# from fixed places first, and the first one that holds lib/steps.sh and
+# bin/claude-kiro wins: the CLAUDE_KIRO_SETUP_DIR environment variable (set by
+# whoever starts the app, e.g. the shinyAssistantUI addin); this file's own
+# folder (the this.path package when it happens to be installed, never
+# required; source(); `Rscript app.R` via --file=; the working directory, since
+# Run App / runApp() switch into the app's folder); the file open in the editor
+# when the code is sent from RStudio / VS Code (Ctrl+Enter). Only when none of
+# these match does it scan, as a last resort: the working directory's parents,
+# then an unzipped copy up to three folders deep in the home directory (newest
+# first). The home search can take tens of seconds on a large network home.
 .resolve_setup_dir <- function() {
   is_setup <- function(d) {
     length(d) == 1 && !is.na(d) && nzchar(d) &&
@@ -48,35 +48,37 @@ ico <- function(sym, class = NULL, style = NULL) {
       dirname(normalizePath(f, mustWork = FALSE))
     else character(0)
   }
-  wd_chain <- function() {
-    out <- character(0)
-    d <- getwd()
-    for (i in 1:6) {
-      out <- c(out, d, file.path(d, "setup-claude-kiro"))
-      d <- dirname(d)
-      if (d == dirname(d)) break
-    }
-    out
-  }
+  env_dir <- Sys.getenv("CLAUDE_KIRO_SETUP_DIR", "")
+  if (is_setup(env_dir)) return(normalizePath(env_dir, mustWork = FALSE))
+  own_dirs <- function() c(
+    if (requireNamespace("this.path", quietly = TRUE))
+      file_dir(tryCatch(this.path::this.path(), error = function(e) NULL)),
+    file_dir(tryCatch(sys.frame(1)$ofile, error = function(e) NULL)),
+    file_dir(sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)[1])),
+    getwd()
+  )
   editor_dir <- function() {
     file_dir(tryCatch(
       if (requireNamespace("rstudioapi", quietly = TRUE) && rstudioapi::isAvailable())
         rstudioapi::getSourceEditorContext()$path,
       error = function(e) NULL))
   }
+  wd_chain <- function() {
+    out <- file.path(getwd(), "setup-claude-kiro")
+    d <- getwd()
+    for (i in 1:6) {
+      d <- dirname(d)
+      out <- c(out, d, file.path(d, "setup-claude-kiro"))
+      if (d == dirname(d)) break
+    }
+    out
+  }
   home_dirs <- function() {
     home <- Sys.glob(path.expand(c("~/setup-claude-kiro", "~/*/setup-claude-kiro",
                                    "~/*/*/setup-claude-kiro", "~/*/*/*/setup-claude-kiro")))
     home[order(file.mtime(home), decreasing = TRUE)]
   }
-  cheap <- c(
-    if (requireNamespace("this.path", quietly = TRUE))
-      file_dir(tryCatch(this.path::this.path(), error = function(e) NULL)),
-    file_dir(tryCatch(sys.frame(1)$ofile, error = function(e) NULL)),
-    file_dir(sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)[1])),
-    wd_chain()
-  )
-  for (step in list(function() cheap, editor_dir, home_dirs)) {
+  for (step in list(own_dirs, editor_dir, wd_chain, home_dirs)) {
     found <- first_setup(step())
     if (!is.null(found)) return(found)
   }

@@ -114,3 +114,30 @@ test_that("the installer still falls back to the newest copy in the home directo
   expect_identical(resolve(), new)
   expect_identical(globbed, 1L)
 })
+
+test_that("the installer takes its folder from CLAUDE_KIRO_SETUP_DIR without any search", {
+  dir <- claude_kiro_copy_dir()
+  globbed <- FALSE
+  editor_asked <- FALSE
+  resolve <- claude_kiro_resolver(
+    glob = function(...) { globbed <<- TRUE; stop("home search must not run") },
+    editor = function() { editor_asked <<- TRUE; FALSE }
+  )
+  withr::local_envvar(CLAUDE_KIRO_SETUP_DIR = dir)
+  withr::local_dir(withr::local_tempdir())
+  expect_identical(resolve(), normalizePath(dir, mustWork = FALSE))
+  expect_false(globbed)
+  expect_false(editor_asked)
+})
+
+test_that("an invalid CLAUDE_KIRO_SETUP_DIR falls through to the app's own folder", {
+  dir <- claude_kiro_copy_dir()
+  globbed <- FALSE
+  resolve <- claude_kiro_resolver(
+    glob = function(...) { globbed <<- TRUE; stop("home search must not run") }
+  )
+  withr::local_envvar(CLAUDE_KIRO_SETUP_DIR = withr::local_tempdir())
+  withr::local_dir(dir)
+  expect_identical(resolve(), normalizePath(dir, mustWork = FALSE))
+  expect_false(globbed)
+})
