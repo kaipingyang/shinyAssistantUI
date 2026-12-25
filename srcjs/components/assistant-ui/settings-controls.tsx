@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { TrustedHtmlFoldersControl, useHtmlPreviewEnabled } from "./html-preview-ui";
 import { AddinVersionLine } from "./addin-version-line";
 import { createPortal } from "react-dom";
 import { useInspector } from "../../inspector";
@@ -562,10 +563,10 @@ function PerformancePanelLink({ onOpen }: { onOpen?: () => void }) {
   );
 }
 
-type SectionKey = "permissions" | "model" | "r" | "appearance" | "notifications" | "diagnostics";
+type SectionKey = "permissions" | "model" | "r" | "appearance" | "notifications" | "files" | "diagnostics";
 const SECTION_LABELS: Record<SectionKey, string> = {
   permissions: "Permissions", model: "Model", r: "R and RStudio", appearance: "Appearance",
-  notifications: "Notifications", diagnostics: "Diagnostics",
+  notifications: "Notifications", files: "Files", diagnostics: "Diagnostics",
 };
 
 export function SidebarSettings() {
@@ -577,6 +578,7 @@ export function SidebarSettings() {
     desktopNotifier,
   } = config;
   const inspector = useInspector();
+  const htmlPreview = useHtmlPreviewEnabled();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<SectionKey>("permissions");
   const [narrow, setNarrow] = useState(false);
@@ -591,6 +593,7 @@ export function SidebarSettings() {
   if (runREnabled !== undefined || runROutputReview || showClaudeEditsInRStudio !== undefined) sections.push("r");
   if (composerDensity !== undefined || assistantTextSize !== undefined) sections.push("appearance");
   if (desktopNotifier) sections.push("notifications");
+  if (htmlPreview) sections.push("files");
   if (diagnosticsLogging || showPerformanceOrb !== undefined || inspector?.available.includes("performance")) {
     sections.push("diagnostics");
   }
@@ -623,7 +626,7 @@ export function SidebarSettings() {
       assistantTextSize === undefined && autoStartCopilotApi === undefined &&
       showClaudeEditsInRStudio === undefined && memoryMonitor === undefined &&
       diagnosticsLogging === undefined && showPerformanceOrb === undefined &&
-      runROutputReview === undefined && !desktopNotifier) return null;
+      runROutputReview === undefined && !desktopNotifier && !htmlPreview) return null;
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus();
@@ -730,6 +733,13 @@ export function SidebarSettings() {
               <div data-settings-key="notifications">
                 <SettingsSection title="Notifications">
                   <DesktopNotificationsControl />
+                </SettingsSection>
+              </div>
+              )}
+              {sections.includes("files") && (
+              <div data-settings-key="files">
+                <SettingsSection title="Files">
+                  <TrustedHtmlFoldersControl />
                 </SettingsSection>
               </div>
               )}

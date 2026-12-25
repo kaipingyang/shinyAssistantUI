@@ -76,7 +76,8 @@ assistantUIServer(
   project_tree_reader = NULL,
   turn_files_checker = NULL,
   on_reveal_file = NULL,
-  document_preview = FALSE
+  document_preview = FALSE,
+  html_preview = FALSE
 )
 }
 \arguments{
@@ -532,6 +533,13 @@ folder references outside the project (the addin shows that folder). Return
 the Files tab shows RTF, DOCX, DOC and PDF files: a PDF view in the page
 (PDF.js), page images (pdftools), and HTML (LibreOffice). Conversions run in
 a child R process when a view is opened and are cached. Default \code{FALSE}.}
+
+\item{html_preview}{Logical. When \code{TRUE} (with \code{file_preview_reader}), a
+rendered HTML file in the Files tab is served from its own folder through the
+running httpuv server, so relative CSS, images, fonts and links work. Pages
+run sandboxed (scripts on, opaque origin) unless the user trusts the folder;
+dotfiles, credential files and symlinks are never served. Falls back to the
+inline (srcdoc) preview when the server object is unavailable. Default \code{FALSE}.}
 }
 \value{
 A list with a \code{clear()} function that creates a new thread in the UI,

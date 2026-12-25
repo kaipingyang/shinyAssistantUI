@@ -1,3 +1,44 @@
+# shinyAssistantUI 0.5.9.9016
+
+* The Files tab previews multi-file HTML pages: a rendered HTML file is served
+  from its own folder through the running httpuv server
+  (`setStaticPath()`, prefix `aui-html-<i|t><hash>-<random>` per folder and
+  mode, relative to the app so it works behind the Workbench path proxy).
+  Relative CSS, images, web fonts and links to other pages work; nothing is
+  copied. New argument `assistantUIServer(html_preview = FALSE)` (config
+  `html_preview`); the addins pass `TRUE`. Without a server object, or when the
+  folder is refused, the inline `srcdoc` preview is used as before.
+* Isolated by default: the iframe has `sandbox="allow-scripts allow-forms
+  allow-popups"` (never `allow-same-origin`) and every response carries
+  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups`,
+  `Access-Control-Allow-Origin: *` (web fonts in the opaque origin),
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. "Trust this
+  folder" in the preview toolbar (after a confirm) reloads the page without
+  the sandbox and without the CSP header; trusted folders are stored R side in
+  `shared/html-trusted.json` (storage key `html_trust`), listed in Settings >
+  Files with Remove, and revoked from the toolbar. The page cannot pick its
+  mode: R mounts the trusted prefix only for a listed folder, and the trust
+  request names a mount this session was given. "Open in new tab" uses the
+  same URL.
+* Credentials are never served. `excludeStaticPath()` matches the raw request
+  path (`prefix/./.secret` and `prefix//.secret` still reached an excluded
+  file), so instead a bounded scan (5,000 entries,
+  `shinyAssistantUI.html_preview_max_entries`; depth 12) mounts a folder as a
+  whole only when nothing below it is a dotfile, a credential name
+  (`.file_preview_sensitive()`) or a symlink; otherwise its safe children are
+  mounted one by one and unsafe entries not at all (requests for them get
+  Shiny's 404). The scan runs again whenever an HTML file of the folder is
+  opened. The home folder, folders above it, `/` and credential folders are
+  never served.
+* Previewed pages can post `aui:insert` (text into the composer, never sent),
+  `aui:send` (sent only after a confirm in the addin) and `aui:open-file` (a
+  project-relative path through `on_open_file`) with
+  `parent.postMessage({type, id, ...}, "*")`; the addin answers
+  `{type: "aui:reply", id, ok}`. Only messages from the preview iframe are
+  read, they are size-limited, and nothing else exists.
+* New input `<id>_html_preview` and message `<id>:html-preview` (trust, revoke,
+  list). Gate `verify_html_preview.R`.
+
 # shinyAssistantUI 0.5.9.9015
 
 * The first click or keystroke in the composer of a loaded history conversation

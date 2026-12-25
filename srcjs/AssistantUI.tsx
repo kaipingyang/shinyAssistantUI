@@ -33,6 +33,7 @@ import { useAddinQuit } from "./addin-quit-addon";
 import { useConnectionRecovery } from "./connection-recovery";
 import { initialRestoreTarget, parseViewerRestoreAddon, reloadViewScope, saveReloadView, useViewerRestore, usePageViewReport } from "./viewer-restore";
 import { ConnectionLostBanner } from "./components/assistant-ui/connection-lost-banner";
+import { HtmlPreviewProvider } from "./components/assistant-ui/html-preview-ui";
 import { PackageChangedBanner } from "./components/assistant-ui/package-changed-banner";
 import { usePackageWatch } from "./package-watch-addon";
 import {
@@ -456,6 +457,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
     <AssistantRuntimeProvider runtime={rt.runtime}>
       <ShinyConfigContext.Provider value={cfgValue}>
         <MessageJumpContext.Provider value={jumpStore}>
+        <HtmlPreviewProvider inputId={inputId} config={config}>
         <InspectorProvider value={inspector}>
         <FilePreviewContext.Provider value={filePreviewApi}>
         <FileMenuProvider actions={fileMenuActions} container={rootRef}>
@@ -538,6 +540,7 @@ export default function AssistantUI({ inputId, config }: AssistantUIProps) {
         </FileMenuProvider>
         </FilePreviewContext.Provider>
         </InspectorProvider>
+        </HtmlPreviewProvider>
         </MessageJumpContext.Provider>
         <ShinyDevTools config={config ?? {}} />
       </ShinyConfigContext.Provider>

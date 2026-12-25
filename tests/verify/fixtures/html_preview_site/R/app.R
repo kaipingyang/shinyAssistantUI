@@ -1,0 +1,2 @@
+# synthetic
+x <- 1

@@ -1087,6 +1087,8 @@
       },
       # 0.5.9.9014: RTF / DOCX / DOC / PDF views in the Files tab.
       document_preview = TRUE,
+      # 0.5.9.9016: multi-file HTML pages served from their folder.
+      html_preview = TRUE,
       # 0.5.8.9011: the inspector's Project tab lists the conversation's project
       # folder one level at a time; its filter reuses the `@` mention index.
       project_tree_reader = function(op, path = "", cursor = NULL, show_hidden = FALSE,
