@@ -1,6 +1,7 @@
 // 0.5.8.9003 (LOCAL-016): file preview in the inspector's Files tab.
 // Pure helpers (diffs, per-turn file changes, file type tiles) plus the request
 // client that talks to R (`<id>_file_preview` → `<id>:file-preview`).
+import { parseHtmlMount, type HtmlMount } from "./html-preview";
 import { turnSegments, type Turn } from "./turn-segments";
 import type { CsvPageResult } from "./csv-preview";
 import { parseDocumentInfo, parseDocumentView, type DocumentInfo, type DocumentViewResult } from "./document-preview";
@@ -35,7 +36,9 @@ export type FilePreviewResult =
       /** 0.5.8.9035: session-only link from R (`session$registerDataObj`) that streams the file. */
       downloadUrl?: string;
       /** 0.5.9.9014: RTF / DOCX / DOC / PDF (`kind: "document"`), and a one-line note from R. */
-      document?: DocumentInfo; note?: string }
+      document?: DocumentInfo; note?: string;
+      /** 0.5.9.9016: R's static mount of a rendered HTML file's folder (R/html-preview.R). */
+      html?: HtmlMount | null }
   | { ok: false; path: string; error: string; detail?: string };
 
 export type DiffLine = { kind: "ctx" | "add" | "del"; text: string };
@@ -513,6 +516,7 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
             downloadUrl: parseDownloadUrl(data.downloadUrl),
             ...(data.kind === "document" ? { document: parseDocumentInfo(data.document) ?? undefined } : {}),
             ...(typeof data.note === "string" ? { note: data.note } : {}),
+            ...(data.html !== undefined ? { html: parseHtmlMount(data.html) } : {}),
           });
         } else {
           resolve({ ok: false, path, error: str(data.error) ?? "read_failed", detail: str(data.detail) ?? undefined });

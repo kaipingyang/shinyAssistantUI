@@ -68,7 +68,9 @@
   # OPT-022: daily `kiro-cli update --check` result and the "Later" version.
   kiro_cli_update = list(old = NA_character_, new = "kiro/cli-update.json", new_only = TRUE),
   # 0.5.9.9014: converted documents for the Files tab (PDF, page PNGs, HTML).
-  document_cache  = list(old = NA_character_, new = "cache/documents", new_only = TRUE)
+  document_cache  = list(old = NA_character_, new = "cache/documents", new_only = TRUE),
+  # 0.5.9.9016: folders whose HTML preview runs without the sandbox.
+  html_trust      = list(old = NA_character_, new = "shared/html-trusted.json", new_only = TRUE)
 )
 
 # ── context / resolver ────────────────────────────────────────────────────────

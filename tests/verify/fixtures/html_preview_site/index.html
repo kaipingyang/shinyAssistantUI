@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Synthetic multi-file page</title>
+<link rel="stylesheet" href="css/site.css"></head>
+<body>
+<h1 id="title">Synthetic fixture</h1>
+<img id="mark" src="img/mark.svg" alt="mark" width="40" height="20">
+<p class="fonted" id="fonted">Font sample</p>
+<a id="sublink" href="sub/page.html">Sub page</a>
+<button id="ask" onclick="parent.postMessage({type:'aui:insert', id:'btn', text:'FROM_BUTTON'}, '*')">Insert</button>
+<script src="app.js"></script>
+</body></html>

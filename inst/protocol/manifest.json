@@ -198,6 +198,13 @@
       ],
       "note": ""
     },
+    "html-preview": {
+      "direction": "r_to_js",
+      "js": [
+        "components/assistant-ui/html-preview-ui.tsx"
+      ],
+      "note": "Reply to <id>_html_preview (0.5.9.9016), matched by requestId: ok, trusted (folders listed in shared/html-trusted.json), a trust/revoke reply also has mount {ok, mode isolated/trusted, url (relative static prefix aui-html-<i|t><hash>-<salt>/<file>), folder, mountId}; or error (unknown_mount, not_trusted, unknown_op, failed). The file-preview reply of a rendered HTML file carries the same mount as html (or ok false + reason home/root/sensitive/too_many_files/not_readable/scan_failed/mount_failed)."
+    },
     "ide-context": {
       "direction": "r_to_js",
       "js": [
@@ -592,6 +599,13 @@
       ],
       "note": ""
     },
+    "html_preview": {
+      "direction": "js_to_r",
+      "js": [
+        "components/assistant-ui/html-preview-ui.tsx"
+      ],
+      "note": "0.5.9.9016 (config html_preview protocol 1): {version 1, requestId, op trust (mountId from an html mount this session got) | revoke (mountId, or folder from the trusted list) | list}. The page cannot name a folder to trust."
+    },
     "ide_context_refresh": {
       "direction": "js_to_r",
       "js": [
@@ -667,7 +681,7 @@
       "js": [
         "bridge.ts"
       ],
-      "note":"First composer click or keystroke in a loaded history conversation (once per conversation per page): connect and resume its CLI in the background through the warmup queue."
+      "note": "First composer click or keystroke in a loaded history conversation (once per conversation per page): connect and resume its CLI in the background through the warmup queue."
     },
     "project_tree": {
       "direction": "js_to_r",

@@ -1,0 +1,3 @@
+@font-face { font-family: "AuiFixtureFont"; src: url("../fonts/fixture.ttf") format("truetype"); }
+h1 { color: rgb(12, 34, 56); }
+.fonted { font-family: "AuiFixtureFont", monospace; }

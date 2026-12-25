@@ -276,6 +276,11 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   PDF.js 6.5.438 放在 `inst/www/pdfjs/`（vite 构建时从 node_modules 复制，含 LICENSE），resource path `aui-pdfjs-<版本>`，首次打开文档时动态 import，不进 IIFE；升级时同时改 package.json 与 `.document_pdfjs_version`。
   v6 的 PDFDocumentProxy 没有 `destroy()`：释放用 loading task 的 `destroy()`（曾让卸载抛错进错误边界）。只画可见页 ±1；查找按页读 text content 并缓存，高亮是 text layer span 里的 `<mark>`；文字层 CSS 在 globals.css（`.aui-pdf-page`）。
   RTF 页数提示：PDF 页数 > `\page`+`\pagebb`+1 时横幅。门禁 `verify_document_preview.R`（本机即可，要 LibreOffice；装临时库）。
+- **多文件 HTML 预览（0.5.9.9016，`R/html-preview.R`、`srcjs/html-preview.ts`、`components/assistant-ui/html-preview-ui.tsx`）**：`assistantUIServer(html_preview = TRUE)`（插件传；需 `file_preview_reader`，config `html_preview = {protocol: 1}`）。
+  渲染的 HTML 文件回复带 `html` 挂载：经 `getShinyOption("server")$setStaticPath()` 原地提供所在文件夹（前缀 `aui-html-<i|t><哈希>-<进程随机>`，按文件夹+模式复用、不主动删除；**不用临时副本、不用 addResourcePath**），拿不到 server 或文件夹被拒时照旧 srcdoc。
+  Isolated（默认）：iframe `sandbox="allow-scripts allow-forms allow-popups"`，响应头 CSP `sandbox …` + `Access-Control-Allow-Origin: *`（字体）+ no-store + no-referrer；Trusted（工具栏确认后，按文件夹存 `shared/html-trusted.json`，key `html_trust`）：无 sandbox、无 CSP sandbox 头。信任请求只认本会话给过的 `mountId`；Settings → Files 列表可删。
+  **`excludeStaticPath()` 按原始路径匹配，`prefix/./.secret`、`prefix//.secret` 能绕过（实测），不要用它挡敏感文件**：有界扫描（5000 项、深 12）后只把整棵子树都安全的目录整体挂载，否则逐个挂安全子项；点开头、`.file_preview_sensitive()`、符号链接一律不挂。每次打开该文件夹的 HTML 重扫。家目录及其上级、`/`、凭据目录拒绝。
+  页面 postMessage：只认 `event.source === iframe.contentWindow`，白名单 `aui:insert`（进输入框不发）/`aui:send`（确认框后经 `aui.thread().append`）/`aui:open-file`（项目相对路径），回 `aui:reply`。门禁 `verify_html_preview.R`（假站点 `tests/verify/fixtures/html_preview_site`）。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

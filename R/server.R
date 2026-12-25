@@ -235,6 +235,12 @@
 #'   the Files tab shows RTF, DOCX, DOC and PDF files: a PDF view in the page
 #'   (PDF.js), page images (pdftools), and HTML (LibreOffice). Conversions run in
 #'   a child R process when a view is opened and are cached. Default `FALSE`.
+#' @param html_preview Logical. When `TRUE` (with `file_preview_reader`), a
+#'   rendered HTML file in the Files tab is served from its own folder through the
+#'   running httpuv server, so relative CSS, images, fonts and links work. Pages
+#'   run sandboxed (scripts on, opaque origin) unless the user trusts the folder;
+#'   dotfiles, credential files and symlinks are never served. Falls back to the
+#'   inline (srcdoc) preview when the server object is unavailable. Default `FALSE`.
 #' @param project_tree_reader Optional `function(op, path = "", cursor = NULL,
 #'   show_hidden = FALSE, query = NULL, thread_id = NULL, project = NULL)` for the
 #'   inspector's Project tab. `op = "list"` returns one directory level of the
@@ -470,7 +476,8 @@ assistantUIServer <- function(id, handler,
                               project_tree_reader = NULL,
                               turn_files_checker = NULL,
                               on_reveal_file = NULL,
-                              document_preview = FALSE) {
+                              document_preview = FALSE,
+                              html_preview = FALSE) {
   force(show_thread_list); force(suggestions); force(commands)
   persistence <- tryCatch(
     match.arg(persistence),
@@ -498,6 +505,7 @@ assistantUIServer <- function(id, handler,
     stop("`file_preview_reader` must be a function or NULL.", call. = FALSE)
   }
   document_preview <- isTRUE(document_preview)
+  html_preview <- isTRUE(html_preview)
   force(project_tree_reader)
   if (!is.null(project_tree_reader) && !is.function(project_tree_reader)) {
     stop("`project_tree_reader` must be a function or NULL.", call. = FALSE)
@@ -810,6 +818,8 @@ assistantUIServer <- function(id, handler,
     pdfjs <- .document_pdfjs_config()
     config$document_preview <- c(list(protocol = 1L), if (!is.null(pdfjs)) list(pdfjs = pdfjs))
   }
+  # 0.5.9.9016: HTML files are served from their folder (R/html-preview.R).
+  if (html_preview && is.function(file_preview_reader)) config$html_preview <- list(protocol = 1L)
   # 0.5.8.9011: the Project tab lists project folders; it previews through the Files tab.
   config$project_tree_protocol <- .project_tree_config(project_tree_reader, file_preview_reader)
   # 0.5.8.9042: the page waits for `<id>:delete-session-result` before removing
@@ -1803,6 +1813,7 @@ assistantUIServer <- function(id, handler,
     file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
     documents <- if (documents_on) .document_binding(session, paste0(input_id, "-file-document")) else NULL
     if (!is.null(documents)) session$onSessionEnded(function() documents$close())
+    html_mounts <- if (html_preview) .html_preview_binding(session, input_id) else NULL
     preview_string <- function(value) {
       is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
         nchar(value, type = "bytes") <= 4096L && !grepl("[\r\n]", value)
@@ -1871,6 +1882,9 @@ assistantUIServer <- function(id, handler,
       result$downloadUrl <- NULL
       if (!page && !is.null(file_download) && isTRUE(result$ok) && is.character(result$resolvedPath)) {
         result$downloadUrl <- tryCatch(file_download$link(result$resolvedPath), error = function(e) NULL)
+      }
+      if (!is.null(html_mounts) && identical(result$render, "html") && is.character(result$resolvedPath)) {
+        result$html <- tryCatch(html_mounts$mount(result$resolvedPath), error = function(e) NULL)
       }
       if (identical(result$kind, "document")) {
         id <- if (!is.null(documents) && is.character(result$resolvedPath))

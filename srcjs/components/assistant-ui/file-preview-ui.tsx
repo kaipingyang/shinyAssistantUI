@@ -43,6 +43,7 @@ import { DEFAULT_LIST_SORT, formatListDate, fullTime, nextListSort, sortListEntr
 import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { DocumentPreview, type ConvertedView, type LoadDocument } from "./document-preview-ui";
+import { HtmlPreview } from "./html-preview-ui";
 import type { DocumentViewResult, PdfjsConfig } from "@/document-preview";
 import { imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size } from "@/image-fit";
 
@@ -1728,7 +1729,9 @@ export const FilesTab: FC<{
       <div data-slot="aui_files_body" className="relative min-h-0 flex-1">
         {/* Kept while Source / Changes of the same file are shown (scroll position stays);
             keyed by path, so another file releases it and resets "Allow scripts". */}
-        {htmlContent !== null && <HtmlFrame key={fullPath} path={current.path} content={htmlContent} hidden={!showHtml} />}
+        {/* 0.5.9.9016: served from its folder when R mounted it (html-preview-ui.tsx). */}
+        {htmlContent !== null && <HtmlPreview key={fullPath} path={current.path} mount={ok?.html} hidden={!showHtml}
+          fallback={<HtmlFrame path={current.path} content={htmlContent} hidden={!showHtml} />} />}
         {/* 0.5.8.9032: the CSV grid scrolls itself (windowed rows, filter above). */}
         {!showHtml && (isCsv || docView) && content}
         {!showHtml && !isCsv && !docView && (
