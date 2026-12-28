@@ -202,7 +202,7 @@
                                max_csv_rows = 100L,
                                max_csv_batch_bytes = 1024L * 1024L,
                                max_count_bytes = 32L * 1024L * 1024L,
-                               cursor = NULL, documents = FALSE) {
+                               cursor = NULL, documents = FALSE, datasets = FALSE) {
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
       nchar(path, type = "bytes") > 4096L || grepl("[\r\n\001-\037]", path)) {
     return(.file_preview_fail("invalid_path"))
@@ -233,12 +233,18 @@
   if (isTRUE(documents) && is.null(cursor) && ext %in% .document_formats) {
     return(.document_preview_read(base, real, size, ext, max_bytes, max_lines))
   }
+  # 0.5.9.9021: SAS datasets as a table (R/dataset-preview.R); read later in a worker.
+  if (isTRUE(datasets) && is.null(cursor) && ext %in% .dataset_formats) {
+    return(.dataset_preview_read(base, ext))
+  }
   if (ext %in% names(.file_preview_image_types)) {
     if (!is.finite(size) || size > max_image_bytes) return(c(base, list(kind = "too_large")))
     raw <- readBin(real, "raw", n = size)
     uri <- paste0("data:", .file_preview_image_types[[ext]], ";base64,", jsonlite::base64_enc(raw))
     return(c(base, list(kind = "image", dataUri = uri)))
   }
+  # 0.5.9.9021: text or binary from the first 8 KB (R/file-sniff.R), whatever the extension.
+  if (is.null(cursor) && identical(.file_sniff(real, size), "binary")) return(c(base, list(kind = "binary")))
   render <- unname(.file_preview_render_types[ext])
   if (is.na(render)) render <- NULL
   large <- !is.finite(size) || size > max_render_bytes

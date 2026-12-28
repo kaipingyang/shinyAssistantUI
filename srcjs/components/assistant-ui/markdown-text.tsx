@@ -21,7 +21,8 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { SyntaxHighlighter, resolveCodeLanguage } from "@/components/assistant-ui/syntax-highlighter";
 import { DiffCodeBlock } from "@/components/assistant-ui/diff-viewer";
 import { cn } from "@/lib/utils";
-import { safeUrl, parseFileRef, parseDirRef } from "@/helpers";
+import { safeUrl, parseDirRef } from "@/helpers";
+import { parseInlineFileRef } from "@/file-ref-candidate";
 import { useShinyConfig } from "@/shiny-config-context";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { useResolvedDirReference, useResolvedFileReference } from "@/file-reference";
@@ -349,9 +350,10 @@ const defaultComponents = memoizeMarkdownComponents({
     const text = typeof children === "string"
       ? children
       : Array.isArray(children) ? children.filter((c) => typeof c === "string").join("") : "";
-    const namedFile = !isCodeBlock ? parseFileRef(text) : null;
+    // 0.5.9.9021: a path of any format (or none) is a candidate too (file-ref-candidate.ts).
+    const namedFile = !isCodeBlock ? parseInlineFileRef(text) : null;
     // 0.5.8.9046: inline code only; R decides whether the candidate is a folder or a file.
-    const dirRef = !isCodeBlock && !namedFile && dirReferences ? parseDirRef(text) : null;
+    const dirRef = !isCodeBlock && namedFile?.line === undefined && dirReferences ? parseDirRef(text) : null;
     const references = onOpenFile ? fileReferences : undefined;
     const confirmedPath = useResolvedFileReference(references, namedFile?.path ?? dirRef?.path);
     const confirmedDir = useResolvedDirReference(dirRef ? references : undefined, dirRef?.path);

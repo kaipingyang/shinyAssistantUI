@@ -520,7 +520,7 @@ const MessageWindow = memo(({
       setJumpNotice(true);
       return;
     }
-    // 0.5.9.9021: a full window slides (an older page evicts as many of the newest
+    // 0.5.9.9022: a full window slides (an older page evicts as many of the newest
     // messages), so its length stays the same; the oldest message tells the page arrived.
     const pageKey = `${ids.length}:${ids[0] ?? ""}`;
     if (loadingOlder || pages.waitingKey === pageKey) return;

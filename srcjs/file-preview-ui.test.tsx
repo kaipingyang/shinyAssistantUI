@@ -412,7 +412,7 @@ describe("FilesTab", () => {
     const bin = render(withConfig(<FilesTab state={state({ current: { path: "d.bin", view: null,
       result: { ok: true, path: "d.bin", resolvedPath: "/p/d.bin", kind: "binary" } } })}
       setView={() => {}} openRecent={() => {}} />, { onOpenFile: () => {} }));
-    expect(bin.container.textContent).toContain("cannot be previewed");
+    expect(bin.container.textContent).toContain("Binary file");
     expect(bin.getAllByRole("button", { name: /Open .* in RStudio/ }).length).toBeGreaterThan(0);
   });
   it("lists recent files and reports read errors", () => {

@@ -1558,10 +1558,12 @@ assistantUIServer <- function(id, handler,
   # requestId; a reader error is sent back as `read_failed`, never swallowed.
   file_download <- NULL
   documents <- NULL
+  datasets <- NULL
   if (is.function(file_preview_reader)) {
     # 0.5.8.9035: a confirmed preview also gets a session-only download link.
     file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
     documents <- if (documents_on) .document_binding(session, paste0(input_id, "-file-document")) else NULL
+    datasets <- .dataset_binding(session)  # 0.5.9.9021: SAS dataset tables (R/dataset-preview.R)
     html_mounts <- if (html_preview) .html_preview_binding(session, input_id) else NULL
     preview_string <- function(value) {
       is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
@@ -1609,6 +1611,18 @@ assistantUIServer <- function(id, handler,
                  error = function(e) reply(list(ok = FALSE, error = "convert_failed", detail = conditionMessage(e))))
         return()
       }
+      # 0.5.9.9021: `op = "dataset"` asks for the first rows of a dataset the preview confirmed.
+      if (identical(msg$op, "dataset")) {
+        datasets$read(msg$datasetId, function(result) {
+          if (session_finalized) return(invisible(NULL))
+          session$sendCustomMessage(paste0(input_id, ":file-preview"), c(
+            list(version = 1L, requestId = msg$requestId, threadId = msg$threadId, path = msg$path),
+            result[setdiff(names(result), c("version", "requestId", "threadId", "path"))]
+          ))
+          invisible(NULL)
+        })
+        return()
+      }
       # 0.5.8.9032: `op = "page"` asks for the CSV/TSV rows after byte offset `cursor`.
       page <- identical(msg$op, "page")
       if ((!is.null(msg$op) && !page) ||
@@ -1635,6 +1649,7 @@ assistantUIServer <- function(id, handler,
       if (!is.null(html_mounts) && identical(result$render, "html") && is.character(result$resolvedPath)) {
         result$html <- tryCatch(html_mounts$mount(result$resolvedPath), error = function(e) NULL)
       }
+      result <- .dataset_preview_attach(result, datasets)
       if (identical(result$kind, "document")) {
         id <- if (!is.null(documents) && is.character(result$resolvedPath))
           tryCatch(documents$grant(result$resolvedPath), error = function(e) NULL)
@@ -2568,6 +2583,7 @@ assistantUIServer <- function(id, handler,
     if (!is.null(file_download)) tryCatch(file_download$close(), error = function(error) NULL)
     # 0.5.9.9018: document preview grants and converter jobs end with the session.
     if (!is.null(documents)) tryCatch(documents$close(), error = function(error) NULL)
+    if (!is.null(datasets)) tryCatch(datasets$close(), error = function(error) NULL)
     if (!is.null(file_reference_queue)) {
       tryCatch(file_reference_queue$close(), error = function(error) message(
         "[shinyAssistantUI] File reference cleanup failed: ", conditionMessage(error)

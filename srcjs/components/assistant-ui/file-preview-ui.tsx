@@ -33,12 +33,14 @@ import {
 import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { DocumentPreview, type LoadDocument } from "./document-preview-ui";
+import { DatasetPreview } from "./dataset-preview-ui";
+import { BinaryFileView } from "./binary-file-view";
 import { HtmlPreview } from "./html-preview-ui";
 import type { PdfjsConfig } from "@/document-preview";
 import {
   imageLayout, imageSizeLabel, svgSizeFromDataUri, toggleImageZoom, type ImageZoom, type Size,
 } from "@/image-fit";
-import type { FilePreviewCurrent, FilePreviewState, FilesTabNav, LoadCsvPage } from "./file-preview-store";
+import type { FilePreviewCurrent, FilePreviewState, FilesTabNav, LoadCsvPage, LoadDataset } from "./file-preview-store";
 import { useMiddleEllipsis } from "./middle-ellipsis";
 
 export type { FilePreviewView } from "@/file-preview";
@@ -736,12 +738,14 @@ export const FilesTab: FC<{
   /** 0.5.9.9014: converted document views, and where PDF.js is served (R config). */
   loadDocument?: LoadDocument;
   pdfjs?: PdfjsConfig;
+  /** 0.5.9.9021: the first rows of a SAS dataset. */
+  loadDataset?: LoadDataset;
   /** 0.5.8.9050: a file / folder clicked in a folder listing. */
   openFile?: (path: string) => void;
   openDir?: (path: string) => void;
   /** 0.5.8.9057: Back / Refresh, and where the listing reports its scroll and sort. */
   nav?: FilesTabNav;
-}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, loadDocument, pdfjs, openFile, openDir, nav }) => {
+}> = ({ state, setView, openRecent, canExpand = false, loadCsvPage, loadDocument, loadDataset, pdfjs, openFile, openDir, nav }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -825,6 +829,8 @@ export const FilesTab: FC<{
     content = <MarkdownView content={result.content ?? ""} />;
   } else if (view === "rendered" && result.kind === "text" && result.render === "csv" && result.table) {
     content = <CsvGrid key={result.resolvedPath} path={current.path} table={result.table} bytes={result.bytes} loadPage={loadCsvPage} />;
+  } else if (view === "rendered" && result.kind === "dataset" && result.dataset) {
+    content = <DatasetPreview key={result.dataset.id} path={current.path} dataset={result.dataset} load={loadDataset} />;
   } else if (view === "rendered" && htmlContent !== null) {
     content = null;
   } else if (docView && result.document) {
@@ -839,16 +845,13 @@ export const FilesTab: FC<{
       </>
     );
   } else {
-    content = (
-      <div className="text-muted-foreground flex flex-col gap-2 p-3 text-sm">
-        <p>{result.note ?? (result.kind === "too_large" ? "This file is too large to preview." : "This is a binary file and cannot be previewed.")}</p>
-        <OpenInRStudio path={current.path} />
-      </div>
-    );
+    // 0.5.9.9021: binary-file-view.tsx (Open in RStudio, Show in Files pane, R's note).
+    content = <BinaryFileView path={current.path} tooLarge={result.kind === "too_large"} note={result.note} />;
   }
   const fullPath = ok?.resolvedPath ?? current.path;
   const showHtml = view === "rendered" && htmlContent !== null;
   const isCsv = view === "rendered" && ok?.kind === "text" && ok.render === "csv" && !!ok.table;
+  const isDataset = view === "rendered" && ok?.kind === "dataset" && !!ok.dataset;
   return (
     <div ref={rootRef} data-slot="aui_files_tab" data-expanded={expanded ? "true" : undefined}
       className={cn("bg-background flex min-h-0 flex-col", expanded ? "absolute inset-0 z-50" : "h-full")}>
@@ -899,8 +902,8 @@ export const FilesTab: FC<{
         {htmlContent !== null && <HtmlPreview key={fullPath} path={current.path} mount={ok?.html} hidden={!showHtml}
           fallback={<HtmlFrame path={current.path} content={htmlContent} hidden={!showHtml} />} />}
         {/* 0.5.8.9032: the CSV grid scrolls itself (windowed rows, filter above). */}
-        {!showHtml && (isCsv || docView) && content}
-        {!showHtml && !isCsv && !docView && (
+        {!showHtml && (isCsv || docView || isDataset) && content}
+        {!showHtml && !isCsv && !docView && !isDataset && (
           <div data-slot="aui_files_scroll" className="absolute inset-0 overflow-auto py-1.5">{content}</div>
         )}
       </div>

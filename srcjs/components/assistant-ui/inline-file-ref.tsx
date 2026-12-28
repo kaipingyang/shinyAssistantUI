@@ -11,6 +11,7 @@ import type { DirReference } from "@/file-reference";
 import type { DirReferenceAction } from "@/dir-reference";
 import { useOpeningFile } from "@/hooks/use-opening-file";
 import { isPreviewImagePath } from "@/helpers";
+import { isDatasetPath } from "@/file-ref-candidate";
 import { fileBaseName } from "@/file-preview";
 import { changedRowFor, isSensitivePath, type TurnFileRow } from "@/turn-files";
 import { projectRelative } from "@/file-menu";
@@ -63,7 +64,8 @@ export const InlineFileRef: FC<{
   const canPreview = !!api?.enabled && !!api.project && !isSensitivePath(resolved);
   const { wrapRef, card, setCard, clear, show, hide, portalRoot } = useRefHoverCard();
   const preview = () => { setCard(null); api?.open(resolved, changed?.change ? { view: "changes", change: changed.change, line } : { line }); };
-  const imagePreview = canPreview && isPreviewImagePath(resolved) ? preview : undefined;
+  // 0.5.9.9021: SAS datasets too (RStudio's editor refuses them; the Files tab shows a table).
+  const imagePreview = canPreview && (isPreviewImagePath(resolved) || isDatasetPath(resolved)) ? preview : undefined;
   // 0.5.8.9055: the shared file menu on right click / Shift+F10.
   const menu = fileMenuRowHandlers(useFileMenu(), () => {
     const project = api?.project;

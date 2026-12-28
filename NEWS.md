@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.9.9021
+# shinyAssistantUI 0.5.9.9022
 
 ## Fixed
 
@@ -28,6 +28,39 @@
   request per click, window and localStorage <= 240). `verify_turn_files` hovers the
   inline references only after the CLI's own turn that follows the background agent
   (0.5.9.9009, shown as running) has ended and the reply stopped moving.
+
+# shinyAssistantUI 0.5.9.9021
+
+## New features
+
+* Inline file references of any format: inline code with a folder part or a
+  leading `~/` (`out/t_ae.lst`, `/a/b/run.log`, `~/x/README`) is a file
+  candidate whatever its extension, or without one. Bare names keep the
+  known-extension list (`df.head`, `shiny.ui` stay plain). URLs, globs,
+  variables, `..`, `//` and paths ending in `/` are refused as for folder
+  references. R still confirms each candidate in the existing batches; folder
+  candidates are resolved as before (file first, then folder).
+* The Files tab decides text or binary from content: R reads the first 8 KB
+  (one `readBin()`, timed for the stall recorder). No NUL byte and valid UTF-8
+  is text (known extensions keep their highlighting, others show as plain
+  text); anything else shows a "Binary file" view with "Open in RStudio" and
+  "Show in Files pane" (`binary-file-view.tsx`). Size caps and the sensitive
+  file rules are unchanged.
+* SAS datasets (`.sas7bdat`, `.xpt`) preview as a table: haven (>= 2.6.1, now in
+  Suggests) reads the first 200 rows (at most 500 columns) in a callr worker
+  (`R/dataset-preview.R`; one read at a time, a newer request from the same page
+  replaces the older one, nothing polls). The header shows each column's name,
+  label, format and type; dates and times are formatted; only the rows and
+  columns in view are in the DOM (`dataset-preview-ui.tsx`). Clicking a
+  confirmed dataset name opens the preview (RStudio's editor refuses it).
+  Without haven 2.6.1 the file shows as binary with a one-line reason. Reuses
+  `<id>_file_preview` (`op = "dataset"`) and `<id>:file-preview`
+  (`kind = "dataset"` / `"dataset-view"`); no new messages or inputs.
+
+## Changed
+
+* A file that is not valid UTF-8 in its first 8 KB (for example Latin-1 text)
+  now shows the Binary view instead of text with the invalid bytes removed.
 
 # shinyAssistantUI 0.5.9.9020
 

@@ -216,7 +216,7 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     if (dockRole !== "dock") _openRegistry.set(registryKey, next);
     setOpenState(next);
   };
-  // 0.5.9.9021: a list row that waited for the dock stays closed while the user
+  // 0.5.9.9022: a list row that waited for the dock stays closed while the user
   // answers (its height does not change); when the tool's result arrives, a
   // main-conversation card opens as it did before 0.5.9.9008, so the result is
   // visible. Background agents' cards stay closed (they sit higher in the list).
