@@ -68,8 +68,9 @@
 }
 
 # Source text: the first `max_bytes` / `max_lines` of the file (marked `truncated`).
-.file_preview_source <- function(real, size, max_bytes, max_lines) {
-  text <- .file_preview_decode(readBin(real, "raw", n = min(size, max_bytes)))
+# 0.5.9.9022: `encoding` / `skip` from `.file_sniff()` (NULL = UTF-8; BOM bytes).
+.file_preview_source <- function(real, size, max_bytes, max_lines, encoding = NULL, skip = 0L) {
+  text <- .file_sniff_decode(readBin(real, "raw", n = min(size, max_bytes)), encoding, skip)
   if (is.null(text)) return(NULL)
   truncated <- size > max_bytes
   pieces <- strsplit(text, "\n", fixed = TRUE)[[1L]]
@@ -81,6 +82,7 @@
   }
   content <- if (length(pieces)) paste0(paste(pieces, collapse = "\n"), "\n") else ""
   if (nchar(content, type = "bytes") > max_bytes) {
+    truncated <- TRUE
     content <- substr(content, 1L, max_bytes)
     while (nchar(content, type = "bytes") > max_bytes) content <- substr(content, 1L, nchar(content) - 1L)
   }
@@ -244,9 +246,15 @@
     return(c(base, list(kind = "image", dataUri = uri)))
   }
   # 0.5.9.9021: text or binary from the first 8 KB (R/file-sniff.R), whatever the extension.
-  if (is.null(cursor) && identical(.file_sniff(real, size), "binary")) return(c(base, list(kind = "binary")))
+  # 0.5.9.9022: only NUL bytes make it binary; other text keeps the sniffed encoding.
+  sniff <- if (is.null(cursor)) .file_sniff(real, size) else list(kind = "text", encoding = NULL, skip = 0L)
+  if (identical(sniff$kind, "binary")) return(c(base, list(kind = "binary")))
+  encoding <- sniff$encoding
+  if (!is.null(encoding)) base$encoding <- encoding
   render <- unname(.file_preview_render_types[ext])
   if (is.na(render)) render <- NULL
+  # The CSV grid reads UTF-8 pages; other encodings show the decoded source only.
+  if (!is.null(encoding) && identical(render, "csv")) render <- NULL
   large <- !is.finite(size) || size > max_render_bytes
   if (!is.null(cursor)) {
     # 0.5.8.9032: a later page of a CSV/TSV grid.
@@ -268,18 +276,20 @@
   }
   if (!is.null(render) && !large) {
     # Rendered HTML / Markdown need the whole file, so only the byte limit applies.
-    text <- .file_preview_decode(readBin(real, "raw", n = size))
+    text <- .file_sniff_decode(readBin(real, "raw", n = size), encoding, sniff$skip)
     if (is.null(text)) return(c(base, list(kind = "binary")))
     lines <- length(strsplit(text, "\n", fixed = TRUE)[[1L]])
     return(c(base, list(kind = "text", content = text, lines = lines, totalLines = lines,
                         truncated = FALSE, render = render)))
   }
-  source <- .file_preview_source(real, size, max_bytes, max_lines)
+  source <- .file_preview_source(real, size, max_bytes, max_lines, encoding, sniff$skip)
   if (is.null(source)) return(c(base, list(kind = "binary")))
   if (large) {
     # Over the render limit: never rendered; the page shows this head as source.
     source$large <- TRUE
-    source$totalLines <- .file_preview_count_lines(real, size, max_bytes = max_count_bytes)
+    # Newline bytes are not lines in UTF-16.
+    source$totalLines <- if (grepl("^UTF-16", encoding %||% "")) NULL else
+      .file_preview_count_lines(real, size, max_bytes = max_count_bytes)
   }
   c(base, source)
 }
