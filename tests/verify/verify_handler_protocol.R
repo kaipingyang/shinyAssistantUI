@@ -191,7 +191,13 @@ run_handler_protocol_verification <- function() {
 
   send("APPROVAL")
   check_js("approval metadata and streamed card merge",
-           "document.querySelectorAll('[data-approval-title]').length===1&&document.querySelector('[data-approval-title]').innerText==='Synthetic approval'&&document.querySelectorAll('[data-slot=tool-fallback-trigger]').length===2")
+           # 0.5.9.9008: the approval (with its metadata) is in the dock above the
+           # composer; the list keeps one card per tool (no duplicate from the stream).
+           paste0("document.querySelectorAll('[data-approval-title]').length===1&&",
+                  "!!document.querySelector('[data-slot=aui_approval_dock] [data-approval-title]')&&",
+                  "document.querySelector('[data-approval-title]').innerText==='Synthetic approval'&&",
+                  "document.querySelectorAll('[data-slot=aui_message-group] [data-slot=tool-fallback-trigger]').length===2&&",
+                  "!!document.querySelector('[data-slot=aui_message-group] [data-approval-docked]')"))
   stopifnot(!isTRUE(js(has("APPROVAL_DONE"))))
   thread("Beta")
   check_js("second history restored", has("HISTORY_B"))

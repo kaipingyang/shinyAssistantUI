@@ -110,7 +110,7 @@ wait_for("!!document.querySelector('[data-slot=aui_thread_sidebar]')", 4)
 
 # ── 问题2：串行审批，一次一个且在视口内 ────────────────────────────────────
 # 上一段已证明用户主动上滚不会被 stream 劫持。这里显式恢复 follow-bottom，
-# 再验证正常跟随状态下 approval 会被抬到 sticky footer 之上。
+# 再验证审批在输入框上方的停靠区里可见、可点（0.5.9.9008）。
 value("(function(){const e=document.querySelector('[data-slot=aui_thread-viewport]');if(e)e.scrollTo({top:e.scrollHeight,behavior:'instant'});return !!e})()")
 chk("approval scenario starts at bottom", wait_for("(function(){const e=document.querySelector('[data-slot=aui_thread-viewport]');return !!e&&(e.scrollHeight-e.scrollTop-e.clientHeight)<=12})()", 4))
 type_text("do the task"); key("Enter", "Enter", 13L)
@@ -119,14 +119,18 @@ chk("first approval appears", wait_for("[...document.querySelectorAll('button')]
 Sys.sleep(0.3)
 pending1 <- as.integer(value("[...document.querySelectorAll('button')].filter(b=>/^Approve$/i.test((b.textContent||'').trim())).length"))
 chk("only one approval pending at a time (A)", pending1 == 1L, sprintf("pending=%d", pending1))
-# 审批按钮必须位于 sticky footer 上方的有效可视区，且中心点不能被 footer 覆盖。
-inview <- isTRUE(value(paste0(
-  "(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));",
-  "const v=document.querySelector('[data-slot=aui_thread-viewport]'),f=document.querySelector('[data-slot=aui_thread-viewport-footer]');",
-  "if(!b||!v||!f)return false;const r=b.getBoundingClientRect(),vr=v.getBoundingClientRect(),fr=f.getBoundingClientRect();",
-  "const effectiveBottom=Math.min(vr.bottom,fr.top);const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);",
-  "return r.top>=vr.top-1&&r.bottom<=effectiveBottom+1&&!!hit&&(hit===b||b.contains(hit)||!!hit.closest('.aui-shiny-approval'))})()")))
-chk("approval button is above sticky footer and clickable", inview)
+# 0.5.9.9008 起审批按钮在输入框上方的审批停靠区（sticky footer 内）：按钮须在停靠区里、
+# 在窗口内且中心点可点中；消息列表里的同一张卡只留一行 "Waiting for approval below"。
+dock_visible_js <- paste0(
+  "(function(){const d=document.querySelector('[data-slot=aui_approval_dock]');if(!d)return false;",
+  "const b=[...d.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));",
+  "if(!b)return false;const r=b.getBoundingClientRect();if(r.height<1||r.top<-1||r.bottom>innerHeight+1)return false;",
+  "const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);",
+  "return !!hit&&(hit===b||b.contains(hit))})()")
+inview <- isTRUE(value(dock_visible_js))
+chk("approval button is in the dock above the composer and clickable", inview)
+chk("the list row waits for the dock",
+    isTRUE(value("!!document.querySelector('[data-slot=aui_message-group] [data-approval-docked]')")))
 # #审批UI在折叠内容之外：折叠工具卡后仍能看到并操作（与 ✓Approved 同源修复）
 chk("approval buttons sit outside collapsible content", isTRUE(value(paste0(
   "(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));",
@@ -141,12 +145,7 @@ chk("approved indicator sits outside collapsible content",
 Sys.sleep(0.3)
 pending2 <- as.integer(value("[...document.querySelectorAll('button')].filter(b=>/^Approve$/i.test((b.textContent||'').trim())).length"))
 chk("still only one approval pending at a time (B)", pending2 <= 1L, sprintf("pending=%d", pending2))
-chk("second approval is above sticky footer", isTRUE(value(paste0(
-  "(function(){const a=[...document.querySelectorAll('.aui-shiny-approval')].at(-1),",
-  "v=document.querySelector('[data-slot=aui_thread-viewport]'),f=document.querySelector('[data-slot=aui_thread-viewport-footer]');",
-  "if(!a||!v||!f)return false;const ar=a.getBoundingClientRect(),vr=v.getBoundingClientRect(),fr=f.getBoundingClientRect();",
-  "return ar.top>=vr.top-1&&ar.bottom<=Math.min(vr.bottom,fr.top)+1})()"
-))))
+chk("second approval is in the dock and clickable", wait_for(dock_visible_js, 8))
 value("(function(){const b=[...document.querySelectorAll('button')].find(x=>/^Approve$/i.test((x.textContent||'').trim()));if(b)b.click();return !!b})()")
 chk("task completes after serial approvals", wait_for("document.body.innerText.includes('done')", 8))
 Sys.sleep(0.3)

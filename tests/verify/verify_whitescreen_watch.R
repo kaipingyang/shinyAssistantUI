@@ -9,9 +9,9 @@
 #      watchdog (run here through .watch_viewer_restore and later) says so once and
 #      never blocks; when the Job is back the page recovers by itself and the Job
 #      lifecycle log has job_not_responding then job_responding.
-#   3. Ghost session: a second page whose heartbeat is switched off keeps its
-#      session; once the page with a heartbeat leaves, the Job still asks for its
-#      page again (page_left reason last_page).
+#   3. Ghost session: a second page whose heartbeat is switched off leaves the open
+#      count once silent (0.5.9.9010, page_end silent); once the page with a heartbeat
+#      leaves, the Job still asks for its page again (page_left last_page, open 0).
 #   4. Stable network-watch key: a new Job on the same address (same browser storage
 #      origin) reports what the previous Job's page left (previous_page rows).
 # 0.5.8.9045 (after the 2026-12-15 10:47 and 10:51 reports):
@@ -324,8 +324,12 @@ after <- if (file.exists(app$reopen_log)) length(readLines(app$reopen_log)) else
 chk("ghost: the last page with a heartbeat leaving still asks for the page again", after > before,
     sprintf("%.1f s after it left", as.numeric(difftime(Sys.time(), left_at, units = "secs"))))
 pl <- Filter(function(r) identical(r$event, "page_left"), rows_of(app$log))
-chk("ghost: page_left reason=last_page with the ghost still open",
-    length(pl) && identical(pl[[length(pl)]]$reason, "last_page") && identical(pl[[length(pl)]]$open_sessions, "1"),
+# 0.5.9.9010: a session silent for 2 heartbeats leaves the open count (page_end
+# reason=silent), so the last page with a heartbeat leaves with open_sessions=0.
+silent_end <- Filter(function(r) identical(r$event, "page_end") && identical(r$reason, "silent"), rows_of(app$log))
+chk("ghost: the silent ghost left the open count (page_end reason=silent)", length(silent_end) > 0L)
+chk("ghost: page_left reason=last_page with the ghost no longer counted",
+    length(pl) && identical(pl[[length(pl)]]$reason, "last_page") && identical(pl[[length(pl)]]$open_sessions, "0"),
     if (length(pl)) paste0(pl[[length(pl)]]$reason, " open=", pl[[length(pl)]]$open_sessions) else "none")
 try(b2$close(), silent = TRUE); b2 <- NULL
 

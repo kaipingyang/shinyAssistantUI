@@ -275,6 +275,19 @@ run_long_task_lifecycle_verification <- function() {
     browser$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter",
                                   windowsVirtualKeyCode = 13L)
   }
+  # 0.5.9.9009: a turn the CLI started itself (the top-level background turn) shows as
+  # running with Stop, so Enter does not send; the composer's Queue button queues the
+  # message and it is sent after that turn's Result (as during a user's own turn).
+  queue_send <- function(text) {
+    check("composer shows the CLI turn as running", "!!document.querySelector('[contenteditable=true]')&&!!document.querySelector('.aui-composer-queue-btn')")
+    js("document.querySelector('[contenteditable=true]').focus(); true")
+    browser$Input$insertText(text)
+    check("message queued during the CLI turn",
+          "(()=>{const q=document.querySelector('.aui-composer-queue-btn');if(!q||q.disabled)return false;q.click();return true})()")
+    check("queued message is listed above the composer", sprintf(
+      "[...document.querySelectorAll('[data-slot=aui_queued_message_text]')].some(e=>e.textContent.includes(%s))",
+      jsonlite::toJSON(text, auto_unbox = TRUE)))
+  }
   approve <- function(label) {
     check(paste(label, "approval remains interactive"),
           "[...document.querySelectorAll('button')].some(b=>b.innerText.trim()==='Approve'&&!b.disabled)")
@@ -430,7 +443,7 @@ run_long_task_lifecycle_verification <- function() {
   }, label = "reconnected foreground")
 
   select("Alpha")
-  send("AFTER_BACKGROUND")
+  queue_send("AFTER_BACKGROUND")
   if (identical(mode, "long")) {
     Sys.sleep(0.5)
     stopifnot(!isTRUE(js(has("AFTER_BACKGROUND_DONE"))))

@@ -238,7 +238,7 @@ const MessageWindow = memo(({
   const jumpTargetId = useAuiState((s) =>
     jumpQuery === null ? null : findJumpTarget(s.thread.messages, jumpQuery));
   const { historyHasMore, loadingOlder, loadOlderHistory, historyOlderError } = useShinyConfig();
-  const jumpPagesRef = useRef({ token: 0, pages: 0, waitingLength: -1 });
+  const jumpPagesRef = useRef({ token: 0, pages: 0, waitingKey: "" });
   const hoverTimerRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<string | null>(null);
   // OPT-021 bottom-first progressive mount: when `ids` changes (thread open, history
@@ -502,7 +502,7 @@ const MessageWindow = memo(({
     if (!jumpRequest || !jumpStore) return;
     const { token } = jumpRequest;
     if (jumpPagesRef.current.token !== token) {
-      jumpPagesRef.current = { token, pages: 0, waitingLength: -1 };
+      jumpPagesRef.current = { token, pages: 0, waitingKey: "" };
     }
     const pages = jumpPagesRef.current;
     if (jumpTargetId !== null && layout.indexById.has(jumpTargetId)) {
@@ -520,18 +520,21 @@ const MessageWindow = memo(({
       setJumpNotice(true);
       return;
     }
-    if (loadingOlder || pages.waitingLength === ids.length) return;
-    pages.waitingLength = -1;
+    // 0.5.9.9023: a full window slides (an older page evicts as many of the newest
+    // messages), so its length stays the same; the oldest message tells the page arrived.
+    const pageKey = `${ids.length}:${ids[0] ?? ""}`;
+    if (loadingOlder || pages.waitingKey === pageKey) return;
+    pages.waitingKey = "";
     if (historyHasMore && loadOlderHistory && pages.pages < JUMP_MAX_OLDER_PAGES) {
       pages.pages += 1;
-      pages.waitingLength = ids.length;
+      pages.waitingKey = pageKey;
       followingRef.current = false;
       loadOlderHistory();
       return;
     }
     jumpStore.settle(threadId, token);
     setJumpNotice(true);
-  }, [jumpRequest, jumpStore, jumpTargetId, layout, ids.length, historyHasMore, loadingOlder,
+  }, [jumpRequest, jumpStore, jumpTargetId, layout, ids, historyHasMore, loadingOlder,
     loadOlderHistory, historyOlderError, threadId, followingRef, bubbleStore]);
   // A page that never arrives must not strand the request.
   useEffect(() => {

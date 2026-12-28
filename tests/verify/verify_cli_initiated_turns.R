@@ -170,8 +170,11 @@ ev("document.querySelector('[contenteditable=true]').focus(); true"); Sys.sleep(
 b$Input$insertText(text = "QUEUED_MSG"); Sys.sleep(0.3)
 queued_clicked <- isTRUE(ev("(()=>{const q=document.querySelector('.aui-composer-queue-btn');if(!q)return false;q.click();return true})()"))
 Sys.sleep(2)
+# 0.5.9.9011: the queued message is listed above the composer (not as a sent message).
+queued_listed <- "[...document.querySelectorAll('[data-slot=aui_queued_message_text]')].some(e=>e.textContent.includes('QUEUED_MSG'))"
+queued_sent <- "[...document.querySelectorAll('[data-slot=aui_message-group]')].some(e=>e.innerText.includes('QUEUED_MSG'))"
 chk("a message queued during the turn waits", queued_clicked &&
-      !isTRUE(ev(has("QUEUED_MSG"))) &&
+      isTRUE(ev(queued_listed)) && !isTRUE(ev(queued_sent)) &&
       !peer_has("cli_turn_completed", "Alpha") && is.na(peer_at("user", "Alpha", "QUEUED_MSG")))
 chk("the CLI-initiated turn's end is shown", waitf(has("CLI_TURN_DONE"), 30))
 chk("still no interrupted-turn notice at the end", no_banner_for(2))

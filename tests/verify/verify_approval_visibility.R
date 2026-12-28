@@ -4,8 +4,8 @@
 #   s2: Write approval with 3000 lines (progressive diff / lazy args grow the card)
 #   s3: a sibling sub-agent appends running cards after the approval card
 #   s4: the reader scrolls up during streaming -> the approval must NOT pull them down
-# For s1-s3 the Approve button must be inside the visible viewport (above the
-# sticky composer footer) within 1.5 s and stay there for 4 s.
+# For s1-s3 the Approve button must be visible within 1.5 s and stay there for 4 s
+# (since 0.5.9.9008 it is in the approval dock above the composer).
 #   Rscript tests/verify/verify_approval_visibility.R
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
@@ -55,8 +55,15 @@ send <- function(text) {
   b$Input$dispatchKeyEvent(type = "keyUp", key = "Enter", code = "Enter", windowsVirtualKeyCode = 13L)
 }
 approve_btn <- "(()=>{const as=[...document.querySelectorAll('.aui-shiny-approval')];const a=as[as.length-1];if(!a)return null;return [...a.querySelectorAll('button')].find(x=>/^Approve/.test(x.innerText.trim()))||null})()"
-# 1 = fully visible above the footer, 0 = not, NA = no approval
+# 1 = fully visible, 0 = not, -1 = no approval.
+# 0.5.9.9008: the Approve button lives in the approval dock above the composer (inside
+# the sticky footer); there it must be inside the window and not covered (hit test).
+# Outside the dock (no dock) the old rule applies: above the footer, below the header.
 visible_js <- paste0("(()=>{const btn=", approve_btn, ";if(!btn)return -1;",
+  "if(btn.closest('[data-slot=aui_approval_dock]')){const r=btn.getBoundingClientRect();",
+  "if(r.height<1||r.top<-1||r.bottom>innerHeight+1)return 0;",
+  "const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);",
+  "return hit&&(hit===btn||btn.contains(hit))?1:0}",
   "const v=document.querySelector('[data-slot=aui_thread-viewport]');",
   "const f=document.querySelector('[data-slot=aui_thread-viewport-footer]');",
   "const vr=v.getBoundingClientRect();const br=btn.getBoundingClientRect();",

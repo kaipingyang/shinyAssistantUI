@@ -1,3 +1,36 @@
+# shinyAssistantUI 0.5.9.9023
+
+## Fixed
+
+* After an approval answered in the approval dock, the main conversation's tool
+  card opens again when its result arrives (as before 0.5.9.9008), so the result
+  (a Write's "File written", a Kiro tool's output, a denial message) is visible
+  without an extra click. Answering still keeps the list row's height; cards of
+  background agents stay closed. A card the user opened or closed meanwhile is
+  left as it is.
+* The approval dock keeps its buttons visible: a long request (an Edit diff, a
+  large Write) scrolls inside the dock while the approval section stays pinned at
+  the dock's bottom edge. Before, Approve was below the dock's 45vh limit until the
+  user scrolled inside it.
+* Search jump to a history message: a miss in a conversation whose 240-message
+  window slides (0.5.9.9001) shows "Match not in loaded history" after the
+  bounded older pages again. The jump waited for the message count to change,
+  which a sliding window keeps the same, so the notice only came after the 30 s
+  timeout; it now also watches the oldest loaded message.
+
+## Internal
+
+* Gates updated to the approval dock (0.5.9.9008: `verify_approval_visibility`,
+  `verify_repro_scroll_approval`, `verify_handler_protocol`), the queued-message
+  list (0.5.9.9011: `verify_cli_initiated_turns`), silent sessions leaving the open
+  count (0.5.9.9010: `verify_whitescreen_watch`) and the sliding message window
+  (0.5.9.9001: `verify_bounded_history` now pages to the first message, one
+  request per click, window and localStorage <= 240). `verify_turn_files` hovers the
+  inline references only after the CLI's own turn that follows the background agent
+  (0.5.9.9009, shown as running) has ended and the reply stopped moving.
+  `verify_long_task_lifecycle` queues `AFTER_BACKGROUND` with the composer's Queue
+  button while the CLI's own background turn shows as running (0.5.9.9009).
+
 # shinyAssistantUI 0.5.9.9022
 
 ## Fixed

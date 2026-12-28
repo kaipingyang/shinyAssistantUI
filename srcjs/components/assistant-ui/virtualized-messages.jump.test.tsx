@@ -166,6 +166,25 @@ describe("OPT-008 jump to a history message", () => {
     expect(store.current(threadId())).toBeNull();
   });
 
+  it("keeps paging when a full window slides (same length, new oldest message; 0.5.9.9021)", async () => {
+    const store = createMessageJumpStore();
+    const onLoadOlder = vi.fn();
+    const view = render(<Harness store={store} items={turns(20)} hasMore onLoadOlder={onLoadOlder} />);
+    await waitFor(() => expect(row(view, "m19")).not.toBeNull());
+    act(() => { store.request(threadId(), "never written"); });
+    await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1));
+    // Each older page evicts as many of the newest messages: the length never changes.
+    let items = turns(20);
+    for (let page = 1; page <= JUMP_MAX_OLDER_PAGES + 2; page += 1) {
+      items = [...turns(4, `p${page}`), ...items.slice(0, -4)];
+      view.rerender(<Harness store={store} items={items} hasMore onLoadOlder={onLoadOlder} />);
+      await act(async () => { await Promise.resolve(); });
+    }
+    await waitFor(() => expect(view.container.querySelector("[data-slot=aui_jump_notice]")?.textContent)
+      .toBe("Match not in loaded history"), { timeout: 2000 });
+    expect(onLoadOlder).toHaveBeenCalledTimes(JUMP_MAX_OLDER_PAGES);
+  });
+
   it("finds a match that arrives with an older page", async () => {
     const store = createMessageJumpStore();
     const onLoadOlder = vi.fn();
