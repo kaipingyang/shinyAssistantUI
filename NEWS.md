@@ -1,4 +1,4 @@
-# shinyAssistantUI 0.5.9.9022
+# shinyAssistantUI 0.5.9.9023
 
 ## Fixed
 
@@ -29,6 +29,21 @@
   inline references only after the CLI's own turn that follows the background agent
   (0.5.9.9009, shown as running) has ended and the reply stopped moving.
 
+# shinyAssistantUI 0.5.9.9022
+
+## Fixed
+
+* Files tab: text that is not valid UTF-8 shows as text again instead of the
+  Binary view (a regression in 0.5.9.9021). Only a NUL byte in the first 8 KB
+  makes a file binary; UTF-16 files with a BOM are decoded. The encoding comes
+  from the BOM, else `stringi::stri_enc_detect()` (when stringi is installed;
+  now in Suggests) if its top guess is GB18030/GBK/Big5/Shift_JIS/EUC-*/
+  windows-125x/ISO-8859-* with confidence >= 0.5, else the session's native
+  encoding when that is not UTF-8, else latin1. The whole preview read uses
+  that encoding (`iconv(sub = "?")`) and the tab shows a muted
+  "Shown as <encoding>" line above the text. A non-UTF-8 CSV shows its decoded
+  source instead of the grid.
+
 # shinyAssistantUI 0.5.9.9021
 
 ## New features
@@ -56,11 +71,6 @@
   Without haven 2.6.1 the file shows as binary with a one-line reason. Reuses
   `<id>_file_preview` (`op = "dataset"`) and `<id>:file-preview`
   (`kind = "dataset"` / `"dataset-view"`); no new messages or inputs.
-
-## Changed
-
-* A file that is not valid UTF-8 in its first 8 KB (for example Latin-1 text)
-  now shows the Binary view instead of text with the invalid bytes removed.
 
 # shinyAssistantUI 0.5.9.9020
 

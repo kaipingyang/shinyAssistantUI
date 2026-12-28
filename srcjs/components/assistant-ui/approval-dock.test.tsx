@@ -148,7 +148,7 @@ describe("approval dock", () => {
     expect(root.querySelectorAll("[data-approval-result=approved]").length).toBe(3);
   });
 
-  // 0.5.9.9022: answering keeps the row's height; the result that follows opens a
+  // 0.5.9.9023: answering keeps the row's height; the result that follows opens a
   // main-conversation card again (as before 0.5.9.9008), so the user sees it.
   const withResult = (messages: ThreadMessageLike[], id: string, result: string) =>
     messages.map((m) => m.id !== `tool-${id}` ? m : {

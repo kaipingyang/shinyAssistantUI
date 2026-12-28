@@ -42,6 +42,8 @@ export type FilePreviewResult =
       document?: DocumentInfo; note?: string;
       /** 0.5.9.9021: a SAS dataset (`kind: "dataset"`), read on request (R/dataset-preview.R). */
       dataset?: DatasetInfo;
+      /** 0.5.9.9022: text that is not UTF-8, decoded by R from this encoding (R/file-sniff.R). */
+      encoding?: string;
       /** 0.5.9.9016: R's static mount of a rendered HTML file's folder (R/html-preview.R). */
       html?: HtmlMount | null }
   | { ok: false; path: string; error: string; detail?: string };
@@ -523,6 +525,7 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
             ...(data.kind === "document" ? { document: parseDocumentInfo(data.document) ?? undefined } : {}),
             ...(data.kind === "dataset" ? { dataset: parseDatasetInfo(data.dataset) ?? undefined } : {}),
             ...(typeof data.note === "string" ? { note: data.note } : {}),
+            ...(typeof data.encoding === "string" && /^[A-Za-z0-9._:-]{1,40}$/.test(data.encoding) ? { encoding: data.encoding } : {}),
             ...(data.html !== undefined ? { html: parseHtmlMount(data.html) } : {}),
           });
         } else {

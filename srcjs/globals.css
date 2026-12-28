@@ -593,7 +593,7 @@
 .aui-root .aui-turn-card { container-type: inline-size; }
 @container (max-width: 520px) { .aui-root .aui-turn-dir { display: none; } }
 .aui-root .aui-turn-mentions:not(:has(button)) { display: none; }
-/* 0.5.9.9022: the dock scrolls a long request (Edit diff, big Write) inside its
+/* 0.5.9.9023: the dock scrolls a long request (Edit diff, big Write) inside its
    45vh; the approval buttons stay pinned at its bottom edge so they never scroll
    out of view. bottom: -0.5rem cancels the dock's py-2 padding. */
 .aui-root .aui-approval-dock .aui-shiny-approval {

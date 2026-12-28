@@ -4,7 +4,7 @@
 #   R_LIBS=<temp library> Rscript tests/verify/verify_any_format_preview.R
 # Checks: `out/t_ae.lst`, an absolute `.log`, a `~/` extensionless README become
 # links once R confirms them; a missing path and `df.head` stay plain; the eye opens
-# .lst / .log as text in the Files tab; a binary file shows the Binary view with
+# .lst / .log as text in the Files tab; a GBK .log shows decoded with "Shown as GB18030"; a binary file shows the Binary view with
 # Open in RStudio / Show in Files pane; an .xpt opens (name click) as a table with
 # names, labels and formats; haven's iris.sas7bdat opens as a table of 150 rows with
 # only part of the cells in the DOM; no page exceptions.
@@ -26,6 +26,9 @@ dir.create(file.path(project, "data"))
 writeLines(c("Table 14.3.1 Adverse events", "SOC            n    %", "Any AE        12  40.0"), file.path(project, "out", "t_ae.lst"))
 writeLines(c("NOTE: The SAS System", "NOTE: DATA statement used 0.01 seconds"), file.path(project, "logs", "run.log"))
 writeLines("Read me first", file.path(project, "README"))
+# 0.5.9.9022: a GBK-encoded Chinese SAS log (decoded as GB18030, "Shown as GB18030").
+gbk_text <- paste(rep("\u4e0d\u826f\u4e8b\u4ef6\u6c47\u603b\u8868 \u53d7\u8bd5\u8005 \u5e74\u9f84 \u6cbb\u7597\u7ec4", 3), collapse = "\n")
+writeBin(iconv(paste0(gbk_text, "\n"), "UTF-8", "GBK", toRaw = TRUE)[[1L]], file.path(project, "logs", "gbk.log"))
 writeBin(as.raw(c(0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01, 0x02, 0xff)), file.path(project, "data", "blob.bin"))
 adsl <- data.frame(USUBJID = sprintf("S-%03d", 1:30), AGE = c(NA, 21:49), TRTSDT = as.Date("2024-01-01") + 0:29)
 attr(adsl$USUBJID, "label") <- "Unique Subject Identifier"
@@ -37,7 +40,7 @@ file.copy(system.file("examples", "iris.sas7bdat", package = "haven"), file.path
 log_abs <- file.path(project, "logs", "run.log")
 reply <- paste0(
   "Outputs: `out/t_ae.lst`, `", log_abs, "`, `~/projects/demo/README`, `data/blob.bin`, ",
-  "`data/adsl.xpt`, `data/iris.sas7bdat`. Not files: `out/missing.lst`, `df.head`."
+  "`data/adsl.xpt`, `data/iris.sas7bdat`, `logs/gbk.log`. Not files: `out/missing.lst`, `df.head`."
 )
 reveals <- file.path(root, "reveals.txt")
 
@@ -101,7 +104,7 @@ invisible(aui_navigate(b, sprintf("http://127.0.0.1:%d/", port)))
 chk("page opens", waitf("!!document.querySelector('[contenteditable=true]')", 40))
 invisible(aui_send(b, "list the outputs"))
 chk("reply arrives", waitf("document.body.innerText.includes('Not files')", 30))
-for (path in c("out/t_ae.lst", log_abs, "~/projects/demo/README", "data/blob.bin", "data/adsl.xpt", "data/iris.sas7bdat")) {
+for (path in c("out/t_ae.lst", log_abs, "~/projects/demo/README", "data/blob.bin", "data/adsl.xpt", "data/iris.sas7bdat", "logs/gbk.log")) {
   chk(sprintf("link confirmed: %s", basename(path)), waitf(sprintf("!!document.querySelector(%s)", q(ref(path))), 15))
 }
 plain <- function(text) sprintf("[...document.querySelectorAll('code')].some(c=>c.textContent===%s&&!c.hasAttribute('data-file-ref')&&c.getAttribute('role')!=='button')", q(text))
@@ -114,6 +117,12 @@ chk(".lst previews as text", click_sel(eye("out/t_ae.lst")) && waitf(shown(lst_a
     substr(body_text() %||% "", 1, 40))
 chk(".log previews as text", click_sel(eye(log_abs)) && waitf(shown(log_abs), 15) &&
       grepl("DATA statement used", body_text() %||% "", fixed = TRUE))
+gbk_abs <- file.path(project, "logs", "gbk.log")
+chk("GBK .log previews as decoded Chinese text", click_sel(eye("logs/gbk.log")) && waitf(shown(gbk_abs), 15) &&
+      grepl("\u4e0d\u826f\u4e8b\u4ef6\u6c47\u603b\u8868", body_text() %||% "", fixed = TRUE))
+chk("GBK .log says Shown as GB18030", identical(ev(sprintf("document.querySelector('%s [data-slot=aui_files_encoding]')?.innerText", FT)), "Shown as GB18030"))
+chk("UTF-8 .log has no encoding line", click_sel(eye(log_abs)) && waitf(shown(log_abs), 15) &&
+      !isTRUE(ev(sprintf("!!document.querySelector('%s [data-slot=aui_files_encoding]')", FT))))
 readme_abs <- file.path(project, "README")
 chk("~/ extensionless README previews as text", click_sel(eye("~/projects/demo/README")) && waitf(shown(readme_abs), 15) &&
       grepl("Read me first", body_text() %||% "", fixed = TRUE))

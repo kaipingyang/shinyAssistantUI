@@ -6,29 +6,86 @@ local_project <- function(env = parent.frame()) {
 }
 
 test_that("sniffing: UTF-8 text, NUL bytes, invalid bytes, empty", {
+  sniff <- shinyAssistantUI:::.file_sniff_bytes
   kind <- shinyAssistantUI:::.file_sniff_kind
   expect_identical(kind(charToRaw("plain ascii\n")), "text")
-  expect_identical(kind(charToRaw(enc2utf8("caf\u00e9 \u5e74\u9f84\n"))), "text")
+  expect_null(sniff(charToRaw(enc2utf8("caf\u00e9 \u5e74\u9f84\n")))$encoding)
   expect_identical(kind(raw()), "text")
   expect_identical(kind(as.raw(c(0x61, 0x00, 0x62))), "binary")
-  expect_identical(kind(as.raw(c(0x61, 0xff, 0xfe, 0x62))), "binary")
-  expect_identical(kind(as.raw(c(0x41, 0xe9, 0x42))), "binary")  # latin-1 byte
-  # A UTF-8 character cut by the byte limit counts as text only when the file goes on.
+  # 0.5.9.9022: invalid UTF-8 without NUL is text in a guessed encoding.
+  latin <- sniff(as.raw(c(0x41, 0xe9, 0x42)))
+  expect_identical(latin$kind, "text")
+  expect_identical(latin$encoding, "latin1")
+  # A UTF-8 character cut by the byte limit stays UTF-8 only when the file goes on.
   cut <- charToRaw(enc2utf8("ab\u5e74"))[1:4]
-  expect_identical(kind(cut, cut = TRUE), "text")
-  expect_identical(kind(cut, cut = FALSE), "binary")
+  expect_null(sniff(cut, cut = TRUE)$encoding)
+  expect_false(is.null(sniff(cut, cut = FALSE)$encoding))
+  # BOMs.
+  expect_identical(sniff(as.raw(c(0xff, 0xfe, 0x41, 0x00)))[c("kind", "encoding", "skip")],
+                   list(kind = "text", encoding = "UTF-16LE", skip = 2L))
+  expect_identical(sniff(as.raw(c(0xfe, 0xff, 0x00, 0x41)))$encoding, "UTF-16BE")
+  bom8 <- sniff(c(as.raw(c(0xef, 0xbb, 0xbf)), charToRaw("x")))
+  expect_null(bom8$encoding)
+  expect_identical(bom8$skip, 3L)
+  expect_identical(kind(c(as.raw(c(0xef, 0xbb, 0xbf)), as.raw(0))), "binary")
+})
+
+gbk_bytes <- function(text) iconv(enc2utf8(text), "UTF-8", "GBK", toRaw = TRUE)[[1L]]
+gbk_log <- paste(rep("\u4e0d\u826f\u4e8b\u4ef6\u6c47\u603b\u8868 \u53d7\u8bd5\u8005 \u5e74\u9f84 \u6cbb\u7597\u7ec4 \u5b89\u6170\u5242", 3),
+                 collapse = "\n")
+
+test_that("legacy encodings are guessed: stringi first, then native, then latin1", {
+  skip_if_not_installed("stringi")
+  expect_identical(shinyAssistantUI:::.file_sniff_bytes(gbk_bytes(gbk_log))$encoding, "GB18030")
+  # A low-confidence guess falls back to latin1 in a UTF-8 session.
+  low <- iconv("Caf\u00e9 r\u00e9sum\u00e9", "UTF-8", "latin1", toRaw = TRUE)[[1L]]
+  if (isTRUE(l10n_info()[["UTF-8"]])) expect_identical(shinyAssistantUI:::.file_sniff_bytes(low)$encoding, "latin1")
+})
+
+test_that("GBK .log, latin1 .lst and UTF-16LE preview as decoded text with the encoding", {
+  project <- local_project()
+  writeBin(gbk_bytes(paste0(gbk_log, "\n")), file.path(project, "run.log"))
+  writeBin(iconv("Caf\u00e9 table \u00b1 SD\n", "UTF-8", "latin1", toRaw = TRUE)[[1L]], file.path(project, "t_ae.lst"))
+  writeBin(c(as.raw(c(0xff, 0xfe)), iconv("Hello \u4e16\u754c\nline 2\n", "UTF-8", "UTF-16LE", toRaw = TRUE)[[1L]]),
+           file.path(project, "notes.txt"))
+  writeLines("plain utf8 \u00e9", file.path(project, "plain.log"), useBytes = TRUE)
+  writeBin(c(charToRaw("abc"), as.raw(0), charToRaw("def")), file.path(project, "nul.lst"))
+  if (requireNamespace("stringi", quietly = TRUE)) {
+    gbk <- shinyAssistantUI:::.file_preview_read("run.log", project)
+    expect_identical(gbk$kind, "text")
+    expect_identical(gbk$encoding, "GB18030")
+    expect_identical(gbk$content, paste0(enc2utf8(gbk_log), "\n"))
+  }
+  lst <- shinyAssistantUI:::.file_preview_read("t_ae.lst", project)
+  expect_identical(lst$kind, "text")
+  expect_identical(lst$encoding, "latin1")
+  expect_identical(lst$content, enc2utf8("Caf\u00e9 table \u00b1 SD\n"))
+  u16 <- shinyAssistantUI:::.file_preview_read("notes.txt", project)
+  expect_identical(u16$kind, "text")
+  expect_identical(u16$encoding, "UTF-16LE")
+  expect_identical(u16$content, enc2utf8("Hello \u4e16\u754c\nline 2\n"))
+  plain <- shinyAssistantUI:::.file_preview_read("plain.log", project)
+  expect_null(plain$encoding)
+  expect_identical(plain$content, enc2utf8("plain utf8 \u00e9\n"))
+  expect_identical(shinyAssistantUI:::.file_preview_read("nul.lst", project)$kind, "binary")
+  # A latin1 CSV shows decoded source, not the UTF-8 grid.
+  writeBin(iconv("a,b\n\u00e9,1\n", "UTF-8", "latin1", toRaw = TRUE)[[1L]], file.path(project, "x.csv"))
+  csv <- shinyAssistantUI:::.file_preview_read("x.csv", project)
+  expect_identical(csv$encoding, "latin1")
+  expect_null(csv$table)
+  expect_identical(csv$content, enc2utf8("a,b\n\u00e9,1\n"))
 })
 
 test_that("the sniff reads at most 8 KB and handles files of any extension", {
   project <- local_project()
   text <- file.path(project, "t_ae.lst")
   writeLines(rep("Adverse events table line", 2000), text)  # > 8 KB
-  expect_identical(shinyAssistantUI:::.file_sniff(text, file.size(text)), "text")
+  expect_identical(shinyAssistantUI:::.file_sniff(text, file.size(text))$kind, "text")
   bin <- file.path(project, "blob")
   writeBin(c(charToRaw(strrep("a", 9000)), as.raw(0)), bin)  # NUL past 8 KB
-  expect_identical(shinyAssistantUI:::.file_sniff(bin, file.size(bin)), "text")
+  expect_identical(shinyAssistantUI:::.file_sniff(bin, file.size(bin))$kind, "text")
   writeBin(c(as.raw(0), charToRaw("a")), bin)
-  expect_identical(shinyAssistantUI:::.file_sniff(bin, file.size(bin)), "binary")
+  expect_identical(shinyAssistantUI:::.file_sniff(bin, file.size(bin))$kind, "binary")
 })
 
 test_that(".lst, .log and extensionless files preview as text; binary as binary", {
