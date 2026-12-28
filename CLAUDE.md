@@ -290,7 +290,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   （窗口滑动时消息数不变，原来只能等 30 s 超时才提示 “Match not in loaded history”）。门禁：审批一律在 `[data-slot=aui_approval_dock]` 里找/点，
   列表行找 `[data-approval-docked]`；排队消息查 `[data-slot=aui_queued_message_text]`；whitescreen 幽灵会话静默后 `page_end reason=silent`、
   `last_page open=0`；`verify_bounded_history` 翻到第一条（每次点击 1 个请求、窗口与 localStorage ≤ 240）；`verify_turn_files` 先等代理完成后
-  CLI 自己的回合结束、引用位置稳定 2 s 再悬停（该回合运行时本轮卡片与 footer 隐藏，文字会移动）。
+  CLI 自己的回合结束、引用位置稳定 2 s 再悬停（该回合运行时本轮卡片与 footer 隐藏，文字会移动）；`verify_long_task_lifecycle` 在 CLI 自己的后台回合运行时用 Queue 按钮排队 `AFTER_BACKGROUND`。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

@@ -28,6 +28,8 @@
   request per click, window and localStorage <= 240). `verify_turn_files` hovers the
   inline references only after the CLI's own turn that follows the background agent
   (0.5.9.9009, shown as running) has ended and the reply stopped moving.
+  `verify_long_task_lifecycle` queues `AFTER_BACKGROUND` with the composer's Queue
+  button while the CLI's own background turn shows as running (0.5.9.9009).
 
 # shinyAssistantUI 0.5.9.9022
 
