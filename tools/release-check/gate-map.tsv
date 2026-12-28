@@ -218,6 +218,10 @@ srcjs/components/assistant-ui/html-preview-ui.tsx	verify_html_preview.R verify_f
 srcjs/components/assistant-ui/document-preview-ui.tsx	verify_document_preview.R verify_file_preview.R
 srcjs/file-preview.ts	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
 srcjs/components/assistant-ui/file-preview-ui.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/file-preview-store.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/turn-files-card.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_turn_files.R
+srcjs/components/assistant-ui/inline-file-ref.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_reference_confirmation.R verify_openfile_reveal.R
+srcjs/components/assistant-ui/middle-ellipsis.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_turn_files.R
 srcjs/components/assistant-ui/file-ui-common.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_list_perf.R verify_tool_card_header.R
 srcjs/components/assistant-ui/front-matter-block.tsx	verify_front_matter.R
 srcjs/markdown-front-matter.ts	verify_front_matter.R

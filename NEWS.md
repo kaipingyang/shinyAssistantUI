@@ -17,6 +17,13 @@
   `composer-footer.tsx`. `thread.tsx` still re-exports `serviceStatusLabel`,
   `ShinyServiceStatus`, `ShinyStatusPanels` and `ProjectPathFooter`. No
   behaviour change.
+* Internal: from `file-preview-ui.tsx`, the Files tab state
+  (`useFilePreviewStore` and its types) moved to `file-preview-store.ts`, the
+  end-of-turn files card to `turn-files-card.tsx`, the inline file and folder
+  references to `inline-file-ref.tsx`, and the middle-ellipsis width helpers
+  they share with the Files tab path line to `middle-ellipsis.ts`.
+  `file-preview-ui.tsx` re-exports every name importers use. No behaviour
+  change.
 
 # shinyAssistantUI 0.5.9.9017
 
