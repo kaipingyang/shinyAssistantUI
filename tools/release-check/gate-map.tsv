@@ -111,7 +111,7 @@ R/a2ui.R	verify_a2ui.R
 R/acp-client.R	verify_kiro_addin.R verify_backend_stream_latency.R verify_kiro_cli_version.R verify_kiro_onboarding.R verify_inspector_mcp_kiro.R
 R/addin-ask-form.R	verify_ask_form.R
 R/addin-claude-kiro.R	verify_claude_kiro_notice.R verify_kiro_onboarding.R
-R/addin-context.R	verify_addin.R verify_file_reference_confirmation.R verify_openfile_cwd_prefix.R verify_openfile_reveal.R verify_project_tab.R verify_working_dir.R verify_working_dir_native.R
+R/addin-context.R	verify_addin.R verify_file_reference_confirmation.R verify_openfile_cwd_prefix.R verify_openfile_reveal.R verify_project_tab.R verify_working_dir.R verify_working_dir_native.R verify_any_format_preview.R
 R/addin-copilot.R	verify_addin_runtime_refresh.R verify_cpu_pressure.R
 R/addin-diagnostics-settings.R	verify_diagnostics.R verify_memory_breakdown.R verify_performance_observability.R verify_settings_ux.R
 R/addin-instance.R	verify_instance_remote_host.R verify_background_job_lifecycle.R verify_viewer_restore.R verify_addin_quit.R
@@ -142,10 +142,12 @@ R/zz-diagnostics-storage.R	verify_diagnostics.R verify_storage_migration.R
 R/send-timing.R	verify_diagnostics.R verify_foreground_pump.R verify_cli_cold_connect.R
 R/dir-list.R	verify_project_tab.R verify_file_preview.R
 R/document-preview.R	verify_document_preview.R verify_file_preview.R
+R/dataset-preview.R	verify_any_format_preview.R verify_file_preview.R
+R/file-sniff.R	verify_any_format_preview.R verify_file_preview.R verify_file_preview_render.R
 R/html-preview.R	verify_html_preview.R verify_file_preview_render.R
 R/ellmer_store.R	verify_backend_handlers.R
 R/file-download.R	verify_preview_width_download.R verify_file_preview.R
-R/file-preview.R	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_front_matter.R verify_tool_card_fixes.R
+R/file-preview.R	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_front_matter.R verify_tool_card_fixes.R verify_any_format_preview.R
 R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_reveal.R verify_project_tab.R
 R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
 R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
@@ -218,14 +220,18 @@ srcjs/file-menu.ts	verify_project_tab.R
 srcjs/components/assistant-ui/file-context-menu.tsx	verify_project_tab.R
 srcjs/file-open.ts	verify_openfile_reveal.R verify_openfile_cwd_prefix.R verify_file_reference_confirmation.R
 srcjs/document-preview.ts	verify_document_preview.R
+srcjs/dataset-preview.ts	verify_any_format_preview.R
+srcjs/file-ref-candidate.ts	verify_any_format_preview.R verify_file_reference_confirmation.R verify_project_tab.R verify_openfile_reveal.R
 srcjs/html-preview.ts	verify_html_preview.R
 srcjs/components/assistant-ui/html-preview-ui.tsx	verify_html_preview.R verify_file_preview_render.R
 srcjs/components/assistant-ui/document-preview-ui.tsx	verify_document_preview.R verify_file_preview.R
+srcjs/components/assistant-ui/dataset-preview-ui.tsx	verify_any_format_preview.R
+srcjs/components/assistant-ui/binary-file-view.tsx	verify_any_format_preview.R verify_file_preview.R
 srcjs/file-preview.ts	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
 srcjs/components/assistant-ui/file-preview-ui.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
 srcjs/components/assistant-ui/file-preview-store.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
 srcjs/components/assistant-ui/turn-files-card.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_turn_files.R
-srcjs/components/assistant-ui/inline-file-ref.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_reference_confirmation.R verify_openfile_reveal.R
+srcjs/components/assistant-ui/inline-file-ref.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_reference_confirmation.R verify_openfile_reveal.R verify_any_format_preview.R
 srcjs/components/assistant-ui/middle-ellipsis.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_turn_files.R
 srcjs/components/assistant-ui/file-ui-common.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_list_perf.R verify_tool_card_header.R
 srcjs/components/assistant-ui/front-matter-block.tsx	verify_front_matter.R

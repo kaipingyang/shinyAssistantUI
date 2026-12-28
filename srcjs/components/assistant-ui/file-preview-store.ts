@@ -10,6 +10,7 @@ import { inferHome, popHistory, pushHistory } from "@/files-tab-history";
 import { DEFAULT_LIST_SORT, type ListSort } from "@/file-list";
 import type { ConvertedView, LoadDocument } from "./document-preview-ui";
 import type { DocumentViewResult } from "@/document-preview";
+import type { DatasetViewResult } from "@/dataset-preview";
 import type { FilePreviewOpenOptions } from "./file-ui-common";
 
 export type FilePreviewCurrent = {
@@ -48,7 +49,9 @@ type PreviewClientLike = {
   requestPage?: (scope: FilePreviewScope, path: string, cursor: number) => Promise<CsvPageResult>;
   requestList?: (scope: FilePreviewScope, path: string) => Promise<DirListResult>;
   requestDocument?: (scope: FilePreviewScope, path: string, documentId: string, view: ConvertedView, page?: number) => Promise<DocumentViewResult>;
+  requestDataset?: (scope: FilePreviewScope, path: string, datasetId: string) => Promise<DatasetViewResult>;
 };
+export type LoadDataset = (path: string, datasetId: string) => Promise<DatasetViewResult>;
 export type LoadCsvPage = (path: string, cursor: number) => Promise<CsvPageResult>;
 
 const RECENT_MAX = 4;
@@ -148,6 +151,12 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     if (!client?.requestDocument || !target) return Promise.resolve({ ok: false, error: "unavailable" });
     return client.requestDocument(target, path, documentId, view, page);
   }, [client]);
+  // 0.5.9.9021: the first rows of a SAS dataset.
+  const loadDataset = useCallback<LoadDataset>((path, datasetId) => {
+    const target = scopeRef.current;
+    if (!client?.requestDataset || !target) return Promise.resolve({ ok: false, error: "unavailable" });
+    return client.requestDataset(target, path, datasetId);
+  }, [client]);
   // 0.5.8.9050: one level of a folder; Recent keeps it as "<path>/".
   const listDir = useCallback((path: string, keepScroll: boolean) => {
     const key = path.endsWith("/") ? path : `${path}/`;
@@ -217,5 +226,5 @@ export function useFilePreviewStore(client: PreviewClientLike | undefined, scope
     link.remove();
     return true;
   }, [client]);
-  return { state, open, openDir, setView, reset, loadCsvPage, loadDocument, download, nav };
+  return { state, open, openDir, setView, reset, loadCsvPage, loadDocument, loadDataset, download, nav };
 }

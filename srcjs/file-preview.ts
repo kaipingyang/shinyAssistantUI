@@ -5,15 +5,18 @@ import { parseHtmlMount, type HtmlMount } from "./html-preview";
 import { turnSegments, type Turn } from "./turn-segments";
 import type { CsvPageResult } from "./csv-preview";
 import { parseDocumentInfo, parseDocumentView, type DocumentInfo, type DocumentViewResult } from "./document-preview";
+import { DATASET_TIMEOUT_MS, parseDatasetInfo, parseDatasetView, type DatasetInfo, type DatasetViewResult } from "./dataset-preview";
 
 export type FilePreviewScope = { threadId: string; project?: string };
 export type FilePreviewRequest = FilePreviewScope & {
   version: 1; requestId: string; path: string;
   /** 0.5.8.9032: "page" asks for the CSV/TSV rows that start at byte offset `cursor`.
    *  0.5.8.9050: "list" asks for one level of a folder (R `.dir_list_read()`). */
-  op?: "page" | "list" | "document"; cursor?: number;
+  op?: "page" | "list" | "document" | "dataset"; cursor?: number;
   /** 0.5.9.9014: `op: "document"` asks for one converted view of a confirmed document. */
   documentId?: string; view?: "pdf" | "pages" | "html"; page?: number;
+  /** 0.5.9.9021: `op: "dataset"` asks for the first rows of a confirmed SAS dataset. */
+  datasetId?: string;
 };
 /** 0.5.8.9050: one entry of a folder listing (stat only; `sensitive` files are never previewed). */
 export type DirListEntry = { name: string; dir: boolean; size?: number; mtime?: number; sensitive?: true };
@@ -21,7 +24,7 @@ export type DirListResult =
   | { ok: true; path: string; resolvedPath: string; entries: DirListEntry[]; total: number; truncated: boolean }
   | { ok: false; path: string; error: string; detail?: string };
 export const DIR_LIST_MAX = 500;
-export type FilePreviewKind = "text" | "image" | "binary" | "too_large" | "document";
+export type FilePreviewKind = "text" | "image" | "binary" | "too_large" | "document" | "dataset";
 /** 0.5.8.9030: how a text file can be rendered (R decides from the extension and size). */
 export type FilePreviewRender = "html" | "markdown" | "csv";
 /**
@@ -37,6 +40,8 @@ export type FilePreviewResult =
       downloadUrl?: string;
       /** 0.5.9.9014: RTF / DOCX / DOC / PDF (`kind: "document"`), and a one-line note from R. */
       document?: DocumentInfo; note?: string;
+      /** 0.5.9.9021: a SAS dataset (`kind: "dataset"`), read on request (R/dataset-preview.R). */
+      dataset?: DatasetInfo;
       /** 0.5.9.9016: R's static mount of a rendered HTML file's folder (R/html-preview.R). */
       html?: HtmlMount | null }
   | { ok: false; path: string; error: string; detail?: string };
@@ -378,6 +383,7 @@ export function previewViews(result: FilePreviewResult | "loading" | undefined, 
   if (ok?.kind === "document" && ok.document) {
     for (const view of ok.document.views) if (view !== "source" || ok.content !== undefined) views.push(view);
   }
+  if (ok?.kind === "dataset" && ok.dataset) views.push("rendered");
   if (ok?.kind === "text") {
     if (ok.render && !ok.large) views.push("rendered");
     views.push("source");
@@ -515,6 +521,7 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
             table: parseTable(data.table),
             downloadUrl: parseDownloadUrl(data.downloadUrl),
             ...(data.kind === "document" ? { document: parseDocumentInfo(data.document) ?? undefined } : {}),
+            ...(data.kind === "dataset" ? { dataset: parseDatasetInfo(data.dataset) ?? undefined } : {}),
             ...(typeof data.note === "string" ? { note: data.note } : {}),
             ...(data.html !== undefined ? { html: parseHtmlMount(data.html) } : {}),
           });
@@ -540,6 +547,12 @@ export function createFilePreviewClient(send: (request: FilePreviewRequest) => v
       return new Promise((resolve) => ask({ ...scoped(scope), path, op: "document", documentId, view, ...(page ? { page } : {}) }, (data, error) => {
         resolve(data ? parseDocumentView(data) : { ok: false, error: error ?? "convert_failed" });
       }, DOCUMENT_TIMEOUT_MS));
+    },
+    /** 0.5.9.9021: the first rows of a SAS dataset; R answers when the worker has read them. */
+    requestDataset(scope: FilePreviewScope, path: string, datasetId: string): Promise<DatasetViewResult> {
+      return new Promise((resolve) => ask({ ...scoped(scope), path, op: "dataset", datasetId }, (data, error) => {
+        resolve(data ? parseDatasetView(data) : { ok: false, error: error ?? "read_failed" });
+      }, DATASET_TIMEOUT_MS));
     },
     accept(data: unknown) {
       if (!record(data) || typeof data.requestId !== "string") return;
