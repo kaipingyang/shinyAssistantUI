@@ -1,3 +1,20 @@
+# shinyAssistantUI 0.5.9.9020
+
+## Internal
+
+* From `thread.tsx`, the history paging controls moved to
+  `thread-history-controls.tsx`, the assistant message (part rendering, action
+  bar, tool-run grouping, message error, AskUserForm summary gate) to
+  `assistant-message.tsx`, the user message, edit composer and branch picker to
+  `user-message.tsx`, and the `ThreadComponents` context to
+  `thread-components-context.ts` (shared by the thread and the assistant
+  message). `thread.tsx` still exports the `ThreadComponents` and
+  `ThreadGroupPart` types. No behaviour change.
+* From `R/server.R`, the IDE context refresh, working directory and project,
+  settings toggle and workspace search observers moved to
+  `.bind_settings_inputs()` in `R/server-settings-inputs.R`, called where they
+  were created before. No behaviour change.
+
 # shinyAssistantUI 0.5.9.9019
 
 ## Fixed
