@@ -117,12 +117,16 @@ export function notificationState(pref: boolean, api: NotificationApi | null): N
   return permission === "granted" ? "on" : "needs_permission";
 }
 
-/** Hidden page, or the IDE (same-origin top) window has no focus; else the page's own focus. */
+/**
+ * Away = hidden page, the IDE (same-origin top) window has no focus, or focus is
+ * elsewhere in the IDE (editor, Console) so the addin page itself has none.
+ * Present only while focus is inside the addin page.
+ */
 export function isUserAway(win: WindowLike): boolean {
   if (safe(() => win.document.visibilityState === "hidden", false)) return true;
-  const topDoc = safe(() => (win.top ? win.top.document : null), null);
-  const doc = topDoc ?? win.document;
-  return !safe(() => doc.hasFocus(), true);
+  const topDoc = safe(() => (win.top && win.top !== win ? win.top.document : null), null);
+  if (topDoc && !safe(() => topDoc.hasFocus(), true)) return true;
+  return !safe(() => win.document.hasFocus(), true);
 }
 
 export function firstLine(text: string | undefined | null, max = BODY_MAX): string {
@@ -258,7 +262,9 @@ export function createDesktopNotifier(options: {
       agentLabel: safe(() => options.getAgentLabel(), undefined),
     });
     safe(() => {
-      const notification = new Api(content.title, { body: content.body, tag: content.tag });
+      // renotify: a newer notification with the same per-thread tag still shows a
+      // banner (and sound) instead of silently replacing the one in the OS center.
+      const notification = new Api(content.title, { body: content.body, tag: content.tag, renotify: true } as NotificationOptions);
       notification.onclick = () => {
         safe(() => win.focus(), undefined);
         safe(() => { if (win.top && win.top !== win) win.top.focus(); }, undefined);

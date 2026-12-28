@@ -119,9 +119,13 @@ describe("desktop notification helpers", () => {
   it("treats the user as away when the page is hidden or the IDE window lost focus", () => {
     expect(isUserAway(fakeWindow({}) as never)).toBe(false);
     expect(isUserAway(fakeWindow({ hidden: true }) as never)).toBe(true);
-    // The iframe itself has no focus but the user works elsewhere in the IDE: not away.
-    expect(isUserAway(fakeWindow({ focused: false, topFocused: true }) as never)).toBe(false);
+    // Focus in another IDE pane (editor, Console): the top window has focus, the addin page has none: away.
+    expect(isUserAway(fakeWindow({ focused: false, topFocused: true }) as never)).toBe(true);
+    // Focus inside the addin page: present.
+    expect(isUserAway(fakeWindow({ focused: true, topFocused: true }) as never)).toBe(false);
     expect(isUserAway(fakeWindow({ topFocused: false }) as never)).toBe(true);
+    // Standalone tab (no parent frame): the page's own focus decides.
+    expect(isUserAway(fakeWindow({ focused: false }) as never)).toBe(true);
     // Cross-origin parent: fall back to the page's own focus.
     expect(isUserAway(fakeWindow({ crossOriginTop: true, focused: false }) as never)).toBe(true);
     expect(isUserAway(fakeWindow({ crossOriginTop: true, focused: true }) as never)).toBe(false);
@@ -201,7 +205,7 @@ describe("createDesktopNotifier", () => {
     notifier.flush(() => [text("again")]);
     expect(made).toHaveLength(1);
     expect(made[0].title).toBe("My thread");
-    expect(made[0].options).toMatchObject({ body: "Done: 3 files changed", tag: "aui:t1:done" });
+    expect(made[0].options).toMatchObject({ body: "Done: 3 files changed", tag: "aui:t1:done", renotify: true });
     expect(store.data.get(`${RUNS_KEY_PREFIX}chat_input`) ?? "{}").not.toContain("r1");
   });
 

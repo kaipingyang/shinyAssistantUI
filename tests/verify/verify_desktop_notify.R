@@ -13,6 +13,7 @@
 # approval card, error; click switches the thread; a reply that ends while its page
 # is gone notifies once on the next page (no duplicate on a further reload); a
 # same-origin parent page with the addin in an iframe (as the RStudio Viewer).
+# Focus elsewhere in the IDE (0.5.9.9019): iframe without focus while the top window has it = away.
 # Notify mode (0.5.8.9056, "When to notify"): on a visible, focused page showing B,
 # A's reply notifies in "other" (default) and "always", not in "away"; B's own reply
 # notifies only in "always"; the Settings select stores the mode; two tabs of the
@@ -295,9 +296,26 @@ chk("iframe sees the granted permission", isTRUE(fromJSON(frame_info)$frame == "
 chk("Beta opens in the iframe", select("Beta"))
 send("QUICK_REPLY")
 chk("iframe visible: reply finishes", waitf(has("QUICK_DONE"), 30))
-ev("document.body.focus(); window.focus(); true")
 Sys.sleep(1.5)
-chk("iframe, IDE window focused: no notification", length(notes()) == 0L)
+chk("iframe, focus inside the addin: no notification", length(notes()) == 0L)
+# 0.5.9.9019: focus in another IDE pane (top window focused, the addin frame not) = away.
+hold_stream()
+send("SLOW_STREAM")
+chk("iframe streaming (focus elsewhere case)", waitf(has("PART_01"), 30))
+# Wait for the run state first: the composer takes focus on run start (react-lexical FocusPlugin).
+chk("iframe run shows Stop", waitf(sprintf("!!%s?.querySelector('[aria-label*=Stop i]')", D), 30))
+Sys.sleep(0.5)
+ev("document.activeElement?.blur(); window.focus(); true")
+Sys.sleep(1)
+focus_info <- fromJSON(ev("JSON.stringify({top:document.hasFocus(),frame:document.getElementById('viewer').contentWindow.document.hasFocus()})"))
+chk("focus moved to the IDE page, not the addin frame", isTRUE(focus_info$top) && isFALSE(focus_info$frame),
+    paste(unlist(focus_info), collapse = "/"))
+release_stream()
+chk("focus in another IDE pane: notification for the shown conversation", wait_notes(1, 30))
+fo <- notes()
+chk("focus elsewhere: right tag", length(fo) == 1L && identical(fo[[1L]]$tag, tag_of("Beta", "done")),
+    if (length(fo)) fo[[1L]]$tag else "-")
+reset_notes()
 chk("Delta opens in the iframe", select("Delta"))
 hold_stream()
 send("SLOW_STREAM")

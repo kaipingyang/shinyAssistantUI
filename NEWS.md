@@ -1,3 +1,18 @@
+# shinyAssistantUI 0.5.9.9019
+
+## Fixed
+
+* Desktop notifications show a banner again when an earlier notification of the
+  same conversation is still in the OS notification center: they are created
+  with `renotify: true` (the per-conversation tag is kept, so they still collapse
+  into one entry). Before, Chrome replaced the old one silently, without banner
+  or sound.
+* "When to notify": working in another RStudio pane (editor, Console) in the
+  same browser tab now counts as away. The user is present only while focus is
+  inside the addin page; a hidden page or an unfocused IDE window is away as
+  before. In the default mode a reply in the conversation shown in the addin
+  now notifies while you type in the editor.
+
 # shinyAssistantUI 0.5.9.9018
 
 ## Fixed
