@@ -115,6 +115,23 @@ describe("Files tab views", () => {
     expect(box.querySelector("[data-slot=aui_file_open_rstudio]")).not.toBeNull();
     expect(box.querySelector("[data-slot=aui_binary_file_reveal]")).not.toBeNull();
   });
+  it("text decoded from a legacy encoding says which one (0.5.9.9022)", () => {
+    const view = mount({ ok: true, path: "/p/run.log", resolvedPath: "/p/run.log", kind: "text", content: "x\n", lines: 1, encoding: "GB18030" });
+    expect(view.container.querySelector("[data-slot=aui_files_encoding]")!.textContent).toBe("Shown as GB18030");
+    cleanup();
+    const plain = mount({ ok: true, path: "/p/a.log", resolvedPath: "/p/a.log", kind: "text", content: "x\n", lines: 1 });
+    expect(plain.container.querySelector("[data-slot=aui_files_encoding]")).toBeNull();
+  });
+  it("the client keeps a well-formed encoding only", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const client = createFilePreviewClient((request) => sent.push(request as never));
+    const a = client.request({ threadId: "t" }, "a.log");
+    client.accept({ requestId: sent[0]!.requestId, ok: true, resolvedPath: "/p/a.log", kind: "text", content: "", encoding: "windows-1252" });
+    expect((await a).ok && (await a as { encoding?: string }).encoding).toBe("windows-1252");
+    const b = client.request({ threadId: "t" }, "b.log");
+    client.accept({ requestId: sent[1]!.requestId, ok: true, resolvedPath: "/p/b.log", kind: "text", content: "", encoding: "<b>x</b>" });
+    expect((await b as { encoding?: string }).encoding).toBeUndefined();
+  });
   it("a binary reply with R's note shows the note", () => {
     const view = mount({ ok: true, path: "/p/a.xpt", resolvedPath: "/p/a.xpt", kind: "binary", note: "Table preview unavailable: haven is not installed." });
     expect(view.container.querySelector("[data-slot=aui_binary_file_note]")!.textContent).toContain("haven is not installed");

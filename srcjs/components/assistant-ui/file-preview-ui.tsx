@@ -34,7 +34,7 @@ import { projectRelative } from "@/file-menu";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { DocumentPreview, type LoadDocument } from "./document-preview-ui";
 import { DatasetPreview } from "./dataset-preview-ui";
-import { BinaryFileView } from "./binary-file-view";
+import { BinaryFileView, EncodingLine } from "./binary-file-view";
 import { HtmlPreview } from "./html-preview-ui";
 import type { PdfjsConfig } from "@/document-preview";
 import {
@@ -826,7 +826,7 @@ export const FilesTab: FC<{
   } else if (view === "rendered" && result.kind === "image" && result.dataUri) {
     content = <ImageView key={current.path} path={current.path} uri={result.dataUri} bytes={result.bytes} />;
   } else if (view === "rendered" && result.kind === "text" && result.render === "markdown") {
-    content = <MarkdownView content={result.content ?? ""} />;
+    content = <><EncodingLine encoding={result.encoding} /><MarkdownView content={result.content ?? ""} /></>;
   } else if (view === "rendered" && result.kind === "text" && result.render === "csv" && result.table) {
     content = <CsvGrid key={result.resolvedPath} path={current.path} table={result.table} bytes={result.bytes} loadPage={loadCsvPage} />;
   } else if (view === "rendered" && result.kind === "dataset" && result.dataset) {
@@ -841,6 +841,7 @@ export const FilesTab: FC<{
     content = (
       <>
         {result.note && <p data-slot="aui_files_note" className="text-muted-foreground px-3 pb-1.5 text-xs">{result.note}</p>}
+        <EncodingLine encoding={result.encoding} />
         <SourceView current={current} result={result} />
       </>
     );
