@@ -93,7 +93,7 @@ import {
   type PermissionModeState,
 } from "./shiny-config-context";
 import {
-  storageKey, makeThreadId, markStaleToolCalls, stripAttachmentData,
+  storageKey, makeThreadId, markStaleToolCalls,
   mergePendingUiMessages, markToolApprovalSubmitted, reuseUnchangedMessages,
   extractAttachments, expandSlashCommands, applyEdit, matchSlashAction,
   resolveToolFileReference,
@@ -106,7 +106,6 @@ import {
   makeA2uiValidationFeedback,
   normalizeCanonicalA2uiPart,
   toPresentA2uiPart,
-  type A2uiCheckpoint,
 } from "./a2ui/protocol";
 import { projectPartialWriteArgs } from "./tool-views/partial-tool-args";
 import { adoptLocalAliases, projectLabel, reuseThreadMetadata, sessionsToWorkspaceThreads } from "./workspace-threads";
@@ -146,193 +145,21 @@ import {
   type PageWindow,
 } from "./message-window-pages";
 
-const EMPTY_APPROVAL_QUEUE: ApprovalQueueEntry[] = [];
+import {
+  EMPTY_APPROVAL_QUEUE, WINDOW_OP, windowOp, RUN_SCOPED_TRANSIENT_STATUSES, BROWSER_INACTIVE_THREAD_WINDOWS,
+  COMPACT_CLIENT_TIMEOUT_MS, TASK_STOP_CONFIRM_TIMEOUT_MS, RUN_SETTLE_GRACE_MS, RUN_SETTLE_CANCELLED_GRACE_MS,
+  HISTORY_REQUEST_TIMEOUT_MS, HISTORY_INDEXING_TIMEOUT_MS, DELETE_RESULT_TIMEOUT_MS, DELETE_FAILED_SHOWN_MS,
+  lastMessageStillRunning, isCompactPhase, diagnosticsUtf8Bytes,
+  type CommandDef, type ActionItemDef, type CompactPhase, type BlockingAction, type CompactActionProgress,
+} from "./runtime-constants";
+import {
+  loadThreads, saveThreads, loadArchivedThreads, saveArchivedThreads, loadMessages, saveMessages, deleteMessages,
+  loadA2uiCheckpoint, saveA2uiCheckpoint, pruneStoredMessages,
+} from "./runtime-storage";
 
-// 0.5.9.9001: marks a messages-map update that moves the history window itself
-// (older/newer page, history replace, jump to latest). Other updates that add
-// messages to a detached thread first restore its newest messages.
-const WINDOW_OP = Symbol("aui-window-op");
-type MessagesMapAction<T> = T | ((previous: T) => T);
-function windowOp<T>(action: (previous: T) => T): MessagesMapAction<T> {
-  (action as unknown as Record<symbol, boolean>)[WINDOW_OP] = true;
-  return action;
-}
-
-const RUN_SCOPED_TRANSIENT_STATUSES = new Set([
-  "thinking_tokens",
-  "requesting",
-  // Every CLI turn starts with a system init, also background wake-ups after
-  // the reply finished; it must not stay as "Initializing…" (Plan 192 polish).
-  "init",
-]);
-
-const BROWSER_INACTIVE_THREAD_WINDOWS = 8;
-
-// ── 持久化 key ──────────────────────────────────────────────────────────────
-
-function loadThreads(inputId: string, enabled: boolean): ExternalStoreThreadData<"regular">[] {
-  if (!enabled) return [];
-  try {
-    const raw = localStorage.getItem(storageKey(inputId, "threads"));
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveThreads(inputId: string, enabled: boolean, threads: ExternalStoreThreadData<"regular">[]) {
-  if (!enabled) return;
-  try {
-    localStorage.setItem(storageKey(inputId, "threads"), JSON.stringify(threads));
-  } catch (e) {
-    console.warn("[shinyAssistantUI] saveThreads failed:", e);
-  }
-}
-
-function loadArchivedThreads(inputId: string, enabled: boolean): ExternalStoreThreadData<"archived">[] {
-  if (!enabled) return [];
-  try {
-    const raw = localStorage.getItem(storageKey(inputId, "archived"));
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveArchivedThreads(inputId: string, enabled: boolean, threads: ExternalStoreThreadData<"archived">[]) {
-  if (!enabled) return;
-  try {
-    localStorage.setItem(storageKey(inputId, "archived"), JSON.stringify(threads));
-  } catch (e) {
-    console.warn("[shinyAssistantUI] saveArchivedThreads failed:", e);
-  }
-}
-
-// 把所有未完成（result === undefined）的 tool-call part 标记为中断。
-// markStaleToolCalls 已抽到 ./helpers，此处仅保留 localStorage 读写包装。
-
-function loadMessages(inputId: string, enabled: boolean, threadId: string): ThreadMessageLike[] {
-  if (!enabled) return [];
-  try {
-    const raw = localStorage.getItem(storageKey(inputId, `msgs:${threadId}`));
-    if (!raw) return [];
-    const msgs = JSON.parse(raw) as ThreadMessageLike[];
-    // Any tool-call part without a result is stale (session ended mid-run) — mark as interrupted
-    return boundBrowserMessages(
-      markStaleToolCalls(msgs, "Session ended").messages,
-    );
-  } catch {
-    return [];
-  }
-}
-
-// 落盘前剥离附件大体积 base64 data（stripAttachmentData 已抽到 ./helpers）。
-function saveMessages(inputId: string, enabled: boolean, threadId: string, msgs: ThreadMessageLike[]) {
-  if (!enabled) return;
-  try {
-    const slim = stripAttachmentData(boundBrowserMessages(msgs));
-    localStorage.setItem(storageKey(inputId, `msgs:${threadId}`), JSON.stringify(slim));
-  } catch (e) {
-    // 配额超限等：不再完全静默，至少告警（数据仅当前会话内存可见，刷新丢失）
-    console.warn(`[shinyAssistantUI] saveMessages failed (thread ${threadId}):`, e);
-  }
-}
-
-function deleteMessages(inputId: string, enabled: boolean, threadId: string) {
-  if (!enabled) return;
-  try {
-    localStorage.removeItem(storageKey(inputId, `msgs:${threadId}`));
-  } catch {}
-}
-
-function loadA2uiCheckpoint(inputId: string, enabled: boolean, threadId: string): unknown {
-  if (!enabled) return undefined;
-  try {
-    const raw = localStorage.getItem(storageKey(inputId, `a2ui-checkpoint:${threadId}`));
-    return raw ? JSON.parse(raw) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function saveA2uiCheckpoint(
-  inputId: string,
-  enabled: boolean,
-  threadId: string,
-  checkpoint: A2uiCheckpoint | undefined,
-) {
-  if (!enabled || !checkpoint) return;
-  try {
-    localStorage.setItem(
-      storageKey(inputId, `a2ui-checkpoint:${threadId}`),
-      JSON.stringify(checkpoint),
-    );
-  } catch (error) {
-    console.warn(`[shinyAssistantUI] save A2UI checkpoint failed (thread ${threadId}):`, error);
-  }
-}
-
-function pruneStoredMessages(inputId: string, enabled: boolean, retainedIds: ReadonlySet<string>) {
-  if (!enabled) return;
-  try {
-    const prefix = storageKey(inputId, "msgs:");
-    const victims: string[] = [];
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (!key?.startsWith(prefix)) continue;
-      if (!retainedIds.has(key.slice(prefix.length))) victims.push(key);
-    }
-    for (const key of victims) localStorage.removeItem(key);
-  } catch {}
-}
-
-// makeThreadId / extractAttachments / expandSlashCommands 已抽到 ./helpers
+export type { BlockingAction } from "./runtime-constants";
 
 // ── hook ────────────────────────────────────────────────────────────────────
-
-type CommandDef = { name: string; description: string; prompt: string; category?: string };
-type ActionItemDef = { id: string; command?: string; label?: string; section?: string; description?: string };
-type CompactPhase = "starting" | "compacting" | "complete" | "error";
-export type BlockingAction = {
-  kind: "compact";
-  phase: "starting" | "compacting";
-  startedAt: number;
-  message?: string;
-};
-type CompactActionProgress = {
-  kind: "compact";
-  phase: CompactPhase;
-  startedAt: number;
-  message?: string;
-};
-
-const COMPACT_CLIENT_TIMEOUT_MS = 185_000;
-const TASK_STOP_CONFIRM_TIMEOUT_MS = 15_000;
-// After the backend reports a run terminal (run-state), its :done/:error follows
-// in the same flush. Settle locally only if it is missing after this grace; a
-// cancelled run gets longer because the backend drains up to 10 s after Stop.
-const RUN_SETTLE_GRACE_MS = 3_000;
-// 0.5.9.9009: R marks the last message of a snapshot taken while a turn still
-// runs (`custom.stillRunning`).
-const lastMessageStillRunning = (messages: readonly unknown[]): boolean => {
-  const last = messages[messages.length - 1] as
-    { metadata?: { custom?: { stillRunning?: unknown } } } | undefined;
-  return last?.metadata?.custom?.stillRunning === true;
-};
-const RUN_SETTLE_CANCELLED_GRACE_MS = 15_000;
-// Initial history request timeout, and the extended wait once the server
-// reports a background index build (server cap: history_index_max_wait, 600 s).
-const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
-const HISTORY_INDEXING_TIMEOUT_MS = 660_000;
-// 0.5.8.9042: a delete waits for the server's result at most this long
-// (server cap for reading a large transcript: history_sdk_max_wait, 180 s).
-const DELETE_RESULT_TIMEOUT_MS = 240_000;
-const DELETE_FAILED_SHOWN_MS = 6_000;
-
-const isCompactPhase = (value: unknown): value is CompactPhase =>
-  value === "starting" || value === "compacting" || value === "complete" || value === "error";
-const diagnosticsTextEncoder = new TextEncoder();
-const diagnosticsUtf8Bytes = (value: string) => diagnosticsTextEncoder.encode(value).byteLength;
 
 export function useShinyRuntime(inputId: string, config: Record<string, unknown>) {
   const diagnosticsKey = diagnosticsConfigKey(config?.diagnostics);

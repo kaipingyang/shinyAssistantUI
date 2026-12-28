@@ -16,7 +16,7 @@ import {
   copyText, fileMenuItems, isMenuKey, referenceText,
   type FileMenuCaps, type FileMenuItemId, type FileMenuTarget,
 } from "@/file-menu";
-import { FileTypeTile } from "./file-preview-ui";
+import { FileTypeTile } from "./file-ui-common";
 
 export type FileMenuSource = "project" | "files" | "inline";
 /** What the widget can do with a target; a missing action hides its item. */

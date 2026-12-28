@@ -1,3 +1,20 @@
+# shinyAssistantUI 0.5.9.9017
+
+* Internal: the small shared file UI pieces (`FileTypeTile`, `PreviewFileButton`,
+  `usePreviewableFile`, `FilePreviewContext`, Open in RStudio / Show in Files pane,
+  the download button) moved from `file-preview-ui.tsx` to `file-ui-common.tsx`;
+  `file-context-menu.tsx` and `project-tab.tsx` import them from there, which removes
+  the import cycle between `file-preview-ui.tsx` and `file-context-menu.tsx`. No
+  behaviour change.
+* Internal: the localStorage helpers of `useShinyRuntime()` (threads, archived
+  threads, messages, A2UI checkpoints) moved from `runtime.ts` to
+  `runtime-storage.ts`, and its constants, timeouts and small types to
+  `runtime-constants.ts`. Storage keys are unchanged; no behaviour change.
+* Internal: the widget `config` that `assistantUIServer()` sends to the page is
+  built by `.assistantui_server_config()` in `R/server-config.R` (moved
+  unchanged; output checked `identical()` against the old code). No behaviour
+  change.
+
 # shinyAssistantUI 0.5.9.9016
 
 * The Files tab previews multi-file HTML pages: a rendered HTML file is served
