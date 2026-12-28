@@ -6,6 +6,10 @@
   `file-context-menu.tsx` and `project-tab.tsx` import them from there, which removes
   the import cycle between `file-preview-ui.tsx` and `file-context-menu.tsx`. No
   behaviour change.
+* Internal: the localStorage helpers of `useShinyRuntime()` (threads, archived
+  threads, messages, A2UI checkpoints) moved from `runtime.ts` to
+  `runtime-storage.ts`, and its constants, timeouts and small types to
+  `runtime-constants.ts`. Storage keys are unchanged; no behaviour change.
 
 # shinyAssistantUI 0.5.9.9016
 

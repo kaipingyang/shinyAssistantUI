@@ -71,6 +71,8 @@ R/addin-ide-ipc.R	ALL
 srcjs/index.tsx	ALL
 srcjs/AssistantUI.tsx	ALL
 srcjs/runtime.ts	ALL
+srcjs/runtime-storage.ts	ALL
+srcjs/runtime-constants.ts	ALL
 srcjs/composer-drafts.ts	verify_draft_attachments.R verify_attach_dnd_paste.R
 srcjs/bridge.ts	ALL
 srcjs/helpers.ts	ALL
