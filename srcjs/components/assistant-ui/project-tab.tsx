@@ -14,7 +14,7 @@ import {
   flattenTree, joinProjectPath, visibleRange,
   type ProjectSearchEntry, type ProjectTreeScope, type ProjectTreeStore, type TreeRow,
 } from "@/project-tree";
-import { FileTypeTile } from "./file-preview-ui";
+import { FileTypeTile } from "./file-ui-common";
 import { fileMenuRowHandlers, useFileMenu } from "./file-context-menu";
 import { formatTreeTime, fullTime } from "@/file-list";
 
