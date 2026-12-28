@@ -10,6 +10,10 @@
   threads, messages, A2UI checkpoints) moved from `runtime.ts` to
   `runtime-storage.ts`, and its constants, timeouts and small types to
   `runtime-constants.ts`. Storage keys are unchanged; no behaviour change.
+* Internal: the widget `config` that `assistantUIServer()` sends to the page is
+  built by `.assistantui_server_config()` in `R/server-config.R` (moved
+  unchanged; output checked `identical()` against the old code). No behaviour
+  change.
 
 # shinyAssistantUI 0.5.9.9016
 

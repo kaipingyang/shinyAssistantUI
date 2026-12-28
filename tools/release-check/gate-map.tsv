@@ -52,6 +52,7 @@ tsconfig.json	ALL
 inst/htmlwidgets/*	ALL
 src/*	ALL
 R/server.R	ALL
+R/server-config.R	ALL
 R/assistantUI.R	ALL
 R/page.R	ALL
 R/addin.R	ALL

@@ -281,6 +281,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   Isolated（默认）：iframe `sandbox="allow-scripts allow-forms allow-popups"`，响应头 CSP `sandbox …` + `Access-Control-Allow-Origin: *`（字体）+ no-store + no-referrer；Trusted（工具栏确认后，按文件夹存 `shared/html-trusted.json`，key `html_trust`）：无 sandbox、无 CSP sandbox 头。信任请求只认本会话给过的 `mountId`；Settings → Files 列表可删。
   **`excludeStaticPath()` 按原始路径匹配，`prefix/./.secret`、`prefix//.secret` 能绕过（实测），不要用它挡敏感文件**：有界扫描（5000 项、深 12）后只把整棵子树都安全的目录整体挂载，否则逐个挂安全子项；点开头、`.file_preview_sensitive()`、符号链接一律不挂。每次打开该文件夹的 HTML 重扫。家目录及其上级、`/`、凭据目录拒绝。
   页面 postMessage：只认 `event.source === iframe.contentWindow`，白名单 `aui:insert`（进输入框不发）/`aui:send`（确认框后经 `aui.thread().append`）/`aui:open-file`（项目相对路径），回 `aui:reply`。门禁 `verify_html_preview.R`（假站点 `tests/verify/fixtures/html_preview_site`）。
+- **拆分大文件第 1–3 步（0.5.9.9017，纯移动，计划 `decouple-plan`）**：共享小文件 UI（`FileTypeTile`、`PreviewFileButton`、`usePreviewableFile`、`FilePreviewContext` 等）在 `components/assistant-ui/file-ui-common.tsx`（file-preview-ui.tsx 照旧再导出；file-context-menu / project-tab 从这里导入，不要再从 file-preview-ui 导入，否则回到循环导入）；runtime.ts 的 localStorage 读写在 `srcjs/runtime-storage.ts`、常量/超时/小类型在 `srcjs/runtime-constants.ts`；server.R 的 widget `config` 由 `R/server-config.R` 的 `.assistantui_server_config()` 生成（`usage_style` 传 server 的惰性 `match.arg(usage_style)`，`dir_listing`/`documents_on` 仍在 server.R 计算）。新的 config 字段加在该函数里。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 
