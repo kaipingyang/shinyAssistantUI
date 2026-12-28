@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.9.9018
+
+## Fixed
+
+* Document preview cleanup is part of the one session finalizer again:
+  `assistantUIServer()` closes the document grants and drops the page's
+  converter jobs inside `teardown_session()` instead of a second
+  `session$onSessionEnded()` (added in 0.5.9.9014), so they are closed once even
+  if teardown runs twice. `test-cleanup.R` passes again.
+
 # shinyAssistantUI 0.5.9.9017
 
 * Internal: the small shared file UI pieces (`FileTypeTile`, `PreviewFileButton`,
