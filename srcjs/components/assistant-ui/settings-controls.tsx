@@ -397,9 +397,9 @@ const DESKTOP_NOTIFY_HINTS: Record<NotifyState, string> = {
 // "When to notify" (stored with the switch in localStorage; default "other").
 const DESKTOP_NOTIFY_MODES: Array<{ value: NotifyMode; label: string; hint: string }> = [
   { value: "other", label: "Other conversations, or when I'm away",
-    hint: "Any conversation not shown here, and the one shown while this page is hidden or the IDE window is not focused." },
+    hint: "Any conversation not shown here, and the one shown while this page is hidden or you work outside the addin (another IDE pane or window)." },
   { value: "always", label: "Always", hint: "Every reply, error and approval, also for the conversation you are watching." },
-  { value: "away", label: "Only when I'm away", hint: "Only while this page is hidden or the IDE window is not focused." },
+  { value: "away", label: "Only when I'm away", hint: "Only while this page is hidden or you work outside the addin (another IDE pane or window)." },
 ];
 
 function DesktopNotificationsControl() {
