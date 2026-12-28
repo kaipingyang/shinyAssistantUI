@@ -117,19 +117,38 @@ check("initial page excludes oldest turn", !isTRUE(value(
 )))
 
 current_stage <- "load-to-window-limit"
-stored_count <- function() as.integer(value(
-  "(()=>{for(const k of Object.keys(localStorage)){if(!k.includes(':msgs:'))continue;let xs=[];try{xs=JSON.parse(localStorage.getItem(k)||'[]')}catch{};if(JSON.stringify(xs).includes('BOUNDED_ASSISTANT_160'))return xs.length}return 0})()"
+# 0.5.9.9001: the 240-message window slides. An older page that does not fit evicts
+# whole pages from the newest end, so "Load older messages" stays until the first
+# message; every click is exactly one history request.
+window_count <- function() as.integer(value(
+  "Number(document.querySelector('[data-slot=aui_virtualized-messages]')?.dataset.messageCount||0)"
 ))
+has_text <- function(text) isTRUE(value(sprintf(
+  "document.body.innerText.includes(%s)", as.character(toJSON(text, auto_unbox = TRUE))
+)))
+max_window <- window_count()
+stored_max <- 0L
+storage_summary <- "(()=>{let n=0,max=0;for(const k of Object.keys(localStorage)){if(!k.includes(':msgs:'))continue;let xs=[];try{xs=JSON.parse(localStorage.getItem(k)||'[]')}catch{};n++;max=Math.max(max,xs.length)}return JSON.stringify({n,max})})()"
+clicks <- 0L
+slid_at <- NA_integer_
 for (attempt in seq_len(10L)) {
-  before_stored <- stored_count()
-  if (before_stored >= 240L) break
   if (!wait_for("!!document.querySelector('[data-slot=aui_load_older]')", 5)) break
   before <- request_count()
+  before_window <- window_count()
   action <- value("(()=>{const b=document.querySelector('[data-slot=aui_load_older]');if(!b)return false;b.click();return true})()")
+  # A slid window keeps its size, so wait for the request and then for the page to settle.
   ok <- isTRUE(action) && wait_for(sprintf(
-    "Number((document.getElementById('history-request-count')?.textContent||'0').trim())>%d && (()=>{for(const k of Object.keys(localStorage)){if(!k.includes(':msgs:'))continue;let xs=[];try{xs=JSON.parse(localStorage.getItem(k)||'[]')}catch{};if(JSON.stringify(xs).includes('BOUNDED_ASSISTANT_160'))return xs.length>%d}return false})()",
-    before, before_stored
+    "Number((document.getElementById('history-request-count')?.textContent||'0').trim())>%d", before
   ), 12)
+  if (ok) Sys.sleep(1.5)
+  if (isTRUE(action)) clicks <- clicks + 1L
+  wc <- window_count()
+  st <- fromJSON(value(storage_summary))
+  cat(sprintf("  page %d: requests=%d window=%d stored_entries=%d stored_max=%d\n",
+              attempt, request_count(), wc, st$n, st$max))
+  max_window <- max(max_window, wc)
+  stored_max <- max(stored_max, as.integer(st$max))
+  if (is.na(slid_at) && wc <= before_window) slid_at <- attempt
   check(sprintf("older page %d settles", attempt), ok)
   if (!ok) break
 }
@@ -138,37 +157,24 @@ requests <- request_count()
 dom_count <- as.integer(value(
   "document.querySelectorAll('[data-role=user],[data-role=assistant]').length"
 ))
-storage_json <- value("(()=>{for(const k of Object.keys(localStorage)){if(!k.includes(':msgs:'))continue;let xs=[];try{xs=JSON.parse(localStorage.getItem(k)||'[]')}catch{};if(JSON.stringify(xs).includes('BOUNDED_ASSISTANT_160'))return JSON.stringify({key:k,length:xs.length,raw:JSON.stringify(xs)});}return null})()")
-storage <- if (is.null(storage_json)) NULL else fromJSON(storage_json)
-
-check("client stops paging when 240 window saturates",
-      requests == 5L && !isTRUE(value("!!document.querySelector('[data-slot=aui_load_older]')")),
-      sprintf("requests=%d", requests))
-check("browser DOM message window is bounded", dom_count <= 240L,
+check("one history request per Load older click", requests == clicks + 1L,
+      sprintf("requests=%d clicks=%d", requests, clicks))
+check("the window slid instead of dropping the older page", !is.na(slid_at),
+      sprintf("slid_at=%s", slid_at))
+check("Load older ends at the first message",
+      !isTRUE(value("!!document.querySelector('[data-slot=aui_load_older]')")) && clicks == 6L,
+      sprintf("clicks=%d", clicks))
+check("retained window never exceeds 240 messages", max_window <= 240L,
+      sprintf("max_window=%d", max_window))
+check("browser DOM message window is bounded", dom_count < 240L,
       sprintf("dom_messages=%d", dom_count))
-check("retained window contains 240 messages without mounting all",
-      dom_count < 240L && isTRUE(value(
-        "document.querySelector('[data-slot=aui_virtualized-messages]')?.dataset.messageCount==='240'"
-      )))
 value("(()=>{const v=document.querySelector('[data-slot=aui_thread-viewport]');v.style.scrollBehavior='auto';v.scrollTop=0;return true})()")
-check("oldest retained turn is reachable by scrolling", wait_for(
-  "document.body.innerText.includes('BOUNDED_USER_041')"
+check("oldest turn is reachable by scrolling", wait_for(
+  "document.body.innerText.includes('BOUNDED_USER_001')"
 ))
-check("newest retained tail remains available",
-      isTRUE(value("document.body.innerText.includes('BOUNDED_ASSISTANT_160')")))
-check("window-evicted loaded prefix is absent from DOM",
-      !isTRUE(value("document.body.innerText.includes('BOUNDED_USER_036')")))
-check("bounded localStorage snapshot exists", !is.null(storage),
-      if (is.null(storage)) "no :msgs: entry" else storage$key)
-if (!is.null(storage)) {
-  check("localStorage message graph is bounded", storage$length <= 240L,
-        sprintf("stored_messages=%d", storage$length))
-  check("localStorage retains window root and newest tail",
-        grepl("BOUNDED_USER_041", storage$raw, fixed = TRUE) &&
-          grepl("BOUNDED_ASSISTANT_160", storage$raw, fixed = TRUE))
-  check("localStorage evicts loaded out-of-window IDs",
-        !grepl("BOUNDED_USER_036", storage$raw, fixed = TRUE))
-}
+check("newest page left the window", !has_text("BOUNDED_ASSISTANT_160"))
+check("localStorage message graph is bounded", stored_max <= 240L,
+      sprintf("stored_max=%d", stored_max))
 check("no browser console errors or exceptions", length(console_errors) == 0L,
       if (length(console_errors)) paste(unique(console_errors), collapse = " | ") else "0 errors")
 check("widget survives bounded paging", isTRUE(value("!!document.querySelector('.aui-root')")))

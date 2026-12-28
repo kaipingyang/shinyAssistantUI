@@ -218,6 +218,21 @@ chk("R/app.R reference is confirmed and marked changed",
     waitf(sprintf("document.querySelector(%s)?.dataset.turnChanged==='true'&&!!document.querySelector(%s+' code.aui-file-ref-changed')", q(ref("R/app.R")), q(ref("R/app.R"))), 10))
 chk("R/old.R reference is confirmed, not marked", waitf(sprintf("!!document.querySelector(%s)&&!document.querySelector(%s)?.dataset.turnChanged", q(ref("R/old.R")), q(ref("R/old.R"))), 10))
 chk("nope/missing.R stays grey code", isTRUE(ev("!!document.querySelector('code[data-file-ref-candidate=\"nope/missing.R\"]')")))
+# 0.5.9.9009: the background agent's completion wakes the CLI for a turn of its own,
+# shown as running; meanwhile the turn's card and footer are hidden and the reply
+# text moves, and they come back when that turn ends (about 1-4 s after the user's
+# turn). Hover the references once the agent's file has joined the card and the
+# reference has kept its place for 2 s.
+chk("the CLI turn after the agent ends",
+    waitf(sprintf("!!%s?.querySelector('[data-slot=aui_turn_file][data-source=agent]')", card), 40) && idle())
+ref_place_js <- sprintf("(()=>{const e=document.querySelector(%s+' code');const r=e?.getBoundingClientRect();return r?Math.round(r.left)+','+Math.round(r.top)+','+document.querySelector('[data-slot=aui_thread-viewport]').scrollHeight:''})()", q(ref("R/old.R")))
+place <- ""; same <- 0L; t_end <- Sys.time() + 20
+while (Sys.time() < t_end && same < 4L) {
+  Sys.sleep(0.5); now_place <- ev(ref_place_js) %||% ""
+  same <- if (nzchar(now_place) && identical(now_place, place)) same + 1L else 0L
+  place <- now_place
+}
+chk("the reply keeps its place after the CLI turn", same >= 4L, place)
 eye_old <- sprintf("%s [data-slot=aui_file_ref_eye]", ref("R/old.R"))
 chk("the eye is hidden until hover", isTRUE(ev(sprintf("getComputedStyle(document.querySelector(%s)).opacity==='0'", q(eye_old)))))
 ev(sprintf("document.querySelector(%s+' code').scrollIntoView({block:'center'});true", q(ref("R/old.R"))))

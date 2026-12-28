@@ -65,8 +65,10 @@ const components = {
 } as any;
 
 let decided: string[] = [];
+let setHarnessMessages: (update: (previous: ThreadMessageLike[]) => ThreadMessageLike[]) => void = () => {};
 function Harness({ initial, queue }: { initial: ThreadMessageLike[]; queue: ApprovalQueueEntry[] }) {
   const [messages, setMessages] = useState(initial);
+  setHarnessMessages = setMessages;
   registerApprovalHandler("chat", (toolCallId, approved) => {
     decided.push(toolCallId);
     setMessages((previous) => markToolApprovalSubmitted(previous, toolCallId, approved));
@@ -144,6 +146,35 @@ describe("approval dock", () => {
     expect(decided).toEqual(["a", "b", "c"]);
     expect(listRows(root)).toHaveLength(3);
     expect(root.querySelectorAll("[data-approval-result=approved]").length).toBe(3);
+  });
+
+  // 0.5.9.9021: answering keeps the row's height; the result that follows opens a
+  // main-conversation card again (as before 0.5.9.9008), so the user sees it.
+  const withResult = (messages: ThreadMessageLike[], id: string, result: string) =>
+    messages.map((m) => m.id !== `tool-${id}` ? m : {
+      ...m, content: (m.content as any[]).map((p) => p.toolCallId === id ? { ...p, result } : p),
+    });
+  const foreground = (id: string, command: string): ThreadMessageLike => {
+    const m = approval(id, command);
+    const part = (m.content as any[])[0];
+    return { ...m, content: [{ ...part, artifact: { inputId: "chat", requiresApproval: true } }] };
+  };
+
+  it("opens a main-conversation card when its result arrives after the dock answer", async () => {
+    const view = render(<Harness initial={[user, foreground("a", "one")]} queue={[]} />);
+    const root = view.container;
+    await act(async () => approveInDock(root));
+    expect(listRows(root)[0].textContent).not.toContain("FOREGROUND_RESULT");
+    await act(async () => setHarnessMessages((previous) => withResult(previous, "a", "FOREGROUND_RESULT")));
+    expect(listRows(root)[0].textContent).toContain("FOREGROUND_RESULT");
+  });
+
+  it("keeps a background agent's answered card closed when its result arrives", async () => {
+    const view = render(<Harness initial={[user, approval("a", "one", "Review tests")]} queue={[]} />);
+    const root = view.container;
+    await act(async () => approveInDock(root));
+    await act(async () => setHarnessMessages((previous) => withResult(previous, "a", "BACKGROUND_RESULT")));
+    expect(listRows(root)[0].textContent).not.toContain("BACKGROUND_RESULT");
   });
 
   it("does not take focus from the composer", () => {

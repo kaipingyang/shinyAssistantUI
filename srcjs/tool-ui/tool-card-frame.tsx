@@ -212,23 +212,41 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
     }
     return defaultOpen;
   });
-  const setOpen = (next: boolean) => {
+  const applyOpen = (next: boolean) => {
     if (dockRole !== "dock") _openRegistry.set(registryKey, next);
     setOpenState(next);
   };
+  // 0.5.9.9021: a list row that waited for the dock stays closed while the user
+  // answers (its height does not change); when the tool's result arrives, a
+  // main-conversation card opens as it did before 0.5.9.9008, so the result is
+  // visible. Background agents' cards stay closed (they sit higher in the list).
+  const waitedInDock = useRef(false);
+  const userToggled = useRef(false);
+  if (docked) waitedInDock.current = true;
+  const setOpen = (next: boolean) => {
+    userToggled.current = true;
+    applyOpen(next);
+  };
+  useEffect(() => {
+    if (pending || !waitedInDock.current) return;
+    waitedInDock.current = false;
+    if (userToggled.current || ann?.backgroundApproval === true) return;
+    if (options.collapseOnSettle || options.pendingDefaultOpen === false) return;
+    applyOpen(true);
+  }, [pending]);
   const awaitingDecision = pending && needsApproval && decision === null;
   const wasAwaitingDecision = useRef(awaitingDecision);
   const settlementClosed = useRef(false);
   useEffect(() => {
     if (awaitingDecision) {
       settlementClosed.current = false;
-      if (options.pendingDefaultOpen !== false && !(dockRole === "list" && dockable)) setOpen(true);
+      if (options.pendingDefaultOpen !== false && !(dockRole === "list" && dockable)) applyOpen(true);
     } else if (options.collapseOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
       settlementClosed.current = true;
-      setOpen(false);
+      applyOpen(false);
     } else if (options.openOnSettle && wasAwaitingDecision.current && !settlementClosed.current) {
       settlementClosed.current = true;
-      setOpen(true);
+      applyOpen(true);
     }
     wasAwaitingDecision.current = awaitingDecision;
   }, [awaitingDecision, options.collapseOnSettle, options.openOnSettle, options.pendingDefaultOpen]);
@@ -264,8 +282,8 @@ export function useToolCard(props: ToolCallMessagePartProps, options: ToolCardOp
 
   const decide = (approved: boolean, opts?: ToolDecideOpts) => {
     // Persist before dispatch: the message update can remount this card.
-    if (options.collapseOnSettle) setOpen(false);
-    if (options.openOnSettle) setOpen(true);
+    if (options.collapseOnSettle) applyOpen(false);
+    if (options.openOnSettle) applyOpen(true);
     resolveApprovalHandler(ann?.inputId as string | undefined)?.(toolCallId, approved, opts);
     _decisionRegistry.set(registryKey, approved ? "approved" : "denied");
     if (opts) _decisionOptsRegistry.set(registryKey, opts);
