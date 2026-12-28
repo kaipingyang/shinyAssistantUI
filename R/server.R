@@ -1709,11 +1709,11 @@ assistantUIServer <- function(id, handler,
   # 0.5.8.9003 (LOCAL-016): the Files tab asks for a file's content. One reply per
   # requestId; a reader error is sent back as `read_failed`, never swallowed.
   file_download <- NULL
+  documents <- NULL
   if (is.function(file_preview_reader)) {
     # 0.5.8.9035: a confirmed preview also gets a session-only download link.
     file_download <- .file_download_binding(session, paste0(input_id, "-file-download"))
     documents <- if (documents_on) .document_binding(session, paste0(input_id, "-file-document")) else NULL
-    if (!is.null(documents)) session$onSessionEnded(function() documents$close())
     html_mounts <- if (html_preview) .html_preview_binding(session, input_id) else NULL
     preview_string <- function(value) {
       is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value) &&
@@ -2718,6 +2718,8 @@ assistantUIServer <- function(id, handler,
     session_finalized <<- TRUE
     diagnostics_closing <<- TRUE
     if (!is.null(file_download)) tryCatch(file_download$close(), error = function(error) NULL)
+    # 0.5.9.9018: document preview grants and converter jobs end with the session.
+    if (!is.null(documents)) tryCatch(documents$close(), error = function(error) NULL)
     if (!is.null(file_reference_queue)) {
       tryCatch(file_reference_queue$close(), error = function(error) message(
         "[shinyAssistantUI] File reference cleanup failed: ", conditionMessage(error)

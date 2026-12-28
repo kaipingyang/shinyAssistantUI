@@ -1,3 +1,30 @@
+# shinyAssistantUI 0.5.9.9018
+
+## Fixed
+
+* Document preview cleanup is part of the one session finalizer again:
+  `assistantUIServer()` closes the document grants and drops the page's
+  converter jobs inside `teardown_session()` instead of a second
+  `session$onSessionEnded()` (added in 0.5.9.9014), so they are closed once even
+  if teardown runs twice. `test-cleanup.R` passes again.
+
+## Internal
+
+* The status panels above the composer (warming indicator, service status,
+  claude-kiro notice, checklist, rate limit) moved from `thread.tsx` to
+  `thread-status.tsx`, and the composer footer and action row (project path,
+  git branch, usage, queue and send/stop group, message timestamp) to
+  `composer-footer.tsx`. `thread.tsx` still re-exports `serviceStatusLabel`,
+  `ShinyServiceStatus`, `ShinyStatusPanels` and `ProjectPathFooter`. No
+  behaviour change.
+* Internal: from `file-preview-ui.tsx`, the Files tab state
+  (`useFilePreviewStore` and its types) moved to `file-preview-store.ts`, the
+  end-of-turn files card to `turn-files-card.tsx`, the inline file and folder
+  references to `inline-file-ref.tsx`, and the middle-ellipsis width helpers
+  they share with the Files tab path line to `middle-ellipsis.ts`.
+  `file-preview-ui.tsx` re-exports every name importers use. No behaviour
+  change.
+
 # shinyAssistantUI 0.5.9.9017
 
 * Internal: the small shared file UI pieces (`FileTypeTile`, `PreviewFileButton`,

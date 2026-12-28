@@ -453,3 +453,27 @@ test_that("Claude memory diagnostics are owner-bound and detach makes them inert
   expect_identical(memory$metrics$active_turn_count, 0)
   expect_identical(length(observed), before)
 })
+
+
+test_that("session teardown closes document preview once", {
+  closes <- 0L
+  testthat::local_mocked_bindings(.document_binding = function(...) {
+    list(grant = function(path) "doc-1", convert = function(...) NULL,
+         close = function() {
+           closes <<- closes + 1L
+           invisible(TRUE)
+         })
+  })
+
+  shiny::testServer(function(input, output, session) {
+    assistantUIServer("chat", handler = function(...) NULL,
+                      file_preview_reader = function(...) list(ok = FALSE),
+                      document_preview = TRUE)
+  }, {
+    expect_identical(closes, 0L)
+    session$close()
+    session$close()
+  })
+
+  expect_identical(closes, 1L)
+})
