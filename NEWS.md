@@ -8,6 +8,16 @@
   `session$onSessionEnded()` (added in 0.5.9.9014), so they are closed once even
   if teardown runs twice. `test-cleanup.R` passes again.
 
+## Internal
+
+* The status panels above the composer (warming indicator, service status,
+  claude-kiro notice, checklist, rate limit) moved from `thread.tsx` to
+  `thread-status.tsx`, and the composer footer and action row (project path,
+  git branch, usage, queue and send/stop group, message timestamp) to
+  `composer-footer.tsx`. `thread.tsx` still re-exports `serviceStatusLabel`,
+  `ShinyServiceStatus`, `ShinyStatusPanels` and `ProjectPathFooter`. No
+  behaviour change.
+
 # shinyAssistantUI 0.5.9.9017
 
 * Internal: the small shared file UI pieces (`FileTypeTile`, `PreviewFileButton`,

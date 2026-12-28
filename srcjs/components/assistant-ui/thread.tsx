@@ -4,13 +4,9 @@ import { useAgentLabel, useShinyConfig } from "@/shiny-config-context";
 import {
   USER_BUBBLE_PREVIEW_LINES, useUserBubbleExpanded, userBubbleCollapsible, userMessageText,
 } from "@/user-bubble";
-import { ClaudeKiroNotice, openClaudeKiroInstaller } from "./claude-kiro-notice";
 import { ShinyKiroCliNotice } from "./kiro-cli-notice";
-import type { CopilotServiceState } from "@/copilot-service-addon";
-import { formatMessageTime } from "@/helpers";
 
 import {
-  ComposerAddAttachment,
   ComposerAttachments,
   UserMessageAttachments,
 } from "@/components/assistant-ui/attachment";
@@ -24,7 +20,7 @@ import {
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
-import { StopConfirmContext, StopConfirmProvider } from "@/components/assistant-ui/stop-confirm";
+import { StopConfirmProvider } from "@/components/assistant-ui/stop-confirm";
 import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
 import { VirtualizedMessages, scrollViewportInstant, useMessageFooterOverlay, useMessageFooterState } from "@/components/assistant-ui/virtualized-messages";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
@@ -47,8 +43,6 @@ import {
   normalizeCanonicalA2uiPart,
 } from "@/a2ui/protocol";
 import { shinyAllowlist, GenerativeUiFallback } from "@/generative/allowlist";
-import { PermissionModeControl, ModelPickerDialog } from "@/components/assistant-ui/settings-controls";
-import { ShinyContextDisplay } from "@/components/assistant-ui/context-display";
 import { ShinyAgentProgress } from "@/hooks/use-agent-state";
 import {
   ToolGroupContent,
@@ -60,11 +54,19 @@ import { Button } from "@/components/ui/button";
 import { RunROutputReviewPanel } from "@/components/assistant-ui/run-r-review-panel";
 import { cn } from "@/lib/utils";
 import { ShinyBackgroundActivity } from "./background-activity";
-import { ShinyMcpStatus } from "./mcp-status";
-import { ShinyContextEntry } from "./context-view";
-import { ArtifactsStatusEntry } from "./artifacts-tab";
-import { useInspector } from "../../inspector";
 import { ShinyInterruptedTurnNotice } from "./interrupted-turn-notice";
+import {
+  ShinyChecklistPanel,
+  ShinyClaudeKiroNotice,
+  ShinyServiceStatus,
+  ShinyStatusPanels,
+  ShinyWarmingIndicator,
+} from "./thread-status";
+import { ComposerAction, ShinyComposerMetaFooter, ShinyTimestamp } from "./composer-footer";
+
+// Re-exported for callers and tests that import them from "./thread".
+export { serviceStatusLabel, ShinyServiceStatus, ShinyStatusPanels } from "./thread-status";
+export { ProjectPathFooter } from "./composer-footer";
 import {
   followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
   STREAMING_BOTTOM_TOLERANCE,
@@ -89,7 +91,6 @@ import {
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
-  ArrowUpIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -98,14 +99,9 @@ import {
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
-  FolderIcon,
-  GitBranchIcon,
-  MicIcon,
-  ClockIcon,
   MoreHorizontalIcon,
   PencilIcon,
   RefreshCwIcon,
-  SquareIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
 } from "lucide-react";
@@ -834,588 +830,6 @@ const Composer: FC = () => {
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
     </StopConfirmProvider>
-  );
-};
-
-// Per-thread connection / scheduler indicator.
-const ShinyWarmingIndicator: FC = () => {
-  const { warming, warmingResuming, warmingLabel, runPhase, runStage, runQueuePosition, cancelRun } = useShinyConfig();
-  const agentLabel = useAgentLabel();
-  const waiting = runPhase === "queued";
-  const active = waiting || runPhase === "connecting" || (runPhase === "running" && Boolean(runStage));
-  if (!warming && !active) return null;
-  const ordinal = (value: number) => {
-    const mod100 = value % 100;
-    if (mod100 >= 11 && mod100 <= 13) return `${value}th`;
-    return `${value}${value % 10 === 1 ? "st" : value % 10 === 2 ? "nd" : value % 10 === 3 ? "rd" : "th"}`;
-  };
-  const stageLabels: Record<string, string> = {
-    submitting: "Preparing request…",
-    "model-switch": "Applying model…",
-    "cold-connect": warmingResuming ? "Resuming session…" : `Starting ${agentLabel}…`,
-    "consumer-acquire": "Waiting for conversation stream…",
-    sending: "Sending request…",
-    "awaiting-model": `Waiting for ${agentLabel}…`,
-    streaming: "Generating…",
-    finalizing: "Finalizing…",
-  };
-  const label = warming
-    ? (warmingLabel || (runStage ? stageLabels[runStage] : undefined) || (warmingResuming ? "Resuming session…" : "Starting…"))
-    : waiting
-      ? (runQueuePosition ? `${ordinal(runQueuePosition)} in queue…` : "Waiting for an available run slot…")
-      : stageLabels[runStage ?? ""] || "Sending request…";
-  return (
-    <div
-      data-slot="aui_warming"
-      data-run-phase={runPhase}
-      data-run-stage={runStage}
-      data-queue-position={runQueuePosition}
-      data-resuming={warmingResuming ? "true" : "false"}
-      className="aui-warming-indicator flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
-    >
-      <span className={cn(
-        "inline-block size-3 shrink-0 rounded-full border-2 border-primary",
-        waiting ? "border-dotted" : "animate-spin border-t-transparent",
-      )} />
-      <span>{label}</span>
-      {(waiting || runPhase === "connecting") && cancelRun && (
-        <button
-          type="button"
-          data-slot="aui_run_cancel"
-          className="ms-auto rounded px-1.5 py-0.5 text-xs text-foreground hover:bg-muted"
-          onClick={cancelRun}
-        >
-          Cancel
-        </button>
-      )}
-    </div>
-  );
-};
-
-const ShinyClaudeKiroNotice: FC = () => {
-  const { claudeKiro } = useShinyConfig();
-  if (!claudeKiro) return null;
-  return <ClaudeKiroNotice state={claudeKiro.state} act={claudeKiro.act} />;
-};
-
-export function serviceStatusLabel(state: CopilotServiceState): string {
-  const name = state.label ?? "copilot-api";
-  const labels = {
-    disabled: `${name} auto-start is disabled`,
-    checking: `Checking ${name}…`,
-    starting: `Starting ${name}…`,
-    ready: `${name} is ready`,
-    failed: `${name} is not ready`,
-  } as const;
-  return labels[state.status];
-}
-
-export const ShinyServiceStatus: FC = () => {
-  const {
-    serviceState, pendingServiceSubmissions, retryService,
-    cancelPendingServiceSubmissions, claudeKiro,
-  } = useShinyConfig();
-  if (!serviceState || serviceState.status === "ready") return null;
-  const title = serviceStatusLabel(serviceState);
-  const busy = serviceState.status === "checking" || serviceState.status === "starting";
-  return (
-    <div
-      data-slot="aui_service_status"
-      data-status={serviceState.status}
-      role="status"
-      aria-live="polite"
-      className="aui-service-status flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
-    >
-      {busy ? (
-        <span className="inline-block size-3 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-      ) : (
-        <span aria-hidden="true">{serviceState.status === "failed" ? "⚠" : "○"}</span>
-      )}
-      <span className="aui-notice-text">
-        <span className="font-medium">{title}</span>
-        {serviceState.message && serviceState.message !== title ? (
-          <span className="text-muted-foreground ms-2">{serviceState.message}</span>
-        ) : null}
-        {(pendingServiceSubmissions ?? 0) > 0 ? (
-          <span data-slot="aui_service_pending" className="text-muted-foreground ms-2">
-            · {pendingServiceSubmissions} submission{pendingServiceSubmissions === 1 ? "" : "s"} waiting
-          </span>
-        ) : null}
-      </span>
-      {serviceState.status === "failed" && serviceState.label === "Kiro proxy" && claudeKiro ? (
-        <button
-          type="button"
-          data-slot="aui_service_open_setup"
-          onClick={() => openClaudeKiroInstaller(claudeKiro.act)}
-          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
-        >
-          Open setup
-        </button>
-      ) : null}
-      {serviceState.status === "failed" && retryService ? (
-        <button
-          type="button"
-          onClick={retryService}
-          className="rounded border px-2 py-0.5 text-xs hover:bg-accent"
-        >
-          Retry
-        </button>
-      ) : null}
-      {(pendingServiceSubmissions ?? 0) > 0 && cancelPendingServiceSubmissions ? (
-        <button
-          type="button"
-          onClick={() => cancelPendingServiceSubmissions()}
-          className="rounded px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10"
-        >
-          Cancel waiting
-        </button>
-      ) : null}
-    </div>
-  );
-};
-
-const ShinyServiceReadyLine: FC = () => {
-  const {
-    serviceState, pendingServiceSubmissions, cancelPendingServiceSubmissions,
-  } = useShinyConfig();
-  if (serviceState?.status !== "ready") return null;
-  return (
-    <div
-      data-slot="aui_service_status"
-      data-status="ready"
-      data-compact="true"
-      role="status"
-      aria-live="polite"
-      className="aui-service-ready flex shrink-0 items-center gap-1.5 whitespace-nowrap py-0.5 text-[11px] text-green-700 dark:text-green-400"
-    >
-      <span data-slot="aui_service_ready_icon" className="shrink-0 font-bold text-green-600 dark:text-green-400" aria-hidden="true">✓</span>
-      <span className="font-medium">{serviceStatusLabel(serviceState)}</span>
-      {(pendingServiceSubmissions ?? 0) > 0 ? (
-        <span data-slot="aui_service_pending" className="text-muted-foreground">
-          · {pendingServiceSubmissions} submission{pendingServiceSubmissions === 1 ? "" : "s"} waiting
-        </span>
-      ) : null}
-      {(pendingServiceSubmissions ?? 0) > 0 && cancelPendingServiceSubmissions ? (
-        <button
-          type="button"
-          onClick={() => cancelPendingServiceSubmissions()}
-          className="ms-auto rounded px-1.5 py-0.5 text-destructive hover:bg-destructive/10"
-        >
-          Cancel waiting
-        </button>
-      ) : null}
-    </div>
-  );
-};
-
-const ShinyChecklistPanel: FC = () => {
-  const { checklist, dismissChecklist } = useShinyConfig();
-  const agentLabel = useAgentLabel();
-  const [collapsed, setCollapsed] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const allItems = checklist?.items ?? checklist?.visibleItems ?? [];
-  const taskIdentity = allItems.map((item) => item.id).join("\u001f");
-
-  // New task identities should be visible, while status-only revisions must not
-  // repeatedly override a user's explicit collapse/show-all choice.
-  useEffect(() => {
-    setCollapsed(false);
-    setShowAll(false);
-  }, [checklist?.threadId, taskIdentity]);
-
-  if (!checklist || allItems.length === 0) return null;
-  const shownItems = showAll ? allItems : checklist.visibleItems;
-  return (
-    <div
-      data-slot="aui_claude_checklist"
-      data-checklist-revision={checklist.revision}
-      data-all-completed={checklist.allCompleted ? "true" : "false"}
-      data-collapsed={collapsed ? "true" : "false"}
-      className="aui-claude-checklist overflow-hidden rounded-lg border border-border bg-background/95 text-sm shadow-sm"
-    >
-      <div className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold ${collapsed ? "" : "border-b"}`}>
-        <button
-          type="button"
-          aria-label={collapsed ? "Expand checklist" : "Collapse checklist"}
-          aria-expanded={!collapsed}
-          title={collapsed ? "Expand checklist" : "Collapse checklist"}
-          onClick={() => setCollapsed((value) => !value)}
-          className="hover:bg-accent inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start"
-        >
-          <span aria-hidden="true" className="text-muted-foreground w-3">
-            {collapsed ? "\u25B8" : "\u25BE"}
-          </span>
-          <span>{agentLabel} checklist</span>
-          <span className="text-muted-foreground font-normal">({allItems.length})</span>
-        </button>
-        {dismissChecklist ? (
-          <button
-            type="button"
-            aria-label="Close checklist"
-            title="Close checklist"
-            onClick={() => dismissChecklist(checklist.threadId, checklist.revision)}
-            className="text-muted-foreground hover:bg-accent hover:text-foreground ms-auto inline-flex size-5 items-center justify-center rounded"
-          >
-            <span aria-hidden="true">×</span>
-          </button>
-        ) : null}
-      </div>
-      {!collapsed && (
-        <div
-          data-slot="aui_checklist_body"
-          className="max-h-[min(9rem,28vh)] overflow-y-auto px-3 py-2"
-        >
-          <ul className="flex flex-col gap-1">
-            {shownItems.map((item) => {
-              const status = String(item.status).trim().toLowerCase();
-              const complete = ["completed", "complete", "done"].includes(status);
-              const running = ["in_progress", "in-progress", "in progress", "running"].includes(status);
-              return (
-                <li key={item.id} data-checklist-status={item.status} className="flex items-start gap-2 text-xs">
-                  <span className={complete ? "text-green-600" : running ? "text-blue-600" : "text-muted-foreground"}>
-                    {complete ? "✓" : running ? "◐" : "○"}
-                  </span>
-                  <span className={complete ? "text-muted-foreground line-through" : ""}>
-                    {running && item.activeForm ? item.activeForm : item.content}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          {checklist.overflowCount > 0 ? (
-            <button
-              type="button"
-              data-slot="aui_checklist_overflow"
-              aria-label={showAll
-                ? "Show fewer checklist items"
-                : `Show ${checklist.overflowCount} more checklist items`}
-              aria-expanded={showAll}
-              onClick={() => setShowAll((value) => !value)}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent mt-1 rounded px-1 py-0.5 text-[11px]"
-            >
-              {showAll ? "Show less" : `+${checklist.overflowCount} more`}
-            </button>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-};
-
-export const ShinyStatusPanels: FC = () => {
-  // Plan 191: background tasks moved to the activity bar under the composer.
-  const { rateLimit, statusText } = useShinyConfig();
-  const hasAny = rateLimit || statusText;
-  if (!hasAny) return null;
-  return (
-    <div className="aui-sdk-panels flex flex-col gap-2">
-      {rateLimit && (
-        <div
-          className="aui-rate-limit-banner flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
-          data-slot="aui_rate_limit"
-        >
-          <span>⚠️ Rate limited{rateLimit.type ? ` (${rateLimit.type})` : ""}</span>
-          {typeof rateLimit.utilization === "number" && <span>· {Math.round(rateLimit.utilization)}% used</span>}
-          {rateLimit.resetsAt && <span>· resets {rateLimit.resetsAt}</span>}
-        </div>
-      )}
-      {statusText && (
-        <div
-          className="aui-status-line flex items-center gap-2 px-1 text-xs text-muted-foreground"
-          data-slot="aui_status_line"
-        >
-          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary" />
-          <span>{statusText}</span>
-        </div>
-      )}
-    </div>
-  );
-};
-
-const ShinyUsageFooter: FC = () => {
-  const { usage } = useShinyConfig();
-  if (!usage || (usage.costUsd == null && usage.tokens == null)) return null;
-  const parts: string[] = [];
-  if (usage.costUsd != null) parts.push(`$${usage.costUsd.toFixed(4)}`);
-  if (usage.tokens != null) parts.push(`${usage.tokens.toLocaleString()} tokens`);
-  if (usage.turns != null) parts.push(`${usage.turns} turn${usage.turns === 1 ? "" : "s"}`);
-  if (usage.durationMs != null) parts.push(`${(usage.durationMs / 1000).toFixed(1)}s`);
-  return (
-    <div
-      className="aui-usage-footer ms-auto flex min-w-0 shrink items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground"
-      data-slot="aui_usage_footer"
-      data-cost-usd={usage.costUsd ?? ""}
-    >
-      <span className="truncate" title={parts.join(" · ")}>{parts.join(" · ")}</span>
-    </div>
-  );
-};
-
-const ShinyGitBranchFooter: FC = () => {
-  const { gitBranch } = useShinyConfig();
-  if (!gitBranch) return null;
-  return (
-    <div
-      className="aui-git-branch flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
-      data-slot="aui_git_branch"
-      title={`Git branch: ${gitBranch}`}
-    >
-      <GitBranchIcon className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="truncate">{gitBranch}</span>
-    </div>
-  );
-};
-
-// Plan 192: the absolute project path, so the user always knows where the
-// agent works. The folder name stays visible; the parent path is truncated.
-// Hover shows the full path, click copies it.
-export const ProjectPathFooter: FC<{ path?: string }> = ({ path }) => {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  if (!path) return null;
-  const trimmed = path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
-  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  const parent = cut >= 0 ? trimmed.slice(0, cut + 1) : "";
-  const name = cut >= 0 ? trimmed.slice(cut + 1) : trimmed;
-  return (
-    <button
-      type="button"
-      className="aui-project-path flex min-w-0 items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
-      data-slot="aui_project_path"
-      data-path={trimmed}
-      title={`${trimmed}\nClick to copy`}
-      aria-label={`Project folder ${trimmed}. Click to copy the path.`}
-      onClick={() => {
-        const done = () => setCopied(true);
-        try {
-          void navigator.clipboard?.writeText(trimmed).then(done, done);
-        } catch {
-          done();
-        }
-      }}
-    >
-      <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
-      {copied ? (
-        <span data-slot="aui_project_path_copied">Copied</span>
-      ) : (
-        <span className="flex min-w-0" data-slot="aui_project_path_text">
-          {/* The parent path gives way first; the folder name truncates only
-              once the parent is gone, so it never spills over the entries
-              on the right (0.5.8.9022). */}
-          <span className="min-w-0 truncate" dir="ltr">{parent}</span>
-          <span className="max-w-full shrink-0 truncate">{name}</span>
-        </span>
-      )}
-    </button>
-  );
-};
-
-const ShinyProjectPathFooter: FC = () => {
-  const { currentProject } = useShinyConfig();
-  return <ProjectPathFooter path={currentProject} />;
-};
-
-const ShinyArtifactsStatus: FC = () => {
-  const { artifactCount } = useShinyConfig();
-  const inspector = useInspector();
-  if (!inspector || !artifactCount) return null;
-  return <ArtifactsStatusEntry count={artifactCount} onOpen={() => inspector.openTab("artifacts")} />;
-};
-
-const ShinyComposerMetaFooter: FC = () => {
-  const { serviceState, usage, gitBranch, currentProject, mcp, artifactCount } = useShinyConfig();
-  const showsReady = serviceState?.status === "ready";
-  const showsUsage = Boolean(usage && (usage.costUsd != null || usage.tokens != null));
-  if (!showsReady && !showsUsage && !gitBranch && !currentProject && !mcp && !artifactCount) return null;
-  return (
-    <div
-      data-slot="aui_composer_meta_footer"
-      data-layout="inline"
-      className="flex min-h-5 items-center justify-between gap-x-3 gap-y-0.5 px-1 @max-[360px]:flex-wrap"
-    >
-      {/* Location shrinks (path truncates); the status entries keep their
-          width and wrap to a second line on very narrow panes. */}
-      <div className="flex min-w-[min(6rem,40%)] shrink items-center gap-3" data-slot="aui_composer_meta_location">
-        <ShinyProjectPathFooter />
-        <ShinyGitBranchFooter />
-      </div>
-      <ShinyServiceReadyLine />
-      <div className="ms-auto flex min-w-0 shrink-[0.25] items-center gap-2 @max-[360px]:shrink" data-slot="aui_composer_meta_status">
-        <ShinyArtifactsStatus />
-        <ShinyMcpStatus />
-        <ShinyUsageFooter />
-      </div>
-    </div>
-  );
-};
-
-const ComposerQueue: FC = () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aui = useAui() as any;
-  const { onEnqueue } = useShinyConfig();
-  return (
-    <TooltipIconButton
-      tooltip="Queue message (send after current reply)"
-      side="bottom"
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="aui-composer-queue-btn size-7 rounded-full"
-      aria-label="Queue message"
-      onClick={() => {
-        const t = (aui.composer.getState().text as string) ?? "";
-        if (t.trim()) {
-          onEnqueue(t);
-          aui.composer.setText("");
-        }
-      }}
-    >
-      <ClockIcon className="size-4" />
-    </TooltipIconButton>
-  );
-};
-
-// 消息时间戳(从 message id 尾部 epoch 解析),gated by config.show_timestamps
-const ShinyTimestamp: FC = () => {
-  const { showTimestamps } = useShinyConfig();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const id = useAuiState((s: any) => s.message?.id as string | undefined);
-  if (!showTimestamps) return null;
-  const t = formatMessageTime(id);
-  if (!t) return null;
-  return (
-    <span className="aui-message-timestamp text-muted-foreground px-1 text-[10px]" data-timestamp={t}>
-      {t}
-    </span>
-  );
-};
-
-const ComposerSendGroup: FC = () => {
-  const { blockingAction } = useShinyConfig();
-  const stopGate = useContext(StopConfirmContext);
-  if (blockingAction?.kind === "compact") {
-    return (
-      <div className="flex items-center gap-1.5">
-        <Button
-          type="button"
-          variant="default"
-          size="icon"
-          disabled
-          className="aui-composer-compact-blocked size-7 rounded-full"
-          aria-label="Compacting conversation"
-          title="Compacting conversation"
-        >
-          <RefreshCwIcon className="size-3.5 animate-spin" />
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-center gap-1.5">
-      <AuiIf condition={(s) => s.thread.capabilities.dictation}>
-        <AuiIf condition={(s) => s.composer.dictation == null}>
-          <ComposerPrimitive.Dictate asChild>
-            <TooltipIconButton
-              tooltip="Voice input"
-              side="bottom"
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="aui-composer-dictate size-7 rounded-full"
-              aria-label="Start voice input"
-            >
-              <MicIcon className="aui-composer-dictate-icon size-4" />
-            </TooltipIconButton>
-          </ComposerPrimitive.Dictate>
-        </AuiIf>
-        <AuiIf condition={(s) => s.composer.dictation != null}>
-          <ComposerPrimitive.StopDictation asChild>
-            <TooltipIconButton
-              tooltip="Stop dictation"
-              side="bottom"
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="aui-composer-stop-dictation text-destructive size-7 rounded-full"
-              aria-label="Stop voice input"
-            >
-              <SquareIcon className="aui-composer-stop-dictation-icon size-3.5 animate-pulse fill-current" />
-            </TooltipIconButton>
-          </ComposerPrimitive.StopDictation>
-        </AuiIf>
-      </AuiIf>
-      <AuiIf condition={(s) => !s.thread.isRunning}>
-        <ComposerPrimitive.Send asChild>
-          <TooltipIconButton
-            tooltip="Send message"
-            side="bottom"
-            type="button"
-            variant="default"
-            size="icon"
-            className="aui-composer-send size-7 rounded-full"
-            aria-label="Send message"
-          >
-            <ArrowUpIcon className="aui-composer-send-icon size-4.5" />
-          </TooltipIconButton>
-        </ComposerPrimitive.Send>
-      </AuiIf>
-      <AuiIf condition={(s) => s.thread.isRunning}>
-        <ComposerQueue />
-        <ComposerPrimitive.Cancel
-          asChild
-          onClick={(event) => {
-            // 0.5.8.9057: ask first when Stop would also end background agents.
-            // The dialog's outside-press listener is added while this click still
-            // bubbles; stopping it here keeps the click from closing the dialog at once.
-            if (stopGate?.confirmStop()) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          }}
-        >
-          <Button
-            type="button"
-            variant="default"
-            size="icon"
-            className="aui-composer-cancel size-7 rounded-full"
-            aria-label="Stop generating"
-          >
-            <SquareIcon className="aui-composer-cancel-icon size-3.5 fill-current" />
-          </Button>
-        </ComposerPrimitive.Cancel>
-      </AuiIf>
-    </div>
-  );
-};
-
-// 0.5.8.9021: one context entry. Backends with the structured context view (Claude)
-// get the ring with the quick popover and drawer link; others keep the usage ring.
-const ShinyComposerContext: FC = () => {
-  const { contextView } = useShinyConfig();
-  return contextView ? <ShinyContextEntry /> : <ShinyContextDisplay />;
-};
-
-const ComposerAction: FC = () => {
-  return (
-    // OPT-020 (Plan 186): at narrow widths (RStudio Viewer ~420 px with the sidebar open)
-    // the controls wrap instead of overlapping. The control group is `display: contents`
-    // so every control wraps individually and the send group (ml-auto) stays right-aligned
-    // at the end of the last row. Nothing wraps at normal widths, so spacing is unchanged.
-    <div className="aui-composer-action-wrapper relative flex flex-wrap items-center gap-x-1.5 gap-y-1">
-      <div className="aui-composer-action-controls contents">
-        <ComposerAddAttachment />
-        <PermissionModeControl compact />
-        <ModelPickerDialog />
-        <ShinyComposerContext />
-      </div>
-      <div className="aui-composer-action-send ml-auto shrink-0">
-        <ComposerSendGroup />
-      </div>
-    </div>
   );
 };
 
