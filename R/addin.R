@@ -1083,7 +1083,7 @@
         } else workspace_index_peek
         .file_preview_read(path, target, resolve = function(path, project) {
           .addin_resolve_file_path(path, project, peek)
-        }, cursor = cursor, documents = TRUE)
+        }, cursor = cursor, documents = TRUE, datasets = TRUE)
       },
       # 0.5.9.9014: RTF / DOCX / DOC / PDF views in the Files tab.
       document_preview = TRUE,

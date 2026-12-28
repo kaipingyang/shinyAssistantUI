@@ -121,12 +121,16 @@ describe("inline folder references", () => {
     const prose = render(<MarkdownText />);
     act(() => vi.advanceTimersByTime(30));
     expect(prose.container.querySelector("code")!.hasAttribute("data-dir-ref-candidate")).toBe(false);
+    // 0.5.9.9021: `and/or` is a file candidate of any format: R is asked, and until it
+    // confirms a file the code stays plain.
+    expect(prose.container.querySelector("code")!.hasAttribute("data-file-ref")).toBe(false);
+    const asked = requests.length;
     cleanup();
     fixture.dirs = false;
     fixture.text = "R/";
     render(<MarkdownText />);
     act(() => vi.advanceTimersByTime(30));
-    expect(requests).toHaveLength(0);
+    expect(requests).toHaveLength(asked);
   });
 });
 
