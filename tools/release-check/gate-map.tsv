@@ -101,7 +101,7 @@ srcjs/components/assistant-ui/thread-status.tsx	verify_cli_cold_connect.R verify
 srcjs/components/assistant-ui/composer-footer.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
 srcjs/components/assistant-ui/thread-components-context.ts	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
 srcjs/components/assistant-ui/thread-history-controls.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
-srcjs/components/assistant-ui/assistant-message.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
+srcjs/components/assistant-ui/assistant-message.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R verify_cli_initiated_turns.R
 srcjs/components/assistant-ui/user-message.tsx	verify_cli_cold_connect.R verify_thread_width.R verify_message_spacing.R verify_plan88_auto_scroll.R verify_stream_follow_visibility.R verify_virtualized_history.R verify_timestamps.R verify_followup.R verify_stop_confirm.R verify_queue.R verify_interrupted_resume.R verify_orb_clearance.R verify_ui_polish.R
 srcjs/components/assistant-ui/composer-input.tsx	verify_slash_submit.R verify_composer_density.R verify_composer_flat.R verify_attach_dnd_paste.R verify_queue.R verify_workspace_at.R verify_inline_hint.R verify_skill_hint.R verify_cancel_edit.R verify_typing_lag_synthetic_history.R verify_desktop_notify.R verify_draft_attachments.R
 srcjs/components/assistant-ui/markdown-text.tsx	verify_markdown.R verify_latex.R verify_front_matter.R verify_write_markdown.R verify_sources_image.R verify_file_reference_confirmation.R verify_theme.R
@@ -132,6 +132,7 @@ R/addin-workspace.R	verify_git_branch_idle_lazy.R verify_workspace_at.R verify_c
 R/backend-adapter-kiro.R	verify_kiro_addin.R verify_kiro_onboarding.R verify_kiro_cli_version.R verify_inspector_mcp_kiro.R verify_claude_kiro_notice.R
 R/claude-context-view.R	verify_inspector_context.R verify_inspector_mcp.R
 R/claude-mcp-status.R	verify_inspector_context.R verify_inspector_mcp.R
+R/cli-notice.R	verify_cli_initiated_turns.R verify_history_load_older.R verify_bounded_history.R
 R/cli-idle-unattended.R	verify_idle_cli_reclaim.R
 R/cli-idle-viewing.R	verify_idle_cli_reclaim.R verify_main_loop_nonblocking.R
 R/codeagent-worker.R	verify_codeagent_remote.R verify_codeagent_remote_browser.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_backend_handlers.R
@@ -152,7 +153,7 @@ R/file-reference-queue.R	verify_file_reference_confirmation.R verify_openfile_re
 R/handler-codeagent-remote.R	verify_backend_handlers.R verify_codeagent_remote_browser.R verify_codeagent_remote.R
 R/handler-codeagent.R	verify_backend_handlers.R verify_codeagent_shield.R verify_codeagent_isolation.R verify_codeagent_warmup.R verify_codeagent_spike.R
 R/handler-kiro.R	verify_backend_stream_latency.R verify_kiro_addin.R verify_inspector_mcp_kiro.R
-R/history-pager.R	verify_cli_cold_connect.R verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R
+R/history-pager.R	verify_cli_cold_connect.R verify_large_history_sync.R verify_history_load_older.R verify_slash_context_history.R verify_bounded_history.R verify_history_jump.R verify_edit_line_numbers.R verify_cli_initiated_turns.R
 R/kiro-api-key.R	verify_kiro_onboarding.R verify_claude_kiro_notice.R
 R/kiro-cli-version.R	verify_kiro_cli_version.R verify_kiro_onboarding.R
 R/kiro-mcp-status.R	verify_inspector_mcp_kiro.R
@@ -244,6 +245,8 @@ srcjs/components/assistant-ui/project-tab.tsx	verify_project_tab.R verify_file_l
 srcjs/footer-height-var.ts	verify_message_spacing.R verify_orb_clearance.R verify_ui_polish.R
 srcjs/inspector.tsx	verify_inspector_activity_output.R verify_inspector_artifacts.R verify_inspector_context.R verify_inspector_drawer.R verify_inspector_mcp_kiro.R verify_inspector_mcp.R verify_drawer_tab_widths.R verify_panel_resize.R
 srcjs/panel-resize.tsx	verify_panel_resize.R verify_drawer_tab_widths.R
+srcjs/cli-notice.ts	verify_cli_initiated_turns.R verify_tool_run_collapse.R verify_history_scroll_up.R
+srcjs/components/assistant-ui/cli-notice-divider.tsx	verify_cli_initiated_turns.R verify_virtualized_history.R verify_history_jump.R
 srcjs/interrupted-turn.ts	verify_interrupted_resume.R verify_keep_runs_on_disconnect.R
 srcjs/components/assistant-ui/interrupted-turn-notice.tsx	verify_interrupted_resume.R
 srcjs/lazy-full-text.ts	verify_lazy_tool_ui.R verify_large_history_sync.R
@@ -279,7 +282,7 @@ srcjs/widget-theme.ts	verify_theme.R verify_ui_polish.R verify_styles.R
 srcjs/workspace-threads.ts	verify_claude_workspace.R verify_workspace_at.R verify_history_search.R
 srcjs/components/assistant-ui/working-dir-bar.tsx	verify_working_dir.R verify_working_dir_native.R
 srcjs/tool-ui/tool-header.ts	verify_tool_card_header.R verify_tool_card_fixes.R verify_toolsearch_result.R verify_askuser_card.R verify_edit_line_numbers.R
-srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R verify_history_scroll_up.R
+srcjs/tool-ui/tool-runs.ts	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R verify_history_scroll_up.R verify_cli_initiated_turns.R
 srcjs/components/assistant-ui/tool-group.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R verify_toolsearch_result.R
 srcjs/components/assistant-ui/tool-run.tsx	verify_tool_run_collapse.R verify_tool_tile_collapse.R
 srcjs/tool-views/*	verify_tool_views.R verify_tool_view_annotation.R verify_tool_fields_bubbles.R verify_bash_result.R verify_lazy_tool_args.R verify_task_progress.R verify_edit_line_numbers.R

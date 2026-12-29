@@ -8864,6 +8864,8 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
 # ── ClaudeAgentSDK JSONL → ThreadMessageLike（内部辅助）──────────────────────
 .claude_msgs_to_thread <- function(msgs, decisions = list(), metadata = list()) {
   result <- list()
+  # 0.5.9.9024: a task notification that opens a CLI turn (R/cli-notice.R).
+  pending_notice <- NULL
   # Tool-call args and their (message, part) positions; argsText is serialized
   # once for all of them after the loop.
   args_pending <- list()
@@ -8924,8 +8926,13 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
             grepl("^\\[Request interrupted by user", trimws(text))) {
           result[[n_result]]$metadata$custom$userStopped <- TRUE
         }
+        notice <- .claude_cli_notice(text, m$timestamp)
+        if (!is.null(notice) && (!is.null(pending_notice) || .claude_notice_opens_turn(result))) {
+          pending_notice <- .claude_merge_cli_notice(pending_notice, notice)
+        }
         next
       }
+      pending_notice <- NULL
       entry <- list(
         id      = paste0("h-", m$uuid),
         role    = if (compact_summary) "assistant" else "user",
@@ -9016,6 +9023,10 @@ make_claude_session_loader <- function(session_map_path = ".claude_session_map.r
       if (identical(parts[[length(parts)]]$type, "tool-call") &&
           is.character(ended_at) && length(ended_at) == 1L && !is.na(ended_at)) {
         entry$metadata <- list(custom = list(endedAt = ended_at))
+      }
+      if (!is.null(pending_notice)) {
+        entry$metadata$custom$cliNotice <- pending_notice
+        pending_notice <- NULL
       }
       result[[length(result) + 1L]] <- entry
     }

@@ -165,7 +165,8 @@ def question_turn():
     if STOP.wait(DELAY):
         return
     persist("user", "<task-notification>\n<task-id>agent-1</task-id>\n"
-            "<status>completed</status>\n</task-notification>",
+            "<status>completed</status>\n<summary>Agent \"Helper\" finished</summary>\n"
+            "<result>RAW_NOTICE_RESULT</result>\n</task-notification>",
             origin={"kind": "task-notification", "producer": "session-task"})
     observe("question_turn_started")
     tool_id = f"toolu_{uuid.uuid4().hex[:20]}"

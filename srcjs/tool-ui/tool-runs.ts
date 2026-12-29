@@ -4,6 +4,7 @@
 // by each message through a string selector (re-render only on change).
 import { useSyncExternalStore } from "react";
 import { INTERNAL_TOOLS, runToolName, toolRunKeys, webSearchLinks } from "./tool-header";
+import { hasCliNotice } from "../cli-notice";
 
 type PartLike = {
   type?: string;
@@ -15,7 +16,7 @@ type PartLike = {
   artifact?: unknown;
   timing?: { startedAt?: number; completedAt?: number };
 };
-type MessageLike = { id: string; role: string; content?: readonly PartLike[] };
+type MessageLike = { id: string; role: string; content?: readonly PartLike[]; metadata?: unknown };
 
 export type RunHead = {
   role: "head"; run: string; name: string; count: number;
@@ -96,6 +97,8 @@ export function computeMessageRuns(messages: readonly MessageLike[]): Map<string
   };
   for (const m of messages) {
     const part = singleTool(m);
+    // 0.5.9.9024: a CLI-started turn's first message (divider) opens a new run.
+    if (part && hasCliNotice(m)) flush();
     if (part) seq.push({ id: m.id, part });
     else flush();
   }

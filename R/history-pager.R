@@ -1061,6 +1061,8 @@
       is_compact_summary = entry[["isCompactSummary"]],
       is_visible_in_transcript_only = entry[["isVisibleInTranscriptOnly"]]
     )
+    # 0.5.9.9024: the time of a task notification shown before a CLI turn.
+    if (identical(entry[["type"]], "user")) out$timestamp <- entry[["timestamp"]]
     # 0.5.8.9034: only a Bash result's output fields; other tool_use_result
     # values (file contents) stay out of memory.
     bash <- .claude_bash_tool_result(entry[["toolUseResult"]])
@@ -1095,6 +1097,10 @@
   selected_ids <- vapply(selected, `[[`, character(1), "uuid")
   tool_ids <- unique(unlist(lapply(selected, `[[`, "tool_uses"), use.names = FALSE))
   dependency_ids <- .claude_index_dependency_ids(indexed$carriers %||% indexed$chain, tool_ids)
+  # 0.5.9.9024: hidden notification records before the page's assistant records.
+  dependency_ids <- c(dependency_ids, .claude_index_notice_ids(
+    indexed$chain, indexed$chain_ids, selected_ids
+  ))
   raw_messages <- .read_claude_index_entries(
     index, selected_ids, dependency_ids, chain = indexed$chain, chain_ids = indexed$chain_ids
   )
