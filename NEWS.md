@@ -10,6 +10,16 @@
   writes) and the Performance Orb controller (`usePerformanceOrb`). Pure move
   (decouple plan step 8): each hook is called where its code was, so effects run
   in the same order; no protocol, render or timer change.
+* The status handlers of the runtime's mount-only bridge effect (usage, agent
+  state, tasks, rate limit, status line, approval queue, background and CLI
+  runs, run state, warming, Run in Console results, commands, suggestions, the
+  claude-kiro and copilot-api status subscribers, server commands, IDE context,
+  workspace results) moved to `runtime-status-handlers.ts`
+  (`registerStatusHandlers(bridge, deps)`). Pure move (decouple plan step 9): it
+  is called inside the same effect at the same place, so registration order and
+  the values the handlers close over are unchanged, and `sendReady()` still runs
+  last. The small types `HistoryPageState`, `Suggestion`, `UsageInfo` and
+  `RateLimitState` moved from the hook body to `runtime-constants.ts`.
 
 # shinyAssistantUI 0.5.9.9024
 
