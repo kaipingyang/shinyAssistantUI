@@ -52,6 +52,7 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { cn } from "@/lib/utils";
 import { ShinyTimestamp } from "./composer-footer";
 import { ThreadComponentsContext } from "./thread-components-context";
+import { MessageCliNotice } from "./cli-notice-divider";
 import { BranchPicker } from "./user-message";
 
 const MessageError: FC = () => {
@@ -190,6 +191,7 @@ export const AssistantMessage: FC = () => {
         showFooter && !footerOverlay && "-mb-7.5 pb-7.5",
       )}
     >
+      <MessageCliNotice />
       <div
         data-slot="aui_assistant-message-content"
         data-assistant-text-size={assistantTextSize}

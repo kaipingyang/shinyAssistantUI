@@ -15,6 +15,10 @@
 # reload), the last message has no Refresh (regenerate) button meanwhile, a
 # message queued during it (Queue button) reaches the CLI only after the turn ends,
 # running ends at the turn's Result, and Stop interrupts the CLI.
+# 0.5.9.9024: one divider ("Background update · HH:MM" for the Monitor event,
+# "Background task finished · Agent "Helper" finished · HH:MM" for the sub-agent)
+# precedes the CLI-initiated turn, live and after a reload; the raw notification
+# text is never shown.
 # Locate the source tree under test from this script's own path (see verify_root.R).
 source(Filter(file.exists, file.path(c(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))),
   file.path(Sys.getenv("AUI_SOURCE_ROOT"), "tests", "verify"), file.path("tests", "verify"), "."), "verify_root.R"))[[1L]])
@@ -126,6 +130,11 @@ send <- function(text) {
 waitf_r <- function(pred, secs = 10) { t <- Sys.time() + secs; while (Sys.time() < t) { if (isTRUE(pred())) return(TRUE); Sys.sleep(0.3) }; FALSE }
 reload_and_wait <- function(secs = 3) { b$Page$reload(); Sys.sleep(secs); waitf("!!document.querySelector('[contenteditable=true]')", 40) }
 
+# 0.5.9.9024: a divider (whose text starts with `label`) sits inside an assistant
+# row, after the sent turn's reply and before the row/text `after`; one divider,
+# not a user bubble; with a local HH:MM time.
+divider_before <- function(label, after) sprintf("(()=>{const ds=[...document.querySelectorAll('[data-slot=aui_cli_notice]')];if(ds.length!==1)return false;const d=ds[0];const t=d.textContent;if(!t.startsWith(%s)||!/\\d\\d:\\d\\d$/.test(t))return false;if(!d.closest('[data-role=assistant]')||d.closest('[data-role=user]'))return false;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n,seen=false;while((n=w.nextNode())){if(d.contains(n)){seen=true;continue}if(n.textContent.includes(%s))return seen}return false})()",
+  toJSON(label, auto_unbox = TRUE), toJSON(after, auto_unbox = TRUE))
 banner <- "!!document.querySelector('[data-slot=aui_interrupted_turn]')"
 no_banner_for <- function(secs) {
   t <- Sys.time() + secs; seen <- FALSE
@@ -157,11 +166,13 @@ chk("the CLI-initiated turn shows as running with Stop", waitf(running, 10))
 chk("no Refresh on the last message while it runs", not_for(refresh, 2))
 shot("01-cli-turn-tool")
 chk("no interrupted-turn notice while its tool runs", no_banner_for(4))
+chk("a divider precedes the CLI-initiated turn (live)", waitf(divider_before("Background update", "CLI_TURN_TOOL"), 10))
 chk("page reloads during the CLI-initiated turn", reload_and_wait())
 chk("Alpha reopens", select("Alpha"))
 chk("the reopened history shows the tool call", waitf(has("CLI_TURN_TOOL"), 15))
 shot("02-reopened-during-cli-turn")
 chk("no interrupted-turn notice after reopening", no_banner_for(3))
+chk("the divider is still there after the reload", waitf(divider_before("Background update", "CLI_TURN_TOOL"), 10))
 chk("after the reload it still shows as running with Stop", waitf(running, 10))
 chk("no Refresh on the last message after the reload", not_for(refresh, 1))
 # While a reply runs, Enter does not send; the composer's Queue button queues
@@ -196,6 +207,9 @@ chk("the sent turn finishes (sub-agent started)", waitf(has("SUBAGENT_STARTED"),
       waitf(sprintf("!(%s)", running), 15))
 chk("the notification starts a turn that asks", waitf_r(function() peer_has("question_asked", "Beta"), 15))
 chk("the question card appears", waitf("!!document.querySelector('[data-slot=\"ask-user-question\"] [data-ask-option=OptA]')", 15))
+chk("the sub-agent divider shows its summary", waitf(divider_before('Background task finished \u00b7 Agent "Helper" finished', "PICK_ONE?"), 10))
+chk("the raw notification text is not shown", !isTRUE(ev(has("RAW_NOTICE_RESULT"))) &&
+      !isTRUE(ev(has("task-notification"))))
 chk("the question turn shows as running", waitf(running, 10))
 shot("04-question-pending")
 chk("no interrupted-turn notice while the question waits", no_banner_for(4))
@@ -208,6 +222,10 @@ chk("the answer reaches the CLI", waitf_r(function() any(vapply(peer(), function
 chk("the question turn's end is shown", waitf(has("QUESTION_TURN_DONE"), 30))
 chk("no interrupted-turn notice after the question turn", no_banner_for(2))
 chk("running ends at the question turn's Result", waitf(sprintf("!(%s)", running), 15))
+chk("page reloads after the question turn", reload_and_wait())
+chk("Beta reopens", select("Beta"))
+chk("the summary divider is there after the reload", waitf(divider_before('Background task finished \u00b7 Agent "Helper" finished', "QUESTION_TURN_DONE"), 15) &&
+      isTRUE(ev("document.querySelectorAll('[data-slot=aui_cli_notice]').length === 1")))
 shot("05-question-done")
 chk("the CLI was never interrupted (Beta)", !peer_has("interrupt", "Beta"))
 

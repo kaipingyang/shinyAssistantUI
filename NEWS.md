@@ -1,3 +1,18 @@
+# shinyAssistantUI 0.5.9.9024
+
+## New features
+
+* A turn that Claude Code starts by itself after a background task notification
+  (a sub-agent, background command or Monitor finishing) now begins with a thin
+  divider: "Background task finished · <summary> · HH:MM" (the notification's
+  `<summary>`, at most 80 characters, local time), or "Background update · HH:MM"
+  when the notification has no summary. Before, its reply followed the previous
+  reply with no separation. The divider is the same live and after reopening the
+  history; the notification text itself is still not shown. The divider is part
+  of the turn's first assistant row (`metadata.custom.cliNotice`, set by the
+  history conversion), and that row starts a new "Tool ×N" group. A notification
+  that arrives during a turn adds no divider.
+
 # shinyAssistantUI 0.5.9.9023
 
 ## Fixed
