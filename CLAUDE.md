@@ -297,6 +297,7 @@ Shiny htmlwidget wrapping `@assistant-ui/react`. R package + React/TypeScript fr
   原文从不发给页面，轮中途到达的通知不加。历史索引页（`.claude_index_convert_units()`）经 `.claude_index_notice_ids()` 把所选助手记录前未渲染、无 tool_result 的 user 记录作为依赖读入；
   `.read_claude_index_entries()` 只给 user 记录带 `timestamp`（索引 schema 不变，不重建 sidecar）。前端 `AssistantMessage` 顶部 `MessageCliNotice`（字符串选择器）画 `[data-slot=aui_cli_notice]`，
   是该行的一部分（消息窗口照常测量）；带 cliNotice 的消息在 `computeMessageRuns()` 里另起 “Tool ×N” 组（否则作为折叠成员被隐藏）。不改协议消息。门禁 `verify_cli_initiated_turns.R`。
+- **拆分 runtime.ts 第 8–9 步（0.5.9.9025，纯移动）**：addon hook（copilot/claude-kiro 服务桥 `useServiceAddonBridges`、`useMemoryMonitorAddon`、`useDiagnosticsSettingsAddon`（设置 setter 作为参数传入）、`usePerformanceOrb`）在 `srcjs/runtime-addons.ts`，各自在原位置调用（effect 顺序不变）；`parseDiagnosticsLaunchConfig` 仍在 runtime.ts（manifest addon owner）。
 
 > **0.5.8（2026-12）起**：以文件开头“⚡ 2026-12-01 增补”一节为准，它覆盖到 0.5.8 的全部改动；下面这一节停在 2026-07-21，只作历史参考。
 

@@ -1,3 +1,16 @@
+# shinyAssistantUI 0.5.9.9025
+
+## Internal
+
+* The addon hooks of `useShinyRuntime()` moved from `runtime.ts` to
+  `runtime-addons.ts`: the copilot-api and claude-kiro service bridges
+  (`useServiceAddonBridges`), the backend memory monitor
+  (`useMemoryMonitorAddon`), the diagnostics settings bridge
+  (`useDiagnosticsSettingsAddon`, which gets the setters of the settings it
+  writes) and the Performance Orb controller (`usePerformanceOrb`). Pure move
+  (decouple plan step 8): each hook is called where its code was, so effects run
+  in the same order; no protocol, render or timer change.
+
 # shinyAssistantUI 0.5.9.9024
 
 ## New features
