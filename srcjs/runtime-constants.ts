@@ -67,3 +67,31 @@ export const isCompactPhase = (value: unknown): value is CompactPhase =>
   value === "starting" || value === "compacting" || value === "complete" || value === "error";
 const diagnosticsTextEncoder = new TextEncoder();
 export const diagnosticsUtf8Bytes = (value: string) => diagnosticsTextEncoder.encode(value).byteLength;
+
+// Moved from useShinyRuntime's body (0.5.9.9025) so the status handlers can name them.
+// 0.5.9.9001: whether older/newer pages exist (and their cursors) lives in the
+// thread's page window (messageWindowsRef), not here.
+export type HistoryPageState = {
+  reading: boolean;
+  loadingOlder: boolean;
+  loadingNewer?: boolean;
+  // OPT-012: the server is building a large transcript index for the
+  // pending initial request; the request outlives the normal timeout.
+  indexing: boolean;
+  // Plan 193: the initial request outlived its 15 s wait; the late reply is
+  // still accepted and the user can retry.
+  stalled?: boolean;
+  // 0.5.8.9042: R could not read the history ("history-read-failed").
+  readFailed?: boolean;
+  // 0.5.8.9036: the older-page request outlived its 15 s wait (its late reply
+  // is still accepted), or R said why it could not read the page.
+  olderStalled?: boolean;
+  olderError?: string;
+};
+
+export type Suggestion = { prompt: string; text?: string };
+export type UsageInfo = {
+  costUsd?: number; tokens?: number; contextTokens?: number; turns?: number; durationMs?: number; model?: string; contextWindow?: number;
+  inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; receivedAt?: number;
+};
+export type RateLimitState = { status?: string; resetsAt?: string; utilization?: number; type?: string };
