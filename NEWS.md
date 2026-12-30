@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.9.9028
+
+## Internal
+
+* The warm-ahead pump of `assistantUIServer()` (queue, yield timer, pending
+  connect promise and its cancel hook) moved to `R/server-warmup.R`
+  (`.new_warmup_pump()`). Pure move (decouple plan step 12): the `_warmup` and
+  `_prewarm` observers stay in server.R, `cancel_warmup` is rebound to the
+  pump's cancel, and teardown calls `warmup$close()`.
+
 # shinyAssistantUI 0.5.9.9027
 
 ## Internal

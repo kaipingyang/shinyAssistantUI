@@ -54,6 +54,7 @@ src/*	ALL
 R/server.R	ALL
 R/server-config.R	ALL
 R/server-settings-inputs.R	ALL
+R/server-warmup.R	ALL
 R/assistantUI.R	ALL
 R/page.R	ALL
 R/addin.R	ALL
