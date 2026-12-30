@@ -1,3 +1,20 @@
+# shinyAssistantUI 0.5.9.9029
+
+## Internal
+
+* ThreadRoot's scroll-follow logic moved out of `thread.tsx`: the pure helpers
+  (`resolveStreamingFollow()`, `hasAppendedUserMessage()`, `hasNewUserMessage()`,
+  `selectActiveQuestionIndex()`, viewport metrics) to `thread-follow.ts`, and the
+  refs, scroll-spy state and the two layout effects to `useThreadFollow()` in
+  `use-thread-follow.ts`, called where those hooks were. Pure move (decouple plan
+  step 14); thread.tsx re-exports the helpers.
+* The Files tab viewers (`CodeLines`, `DiffLines`, `HtmlFrame`, `MarkdownView`,
+  `ImageView`, `CsvGrid`, `SourceView`) moved to `file-viewers.tsx`, `PathLine`
+  to `path-line.tsx`, and the folder listing (`DirListView`, `DirListRow`) with
+  the Back button to `dir-list-view.tsx`. Pure move (decouple plan step 17);
+  `FilesTab` and its viewer dispatch (HTML, document, dataset and binary views)
+  stay in `file-preview-ui.tsx`.
+
 # shinyAssistantUI 0.5.9.9028
 
 ## Internal
