@@ -9,14 +9,13 @@ import "@/components/assistant-ui/markdown-text";
 import { SelectionToolbar, ComposerQuotePreview } from "@/components/assistant-ui/quote";
 import { ShinyComposerInput } from "@/components/assistant-ui/composer-input";
 import { StopConfirmProvider } from "@/components/assistant-ui/stop-confirm";
-import { ShinyCurrentQuestion, useAllUserQuestions } from "@/components/assistant-ui/current-question";
-import { VirtualizedMessages, scrollViewportInstant } from "@/components/assistant-ui/virtualized-messages";
+import { ShinyCurrentQuestion } from "@/components/assistant-ui/current-question";
+import { VirtualizedMessages } from "@/components/assistant-ui/virtualized-messages";
 import { COMFORTABLE_MESSAGE_SPACING, COMPACT_MESSAGE_SPACING } from "@/components/assistant-ui/message-spacing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { ApprovalDock } from "./approval-dock";
 import { QueuedMessages } from "./queued-messages";
 import { ApprovalDockRoleContext } from "@/approval-dock-context";
-import { useFooterHeightVar } from "@/footer-height-var";
 import { ShinyAgentProgress } from "@/hooks/use-agent-state";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
@@ -36,12 +35,15 @@ import { ComposerAction, ShinyComposerMetaFooter } from "./composer-footer";
 // Re-exported for callers and tests that import them from "./thread".
 export { serviceStatusLabel, ShinyServiceStatus, ShinyStatusPanels } from "./thread-status";
 export { ProjectPathFooter } from "./composer-footer";
-import {
-  followTargetScrollTop, isAwayFromNativeBottom, nativeBottomDistance, registerViewportFollowing,
-  STREAMING_BOTTOM_TOLERANCE,
-} from "@/viewport-bottom";
+import { useThreadFollow } from "./use-thread-follow";
 
-export { isAwayFromNativeBottom };
+export { isAwayFromNativeBottom } from "@/viewport-bottom";
+export {
+  hasAppendedUserMessage,
+  hasNewUserMessage,
+  resolveStreamingFollow,
+  selectActiveQuestionIndex,
+} from "./thread-follow";
 import {
   EMPTY_COMPONENTS,
   ThreadComponentsContext,
@@ -70,11 +72,6 @@ import {
 import {
   useCallback,
   useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
   type FC,
 } from "react";
 
@@ -82,75 +79,6 @@ export type ThreadProps = {
   components?: ThreadComponents | undefined;
 };
 
-type StreamingViewportMetrics = {
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-};
-
-type FollowMessage = {
-  id: string;
-  role: string;
-};
-
-export function resolveStreamingFollow(
-  previous: StreamingViewportMetrics,
-  current: StreamingViewportMetrics,
-  wasFollowing: boolean,
-  explicitUpwardIntent = false,
-): boolean {
-  const bottomDistance = nativeBottomDistance(current);
-  if (explicitUpwardIntent) return false;
-  if (bottomDistance <= STREAMING_BOTTOM_TOLERANCE) return true;
-  const stableHeight = Math.abs(current.scrollHeight - previous.scrollHeight) <= 1;
-  const movedUp = current.scrollTop < previous.scrollTop - 1;
-  if (stableHeight && movedUp) return false;
-  return wasFollowing;
-}
-
-export function hasAppendedUserMessage(
-  previousTailId: string | null,
-  messages: readonly FollowMessage[],
-): boolean {
-  if (!previousTailId) return false;
-  const priorTailIndex = messages.findIndex((message) => message.id === previousTailId);
-  if (priorTailIndex < 0 || priorTailIndex === messages.length - 1) return false;
-  return messages.slice(priorTailIndex + 1).some((message) => message.role === "user");
-}
-
-export function hasNewUserMessage(
-  previousUserIds: ReadonlySet<string>,
-  messages: readonly FollowMessage[],
-): boolean {
-  return messages.some(
-    (message) => message.role === "user" && !previousUserIds.has(message.id),
-  );
-}
-
-const readViewportMetrics = (viewport: HTMLDivElement): StreamingViewportMetrics => ({
-  scrollTop: viewport.scrollTop,
-  scrollHeight: viewport.scrollHeight,
-  clientHeight: viewport.clientHeight,
-});
-
-/**
- * scroll-spy 的选择逻辑:给定每条用户提问是否已越过顶部阈值线,选出"当前这一轮"。
- *
- * 与原实现语义一致 —— 原实现在 forEach 里不断覆盖 idx,取的是最后一个越线的。
- * 抽成纯函数是为了让 IntersectionObserver 版本能只依赖最终状态,
- * 不依赖回调到达顺序(观察者回调可能乱序/批量到达)。
- */
-export const selectActiveQuestionIndex = (
-  crossed: readonly boolean[],
-): number => {
-  let index = -1;
-  for (let i = 0; i < crossed.length; i++) if (crossed[i]) index = i;
-  return index;
-};
-
-const scrollViewportToBottomInstant = (viewport: HTMLDivElement): void => {
-  scrollViewportInstant(viewport, viewport.scrollHeight);
-};
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
@@ -187,158 +115,31 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
     threadMaxWidth,
     composerDensity,
   } = useShinyConfig();
-  const viewportRef = useRef<HTMLDivElement>(null);
-  useFooterHeightVar(viewportRef);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const activeThreadId = useAuiState((state) => state.threads.mainThreadId);
-  const followMessageRevision = useAuiState((state) => {
-    const messages = state.thread.messages;
-    const userCount = messages.reduce(
-      (count, message) => count + (message.role === "user" ? 1 : 0),
-      0,
-    );
-    const last = messages[messages.length - 1];
-    const textLength = last?.content.reduce(
-      (length, part) => length + (part.type === "text" ? part.text.length : 0),
-      0,
-    ) ?? 0;
-    return `${messages.length}:${userCount}:${last?.id ?? ""}:${last?.content.length ?? 0}:${textLength}`;
+  const {
+    viewportRef,
+    contentRef,
+    followingRef,
+    overflowing,
+    activeQuestion,
+    updateActiveQuestion,
+    awayFromBottom,
+    updateCorrectedMetrics,
+    requestOlder,
+    requestNewer,
+    scrollToLatest,
+    followSubmittedTurn,
+    viewportHandlers,
+  } = useThreadFollow({
+    aui,
+    historyHasMore,
+    loadingOlder,
+    loadOlderHistory,
+    historyHasNewer,
+    loadingNewer,
+    loadNewerHistory,
+    jumpToLatest,
+    submissionRevision,
   });
-  const followRunning = useAuiState((state) => state.thread.isRunning);
-  const followingRef = useRef(true);
-  const previousThreadIdRef = useRef(activeThreadId);
-  const previousMetricsRef = useRef<StreamingViewportMetrics | null>(null);
-  const previousSubmissionRevisionRef = useRef(submissionRevision);
-  const pointerActiveRef = useRef(false);
-  const upwardWheelRef = useRef(false);
-  // 0.5.9.9001: while the window shows older pages only (newer pages evicted), its
-  // bottom is not the conversation's end: never follow it.
-  const hasNewerRef = useRef(historyHasNewer);
-  hasNewerRef.current = historyHasNewer;
-  if (historyHasNewer) followingRef.current = false;
-  // Plan 190: tool cards read the follow intent (approval reveal).
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    return viewport ? registerViewportFollowing(viewport, followingRef) : undefined;
-  }, []);
-  // 内容溢出（需翻页）时才显示顶部"当前提问"小框，短对话不占布局。
-  const [overflowing, setOverflowing] = useState(false);
-
-  // scroll-spy：顶部条显示【当前视口所在那一轮】的用户提问(而非恒定最新)。
-  const questionsJoined = useAllUserQuestions();
-  const questions = useMemo(
-    () => (questionsJoined ? questionsJoined.split("\u0000") : []),
-    [questionsJoined],
-  );
-  const [activeIdx, setActiveIdx] = useState(-1);
-  const updateActiveQuestion = useCallback((visibleIndex: number) => {
-    const messages = aui.thread().getState().messages;
-    setActiveIdx(
-      selectActiveQuestionIndex(
-        messages.flatMap((message, index) =>
-          message.role === "user" ? [index <= visibleIndex] : []),
-      ),
-    );
-  }, [aui]);
-
-  const [awayFromBottom, setAwayFromBottom] = useState(false);
-  const updateCorrectedMetrics = useCallback(() => {
-    if (viewportRef.current) {
-      previousMetricsRef.current = readViewportMetrics(viewportRef.current);
-      setAwayFromBottom(isAwayFromNativeBottom(previousMetricsRef.current));
-    }
-  }, []);
-
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (!viewport || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      setOverflowing(viewport.scrollHeight > viewport.clientHeight + 24);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(viewport);
-    if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, []);
-
-  const activeQuestion =
-    activeIdx >= 0 && activeIdx < questions.length
-      ? questions[activeIdx]
-      : (questions[0] ?? "");
-
-  const requestOlder = () => {
-    if (!historyHasMore || loadingOlder || !loadOlderHistory) return;
-    // loadOlderHistory() itself ignores scroll requests after a stalled/failed page.
-    followingRef.current = false;
-    loadOlderHistory();
-  };
-
-  const requestNewer = () => {
-    if (!historyHasNewer || loadingNewer || !loadNewerHistory) return;
-    followingRef.current = false;
-    loadNewerHistory();
-  };
-
-  // Scroll to bottom while older pages are shown: show the newest messages first.
-  const scrollToLatest = () => {
-    jumpToLatest?.();
-    followSubmittedTurn();
-  };
-
-  const followSubmittedTurn = useCallback(() => {
-    followingRef.current = true;
-    upwardWheelRef.current = false;
-    const scrollLatest = () => {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      scrollViewportToBottomInstant(viewport);
-      followingRef.current = true;
-      previousMetricsRef.current = readViewportMetrics(viewport);
-    };
-    scrollLatest();
-    window.requestAnimationFrame(scrollLatest);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (submissionRevision === previousSubmissionRevisionRef.current) return;
-    previousSubmissionRevisionRef.current = submissionRevision;
-    followSubmittedTurn();
-  }, [submissionRevision, followSubmittedTurn]);
-
-  // Content growth follows only while the current user intent remains pinned.
-  // Message IDs and run state are transport facts, not proof of a new manual turn:
-  // authoritative history replacement and automatic continuation must preserve reading.
-  useLayoutEffect(() => {
-    const switchedThread = activeThreadId !== previousThreadIdRef.current;
-    if (switchedThread) {
-      previousThreadIdRef.current = activeThreadId;
-      // Opening a conversation shows its newest messages.
-      jumpToLatest?.();
-      followingRef.current = true;
-      previousMetricsRef.current = null;
-      pointerActiveRef.current = false;
-      upwardWheelRef.current = false;
-    }
-    const followMessages = aui.thread().getState().messages;
-    if (loadingOlder && !switchedThread) return undefined;
-    if (!followingRef.current || (followMessages.length === 0 && !followRunning)) {
-      return undefined;
-    }
-    const viewport = viewportRef.current;
-    if (!viewport) return undefined;
-    if (!previousMetricsRef.current) {
-      previousMetricsRef.current = readViewportMetrics(viewport);
-    }
-    const frame = window.requestAnimationFrame(() => {
-      const current = viewportRef.current;
-      if (!current || !followingRef.current) return;
-      // Plan 190: the bottom, unless that would hide a pending approval.
-      scrollViewportInstant(current, followTargetScrollTop(current));
-      previousMetricsRef.current = readViewportMetrics(current);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [aui, activeThreadId, followMessageRevision, followRunning, loadingOlder]);
 
   return (
     <ThreadPrimitive.Root
@@ -362,48 +163,7 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
         scrollToBottomOnThreadSwitch={false}
         style={{ overflowAnchor: "none" }}
         data-slot="aui_thread-viewport"
-        onWheelCapture={(event) => {
-          if (event.deltaY < 0) {
-            upwardWheelRef.current = true;
-            followingRef.current = false;
-          }
-        }}
-        onKeyDownCapture={(event) => {
-          const editing = event.target instanceof HTMLElement &&
-            Boolean(event.target.closest("input,textarea,[contenteditable=true]"));
-          if (event.key === "PageUp" || event.key === "Home" ||
-              (event.key === "ArrowUp" && !editing)) {
-            upwardWheelRef.current = true;
-            followingRef.current = false;
-          }
-        }}
-        onPointerDownCapture={() => {
-          pointerActiveRef.current = true;
-        }}
-        onPointerUpCapture={() => {
-          pointerActiveRef.current = false;
-        }}
-        onPointerCancelCapture={() => {
-          pointerActiveRef.current = false;
-        }}
-        onScroll={(event) => {
-          const current = readViewportMetrics(event.currentTarget);
-          const previous = previousMetricsRef.current ?? current;
-          const pointerMovedUp = pointerActiveRef.current &&
-            current.scrollTop < previous.scrollTop - 1;
-          followingRef.current = resolveStreamingFollow(
-            previous,
-            current,
-            followingRef.current,
-            upwardWheelRef.current || pointerMovedUp,
-          );
-          upwardWheelRef.current = false;
-          if (hasNewerRef.current) followingRef.current = false;
-          previousMetricsRef.current = current;
-          setAwayFromBottom(isAwayFromNativeBottom(current));
-          if (current.scrollTop <= 120) requestOlder();
-          if (current.scrollHeight - current.scrollTop - current.clientHeight <= 240) requestNewer();
-        }}
+        {...viewportHandlers}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-scroll scroll-smooth"
       >
         {/* OPT-021: a persistent box-less slot. Inserting/removing an element directly in

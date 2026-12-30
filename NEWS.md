@@ -1,3 +1,14 @@
+# shinyAssistantUI 0.5.9.9029
+
+## Internal
+
+* ThreadRoot's scroll-follow logic moved out of `thread.tsx`: the pure helpers
+  (`resolveStreamingFollow()`, `hasAppendedUserMessage()`, `hasNewUserMessage()`,
+  `selectActiveQuestionIndex()`, viewport metrics) to `thread-follow.ts`, and the
+  refs, scroll-spy state and the two layout effects to `useThreadFollow()` in
+  `use-thread-follow.ts`, called where those hooks were. Pure move (decouple plan
+  step 14); thread.tsx re-exports the helpers.
+
 # shinyAssistantUI 0.5.9.9028
 
 ## Internal
