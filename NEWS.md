@@ -7,6 +7,11 @@
   (`.new_warmup_pump()`). Pure move (decouple plan step 12): the `_warmup` and
   `_prewarm` observers stay in server.R, `cancel_warmup` is rebound to the
   pump's cancel, and teardown calls `warmup$close()`.
+* The tool approval registry (resolver and closed-thread environments, the
+  `_tool_approval` observer and the per-run `wait_for_approval` factory) moved
+  to `R/server-approvals.R` (`.new_approval_registry()`). Pure move (decouple
+  plan step 13): server.R keeps `approval_resolvers` and a local
+  `cancel_pending_approvals` wrapper for the run-detach and teardown paths.
 
 # shinyAssistantUI 0.5.9.9027
 

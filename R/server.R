@@ -1321,64 +1321,15 @@ assistantUIServer <- function(id, handler,
   # 只有 ExtendedTask 才允许 Shiny reactive flush 在 coro::await 挂起期间运行；
   # 直接从 observeEvent 里启动 handler 则不会触发 reactive flush，导致审批 observer 死锁。
   # 每个 resolver 记录所属 thread_id，使 cancel 只否决本线程的挂起审批（多线程隔离）。
-  approval_resolvers <- new.env(parent = emptyenv())
-  # 9056: threads archived or deleted on this page. An approval that
-  # only registers after that (a background task of the thread asking late) is
-  # refused at once instead of waiting for a card nobody will see.
-  closed_threads <- new.env(parent = emptyenv())
-
-  shiny::observeEvent(session$input[[paste0(input_id, "_tool_approval")]], {
-    msg <- session$input[[paste0(input_id, "_tool_approval")]]
-    if (is.null(msg)) return()
-    tid <- msg$toolCallId
-    entry <- get0(tid, envir = approval_resolvers)
-    if (!is.null(entry)) {
-      rm(list = tid, envir = approval_resolvers)
-      entry$fn(msg)  # 传回完整 msg，handler 自行解析
-    }
-  }, ignoreNULL = TRUE, ignoreInit = TRUE)
-
-  # 工厂：绑定 thread_id + run_id，返回该 run 专用的 wait_for_approval。
-  make_wait_for_approval <- function(thread_id, run_id) {
-    force(thread_id)
-    force(run_id)
-    function(tool_call_id) {
-      entry <- NULL
-      pending <- promises::promise(function(resolve, reject) {
-        refuse <- function() resolve(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
-        if (isTRUE(session_finalized)) {
-          # 9056: the page is gone. Kept replies hand it to the next page;
-          # otherwise nobody can answer it.
-          adopted <- keep_runs_on_disconnect && is.function(handler_adopt_pending_approval) &&
-            isTRUE(tryCatch(handler_adopt_pending_approval(thread_id, tool_call_id, resolve),
-                            error = function(e) FALSE))
-          if (!adopted) refuse()
-          return(invisible(NULL))
-        }
-        if (!is.null(thread_id) && exists(thread_id, envir = closed_threads, inherits = FALSE)) {
-          refuse()
-          return(invisible(NULL))
-        }
-        previous <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
-        if (!is.null(previous)) previous$fn(list(approved = FALSE, expired = TRUE))
-        entry <<- list(fn = resolve, thread = thread_id, run = run_id)
-        assign(tool_call_id, entry, envir = approval_resolvers)
-      })
-      attr(pending, "cancel") <- function() {
-        if (is.null(entry)) return(invisible(FALSE))  # refused or adopted at once (9056)
-        # Compare the resolver, not the entry: a finished run detaches the entry
-        # (run = NULL, 9056) but it is still this promise's.
-        current <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
-        if (is.null(current) || !identical(current$fn, entry$fn)) {
-          return(invisible(FALSE))
-        }
-        rm(list = tool_call_id, envir = approval_resolvers)
-        entry$fn(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
-        invisible(TRUE)
-      }
-      pending
-    }
-  }
+  approvals <- .new_approval_registry(
+    session, input_id,
+    handler_adopt_pending_approval = handler_adopt_pending_approval,
+    keep_runs_on_disconnect = keep_runs_on_disconnect,
+    # session_finalized is set later by teardown; read it at call time.
+    is_finalized = function() session_finalized
+  )
+  approval_resolvers <- approvals$resolvers_env
+  make_wait_for_approval <- approvals$make_wait
 
   # action_items 点击 → 通知 on_action 回调
   if (!is.null(on_action)) {
@@ -1848,20 +1799,7 @@ assistantUIServer <- function(id, handler,
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
-  cancel_pending_approvals <- function(tid = NULL, run_id = NULL) {
-    for (key in ls(approval_resolvers)) {
-      entry <- get0(key, envir = approval_resolvers)
-      if (is.null(entry) ||
-          (!is.null(tid) && !identical(entry$thread, tid)) ||
-          (!is.null(run_id) && !identical(entry$run, run_id))) next
-      rm(list = key, envir = approval_resolvers)
-      tryCatch(
-        entry$fn(list(approved = FALSE, toolCallId = key)),
-        error = function(e) NULL
-      )
-    }
-    invisible(NULL)
-  }
+  cancel_pending_approvals <- approvals$cancel_pending
 
   cancel_thread_work <- function(tid, run_id = NULL) {
     if (!is.null(run_scheduler)) run_scheduler$cancel(tid, run_id)
@@ -1892,9 +1830,9 @@ assistantUIServer <- function(id, handler,
       if (isTRUE(ev$archived)) {
         cancel_warmup(ev$sessionId)
         cancel_thread_work(ev$sessionId)
-        assign(ev$sessionId, TRUE, envir = closed_threads)
-      } else if (exists(ev$sessionId, envir = closed_threads, inherits = FALSE)) {
-        rm(list = ev$sessionId, envir = closed_threads)
+        approvals$close_thread(ev$sessionId)
+      } else {
+        approvals$reopen_thread(ev$sessionId)
       }
       tryCatch(.call_compatible_callback(on_archive_session, list(
         session_id = ev$sessionId,
@@ -1912,7 +1850,7 @@ assistantUIServer <- function(id, handler,
       cancel_warmup(ev$sessionId)
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
-      assign(ev$sessionId, TRUE, envir = closed_threads)
+      approvals$close_thread(ev$sessionId)
       # 0.5.8.9042: one result per request. A callback that takes `on_done`
       # answers later (its work runs off the main loop); others answer now
       # (FALSE means it failed).
@@ -1964,7 +1902,7 @@ assistantUIServer <- function(id, handler,
     # This invocation owns the thread-level cancellation resources until its
     # returned promise settles. Queued/stale run IDs must not touch that owner.
     # 9056: a new run on an archived thread reopens it for approvals.
-    if (exists(thread_id, envir = closed_threads, inherits = FALSE)) rm(list = thread_id, envir = closed_threads)
+    approvals$reopen_thread(thread_id)
     assign(thread_id, run_id, envir = active_run_ids)
     assign(thread_id, FALSE, envir = cancel_flags)
     if (exists(thread_id, envir = cancel_fns, inherits = FALSE)) {
