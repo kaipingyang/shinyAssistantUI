@@ -57,6 +57,7 @@ R/server-settings-inputs.R	ALL
 R/server-warmup.R	ALL
 R/server-approvals.R	ALL
 R/server-file-inputs.R	ALL
+R/server-callbacks.R	ALL
 R/assistantUI.R	ALL
 R/page.R	ALL
 R/addin.R	ALL

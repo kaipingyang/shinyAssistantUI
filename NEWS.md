@@ -1,3 +1,20 @@
+# shinyAssistantUI 0.5.9.9031
+
+## Internal
+
+* The per-run message callbacks of `assistantUIServer()` (`on_chunk`,
+  `on_done`, the tool-call events, the proactive and background events, usage,
+  tasks, warming, state) moved to `.new_run_callbacks()` in
+  `R/server-callbacks.R`. Pure move (decouple plan step 16): server.R builds a
+  `callback_ctx` environment once per session (session-scoped objects only;
+  `session_finalized` through a getter) and keeps `make_callbacks()` as a
+  one-line wrapper, so `send_tool_call()`/`send_tool_result()` and
+  `execute_run()` are unchanged. The ctx members are bound to locals once per
+  run, so `on_chunk` and the other per-chunk callbacks look up the same names
+  one level up as before; one `on_chunk` call measured 42-43 us before and
+  39-40 us after (bench::mark, mock session, 20,000 iterations); building the
+  callbacks once per run went from 15 us to 22 us.
+
 # shinyAssistantUI 0.5.9.9030
 
 ## Internal
