@@ -1,3 +1,17 @@
+# shinyAssistantUI 0.5.9.9030
+
+## Internal
+
+* The per-run stream callbacks of `useShinyRuntime()` moved out of `runtime.ts`:
+  the tool-call callbacks (`makeToolCallbacks()`, shared with the background
+  tool path) to `runtime-tool-callbacks.ts`, and the `RunCallbacks` object that
+  `startRun` builds (text, reasoning, streamed tool arguments, parts, artifacts,
+  auto-continue, `onDone`/`onError`) to `createRunCallbacks()` in
+  `runtime-run-callbacks.ts`. Pure move (decouple plan step 15): the object is
+  still built once per run and its context is destructured once, so the
+  per-token callbacks gain no call layer; run registration, `isLatestRun` and the
+  settle fallback stay in `startRun`.
+
 # shinyAssistantUI 0.5.9.9029
 
 ## Internal
