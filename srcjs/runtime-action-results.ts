@@ -50,6 +50,7 @@ export function registerActionResultHandler(b: ShinyBridge, deps: ActionResultHa
     setPermissionValues, setPermissionPending, setModelPending, setModelErrors, setModelValues,
     setTaskMonitorState, setMessagesMap, setBlockingActionForThread, switchToNewThread
   } = deps;
+
   b.onActionResult((result) => {
     if (mcpConsumeRef.current(result)) return;
     const requestId = result.requestId;
