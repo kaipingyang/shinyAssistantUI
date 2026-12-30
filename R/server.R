@@ -1321,64 +1321,15 @@ assistantUIServer <- function(id, handler,
   # 只有 ExtendedTask 才允许 Shiny reactive flush 在 coro::await 挂起期间运行；
   # 直接从 observeEvent 里启动 handler 则不会触发 reactive flush，导致审批 observer 死锁。
   # 每个 resolver 记录所属 thread_id，使 cancel 只否决本线程的挂起审批（多线程隔离）。
-  approval_resolvers <- new.env(parent = emptyenv())
-  # 9056: threads archived or deleted on this page. An approval that
-  # only registers after that (a background task of the thread asking late) is
-  # refused at once instead of waiting for a card nobody will see.
-  closed_threads <- new.env(parent = emptyenv())
-
-  shiny::observeEvent(session$input[[paste0(input_id, "_tool_approval")]], {
-    msg <- session$input[[paste0(input_id, "_tool_approval")]]
-    if (is.null(msg)) return()
-    tid <- msg$toolCallId
-    entry <- get0(tid, envir = approval_resolvers)
-    if (!is.null(entry)) {
-      rm(list = tid, envir = approval_resolvers)
-      entry$fn(msg)  # 传回完整 msg，handler 自行解析
-    }
-  }, ignoreNULL = TRUE, ignoreInit = TRUE)
-
-  # 工厂：绑定 thread_id + run_id，返回该 run 专用的 wait_for_approval。
-  make_wait_for_approval <- function(thread_id, run_id) {
-    force(thread_id)
-    force(run_id)
-    function(tool_call_id) {
-      entry <- NULL
-      pending <- promises::promise(function(resolve, reject) {
-        refuse <- function() resolve(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
-        if (isTRUE(session_finalized)) {
-          # 9056: the page is gone. Kept replies hand it to the next page;
-          # otherwise nobody can answer it.
-          adopted <- keep_runs_on_disconnect && is.function(handler_adopt_pending_approval) &&
-            isTRUE(tryCatch(handler_adopt_pending_approval(thread_id, tool_call_id, resolve),
-                            error = function(e) FALSE))
-          if (!adopted) refuse()
-          return(invisible(NULL))
-        }
-        if (!is.null(thread_id) && exists(thread_id, envir = closed_threads, inherits = FALSE)) {
-          refuse()
-          return(invisible(NULL))
-        }
-        previous <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
-        if (!is.null(previous)) previous$fn(list(approved = FALSE, expired = TRUE))
-        entry <<- list(fn = resolve, thread = thread_id, run = run_id)
-        assign(tool_call_id, entry, envir = approval_resolvers)
-      })
-      attr(pending, "cancel") <- function() {
-        if (is.null(entry)) return(invisible(FALSE))  # refused or adopted at once (9056)
-        # Compare the resolver, not the entry: a finished run detaches the entry
-        # (run = NULL, 9056) but it is still this promise's.
-        current <- get0(tool_call_id, approval_resolvers, inherits = FALSE)
-        if (is.null(current) || !identical(current$fn, entry$fn)) {
-          return(invisible(FALSE))
-        }
-        rm(list = tool_call_id, envir = approval_resolvers)
-        entry$fn(list(approved = FALSE, expired = TRUE, toolCallId = tool_call_id))
-        invisible(TRUE)
-      }
-      pending
-    }
-  }
+  approvals <- .new_approval_registry(
+    session, input_id,
+    handler_adopt_pending_approval = handler_adopt_pending_approval,
+    keep_runs_on_disconnect = keep_runs_on_disconnect,
+    # session_finalized is set later by teardown; read it at call time.
+    is_finalized = function() session_finalized
+  )
+  approval_resolvers <- approvals$resolvers_env
+  make_wait_for_approval <- approvals$make_wait
 
   # action_items 点击 → 通知 on_action 回调
   if (!is.null(on_action)) {
@@ -1848,20 +1799,7 @@ assistantUIServer <- function(id, handler,
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
   }
 
-  cancel_pending_approvals <- function(tid = NULL, run_id = NULL) {
-    for (key in ls(approval_resolvers)) {
-      entry <- get0(key, envir = approval_resolvers)
-      if (is.null(entry) ||
-          (!is.null(tid) && !identical(entry$thread, tid)) ||
-          (!is.null(run_id) && !identical(entry$run, run_id))) next
-      rm(list = key, envir = approval_resolvers)
-      tryCatch(
-        entry$fn(list(approved = FALSE, toolCallId = key)),
-        error = function(e) NULL
-      )
-    }
-    invisible(NULL)
-  }
+  cancel_pending_approvals <- approvals$cancel_pending
 
   cancel_thread_work <- function(tid, run_id = NULL) {
     if (!is.null(run_scheduler)) run_scheduler$cancel(tid, run_id)
@@ -1892,9 +1830,9 @@ assistantUIServer <- function(id, handler,
       if (isTRUE(ev$archived)) {
         cancel_warmup(ev$sessionId)
         cancel_thread_work(ev$sessionId)
-        assign(ev$sessionId, TRUE, envir = closed_threads)
-      } else if (exists(ev$sessionId, envir = closed_threads, inherits = FALSE)) {
-        rm(list = ev$sessionId, envir = closed_threads)
+        approvals$close_thread(ev$sessionId)
+      } else {
+        approvals$reopen_thread(ev$sessionId)
       }
       tryCatch(.call_compatible_callback(on_archive_session, list(
         session_id = ev$sessionId,
@@ -1912,7 +1850,7 @@ assistantUIServer <- function(id, handler,
       cancel_warmup(ev$sessionId)
       cancel_thread_work(ev$sessionId)
       if (!is.null(run_scheduler)) run_scheduler$cancel_thread(ev$sessionId)
-      assign(ev$sessionId, TRUE, envir = closed_threads)
+      approvals$close_thread(ev$sessionId)
       # 0.5.8.9042: one result per request. A callback that takes `on_done`
       # answers later (its work runs off the main loop); others answer now
       # (FALSE means it failed).
@@ -1964,7 +1902,7 @@ assistantUIServer <- function(id, handler,
     # This invocation owns the thread-level cancellation resources until its
     # returned promise settles. Queued/stale run IDs must not touch that owner.
     # 9056: a new run on an archived thread reopens it for approvals.
-    if (exists(thread_id, envir = closed_threads, inherits = FALSE)) rm(list = thread_id, envir = closed_threads)
+    approvals$reopen_thread(thread_id)
     assign(thread_id, run_id, envir = active_run_ids)
     assign(thread_id, FALSE, envir = cancel_flags)
     if (exists(thread_id, envir = cancel_fns, inherits = FALSE)) {
@@ -2130,170 +2068,16 @@ assistantUIServer <- function(id, handler,
   # Handlers that own external resources (e.g. make_codeagent_remote_handler's
   # worker processes) may expose a `teardown` attribute; stop them on session end.
   .teardown_fn <- attr(handler, "teardown")
-  warmup_states <- new.env(parent = emptyenv())
-  warmup_projects <- new.env(parent = emptyenv())
-  warmup_queue <- character()
-  warmup_active <- FALSE
-  warmup_current_thread <- NULL
-  warmup_closed <- FALSE
-  warmup_timer <- NULL
-  warmup_yield_timer <- NULL
-  # 0.5.8.9053: a handler warmup may return a promise (Claude connects the CLI
-  # with connect_async). The pump waits for it before the next warmup; its
-  # "cancel" attribute stops the connection on cancel_warmup() and teardown.
-  warmup_cancel <- NULL
-  warmup_serial <- 0L
-
-  schedule_warmup_pump <- NULL
-  pump_warmups <- NULL
-  schedule_warmup_pump <- function(delay = 0) {
-    if (warmup_closed || warmup_active || !length(warmup_queue) ||
-        !is.null(warmup_timer)) return(invisible(FALSE))
-    warmup_timer <<- later::later(function() {
-      warmup_timer <<- NULL
-      pump_warmups()
-    }, delay)
-    invisible(TRUE)
-  }
-  pump_warmups <- function() {
-    if (warmup_closed || warmup_active || !length(warmup_queue)) {
-      return(invisible(FALSE))
-    }
-    # Warm-ahead is deliberately lower priority than every foreground run,
-    # including permit waiters. Recheck on a short timer rather than competing
-    # with an active stream for the single R event loop.
-    if (run_scheduler$is_busy()) {
-      schedule_warmup_pump(0.05)
-      return(invisible(FALSE))
-    }
-
-    thread_id <- warmup_queue[[1L]]
-    warmup_queue <<- warmup_queue[-1L]
-    if (!identical(get0(thread_id, envir = warmup_states, inherits = FALSE), "queued")) {
-      schedule_warmup_pump()
-      return(invisible(FALSE))
-    }
-    assign(thread_id, "warming", envir = warmup_states)
-    project <- get0(thread_id, envir = warmup_projects, inherits = FALSE)
-    warmup_active <<- TRUE
-    warmup_current_thread <<- thread_id
-    cbs <- make_callbacks(thread_id, project = project)
-    # Historical warmup restores an existing conversation, hence resuming=TRUE.
-    tryCatch(cbs$on_warming(TRUE, TRUE), error = function(e) NULL)
-    # Yield so the indicator can flush before the SDK's synchronous connect.
-    warmup_yield_timer <<- later::later(function() {
-      warmup_yield_timer <<- NULL
-      if (warmup_closed) {
-        warmup_active <<- FALSE
-        warmup_current_thread <<- NULL
-        return(invisible(NULL))
-      }
-      # A foreground submit may have arrived during the yield window. Put this
-      # warmup back at the head rather than delaying or blocking that run.
-      if (run_scheduler$is_busy()) {
-        tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
-        assign(thread_id, "queued", envir = warmup_states)
-        warmup_queue <<- c(thread_id, warmup_queue)
-        warmup_active <<- FALSE
-        warmup_current_thread <<- NULL
-        schedule_warmup_pump(0.05)
-        return(invisible(NULL))
-      }
-      warmup_serial <<- warmup_serial + 1L
-      serial <- warmup_serial
-      settle <- function(succeeded) {
-        # A cancelled or torn-down warmup was already settled by its canceller.
-        if (!identical(warmup_serial, serial) || !identical(warmup_current_thread, thread_id)) {
-          return(invisible(NULL))
-        }
-        warmup_cancel <<- NULL
-        tryCatch(cbs$on_warming(FALSE), error = function(e) NULL)
-        warmup_active <<- FALSE
-        warmup_current_thread <<- NULL
-        if (isTRUE(succeeded)) {
-          assign(thread_id, "warmed", envir = warmup_states)
-        } else if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
-          rm(list = thread_id, envir = warmup_states)
-        }
-        if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
-          rm(list = thread_id, envir = warmup_projects)
-        }
-        schedule_warmup_pump()
-        invisible(NULL)
-      }
-      result <- tryCatch(
-        .call_compatible_callback(.warmup_fn, list(
-          thread_id = thread_id,
-          project = project,
-          on_commands = cbs$on_commands
-        )),
-        interrupt = function(e) e,
-        error = function(e) e
-      )
-      if (inherits(result, "condition")) return(settle(FALSE))
-      if (!inherits(result, "promise")) return(settle(TRUE))
-      cancel <- attr(result, "cancel", exact = TRUE)
-      warmup_cancel <<- if (is.function(cancel)) cancel else function() invisible(FALSE)
-      promises::then(
-        result,
-        function(value) settle(TRUE),
-        function(error) settle(FALSE)
-      )
-      invisible(NULL)
-    }, 0.05)
-    invisible(TRUE)
-  }
-  schedule_warmup <- function(thread_id, project = NULL, delay = 0) {
-    # Host integrations may disable warm-ahead through allow_warmup. The addin's
-    # run_r tool now uses an external stdio MCP server and needs no special gate.
-    if (!isTRUE(allow_warmup) || warmup_closed) return(invisible(FALSE))
-    if (!is.function(.warmup_fn) || is.null(thread_id) ||
-        !nzchar(thread_id %||% "")) return(invisible(FALSE))
-    if (!is.null(project) && length(project) && nzchar(as.character(project[[1L]]))) {
-      assign(thread_id, as.character(project[[1L]]), envir = warmup_projects)
-    }
-    state <- get0(thread_id, envir = warmup_states, inherits = FALSE)
-    if (!is.null(state) && state %in% c("queued", "warming", "warmed")) {
-      return(invisible(FALSE))
-    }
-
-    assign(thread_id, "queued", envir = warmup_states)
-    warmup_queue <<- c(warmup_queue, thread_id)
-    schedule_warmup_pump(delay)
-    invisible(TRUE)
-  }
-  cancel_warmup <- function(thread_id) {
-    if (is.null(thread_id) || !nzchar(thread_id %||% "")) return(invisible(FALSE))
-    state <- get0(thread_id, envir = warmup_states, inherits = FALSE)
-    if (is.null(state) || identical(state, "warmed")) return(invisible(FALSE))
-
-    warmup_queue <<- warmup_queue[warmup_queue != thread_id]
-    if (is.function(warmup_timer)) {
-      warmup_timer()
-      warmup_timer <<- NULL
-    }
-    if (identical(warmup_current_thread, thread_id) &&
-        (is.function(warmup_yield_timer) || is.function(warmup_cancel))) {
-      if (is.function(warmup_yield_timer)) warmup_yield_timer()
-      warmup_yield_timer <<- NULL
-      cancel <- warmup_cancel
-      warmup_cancel <<- NULL
-      # The serial bump makes the promise's later settle a no-op.
-      warmup_serial <<- warmup_serial + 1L
-      warmup_active <<- FALSE
-      warmup_current_thread <<- NULL
-      if (is.function(cancel)) tryCatch(cancel(), error = function(e) NULL)
-      tryCatch(make_callbacks(thread_id)$on_warming(FALSE), error = function(e) NULL)
-    }
-    if (exists(thread_id, envir = warmup_states, inherits = FALSE)) {
-      rm(list = thread_id, envir = warmup_states)
-    }
-    if (exists(thread_id, envir = warmup_projects, inherits = FALSE)) {
-      rm(list = thread_id, envir = warmup_projects)
-    }
-    schedule_warmup_pump()
-    invisible(TRUE)
-  }
+  warmup <- .new_warmup_pump(
+    warmup_fn = .warmup_fn,
+    allow_warmup = allow_warmup,
+    scheduler_busy = function() run_scheduler$is_busy(),
+    make_callbacks = make_callbacks
+  )
+  schedule_warmup <- warmup$schedule
+  # Rebinds the placeholder defined near the run-state envs; callers between
+  # the two look `cancel_warmup` up at call time.
+  cancel_warmup <- warmup$cancel
   # Warmup timers are cancelled by the consolidated session finalizer.
 
   shiny::observeEvent(session$input[[paste0(input_id, "_sessions_ready")]], {
@@ -2318,9 +2102,9 @@ assistantUIServer <- function(id, handler,
 
     # 0.5.8.9053: opening another conversation stops a warmup still connecting
     # (unless a send joined it); the user left that thread.
-    if (is_initial_history && !is.null(warmup_current_thread) &&
-        !identical(warmup_current_thread, msg$threadId)) {
-      cancel_warmup(warmup_current_thread)
+    if (is_initial_history && !is.null(warmup$current_thread()) &&
+        !identical(warmup$current_thread(), msg$threadId)) {
+      cancel_warmup(warmup$current_thread())
     }
     if (is_history_request && !is.null(on_session_load)) {
       if (is.function(handler_attach_ui_owner)) {
@@ -2598,20 +2382,7 @@ assistantUIServer <- function(id, handler,
       tryCatch(diagnostics_writer$stop_timer(), error = function(error) NULL)
     }
     tryCatch(run_scheduler$close(), error = function(error) NULL)
-    warmup_closed <<- TRUE
-    warmup_queue <<- character()
-    if (is.function(warmup_timer)) tryCatch(warmup_timer(), error = function(error) NULL)
-    if (is.function(warmup_yield_timer)) {
-      tryCatch(warmup_yield_timer(), error = function(error) NULL)
-    }
-    warmup_timer <<- NULL
-    warmup_yield_timer <<- NULL
-    if (is.function(warmup_cancel)) {
-      cancel <- warmup_cancel
-      warmup_cancel <<- NULL
-      warmup_serial <<- warmup_serial + 1L
-      tryCatch(cancel(), error = function(error) NULL)
-    }
+    warmup$close()
     kept_threads <- character()
     if (keep_runs_on_disconnect) {
       # Plan 203: hand running replies over instead of cancelling them.
