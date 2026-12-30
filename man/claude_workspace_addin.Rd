@@ -8,7 +8,7 @@ claude_workspace_addin(
   project = NULL,
   projects = NULL,
   viewer = c("pane", "dialog", "browser"),
-  permission_mode = c("default", "plan", "acceptEdits", "bypassPermissions"),
+  permission_mode = c("acceptEdits", "default", "plan", "bypassPermissions"),
   prewarm = TRUE,
   models = NULL,
   options = NULL,
@@ -34,7 +34,8 @@ in-chat approval card (safest — recommended for shared/production projects).}
 \item{\code{"acceptEdits"}}{File edits are auto-approved; shell commands still prompt.}
 \item{\code{"bypassPermissions"}}{All tool calls run without prompts (fastest, use with care).}
 }
-Ignored when \code{options} is supplied directly.}
+Ignored when \code{options} is supplied directly. The addin starts conversations in
+the mode saved under Settings; until one is chosen there that is \code{"acceptEdits"}.}
 
 \item{prewarm}{Logical (default \code{TRUE}). Pre-connect the Claude CLI after the
 interface mounts so the first message does not pay the cold-start cost (see

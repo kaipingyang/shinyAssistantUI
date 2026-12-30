@@ -2477,7 +2477,8 @@
 #'     \item{`"acceptEdits"`}{File edits are auto-approved; shell commands still prompt.}
 #'     \item{`"bypassPermissions"`}{All tool calls run without prompts (fastest, use with care).}
 #'   }
-#'   Ignored when `options` is supplied directly.
+#'   Ignored when `options` is supplied directly. The addin starts conversations in
+#'   the mode saved under Settings; until one is chosen there that is `"acceptEdits"`.
 #' @param prewarm Logical (default `TRUE`). Pre-connect the Claude CLI after the
 #'   interface mounts so the first message does not pay the cold-start cost (see
 #'   [assistantUIServer()]). A visible warming indicator remains until initialization
@@ -2515,7 +2516,7 @@
 #' }
 claude_addin <- function(project         = NULL,
                          viewer          = c("pane", "dialog", "browser"),
-                         permission_mode = c("default", "plan", "acceptEdits", "bypassPermissions"),
+                         permission_mode = c("acceptEdits", "default", "plan", "bypassPermissions"),
                          prewarm         = TRUE,
                          models          = NULL,
                          options         = NULL,
@@ -2553,7 +2554,7 @@ claude_workspace_addin <- function(
     project = NULL,
     projects = NULL,
     viewer = c("pane", "dialog", "browser"),
-    permission_mode = c("default", "plan", "acceptEdits", "bypassPermissions"),
+    permission_mode = c("acceptEdits", "default", "plan", "bypassPermissions"),
     prewarm = TRUE,
     models = NULL,
     options = NULL,

@@ -44,7 +44,7 @@ test_that(".read_addin_settings defaults copilot auto-start on missing / bad / p
   r <- shinyAssistantUI:::.read_addin_settings(part)
   expect_identical(r$composerDensity, "compact")        # 有的用
   expect_identical(r$assistantTextSize, "small")          # 新字段缺失补默认（2026-11 起默认 Small）
-  expect_identical(r$defaultPermissionMode, "default")  # 缺的补默认
+  expect_identical(r$defaultPermissionMode, "acceptEdits")  # 缺的补默认（0.5.9.9026 起 Auto-edit）
   expect_true(r$modeVisibility$showBypass)
   expect_true(r$runREnabled)
   expect_true(r$autoStartCopilotApi)
@@ -267,4 +267,46 @@ test_that("browser-sent composer density is validated against the addin default"
   expect_identical(norm("roomy"), "compact")
   expect_identical(norm(NULL), "compact")
   expect_identical(norm(NA), "compact")
+})
+
+test_that("0.5.9.9026: permission mode defaults to Auto-edit unless the user chose one", {
+  expect_identical(.addin_settings_defaults()$defaultPermissionMode, "acceptEdits")
+  path <- tempfile(fileext = ".json"); on.exit(unlink(path), add = TRUE)
+  expect_identical(.read_addin_settings(path)$defaultPermissionMode, "acceptEdits")
+
+  # Another field written, permission mode never touched: still the default.
+  expect_true(.transact_addin_setting("composerDensity", 0, "comfortable", path)$ok)
+  doc <- .read_addin_settings_document(path)
+  expect_identical(doc$revisions$defaultPermissionMode, 0)
+  expect_identical(doc$settings$defaultPermissionMode, "acceptEdits")
+
+  # The rds-migration candidate stores the then default at revision 0 (an older
+  # version wrote "default" here): not a choice.
+  candidate <- .settings_migration_candidate(list(list(field = "composerDensity", value = "compact")))
+  expect_identical(candidate$`_settingsV2`$revisions$defaultPermissionMode, 0)
+  candidate$defaultPermissionMode <- "default"
+  writeLines(rawToChar(.settings_json_bytes(candidate)), path)
+  migrated <- .read_addin_settings_document(path)
+  expect_identical(migrated$classification, "valid")
+  expect_identical(migrated$settings$defaultPermissionMode, "acceptEdits")
+  expect_identical(migrated$settings$composerDensity, "compact")
+  # Other revision-0 fields keep their stored value (only the permission mode follows).
+  expect_identical(migrated$settings$assistantTextSize, candidate$assistantTextSize)
+
+  # An explicit Manual choice (revision >= 1) is kept, and survives later writes.
+  expect_true(.transact_addin_setting("defaultPermissionMode", 0, "default", path)$ok)
+  expect_identical(.read_addin_settings(path)$defaultPermissionMode, "default")
+  expect_true(.transact_addin_setting("runREnabled", 0, FALSE, path)$ok)
+  expect_identical(.read_addin_settings(path)$defaultPermissionMode, "default")
+})
+
+test_that("0.5.9.9026: a migrated legacy Manual choice stays Manual", {
+  home <- tempfile("home3"); dir.create(file.path(home, ".claude_addin"), recursive = TRUE)
+  on.exit(unlink(home, recursive = TRUE), add = TRUE)
+  legacy <- .claude_addin_path("default_permission_mode.rds", home)
+  saveRDS("default", legacy); Sys.chmod(legacy, "0600", use_umask = FALSE)
+  expect_true(.migrate_addin_settings(home))
+  doc <- .read_addin_settings_document(.addin_settings_path(home))
+  expect_identical(doc$revisions$defaultPermissionMode, 1)
+  expect_identical(doc$settings$defaultPermissionMode, "default")
 })
