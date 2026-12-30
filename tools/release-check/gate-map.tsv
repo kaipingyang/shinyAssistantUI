@@ -77,6 +77,9 @@ srcjs/runtime-storage.ts	ALL
 srcjs/runtime-constants.ts	ALL
 srcjs/runtime-addons.ts	ALL
 srcjs/runtime-status-handlers.ts	ALL
+srcjs/runtime-action-results.ts	ALL
+srcjs/runtime-session-handlers.ts	ALL
+srcjs/runtime-history.ts	ALL
 srcjs/composer-drafts.ts	verify_draft_attachments.R verify_attach_dnd_paste.R
 srcjs/bridge.ts	ALL
 srcjs/helpers.ts	ALL

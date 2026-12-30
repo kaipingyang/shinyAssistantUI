@@ -1,3 +1,21 @@
+# shinyAssistantUI 0.5.9.9027
+
+## Internal
+
+* The `:action-result` handler of `useShinyRuntime()`'s mount-only bridge
+  effect (permission and model change results, the `/compact` progress card,
+  action acknowledgements) moved to `runtime-action-results.ts`
+  (`registerActionResultHandler(bridge, deps)`). Pure move (decouple plan step
+  10): it is called inside the same effect at the same place.
+* The `:working-dir`, `:git-branch`, `:projects` and `:sessions` handlers (and
+  the `:proactive-messages` registration between them) moved to
+  `runtime-session-handlers.ts` (`registerSessionHandlers(bridge, deps)`), and
+  the `:load-thread` handler to `runtime-history.ts`
+  (`registerLoadThreadHandler(bridge, deps)`). Pure move (decouple plan step 11):
+  both are called inside the same effect at the same place, so registration
+  order and the values the handlers close over are unchanged, and `sendReady()`
+  still runs last. runtime.ts is down from 4,569 to 3,988 lines.
+
 # shinyAssistantUI 0.5.9.9026
 
 ## Changes

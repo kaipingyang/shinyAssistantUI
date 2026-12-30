@@ -28,7 +28,7 @@ import {
   type HistorySnapshotOutcome,
 } from "./diagnostics";
 import type {
-  ShinyBridge, SessionsPayload, ProactiveMessagesPayload, IdeContextMeta, WorkspaceMentionItem,
+  ShinyBridge, ProactiveMessagesPayload, IdeContextMeta, WorkspaceMentionItem,
   AttachmentData, QuoteInfo, RunPhase, RunStage, AutoContinueKind, RunCallbacks,
 } from "./bridge";
 import type { CopilotServiceState } from "./copilot-service-addon";
@@ -75,13 +75,12 @@ import {
 import {
   A2uiProtocolController,
   classifyCanonicalPart,
-  getCanonicalA2uiMarker,
   makeA2uiValidationFeedback,
   normalizeCanonicalA2uiPart,
   toPresentA2uiPart,
 } from "./a2ui/protocol";
 import { projectPartialWriteArgs } from "./tool-views/partial-tool-args";
-import { adoptLocalAliases, projectLabel, reuseThreadMetadata, sessionsToWorkspaceThreads } from "./workspace-threads";
+import { projectLabel } from "./workspace-threads";
 import { createLazyToolResultClient, type LazyToolResultClient } from "./lazy-tool-result";
 import { createLazyFullTextClient, type LazyFullTextClient } from "./lazy-full-text";
 import { createFileReferenceClient, type FileReferenceClient, type FileReferenceView } from "./file-reference";
@@ -103,17 +102,13 @@ import {
   boundBrowserMessages,
 } from "./message-repository";
 import {
-  appendNewerPage,
   appendsMessages,
-  initPageWindow,
   nextNewer,
-  prependOlderPage,
   reattach,
   replaceLatest,
   restoreTail,
   trimHead,
   windowHead,
-  withHeadCursor,
   type HistoryCursor,
   type PageWindow,
 } from "./message-window-pages";
@@ -122,15 +117,18 @@ import {
   EMPTY_APPROVAL_QUEUE, WINDOW_OP, windowOp, BROWSER_INACTIVE_THREAD_WINDOWS,
   COMPACT_CLIENT_TIMEOUT_MS, TASK_STOP_CONFIRM_TIMEOUT_MS, RUN_SETTLE_GRACE_MS, RUN_SETTLE_CANCELLED_GRACE_MS,
   HISTORY_REQUEST_TIMEOUT_MS, DELETE_RESULT_TIMEOUT_MS, DELETE_FAILED_SHOWN_MS,
-  lastMessageStillRunning, isCompactPhase, diagnosticsUtf8Bytes,
-  type CommandDef, type ActionItemDef, type CompactPhase, type BlockingAction, type CompactActionProgress,
+  lastMessageStillRunning, diagnosticsUtf8Bytes,
+  type CommandDef, type ActionItemDef, type BlockingAction, type CompactActionProgress,
   type HistoryPageState, type Suggestion, type UsageInfo, type RateLimitState,
 } from "./runtime-constants";
 import {
   loadThreads, saveThreads, loadArchivedThreads, saveArchivedThreads, loadMessages, saveMessages, deleteMessages,
-  loadA2uiCheckpoint, saveA2uiCheckpoint, pruneStoredMessages,
+  loadA2uiCheckpoint, saveA2uiCheckpoint,
 } from "./runtime-storage";
 import { registerStatusHandlers } from "./runtime-status-handlers";
+import { registerActionResultHandler } from "./runtime-action-results";
+import { registerSessionHandlers } from "./runtime-session-handlers";
+import { registerLoadThreadHandler } from "./runtime-history";
 
 export type { BlockingAction } from "./runtime-constants";
 
@@ -1718,158 +1716,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
 
     // ── 注册 :action-result（permission 静默状态 / 普通动作 ack）───────────────
-    bridge.current.onActionResult((result) => {
-      if (mcpConsumeRef.current(result)) return;
-      const requestId = result.requestId;
-      const permissionRequest = requestId
-        ? permissionRequestsRef.current.get(requestId)
-        : undefined;
-      if (permissionRequest) {
-        const { threadId: tid, requested } = permissionRequest;
-        const latest = permissionPendingRef.current[tid];
-        if (!latest || latest.requestId !== requestId) {
-          permissionRequestsRef.current.delete(requestId!);
-          return;
-        }
-        if (result.status === "progress") return;
-        permissionRequestsRef.current.delete(requestId!);
-
-        if (result.status === "error") {
-          setPermissionErrors((prev) => ({
-            ...prev,
-            [tid]: result.message || "Permission mode request failed",
-          }));
-        } else if (result.status !== "progress") {
-          const canonical = typeof result.value === "string" ? result.value : requested;
-          setPermissionValues((prev) => ({ ...prev, [tid]: canonical }));
-          setPermissionErrors((prev) => ({ ...prev, [tid]: null }));
-        } else {
-          return;
-        }
-        const nextPending = { ...permissionPendingRef.current };
-        delete nextPending[tid];
-        permissionPendingRef.current = nextPending;
-        setPermissionPending(nextPending);
-        return;
-      }
-
-      const modelRequest = requestId
-        ? modelRequestsRef.current.get(requestId)
-        : undefined;
-      if (modelRequest) {
-        const latest = modelPendingRef.current[modelRequest.threadId];
-        if (!latest || latest.requestId !== requestId) {
-          modelRequestsRef.current.delete(requestId!);
-          return;
-        }
-        if (result.status === "progress") return;
-        modelRequestsRef.current.delete(requestId!);
-        const nextPending = { ...modelPendingRef.current };
-        delete nextPending[modelRequest.threadId];
-        modelPendingRef.current = nextPending;
-        setModelPending(nextPending);
-        if (result.status === "error") {
-          setModelErrors((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: result.message || "Model change failed",
-          }));
-        } else {
-          const canonical = typeof result.value === "string"
-            ? result.value
-            : modelRequest.requested;
-          setModelValues((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: canonical,
-          }));
-          setModelErrors((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: null,
-          }));
-        }
-        return;
-      }
-
-      const target = requestId ? actionAckRefs.current.get(requestId) : undefined;
-      if (!target) return;
-      const stoppedTaskId = target.actionId.startsWith("stoptask:")
-        ? target.actionId.slice("stoptask:".length) : undefined;
-      if (stoppedTaskId && result.status === "error") {
-        if (target.timeoutId !== undefined) window.clearTimeout(target.timeoutId);
-        setTaskMonitorState((previous) => failTaskStop(
-          previous, target.threadId, stoppedTaskId, result.message || "Task stop failed.",
-        ));
-      }
-
-      if (target.actionId === "compact") {
-        const incoming = result.value && typeof result.value === "object"
-          ? result.value as Partial<CompactActionProgress>
-          : undefined;
-        const fallbackPhase: CompactPhase = result.status === "error"
-          ? "error"
-          : result.status === "progress" ? "compacting" : "complete";
-        const phase = isCompactPhase(incoming?.phase) ? incoming.phase : fallbackPhase;
-        const startedAt = target.startedAt ?? (
-          typeof incoming?.startedAt === "number" && Number.isFinite(incoming.startedAt)
-            ? incoming.startedAt
-            : Date.now()
-        );
-        const data: CompactActionProgress = {
-          kind: "compact",
-          phase,
-          startedAt,
-          ...(result.message || incoming?.message
-            ? { message: result.message || incoming?.message }
-            : {}),
-        };
-        setMessagesMap((prev) => {
-          const msgs = prev[target.threadId] ?? [];
-          const updated = msgs.map((m): ThreadMessageLike =>
-            m.id === target.ackId
-              ? ({ ...m, content: [{ type: "data-action-progress", data }] } as any)
-              : m,
-          );
-          if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, target.threadId, updated);
-          return { ...prev, [target.threadId]: updated };
-        });
-        if (phase === "starting" || phase === "compacting") {
-          setBlockingActionForThread(target.threadId, data as BlockingAction);
-        } else {
-          if (target.timeoutId !== undefined) window.clearTimeout(target.timeoutId);
-          setBlockingActionForThread(target.threadId);
-          actionAckRefs.current.delete(requestId!);
-        }
-        return;
-      }
-
-      const resultMessage = result.message || (stoppedTaskId && result.status === "error" ? "Task stop failed." : "");
-      if (!resultMessage) return;
-      const prefix = result.status === "error" ? "\u26a0\ufe0f"
-        : result.status === "progress" ? "\u23f3"
-        : "\u2713";
-      const renderedMessage = resultMessage.includes("\n")
-        ? `${prefix}\n\n${resultMessage}`
-        : `${prefix} ${resultMessage}`;
-      setMessagesMap((prev) => {
-        const msgs = prev[target.threadId] ?? [];
-        const updated = msgs.map((m): ThreadMessageLike =>
-          m.id === target.ackId
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ? ({ ...m, content: [{ type: "text" as const, text: renderedMessage }] } as any)
-            : m,
-        );
-        if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, target.threadId, updated);
-        return { ...prev, [target.threadId]: updated };
-      });
-      if (result.status !== "progress" && (!stoppedTaskId || result.status === "error")) {
-        actionAckRefs.current.delete(requestId!);
-      }
-      const effect = result.value && typeof result.value === "object"
-        ? (result.value as { effect?: unknown }).effect
-        : undefined;
-      if (result.status !== "error" && result.status !== "progress" &&
-          effect === "new-thread" && target.threadId === currentThreadIdRef.current) {
-        switchToNewThread();
-      }
+    registerActionResultHandler(bridge.current, {
+      inputId, usesClientPersistence, currentThreadIdRef, mcpConsumeRef, permissionRequestsRef,
+      permissionPendingRef, modelRequestsRef, modelPendingRef, actionAckRefs, setPermissionErrors,
+      setPermissionValues, setPermissionPending, setModelPending, setModelErrors, setModelValues,
+      setTaskMonitorState, setMessagesMap, setBlockingActionForThread, switchToNewThread,
     });
 
     registerStatusHandlers(bridge.current, {
@@ -1887,460 +1738,28 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
       cancelPendingSubmissions, projectForThreadId, normalizeSuggestions,
     });
 
-    // ── 注册 :working-dir（工作目录切换：更新显示 + 清本次实例的本地线程，
-    //    随后到达的 :sessions 会用新目录的会话替换整份列表）──────────────────
-    bridge.current.onWorkingDir((d) => {
-      if (typeof d?.dir === "string") {
-        workingDirRef.current = d.dir;
-        setWorkingDirState(d.dir);
-        setGitBranch(undefined);
-        if (workspaceMode) {
-          setWorkspaceProjectOrder((previous) =>
-            previous.includes(d.dir!) ? previous : [d.dir!, ...previous]
-          );
-        }
-      }
-      if (Array.isArray(d?.recent)) setRecentDirs(d.recent as string[]);
-      if (!workspaceMode) {
-        // Ordinary Chat owns one cwd, so queued work and local threads cannot cross it.
-        cancelPendingSubmissions();
-        messageQueueRef.current.clear();
-        pendingCancelledEditsRef.current.clear();
-        composerDraftsRef.current.clear();
-        runtimeRef.current?.thread.composer.setText("");
-        thisSessionThreadIds.current.clear();
-      }
-    });
-    bridge.current.onGitBranch((data) => {
-      if (typeof data?.project !== "string" ||
-          data.project !== workingDirRef.current) return;
-      setGitBranch(
-        typeof data.branch === "string" && data.branch.length > 0
-          ? data.branch
-          : undefined,
-      );
-    });
-    bridge.current.onProjects((d) => {
-      if (Array.isArray(d?.projects)) setProjects(d.projects as string[]);
-    });
-    bridge.current.onProactiveMessages(handleProactiveReplacement);
-    // ── 注册 :sessions（侧边栏注入历史 Claude session）─────────────────────
-    // 策略：server 列表到达时【替换】localStorage 线程，而非追加。
-    // 只保留本次 React 实例新建（thisSessionThreadIds）且尚未在 server 上的线程，
-    // 避免旧 localStorage 孤儿线程（t_XXXX）和 server sessions（UUID）同时显示。
-    bridge.current.onSessions(({ sessions: incomingSessions, projectOrder }: SessionsPayload) => {
-      hasSessionsSnapshotRef.current = true;
-      // Plan 208: drop sessions whose local thread was deleted here, then list a
-      // session under the local id of a thread created in this page (one row).
-      const { sessions, adopted } = adoptLocalAliases(
-        incomingSessions.filter((session) =>
-          !deletedThreadIdsRef.current.has(session.id) &&
-          !(Array.isArray(session.aliases) &&
-            session.aliases.some((alias) => deletedThreadIdsRef.current.has(alias)))
-        ),
-        (id) => thisSessionThreadIds.current.has(id) && knownThreadIdsRef.current.has(id) &&
-          !deletedThreadIdsRef.current.has(id),
-      );
-      // Its messages are already here; never reload it over a live thread.
-      for (const id of adopted) {
-        if (!sessionLoadStates.current.has(id)) sessionLoadStates.current.set(id, "loaded");
-      }
-      if (workspaceMode && Array.isArray(projectOrder)) {
-        const order = Array.from(new Set(
-          projectOrder.filter((project): project is string =>
-            typeof project === "string" && project.length > 0
-          ),
-        ));
-        setWorkspaceProjectOrder((previous) =>
-          previous.length === order.length && order.every((project, index) => project === previous[index])
-            ? previous : order);
-      }
-      // In explicit server mode even an empty snapshot is authoritative: discard
-      // every previously displayed server/local thread instead of treating the
-      // payload as "no update". Keep one fresh blank thread so the runtime always
-      // has a valid mainThreadId.
-      if (sessions.length === 0) {
-        if (persistence !== "server") return;
-        // OPT-054: a conversation started in this page before the first snapshot
-        // arrived (a send within the first few hundred ms) is not on disk yet. Keep
-        // it, its messages and its run; drop only what the server snapshot covers.
-        const keep = new Set(Array.from(knownThreadIdsRef.current).filter((id) =>
-          thisSessionThreadIds.current.has(id) && !deletedThreadIdsRef.current.has(id) &&
-          ((messagesMapRef.current[id]?.length ?? 0) > 0 || activeRunsRef.current.has(id))
-        ));
-        if (keep.size > 0) {
-          for (const item of pendingSubmissionsRef.current) {
-            if (!keep.has(item.threadId)) cancelPendingSubmissions(item.threadId);
-          }
-          for (const trackedId of Array.from(sessionLoadStates.current.keys())) {
-            if (!keep.has(trackedId)) clearThreadHistoryTracking(trackedId);
-          }
-          serverSessionIdsRef.current.clear();
-          knownThreadIdsRef.current = new Set(keep);
-          setThreads((previous) => previous.filter((thread) => keep.has(thread.id)));
-          setArchivedThreads([]);
-          setMessagesMap((previous) => Object.fromEntries(
-            Object.entries(previous).filter(([id]) => keep.has(id)),
-          ));
-          if (!keep.has(currentThreadIdRef.current)) {
-            switchCurrentThread(keep.values().next().value as string, false);
-          }
-          return;
-        }
-        cancelPendingSubmissions();
-        messageQueueRef.current.clear();
-        pendingCancelledEditsRef.current.clear();
-        for (const timer of sessionLoadRetryTimers.current.values()) {
-          window.clearTimeout(timer);
-        }
-        sessionLoadRetryTimers.current.clear();
-        for (const timer of olderPageRetryTimers.current.values()) {
-          window.clearTimeout(timer);
-        }
-        olderPageRetryTimers.current.clear();
-        for (const trackedId of new Set([
-          ...sessionLoadStates.current.keys(),
-          ...historyReplaceRequestsRef.current.keys(),
-          ...historyOlderRequestsRef.current.keys(),
-        ])) {
-          historyRequiresRequestIdRef.current.add(trackedId);
-        }
-        sessionLoadStates.current.clear();
-        serverSessionIdsRef.current.clear();
-        historyReplaceRequestsRef.current.clear();
-        historyOlderRequestsRef.current.clear();
-        historyPageStatesRef.current = {};
-        setHistoryPageStates({});
-        const newId = makeThreadId();
-        for (const knownId of knownThreadIdsRef.current) {
-          clearProactiveThreadTracking(knownId);
-        }
-        proactiveBeforeSessionsRef.current.clear();
-        knownThreadIdsRef.current.clear();
-        knownThreadIdsRef.current.add(newId);
-        thisSessionThreadIds.current.clear();
-        thisSessionThreadIds.current.add(newId);
-        const project = workspaceMode ? workingDirRef.current || undefined : undefined;
-        if (project) threadProjectsRef.current.set(newId, project);
-        setThreads([{
-          id: newId, status: "regular", title: "New chat",
-          ...(project ? { custom: { project, projectLabel: projectLabel(project) } } : {}),
-        }]);
-        setArchivedThreads([]);
-        setMessagesMap({ [newId]: [] });
-        composerDraftsRef.current.clear();
-        switchCurrentThread(newId, false);
-        return;
-      }
-
-      const serverIds = new Set(sessions.map((s) => s.id));
-      for (const session of sessions) {
-        if (session.project) threadProjectsRef.current.set(session.id, session.project);
-      }
-      for (const trackedId of Array.from(sessionLoadStates.current.keys())) {
-        if (!serverIds.has(trackedId)) clearThreadHistoryTracking(trackedId);
-      }
-      serverSessionIdsRef.current = serverIds;
-
-      // 每个 server session 在当前页面生命周期都必须由 R 至少 hydrate 一次。
-      // localStorage 缓存只用于点击后的即时展示，不能代表本次 R/SDK 生命周期
-      // 已恢复 session 映射或完成 warmup；只有 :load-thread 确认后才进入 loaded。
-      // 已经 loading/loaded 的条目不被后续 :sessions 快照重置。
-      for (const s of sessions) {
-        if (!sessionLoadStates.current.has(s.id)) {
-          sessionLoadStates.current.set(s.id, "unloaded");
-        }
-      }
-
-      // 方案B：按服务端权威 archived 标记分流到 active / archived 两区。
-      const activeSessions = sessions.filter((s) => !s.archived);
-      const archivedSessions = sessions.filter((s) => s.archived);
-      const activeIds = new Set(activeSessions.map((s) => s.id));
-
-      const serverThreads = sessionsToWorkspaceThreads(activeSessions, "regular");
-      const serverArchived = sessionsToWorkspaceThreads(archivedSessions, "archived");
-      const retainedLocalIds = Array.from(knownThreadIdsRef.current).filter((id) =>
-        thisSessionThreadIds.current.has(id) && !serverIds.has(id) &&
-        !deletedThreadIdsRef.current.has(id)
-      );
-      knownThreadIdsRef.current = new Set([...retainedLocalIds, ...serverIds]);
-      pruneStoredMessages(inputId, usesClientPersistence, knownThreadIdsRef.current);
-
-      setThreads((prev) => {
-        // 保留本次 session 新建且尚未上传 server 的线程（例如用户正在输入）
-        const localNew = prev.filter(
-          (t) => !serverIds.has(t.id) && thisSessionThreadIds.current.has(t.id)
-        );
-        // 本地新建线程排前面，server 历史线程排后面
-        const merged = reuseThreadMetadata(prev, [...localNew, ...serverThreads]);
-        if (merged !== prev) saveThreads(inputId, usesClientPersistence, merged);
-        return merged;
-      });
-
-      // 归档区完全由服务端快照决定（权威），本地不新增归档项。
-      setArchivedThreads((previous) => {
-        const next = reuseThreadMetadata(previous, serverArchived);
-        if (next !== previous) saveArchivedThreads(inputId, usesClientPersistence, next);
-        return next;
-      });
-
-      setMessagesMap((prev) => {
-        const patch: Record<string, ThreadMessageLike[]> = {};
-        let changed = false;
-        for (const [threadId, threadMessages] of Object.entries(prev)) {
-          if (knownThreadIdsRef.current.has(threadId)) patch[threadId] = threadMessages;
-          else changed = true;
-        }
-        for (const s of sessions) {
-          if (patch[s.id] !== undefined) continue;
-          patch[s.id] = loadMessages(inputId, usesClientPersistence, s.id);
-          changed = true;
-        }
-        return changed ? patch : prev;
-      });
-
-      for (const [threadId, buffered] of proactiveBeforeSessionsRef.current) {
-        proactiveBeforeSessionsRef.current.delete(threadId);
-        if (!knownThreadIdsRef.current.has(threadId) ||
-            deletedThreadIdsRef.current.has(threadId)) continue;
-        for (const payload of buffered) handleProactiveReplacement(payload);
-      }
-
-      // 当前线程若是被替换掉的 localStorage 孤儿线程，切换并加载第一个 active
-      // session；本次新建的空白线程则继续保持冷启动，历史项等用户点击。
-      // 注意：只看 active（归档项不该被 auto-load）。
-      // Plan 211: reopen the conversation the previous page showed (once).
-      const restoreTarget = restoreTargetRef.current;
-      if (restoreTarget) {
-        restoreTargetRef.current = null;
-        const match = activeSessions.find((s) => s.id === restoreTarget.threadId ||
-          (Array.isArray(s.aliases) && s.aliases.includes(restoreTarget.threadId)));
-        if (match) {
-          setPendingRestore({
-            threadId: match.id, project: match.project || restoreTarget.project,
-            draft: restoreTarget.draft, switchTo: true,
-          });
-          return;
-        }
-        if (restoreTarget.draft) {
-          setPendingRestore({ threadId: currentThreadIdRef.current, draft: restoreTarget.draft, switchTo: false });
-        }
-      }
-
-      const cur = currentThreadIdRef.current;
-      if (!serverIds.has(cur) && !thisSessionThreadIds.current.has(cur)) {
-        if (activeSessions.length > 0) {
-          const firstSessionId = activeSessions[0].id;
-          switchCurrentThread(firstSessionId, false);
-          requestSessionLoad(firstSessionId);
-        }
-      } else if (activeIds.has(cur)) {
-        requestSessionLoad(cur);
-      }
+    registerSessionHandlers(bridge.current, {
+      inputId, persistence, usesClientPersistence, workspaceMode, activeRunsRef, composerDraftsRef,
+      currentThreadIdRef, deletedThreadIdsRef, hasSessionsSnapshotRef, historyOlderRequestsRef,
+      historyPageStatesRef, historyReplaceRequestsRef, historyRequiresRequestIdRef, knownThreadIdsRef,
+      messageQueueRef, messagesMapRef, olderPageRetryTimers, pendingCancelledEditsRef,
+      pendingSubmissionsRef, proactiveBeforeSessionsRef, restoreTargetRef, runtimeRef,
+      serverSessionIdsRef, sessionLoadRetryTimers, sessionLoadStates, thisSessionThreadIds,
+      threadProjectsRef, workingDirRef, setArchivedThreads, setGitBranch, setHistoryPageStates,
+      setMessagesMap, setPendingRestore, setProjects, setRecentDirs, setThreads, setWorkingDirState,
+      setWorkspaceProjectOrder, cancelPendingSubmissions, clearProactiveThreadTracking,
+      clearThreadHistoryTracking, handleProactiveReplacement, requestSessionLoad, switchCurrentThread,
     });
 
     // ── 注册 :load-thread（接收 R 发来的历史消息/旧页）─────────────────────
-    bridge.current.onLoadThread((data) => {
-      const { threadId } = data;
-      const isOlderPage = data.prepend === true;
-      let requestedAtRunSeq: number | undefined;
-      let requestedAtA2uiGeneration: number | undefined;
-
-      // 0.5.9.9001: a newer page (scrolling back down) arrives like an older one.
-      const newerPending = historyNewerRequestsRef.current.get(threadId);
-      const isNewerPage = isOlderPage && typeof data.requestId === "string" &&
-        newerPending?.requestId === data.requestId;
-      if (isNewerPage) {
-        clearNewerRequest(threadId);
-        const pageWindow = messageWindowsRef.current.get(threadId);
-        // The window moved meanwhile (jump to latest, history replace): drop the page.
-        if (!pageWindow?.tail || pageWindow.newer[0] !== newerPending!.fetch) {
-          updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: false }));
-          return;
-        }
-        // R could not read it (e.g. the transcript changed): show the newest messages.
-        if (typeof data.error === "string" && data.error) {
-          updateHistoryPage(threadId, (previous) => ({ ...previous, loadingNewer: false }));
-          jumpToLatest(threadId);
-          return;
-        }
-      } else if (isOlderPage) {
-        const pendingRequestId = historyOlderRequestsRef.current.get(threadId);
-        const legacyAmbiguous = !data.requestId &&
-          (pendingRequestId === undefined || historyRequiresRequestIdRef.current.has(threadId));
-        if (legacyAmbiguous || (data.requestId && data.requestId !== pendingRequestId)) return;
-        historyOlderRequestsRef.current.delete(threadId);
-        const olderTimer = olderPageRetryTimers.current.get(threadId);
-        if (olderTimer !== undefined) window.clearTimeout(olderTimer);
-        olderPageRetryTimers.current.delete(threadId);
-        // 0.5.8.9036: R could not read the page; keep what is shown and say why.
-        if (typeof data.error === "string" && data.error) {
-          const error = data.error;
-          updateHistoryPage(threadId, (previous) => ({
-            ...previous,
-            loadingOlder: false,
-            olderStalled: false,
-            olderError: error,
-          }));
-          return;
-        }
-      } else {
-        // Plan 193: a reply to a request whose wait expired is still the newest one.
-        const late = historyLateRequestsRef.current.get(threadId);
-        if (late && data.requestId === late.requestId &&
-            !historyReplaceRequestsRef.current.has(threadId) &&
-            sessionLoadStates.current.get(threadId) === "unloaded") {
-          historyLateRequestsRef.current.delete(threadId);
-          historyReplaceRequestsRef.current.set(threadId, late);
-          sessionLoadStates.current.set(threadId, "loading");
-        }
-        const pending = historyReplaceRequestsRef.current.get(threadId);
-        const legacyAmbiguous = !data.requestId &&
-          (pending === undefined || historyRequiresRequestIdRef.current.has(threadId));
-        if (legacyAmbiguous || (data.requestId && data.requestId !== pending?.requestId)) return;
-        requestedAtRunSeq = pending?.runSeq;
-        requestedAtA2uiGeneration = pending?.a2uiGeneration;
-        historyReplaceRequestsRef.current.delete(threadId);
-        const retryTimer = sessionLoadRetryTimers.current.get(threadId);
-        if (retryTimer !== undefined) window.clearTimeout(retryTimer);
-        sessionLoadRetryTimers.current.delete(threadId);
-        sessionLoadStates.current.set(threadId, "loaded");
-      }
-
-      const runSuperseded = !isOlderPage && requestedAtRunSeq !== undefined &&
-        (runSeqRef.current[threadId] ?? 0) !== requestedAtRunSeq;
-      if (runSuperseded) {
-        // OPT-054: the request cleared hasMore/cursor. The snapshot is not applied,
-        // but when the shown messages still contain its first message, its cursor
-        // continues the shown window, so older pages stay reachable during the run.
-        const incoming = Array.isArray(data.messages) ? data.messages as ThreadMessageLike[] : [];
-        const firstId = incoming[0]?.id;
-        const contiguous = data.hasMore === true && data.cursor != null && firstId != null &&
-          (messagesMapRef.current[threadId] ?? []).some((message) => message.id === firstId);
-        if (contiguous) {
-          const shown = messagesMapRef.current[threadId] ?? [];
-          const pageWindow = withHeadCursor(messageWindowsRef.current.get(threadId), shown, data.cursor!);
-          if (pageWindow) messageWindowsRef.current.set(threadId, pageWindow);
-        }
-        updateHistoryPage(threadId, (previous) => ({
-          ...previous, reading: false, loadingOlder: false, indexing: false,
-        }));
-        return;
-      }
-      const a2uiSuperseded = !isOlderPage && requestedAtA2uiGeneration !== undefined &&
-        (a2uiGenerationRef.current[threadId] ?? 0) !== requestedAtA2uiGeneration;
-
-      let incomingForWindow = data.messages as ThreadMessageLike[];
-      if (a2uiSuperseded) {
-        incomingForWindow = incomingForWindow.map((message) => ({
-          ...message,
-          content: (message.content as unknown[]).filter((part) =>
-            classifyCanonicalPart(part) === "legacy"
-          ),
-        } as ThreadMessageLike));
-      }
-      if (isOlderPage) {
-        incomingForWindow = incomingForWindow.map((message) => ({
-          ...message,
-          content: (message.content as unknown[]).flatMap((part) => {
-            const classification = classifyCanonicalPart(part);
-            if (classification === "legacy" || classification === "invalid") return [part];
-            const marker = getCanonicalA2uiMarker(part)!;
-            if (a2uiControllerRef.current!.getThread(threadId)?.lineage.has(marker.surfaceId)) return [];
-            const reader = new A2uiProtocolController();
-            const hydrated = reader.hydrateThread(threadId, [part]);
-            if (hydrated.status === "recovery-failed") return [];
-            const rebuilt = reader.canonicalParts(threadId).find(
-              (candidate) => candidate.a2ui.surfaceId === marker.surfaceId,
-            );
-            return rebuilt ? [toPresentA2uiPart(rebuilt)] : [];
-          }),
-        } as ThreadMessageLike));
-      }
-      let hydratedA2ui = false;
-      if (!isOlderPage && !a2uiSuperseded) {
-        const canonicalParts = incomingForWindow.flatMap((message) =>
-          (message.content as unknown[]).filter((part) =>
-            classifyCanonicalPart(part) !== "legacy"
-          )
-        );
-        if (canonicalParts.length > 0 || data.a2uiCheckpoint != null) {
-          const authoritativeCheckpoint = data.a2uiCheckpoint == null
-            ? undefined : data.a2uiCheckpoint;
-          const hydrated = a2uiControllerRef.current!.hydrateThread(
-            threadId,
-            canonicalParts,
-            authoritativeCheckpoint,
-            { authoritative: authoritativeCheckpoint !== undefined },
-          );
-          hydratedA2ui = hydrated.status !== "recovery-failed";
-          if (hydratedA2ui) {
-            a2uiGenerationRef.current[threadId] = a2uiControllerRef.current!.getThread(threadId)?.generation ?? 0;
-          }
-        }
-      }
-      fileReferenceClient.current.invalidate(threadId);
-      const pendingActionAckIds = snapshotPendingActionAckIds(threadId);
-      const dataCursor = typeof data.cursor === "string" || typeof data.cursor === "number"
-        ? data.cursor as HistoryCursor : null;
-      const historyPage = {
-        messages: incomingForWindow,
-        fetch: isNewerPage ? newerPending!.fetch : historyOlderFetchRef.current.get(threadId) ?? null,
-        older: dataCursor,
-        hasMore: data.hasMore === true && dataCursor != null,
-      };
-      if (isOlderPage && !isNewerPage) historyOlderFetchRef.current.delete(threadId);
-      // 0.5.9.9001: the page window decides what stays shown (message-window-pages.ts).
-      const windowBefore = messageWindowsRef.current.get(threadId);
-      // 0.5.9.9002: an explicit history read always replaces the window (attached).
-      if (!isNewerPage && data.prepend !== true) {
-        diagnosticsMonitorRef.current?.record("history_snapshot", historySnapshotMetrics(
-          "history", threadId !== currentThreadIdRef.current ? "not_current" : "applied",
-          threadId, incomingForWindow.length));
-      }
-
-      setMessagesMap(windowOp((prev) => {
-        const current = prev[threadId] ?? [];
-        let result;
-        if (isNewerPage) {
-          result = appendNewerPage(windowBefore!, current, historyPage);
-        } else if (data.prepend === true) {
-          result = prependOlderPage(windowBefore, current, historyPage);
-        } else {
-          // An explicit history read (open, refresh) shows the newest messages.
-          const base = windowBefore?.tail ? windowBefore.tail.messages : current;
-          result = initPageWindow(mergePendingUiMessages(
-            reuseUnchangedMessages(incomingForWindow, base),
-            base,
-            pendingActionAckIds,
-            { endedAgentCalls: endedAgentCallsRef.current.get(threadId) },
-          ), dataCursor, historyPage.hasMore);
-        }
-        const updated = result.messages;
-        messageWindowsRef.current.set(threadId, result.window);
-        messageRepositoriesRef.current.get(threadId)?.resetVisiblePath(updated);
-        if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, threadId, updated);
-        return { ...prev, [threadId]: updated };
-      }));
-      if (data.prepend !== true) desktopNotifierRef.current?.history(threadId, incomingForWindow);
-      if (hydratedA2ui) {
-        syncA2uiMessageParts(threadId);
-        bridge.current.sendA2uiRestore(
-          threadId,
-          data.a2uiCheckpoint ?? null,
-          a2uiControllerRef.current!.canonicalParts(threadId).map((part) => part.a2ui),
-        );
-      }
-
-      updateHistoryPage(threadId, (previous) => isNewerPage
-        ? { ...previous, loadingNewer: false }
-        : {
-          reading: false,
-          stalled: false, readFailed: false,
-          loadingOlder: false,
-          loadingNewer: isOlderPage ? previous.loadingNewer : false,
-          indexing: false,
-        });
+    registerLoadThreadHandler(bridge.current, {
+      inputId, usesClientPersistence, a2uiControllerRef, a2uiGenerationRef, currentThreadIdRef,
+      desktopNotifierRef, diagnosticsMonitorRef, endedAgentCallsRef, fileReferenceClient,
+      historyLateRequestsRef, historyNewerRequestsRef, historyOlderFetchRef, historyOlderRequestsRef,
+      historyReplaceRequestsRef, historyRequiresRequestIdRef, messageRepositoriesRef, messagesMapRef,
+      messageWindowsRef, olderPageRetryTimers, runSeqRef, sessionLoadRetryTimers, sessionLoadStates,
+      setMessagesMap, clearNewerRequest, jumpToLatest, snapshotPendingActionAckIds, syncA2uiMessageParts,
+      updateHistoryPage,
     });
 
     // :sessions handler 已注册，通知 R 可以补发 sessions（解决 React 18 异步 render 时序问题）
