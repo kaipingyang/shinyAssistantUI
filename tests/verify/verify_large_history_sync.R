@@ -213,12 +213,16 @@ build_timeout <- as.numeric(Sys.getenv("AUI_LARGE_HISTORY_BUILD_TIMEOUT", "900")
 error_seen <- FALSE
 placeholder_lost <- FALSE
 arrived <- FALSE
+# Read the text and the placeholder in one evaluate: two separate reads let the
+# history arrive in between and report a missing placeholder that never was.
+cold_snapshot <- "({text:document.body.innerText,placeholder:!!document.querySelector('[data-slot=aui_history_indexing]')})"
 while (as.numeric(difftime(Sys.time(), started, units = "secs")) < build_timeout) {
-  text <- tryCatch(value("document.body.innerText"), error = function(error) "")
+  snap <- tryCatch(value(cold_snapshot), error = function(error) NULL)
+  if (is.null(snap)) { Sys.sleep(0.5); next }
+  text <- snap$text %||% ""
   if (grepl(error_text_pattern, text)) error_seen <- TRUE
   if (grepl(newest, text, fixed = TRUE)) { arrived <- TRUE; break }
-  if (!isTRUE(tryCatch(value("!!document.querySelector('[data-slot=aui_history_indexing]')"),
-                       error = function(error) FALSE))) placeholder_lost <- TRUE
+  if (!isTRUE(snap$placeholder)) placeholder_lost <- TRUE
   Sys.sleep(0.5)
 }
 arrival_seconds <- as.numeric(difftime(Sys.time(), started, units = "secs"))
