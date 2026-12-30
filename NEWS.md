@@ -2,6 +2,11 @@
 
 ## Internal
 
+* Gate `verify_large_history_sync.R`: the cold-open poll reads the history
+  text and the indexing placeholder in one `Runtime$evaluate` snapshot, so
+  history arriving between two separate reads no longer reports a missing
+  placeholder.
+
 * The per-run message callbacks of `assistantUIServer()` (`on_chunk`,
   `on_done`, the tool-call events, the proactive and background events, usage,
   tasks, warming, state) moved to `.new_run_callbacks()` in
