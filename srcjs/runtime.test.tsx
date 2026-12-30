@@ -2343,6 +2343,26 @@ describe("useShinyRuntime — permission progress correlation", () => {
     });
     expect(result.current.permissionMode?.value).toBe("trust_all");
   });
+
+  // 0.5.9.9026: R sends Auto-edit as the default when the user never chose one;
+  // a saved choice (here Manual) is sent instead and wins the same way.
+  const claudeModes = {
+    value: "acceptEdits",
+    options: [
+      { value: "default", label: "Manual" },
+      { value: "plan", label: "Plan" },
+      { value: "acceptEdits", label: "Auto-edit" },
+      { value: "bypassPermissions", label: "Bypass" },
+    ],
+  };
+  it("starts in the Auto-edit default the server sends", () => {
+    const { result } = setup({ default_permission_mode: "acceptEdits", ui_capabilities: { permission_mode: claudeModes } });
+    expect(result.current.permissionMode?.value).toBe("acceptEdits");
+  });
+  it("keeps a saved Manual default over the backend's Auto-edit value", () => {
+    const { result } = setup({ default_permission_mode: "default", ui_capabilities: { permission_mode: claudeModes } });
+    expect(result.current.permissionMode?.value).toBe("default");
+  });
 });
 
 

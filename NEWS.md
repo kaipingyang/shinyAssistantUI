@@ -1,3 +1,16 @@
+# shinyAssistantUI 0.5.9.9026
+
+## Changes
+
+* The Claude addins now start conversations in Auto-edit (Claude Code
+  `acceptEdits`: file edits run without asking, Bash and other tools still show
+  an approval card) instead of Manual. This applies only to users who never
+  picked a "New-conversation default" in Settings; a saved choice, including
+  Manual, is kept. The settings file is unchanged: a permission mode stored at
+  revision 0 (never written by the user, e.g. the old default copied in by the
+  legacy rds migration) now follows the current default. `claude_addin()` and
+  `claude_workspace_addin()` list `"acceptEdits"` first. Kiro is unchanged.
+
 # shinyAssistantUI 0.5.9.9025
 
 ## Internal

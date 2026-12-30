@@ -9,7 +9,9 @@
 
 .addin_settings_defaults <- function() list(
   autoStartCopilotApi = TRUE,
-  defaultPermissionMode = "default",
+  # 0.5.9.9026: Auto-edit (Claude Code `acceptEdits`); Manual asked too often.
+  # Only users who never chose a mode get it (see .addin_settings_follow_default).
+  defaultPermissionMode = "acceptEdits",
   modeVisibility = list(showBypass = TRUE, showYolo = TRUE),
   # 2026-11 feedback: new installs start with the densest layout.
   composerDensity = "compact",
@@ -35,6 +37,13 @@
 }
 
 .addin_settings_claude_fields <- function() c("defaultPermissionMode", "modeVisibility")
+
+# Fields whose value at revision 0 is never an explicit user choice and so
+# always follows the current default. Every write bumps the revision to >= 1
+# (the rds migration too), but the migration candidate also stores the then
+# defaults of unmigrated fields at revision 0. Limited to the permission mode,
+# whose default changed in 0.5.9.9026; other fields keep their stored value.
+.addin_settings_follow_default <- function() "defaultPermissionMode"
 
 # The files that together make up one logical settings document. Each file is
 # a complete v2 document for its own fields (`_settingsV2.revisions` lists
@@ -258,7 +267,9 @@
     revisions = NULL, object = NULL, bytes = raw$bytes
   ))
   settings <- defaults
+  follow <- .addin_settings_follow_default()
   for (field in fields) {
+    if (field %in% follow && identical(as.numeric(revisions[[field]]), 0)) next
     if (field %in% names(raw$value)) settings[[field]] <- .addin_setting_value(field, raw$value[[field]])
   }
   list(classification = "valid", settings = settings, revisions = revisions,
