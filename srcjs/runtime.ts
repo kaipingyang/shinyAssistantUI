@@ -122,8 +122,8 @@ import {
   EMPTY_APPROVAL_QUEUE, WINDOW_OP, windowOp, BROWSER_INACTIVE_THREAD_WINDOWS,
   COMPACT_CLIENT_TIMEOUT_MS, TASK_STOP_CONFIRM_TIMEOUT_MS, RUN_SETTLE_GRACE_MS, RUN_SETTLE_CANCELLED_GRACE_MS,
   HISTORY_REQUEST_TIMEOUT_MS, DELETE_RESULT_TIMEOUT_MS, DELETE_FAILED_SHOWN_MS,
-  lastMessageStillRunning, isCompactPhase, diagnosticsUtf8Bytes,
-  type CommandDef, type ActionItemDef, type CompactPhase, type BlockingAction, type CompactActionProgress,
+  lastMessageStillRunning, diagnosticsUtf8Bytes,
+  type CommandDef, type ActionItemDef, type BlockingAction, type CompactActionProgress,
   type HistoryPageState, type Suggestion, type UsageInfo, type RateLimitState,
 } from "./runtime-constants";
 import {
@@ -131,6 +131,7 @@ import {
   loadA2uiCheckpoint, saveA2uiCheckpoint, pruneStoredMessages,
 } from "./runtime-storage";
 import { registerStatusHandlers } from "./runtime-status-handlers";
+import { registerActionResultHandler } from "./runtime-action-results";
 
 export type { BlockingAction } from "./runtime-constants";
 
@@ -1718,158 +1719,11 @@ export function useShinyRuntime(inputId: string, config: Record<string, unknown>
     });
 
     // ── 注册 :action-result（permission 静默状态 / 普通动作 ack）───────────────
-    bridge.current.onActionResult((result) => {
-      if (mcpConsumeRef.current(result)) return;
-      const requestId = result.requestId;
-      const permissionRequest = requestId
-        ? permissionRequestsRef.current.get(requestId)
-        : undefined;
-      if (permissionRequest) {
-        const { threadId: tid, requested } = permissionRequest;
-        const latest = permissionPendingRef.current[tid];
-        if (!latest || latest.requestId !== requestId) {
-          permissionRequestsRef.current.delete(requestId!);
-          return;
-        }
-        if (result.status === "progress") return;
-        permissionRequestsRef.current.delete(requestId!);
-
-        if (result.status === "error") {
-          setPermissionErrors((prev) => ({
-            ...prev,
-            [tid]: result.message || "Permission mode request failed",
-          }));
-        } else if (result.status !== "progress") {
-          const canonical = typeof result.value === "string" ? result.value : requested;
-          setPermissionValues((prev) => ({ ...prev, [tid]: canonical }));
-          setPermissionErrors((prev) => ({ ...prev, [tid]: null }));
-        } else {
-          return;
-        }
-        const nextPending = { ...permissionPendingRef.current };
-        delete nextPending[tid];
-        permissionPendingRef.current = nextPending;
-        setPermissionPending(nextPending);
-        return;
-      }
-
-      const modelRequest = requestId
-        ? modelRequestsRef.current.get(requestId)
-        : undefined;
-      if (modelRequest) {
-        const latest = modelPendingRef.current[modelRequest.threadId];
-        if (!latest || latest.requestId !== requestId) {
-          modelRequestsRef.current.delete(requestId!);
-          return;
-        }
-        if (result.status === "progress") return;
-        modelRequestsRef.current.delete(requestId!);
-        const nextPending = { ...modelPendingRef.current };
-        delete nextPending[modelRequest.threadId];
-        modelPendingRef.current = nextPending;
-        setModelPending(nextPending);
-        if (result.status === "error") {
-          setModelErrors((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: result.message || "Model change failed",
-          }));
-        } else {
-          const canonical = typeof result.value === "string"
-            ? result.value
-            : modelRequest.requested;
-          setModelValues((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: canonical,
-          }));
-          setModelErrors((previous) => ({
-            ...previous,
-            [modelRequest.threadId]: null,
-          }));
-        }
-        return;
-      }
-
-      const target = requestId ? actionAckRefs.current.get(requestId) : undefined;
-      if (!target) return;
-      const stoppedTaskId = target.actionId.startsWith("stoptask:")
-        ? target.actionId.slice("stoptask:".length) : undefined;
-      if (stoppedTaskId && result.status === "error") {
-        if (target.timeoutId !== undefined) window.clearTimeout(target.timeoutId);
-        setTaskMonitorState((previous) => failTaskStop(
-          previous, target.threadId, stoppedTaskId, result.message || "Task stop failed.",
-        ));
-      }
-
-      if (target.actionId === "compact") {
-        const incoming = result.value && typeof result.value === "object"
-          ? result.value as Partial<CompactActionProgress>
-          : undefined;
-        const fallbackPhase: CompactPhase = result.status === "error"
-          ? "error"
-          : result.status === "progress" ? "compacting" : "complete";
-        const phase = isCompactPhase(incoming?.phase) ? incoming.phase : fallbackPhase;
-        const startedAt = target.startedAt ?? (
-          typeof incoming?.startedAt === "number" && Number.isFinite(incoming.startedAt)
-            ? incoming.startedAt
-            : Date.now()
-        );
-        const data: CompactActionProgress = {
-          kind: "compact",
-          phase,
-          startedAt,
-          ...(result.message || incoming?.message
-            ? { message: result.message || incoming?.message }
-            : {}),
-        };
-        setMessagesMap((prev) => {
-          const msgs = prev[target.threadId] ?? [];
-          const updated = msgs.map((m): ThreadMessageLike =>
-            m.id === target.ackId
-              ? ({ ...m, content: [{ type: "data-action-progress", data }] } as any)
-              : m,
-          );
-          if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, target.threadId, updated);
-          return { ...prev, [target.threadId]: updated };
-        });
-        if (phase === "starting" || phase === "compacting") {
-          setBlockingActionForThread(target.threadId, data as BlockingAction);
-        } else {
-          if (target.timeoutId !== undefined) window.clearTimeout(target.timeoutId);
-          setBlockingActionForThread(target.threadId);
-          actionAckRefs.current.delete(requestId!);
-        }
-        return;
-      }
-
-      const resultMessage = result.message || (stoppedTaskId && result.status === "error" ? "Task stop failed." : "");
-      if (!resultMessage) return;
-      const prefix = result.status === "error" ? "\u26a0\ufe0f"
-        : result.status === "progress" ? "\u23f3"
-        : "\u2713";
-      const renderedMessage = resultMessage.includes("\n")
-        ? `${prefix}\n\n${resultMessage}`
-        : `${prefix} ${resultMessage}`;
-      setMessagesMap((prev) => {
-        const msgs = prev[target.threadId] ?? [];
-        const updated = msgs.map((m): ThreadMessageLike =>
-          m.id === target.ackId
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ? ({ ...m, content: [{ type: "text" as const, text: renderedMessage }] } as any)
-            : m,
-        );
-        if (usesClientPersistence) saveMessages(inputId, usesClientPersistence, target.threadId, updated);
-        return { ...prev, [target.threadId]: updated };
-      });
-      if (result.status !== "progress" && (!stoppedTaskId || result.status === "error")) {
-        actionAckRefs.current.delete(requestId!);
-      }
-      const effect = result.value && typeof result.value === "object"
-        ? (result.value as { effect?: unknown }).effect
-        : undefined;
-      if (result.status !== "error" && result.status !== "progress" &&
-          effect === "new-thread" && target.threadId === currentThreadIdRef.current) {
-        switchToNewThread();
-      }
+    registerActionResultHandler(bridge.current, {
+      inputId, usesClientPersistence, currentThreadIdRef, mcpConsumeRef, permissionRequestsRef,
+      permissionPendingRef, modelRequestsRef, modelPendingRef, actionAckRefs, setPermissionErrors,
+      setPermissionValues, setPermissionPending, setModelPending, setModelErrors, setModelValues,
+      setTaskMonitorState, setMessagesMap, setBlockingActionForThread, switchToNewThread,
     });
 
     registerStatusHandlers(bridge.current, {

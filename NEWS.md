@@ -1,3 +1,13 @@
+# shinyAssistantUI 0.5.9.9027
+
+## Internal
+
+* The `:action-result` handler of `useShinyRuntime()`'s mount-only bridge
+  effect (permission and model change results, the `/compact` progress card,
+  action acknowledgements) moved to `runtime-action-results.ts`
+  (`registerActionResultHandler(bridge, deps)`). Pure move (decouple plan step
+  10): it is called inside the same effect at the same place.
+
 # shinyAssistantUI 0.5.9.9026
 
 ## Changes
