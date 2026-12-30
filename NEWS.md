@@ -1,3 +1,26 @@
+# shinyAssistantUI 0.5.9.9030
+
+## Internal
+
+* The per-run stream callbacks of `useShinyRuntime()` moved out of `runtime.ts`:
+  the tool-call callbacks (`makeToolCallbacks()`, shared with the background
+  tool path) to `runtime-tool-callbacks.ts`, and the `RunCallbacks` object that
+  `startRun` builds (text, reasoning, streamed tool arguments, parts, artifacts,
+  auto-continue, `onDone`/`onError`) to `createRunCallbacks()` in
+  `runtime-run-callbacks.ts`. Pure move (decouple plan step 15): the object is
+  still built once per run and its context is destructured once, so the
+  per-token callbacks gain no call layer; run registration, `isLatestRun` and the
+  settle fallback stay in `startRun`.
+* The file inputs of `assistantUIServer()` (reveal and open file, the
+  file-reference check queue, the Files tab preview with its list, document,
+  dataset and page ops, the Project tab, the turn-files check and task output)
+  moved to `R/server-file-inputs.R` (`.bind_file_inputs()`). Pure move (decouple
+  plan step 18): server.R calls it where those observers were created;
+  `teardown_session()` calls its `cancel_turn_files()` before the finalized
+  guard and its `close()` (download links, documents, datasets, file-reference
+  queue) once after it, as before. `session$onSessionEnded` is still registered
+  once, in server.R.
+
 # shinyAssistantUI 0.5.9.9029
 
 ## Internal

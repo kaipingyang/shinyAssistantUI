@@ -56,6 +56,7 @@ R/server-config.R	ALL
 R/server-settings-inputs.R	ALL
 R/server-warmup.R	ALL
 R/server-approvals.R	ALL
+R/server-file-inputs.R	ALL
 R/assistantUI.R	ALL
 R/page.R	ALL
 R/addin.R	ALL
@@ -82,6 +83,8 @@ srcjs/runtime-status-handlers.ts	ALL
 srcjs/runtime-action-results.ts	ALL
 srcjs/runtime-session-handlers.ts	ALL
 srcjs/runtime-history.ts	ALL
+srcjs/runtime-tool-callbacks.ts	ALL
+srcjs/runtime-run-callbacks.ts	ALL
 srcjs/composer-drafts.ts	verify_draft_attachments.R verify_attach_dnd_paste.R
 srcjs/bridge.ts	ALL
 srcjs/helpers.ts	ALL
