@@ -239,6 +239,9 @@ srcjs/components/assistant-ui/dataset-preview-ui.tsx	verify_any_format_preview.R
 srcjs/components/assistant-ui/binary-file-view.tsx	verify_any_format_preview.R verify_file_preview.R
 srcjs/file-preview.ts	verify_document_preview.R verify_file_preview.R verify_file_preview_render.R verify_project_tab.R
 srcjs/components/assistant-ui/file-preview-ui.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/file-viewers.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/path-line.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
+srcjs/components/assistant-ui/dir-list-view.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
 srcjs/components/assistant-ui/file-preview-store.ts	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R
 srcjs/components/assistant-ui/turn-files-card.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_turn_files.R
 srcjs/components/assistant-ui/inline-file-ref.tsx	verify_file_preview.R verify_file_preview_render.R verify_project_tab.R verify_preview_width_download.R verify_file_reference_confirmation.R verify_openfile_reveal.R verify_any_format_preview.R
